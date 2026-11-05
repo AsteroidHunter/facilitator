@@ -25,7 +25,10 @@ fence set to the scratch home; everything else is the code that runs.
   held      a turn held open for a worker does not stop the next card, which is
             handed over at once and answered; the worker's late result is posted
             nowhere
-  stop      stopping ends the agent's whole process group and the listening, and
+  again     a card the person writes on again while the agent's turn on it is
+            held open (after the agent's own reply) is answered by the newer
+            turn alone: the held turn's last words are not posted as well
+  stop     stopping ends the agent's whole process group and the listening, and
             records it stopped; the operator ending ends it too (a SIGTERM to a
             real operator process, as the app's Quit and `facilitator stop` send)
             and leaves the record saying it ran
@@ -303,6 +306,26 @@ class Lanes(unittest.TestCase):
         status, thread = self.board.call("GET", "/thread?box=" + first + "&n=50", page=True)
         self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"],
                          ["Dispatched. The worker is running."])
+
+    def test_a_card_handed_over_again_is_answered_by_the_newer_turn_alone(self):
+        lane = self.lane("again")
+        self.use_env(FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base, FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        self.running(lane)
+        card = self.say(lane, "Long job", "please start a worker for me")
+        self.assertEqual(self.reply_of(card), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        # the person writes again on the same card while its turn is still held: the
+        # card is handed over anew, and that prompt ends the held turn
+        self.board.say(card, "and how is it going")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "ECHO: and how is it going", 20))
+        self.assertTrue(until(lambda: (self.entry(lane)["usage"] or {}).get("used") == 2345, 10))
+        time.sleep(1.5)
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(status, 200)
+        self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"],
+                         ["Dispatched. The worker is running.", "ECHO: and how is it going"])
+        self.assertEqual(self.entry(lane)["cards"], [card, card])
+        self.assertFalse(self.board.holds_claim(lane))
 
     # -- the end
     def test_stop_ends_the_program_and_the_listening(self):

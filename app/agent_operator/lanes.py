@@ -150,6 +150,9 @@ class Orchestrator:
         self.failed = None
         self._threads = []
         self._last_use = None
+        self._handed = {}               # card -> the number of its newest hand-over whose turn is not finished
+        self._handings = 0
+        self._handed_lock = threading.Lock()
 
     # -- starting
     def start(self, table):
@@ -215,23 +218,35 @@ class Orchestrator:
 
     def _hand_over(self, claim):
         """Send the card to the agent now, whatever the agent is still doing, and
-        have a thread of its own wait for the turn's end and post the answer."""
-        self.owner.record.add_card(self.lane, claim["box"])
+        have a thread of its own wait for the turn's end and post the answer.
+        The card is marked as handed over anew before the prompt goes, so an
+        earlier turn on the same card that this prompt ends posts nothing."""
+        card = claim["box"]
+        with self._handed_lock:
+            self._handings += 1
+            mine = self._handed[card] = self._handings
+        self.owner.record.add_card(self.lane, card)
         try:
             first = self.client.start_prompt(cards.prompt_text(claim))
         except acp.AcpError as problem:
             self._fail(str(problem))
             return
-        thread = threading.Thread(target=self._finish, args=(claim, first), daemon=True)
+        thread = threading.Thread(target=self._finish, args=(claim, first, mine), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _finish(self, claim, first):
+    def _finish(self, claim, first, mine):
+        card = claim["box"]
+
         def ask(text):
             return self.client.prompt(text, timeout=None)
 
+        def newest():
+            with self._handed_lock:
+                return self._handed.get(card) == mine
+
         try:
-            done = cards.finish_card(self.api, self.lane, claim, first.wait, ask)
+            done = cards.finish_card(self.api, self.lane, claim, first.wait, ask, newest)
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -240,6 +255,10 @@ class Orchestrator:
             if not self.stopping.is_set():
                 self.owner.note("an agent could not finish a card (%s)" % problem)
             return
+        finally:
+            with self._handed_lock:
+                if self._handed.get(card) == mine:
+                    del self._handed[card]
         if done["why"] and not self.stopping.is_set():
             self.owner.note("an agent's card was left unposted: %s" % done["why"])
 

@@ -14,13 +14,16 @@ asks the board whether anything new came meanwhile (GET /fresh), and, when
 nothing did and the agent has not answered the card itself, posts the turn's
 last message as the reply (POST /reply). When something did come, the agent is
 handed what came, in one more prompt, and the same check is made again. A
-reply the board refuses is handed back to the agent once, with the board's
-words, to be written again.
+reply the board refuses is handed back to the agent, with the board's words,
+to be written again.
 
 The card's reply is never posted when the lane no longer holds this card
 after the turn. A reply posted by the agent itself (the reply command, before
 its turn ended) releases the claim, so a claim no longer held is how the
 operator knows the card was already answered, and nothing is posted twice.
+Nor is it posted when the card was handed over again while the turn was open
+(the person wrote again after the agent's own reply): the lane holds the card
+then, but under the newer claim, whose turn answers it.
 
 A request the agent made that needed the person's OK was refused (phase 7
 brings approvals on cards); each refusal puts one plain line at the end of
@@ -185,14 +188,15 @@ def take_card(board, lane, agent_name, wait_seconds=30):
     return claim
 
 
-def finish_card(board, lane, claim, first, ask):
+def finish_card(board, lane, claim, first, ask, newest=None):
     """Have the agent's turn for a claim end well and post its answer. `first`
     is a function that returns the first turn once it has ended (the prompt for
     the claim, prompt_text, was sent already); `ask(text)` sends more and returns
-    that turn ended. A dict: card, title, turns (every turn asked), reply (the
-    text posted, or None), and why, a plain sentence, when nothing was posted.
-    Raises BoardError when the board cannot be reached or refuses a call, and
-    whatever `first` and `ask` raise."""
+    that turn ended. `newest`, when given, says whether this claim is still the
+    newest hand-over of its card; one that is not posts nothing. A dict: card,
+    title, turns (every turn asked), reply (the text posted, or None), and why,
+    a plain sentence, when nothing was posted. Raises BoardError when the board
+    cannot be reached or refuses a call, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None}
     rounds, turn = 0, first()
@@ -200,6 +204,10 @@ def finish_card(board, lane, claim, first, ask):
         done["turns"].append(turn)
         if turn.stop_reason != "end_turn":
             done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
+            return done
+        if newest is not None and not newest():
+            # checked before /fresh, which would hand the newer claim's words to this turn
+            done["why"] = "the card was handed over again, so the newer turn answers it"
             return done
         status, fresh = board.call("GET", "/fresh", {"owner": lane})
         if status != 200 or not isinstance(fresh, dict):
