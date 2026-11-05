@@ -606,12 +606,14 @@ declare var BOARD_STARTUP_SOUND: boolean | undefined;
 // reading, or a lean one built on the reading the page holds (_desk_reading), read for the
 // fields of either; one with no delta is a whole reading
 type DeskAnswer = Partial<BoardState> & Partial<BoardDelta>;
-// the reading the page holds as the board sent it (deskHeld): its revision, the run it came
-// from (null for one never to be built on), the whole reading, read by field name as the
-// lean readings name them, each card by its id, and the cards' order
+// the reading the page holds as the board sent it (deskHeld): its revision, the run to build
+// on (null for one never to be built on), the run it came from (null from a board that names
+// none), the whole reading, read by field name as the lean readings name them, each card by
+// its id, and the cards' order
 interface DeskHeld {
   rev: number;
   epoch: string | null;
+  run: string | null;
   reading: BoardState & Record<string, unknown>;
   cards: Map<string, BoardBox>;
   order: string[];
