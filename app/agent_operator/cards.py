@@ -53,7 +53,7 @@ from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
-REFUSALS_SHOWN = 5      # refusal lines one reply carries; the rest are counted
+REFUSALS_SHOWN = 5      # refused titles one reply lists; the rest are counted
 
 
 class BoardError(Exception):
@@ -175,22 +175,24 @@ def more_text(card, fresh):
 
 
 def refusal_line(title):
-    """The plain line a refused request puts on the card."""
+    """The plain line one refused request puts on the card."""
     return ("Facilitator refused a request from the agent: %s. Asking you for an OK on a card is not built yet, "
             "so every request that needs one is turned down." % (title or "no title was given"))
 
 
 def refusal_lines(turns):
-    """The lines for every request the turns' agent was refused, as one text to
-    put after the reply, or ''."""
+    """The text for every request the turns' agent was refused, to put after
+    the reply, or ''. One request gets its own sentence. Two or more get the
+    reason said once and the titles in a list, the first REFUSALS_SHOWN of them
+    and a last item counting the rest."""
     titles = [t for turn in turns for t in getattr(turn, "refused", [])]
-    lines = [refusal_line(t) for t in titles[:REFUSALS_SHOWN]]
-    more = len(titles) - REFUSALS_SHOWN
-    if more == 1:
-        lines.append("1 more request from the agent was refused the same way.")
-    elif more > 1:
-        lines.append("%d more requests from the agent were refused the same way." % more)
-    return "\n\n".join(lines)
+    if len(titles) < 2:
+        return refusal_line(titles[0]) if titles else ""
+    items = ["- %s" % (t or "no title was given") for t in titles[:REFUSALS_SHOWN]]
+    if len(titles) > REFUSALS_SHOWN:
+        items.append("- and %d more" % (len(titles) - REFUSALS_SHOWN))
+    return ("Facilitator refused %d requests from the agent, because asking you for an OK on a card is not built yet:"
+            "\n\n%s" % (len(titles), "\n".join(items)))
 
 
 def take_card(board, lane, agent_name, wait_seconds=30):

@@ -288,17 +288,39 @@ class Lanes(unittest.TestCase):
         self.assertEqual(reply, "ECHO: run something please\n\nFacilitator refused a request from the agent: Run a command. "
                                 "Asking you for an OK on a card is not built yet, so every request that needs one is turned down.")
 
-    def test_refusals_past_five_are_counted_in_one_line(self):
+    def test_refused_requests_are_worded_once_and_listed(self):
         class Turn:
-            def __init__(self, n):
-                self.refused = ["Step %d" % i for i in range(n)]
+            def __init__(self, *titles):
+                self.refused = list(titles)
 
-        self.assertEqual(cards.refusal_lines([Turn(5)]).count("Facilitator refused a request"), 5)
-        self.assertTrue(cards.refusal_lines([Turn(6)]).endswith(
-            "\n\n1 more request from the agent was refused the same way."))
-        self.assertTrue(cards.refusal_lines([Turn(8)]).endswith(
-            "\n\n3 more requests from the agent were refused the same way."))
-        self.assertEqual(cards.refusal_lines([Turn(0)]), "")
+        def many(n):
+            return Turn(*["Step %d" % i for i in range(1, n + 1)])
+
+        reason = "because asking you for an OK on a card is not built yet:"
+        self.assertEqual(cards.refusal_lines([Turn()]), "")
+        self.assertEqual(cards.refusal_lines([]), "")
+        self.assertEqual(cards.refusal_lines([Turn("Run a command")]),
+                         "Facilitator refused a request from the agent: Run a command. Asking you for an OK on a card "
+                         "is not built yet, so every request that needs one is turned down.")
+        self.assertEqual(cards.refusal_lines([Turn("")]),
+                         "Facilitator refused a request from the agent: no title was given. Asking you for an OK on a "
+                         "card is not built yet, so every request that needs one is turned down.")
+        self.assertEqual(cards.refusal_lines([many(2)]),
+                         "Facilitator refused 2 requests from the agent, %s\n\n- Step 1\n- Step 2" % reason)
+        # a missing title is listed as such, and the requests of several turns are counted together
+        self.assertEqual(cards.refusal_lines([Turn("Run a command"), Turn(None)]),
+                         "Facilitator refused 2 requests from the agent, %s\n\n- Run a command\n- no title was given"
+                         % reason)
+        self.assertEqual(cards.refusal_lines([many(5)]),
+                         "Facilitator refused 5 requests from the agent, %s\n\n%s"
+                         % (reason, "\n".join("- Step %d" % i for i in range(1, 6))))
+        seven = cards.refusal_lines([many(7)])
+        self.assertEqual(seven, "Facilitator refused 7 requests from the agent, %s\n\n%s\n- and 2 more"
+                         % (reason, "\n".join("- Step %d" % i for i in range(1, 6))))
+        self.assertNotIn("Step 6", seven)
+        self.assertNotIn("the same way", seven)
+        six = cards.refusal_lines([many(6)])
+        self.assertTrue(six.endswith("- Step 5\n- and 1 more"))
 
     def test_a_turn_held_for_a_worker_does_not_stop_the_next_card(self):
         lane = self.lane("held")
