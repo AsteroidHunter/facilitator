@@ -488,6 +488,10 @@ interface InstallerSandboxOptions {
   uv?: "present" | "curl" | "curl-tampered" | "curl-fails" | "curl-empty" | "absent";
   venvPython?: string;
   uvVersion?: string;
+  // a uv on PATH as well, saying this version and logging as "path-uv", as
+  // Homebrew's old uv would sit there beside the one uv's own installer puts in
+  // the home folder
+  pathUv?: string;
   node?: boolean;
   hang?: "" | "sync" | "python";
   fail?: "" | "python";

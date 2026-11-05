@@ -37,23 +37,23 @@ async function freePort() {
   return chosen;
 }
 
-// A fake uv that logs its arguments. Its venv makes a .venv on Python 3.14
+// A fake uv that logs its arguments. Its venv makes a .venv on Python 3.14.10
 // whose python3 hands over to the real one, so .py steps really run on it;
 // with failSync the package sync fails the way a missing package would. It
 // says it is version when asked.
 const REAL_PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 // uv runs in data/, where .venv is made; the requirements come from app/
-const VENV_CALL = "venv --clear --managed-python --python 3.14 .venv";
-const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14", VENV_CALL,
+const VENV_CALL = "venv --clear --managed-python --python 3.14.10 .venv";
+const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14.10", VENV_CALL,
   `pip sync --require-hashes --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
-function fakeUv({ failSync = false, version = "0.11.18" }: { failSync?: boolean; version?: string } = {}) {
+function fakeUv({ failSync = false, version = "0.13.7" }: { failSync?: boolean; version?: string } = {}) {
   return [
     "#!/bin/sh",
     'echo "$@" >> "$UV_LOG"',
     `if [ "$1" = --version ]; then echo "uv ${version} (fake)"; exit 0; fi`,
     'if [ "$1" = venv ]; then',
     "  mkdir -p .venv/bin",
-    "  printf 'home = /fake\\nversion_info = 3.14.0\\n' > .venv/pyvenv.cfg",
+    "  printf 'home = /fake\\nversion_info = 3.14.10\\n' > .venv/pyvenv.cfg",
     `  printf '#!/bin/sh\\nexec "%s" "$@"\\n' ${JSON.stringify(REAL_PYTHON)} > .venv/bin/python3`,
     "  cp .venv/bin/python3 .venv/bin/python",
     "  chmod +x .venv/bin/python .venv/bin/python3",
@@ -201,7 +201,7 @@ function assertNoPullOrEnvironmentOutput(text: string) {
   for (const gone of ["2. Pull", "3. Python environment", "pulls only forward", "syncs the .venv",
     "Moved forward", "No new commits upstream", "uv found", "Environment found", "Environment created",
     "Creating the environment", "Syncing packages", "Packages synced", "Setting up the Python 3.14 environment",
-    "Python 3.14 environment ready", "Installing the packages Facilitator needs", "Packages installed", "uv noise"]) {
+    "Python 3.14.10 environment ready", "Installing the packages Facilitator needs", "Packages installed", "uv noise"]) {
     assert.ok(!text.includes(gone), `${gone} is not printed:\n${text}`);
   }
 }
@@ -362,15 +362,19 @@ test("an environment sync that fails still prints uv's output, the error and wha
   assert.deepEqual(await world.markers(), [], "no step ran after the failed sync");
 });
 
-test("a uv too old to install Python 3.14 stops the update in one line, before .venv is touched", async () => {
+test("a uv too old for Python 3.14.10, as Homebrew's is, makes the update fetch the pinned uv, and a fetch that fails stops it in one line, before .venv is touched", async () => {
   const world = await makeWorld();
-  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.8.19" }));
+  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.11.18" }));
+  // no network here: the uv installer's download fails, as it would offline
+  await writeFile(path.join(world.bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host: astral.sh" >&2\nexit 6\n');
+  await chmod(path.join(world.bin, "curl"), 0o755);
   const pushed = await world.push({ "app/updates/0001-mark.sh": STEP_SH("sh") });
 
   const result = await world.update();
   assert.notEqual(result.code, 0);
-  assert.ok(result.stderr.includes("⚠ uv 0.8.19 is too old to install Python 3.14: upgrade it to 0.9.0 or newer "
-    + "(uv self update), then run ./install.sh again.\n"), result.stderr);
+  assert.ok(result.stdout.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
+    + "Installing uv 0.13.7 with the astral.sh installer into your home.\n"), result.stdout);
+  assert.ok(result.stderr.includes("⚠ Could not download the uv installer.\n"), result.stderr);
   assert.match(result.stderr, /The board was not restarted\. Once the update goes through, run: facilitator restart/);
   assert.equal(await world.head(), pushed, "the pull still ran");
   assert.deepEqual(await world.uvCalls(), ["--version"], "uv was used anyway");

@@ -2031,6 +2031,10 @@ def cmd_run(args):
         said = idle_stop_note()
         if said:
             print(said)
+    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
+    # onto APP_PYTHON before anything starts the board on it; one a running
+    # board is on is left to restart
+    lift_env(dry)
     # on a Mac with this checkout's app installed, the app runs the board, and it is
     # the only window the board has on the Mac
     app = desktop_app()
@@ -2142,6 +2146,12 @@ def cmd_restart(args):
     if app["installed"]:
         app_looked_at = True
         app = bring_in_new_copy(app, int(port), dry)
+    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
+    # onto APP_PYTHON next, built while the board still runs and put in place
+    # once the board is stopped, so the restart starts it on the new one. It
+    # comes after the app's step, so a new copy of the app takes over a board
+    # still running on the .venv it was started from
+    lift_env(dry, stop=True)
     # after the app's rebuild, which names its own stage, if one happened
     stage("restarting")
     if app["running"]:
@@ -3262,19 +3272,22 @@ def follow_bridge(requested, port):
 # Neither ever removes this folder, and uninstall never
 # stops a running server: it refuses while one is up and says so.
 MIN_PYTHON = (3, 9)     # the floor this command runs on: the python3 macOS ships
-APP_PYTHON = "3.14"     # the one Python .venv is built on, which the board is tested on;
-                        # keep in step with MANAGED_PYTHON in install.sh
-UV_MIN = (0, 9, 0)      # the first uv that installs Python 3.14.0 rather than a release
-                        # candidate; keep in step with UV_MIN in install.sh
+APP_PYTHON = "3.14.10"  # the one Python .venv is built on, which the board is tested on,
+                        # and the oldest 3.14 a .venv may stay on: 3.14.10 is the first
+                        # whose ssl module distrusts the compromised eMudhra CA keys
+                        # (CVE-2026-115557). Keep in step with MANAGED_PYTHON in
+                        # install.sh and the floor in server.py
+UV_MIN = (0, 13, 6)     # the first uv that installs Python 3.14.10; keep in step with
+                        # UV_MIN in install.sh
 UV_HOME_BINS = ("~/.local/bin/uv", "~/.cargo/bin/uv")
 HELD_LINES = 10         # how many of a failed step's own last lines are shown;
                         # keep in step with HELD_LINES in install.sh
 # uv's own installer, locked to one release: it is run only when the file that
 # comes back has exactly this fingerprint. Move both together, here and in
 # install.sh, and take the fingerprint from a download of that exact address.
-UV_PIN = "0.12.22"
+UV_PIN = "0.13.7"
 UV_INSTALL_URL = f"https://astral.sh/uv/{UV_PIN}/install.sh"
-UV_INSTALL_SHA256 = "58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390"
+UV_INSTALL_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4"
 TESTS_DIR = HERE / "tests"
 INSTALL_RECORD = DATA / ".facilitator-install.json"
 # what install may make, by the names its record has always used; where each
@@ -3343,15 +3356,23 @@ def check_python():
 def find_uv():
     """The uv command: PATH first, then the two places uv's own installer puts
     it, so a uv installed here on a past run is found even when it never went
-    onto PATH."""
-    found = shutil.which("uv")
-    if found:
-        return found
+    onto PATH. When there are several, the first new enough to install Python
+    APP_PYTHON, so the one installed here wins over a too old one on PATH
+    (Homebrew's, which cannot update itself); with none new enough, the first."""
+    found = []
+    on_path = shutil.which("uv")
+    if on_path:
+        found.append(on_path)
     for candidate in UV_HOME_BINS:
         path = os.path.expanduser(candidate)
-        if os.access(path, os.X_OK):
-            return path
-    return None
+        if os.access(path, os.X_OK) and path not in found:
+            found.append(path)
+    if len(found) > 1:
+        for uv in found:
+            have = uv_version(uv)
+            if have is not None and have >= UV_MIN:
+                return uv
+    return found[0] if found else None
 
 
 def uv_installer_env(folder):
@@ -3373,20 +3394,25 @@ def uv_installer_env(folder):
     return env
 
 
-def install_uv():
+def install_uv(old=None):
     """Install uv and return its path, or stop. uv's own installer from
     astral.sh is the only way: locked to UV_PIN and run only when it has the
     expected fingerprint, into the home folder and told not to touch any shell
     profile. Under Rosetta it asks the Mac, not uname, and installs the uv
     built for Apple silicon. uv is required; there is no fallback to a plain
-    venv."""
+    venv. old names a uv already here that is too old, which is left as it
+    is."""
     if not shutil.which("curl"):
         sys.exit(problem("curl is needed to fetch the uv installer.",
                          "Install uv yourself, then run ./install.sh again."))
     global _after_intro
     _after_intro = False
-    print("uv is not installed. Installing it with the astral.sh installer")
-    print("into your home.")
+    if old:
+        print(f"{old} is too old to install Python {APP_PYTHON}.")
+        print(f"Installing uv {UV_PIN} with the astral.sh installer into your home.")
+    else:
+        print("uv is not installed. Installing it with the astral.sh installer")
+        print("into your home.")
     with tempfile.TemporaryDirectory() as folder:
         env = uv_installer_env(folder)
         if env is None:
@@ -3427,13 +3453,19 @@ def uv_version(uv):
 
 def ensure_uv(quiet=False):
     """The uv command, found or installed, and new enough to install Python
-    APP_PYTHON. An older one stops the run in one line: it is the tester's own
-    tool, so it is theirs to upgrade, and nothing has been changed yet."""
+    APP_PYTHON. With none here, or only one too old (or that cannot say its
+    version), uv's own installer puts UV_PIN in the home folder and that one is
+    used; the old one is left as it is, since Homebrew's cannot update itself.
+    One still too old after that stops the run in one line."""
     uv = find_uv()
-    installed = not uv
+    have = uv_version(uv) if uv else None
+    installed = have is None or have < UV_MIN
     if installed:
-        uv = install_uv()
-    have = uv_version(uv)
+        old = None
+        if uv:
+            old = f"uv {'.'.join(str(part) for part in have)}" if have else f"The uv at {uv}, whose version could not be read,"
+        uv = install_uv(old)
+        have = uv_version(uv)
     if have is None or have < UV_MIN:
         need = ".".join(str(part) for part in UV_MIN)
         which = f"uv {'.'.join(str(part) for part in have)}" if have else f"The uv at {uv}, whose version could not be read,"
@@ -3473,14 +3505,15 @@ def run_held(argv, cwd=DATA, env=None):
                           text=True, errors="replace", env=env)
 
 
-def env_python():
-    """The Python .venv is built on, as "3.14", read from .venv/pyvenv.cfg
-    without running anything. None when .venv/bin/python3 cannot be run (no
-    file, or a link whose Python was removed) or the file names no version."""
-    if not os.access(VENV_PYTHON, os.X_OK):
+def env_python(venv=VENV):
+    """The Python .venv (or the environment given) is built on, as "3.14.10",
+    read from its pyvenv.cfg without running anything; a file that names no
+    patch reads as patch 0. None when its bin/python3 cannot be run (no file,
+    or a link whose Python was removed) or the file names no version."""
+    if not os.access(venv / "bin" / "python3", os.X_OK):
         return None
     try:
-        lines = (VENV / "pyvenv.cfg").read_text().splitlines()
+        lines = (venv / "pyvenv.cfg").read_text().splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     for line in lines:
@@ -3488,8 +3521,19 @@ def env_python():
         if key.strip() in ("version_info", "version"):
             parts = value.strip().split(".")
             if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-                return f"{int(parts[0])}.{int(parts[1])}"
+                patch = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                return f"{int(parts[0])}.{int(parts[1])}.{patch}"
     return None
+
+
+def env_python_kept(have):
+    """Whether a .venv on that Python, as env_python reads it, may stay: the
+    minor APP_PYTHON names, at APP_PYTHON's patch or newer."""
+    if have is None:
+        return False
+    numbers = tuple(int(part) for part in have.split("."))
+    floor = tuple(int(part) for part in APP_PYTHON.split("."))
+    return numbers[:2] == floor[:2] and numbers >= floor
 
 
 # set once ensure_env has stopped this folder's board to rebuild .venv, so a
@@ -3562,7 +3606,7 @@ def build_env(uv, have, quiet):
                          *held_lines("uv", done.stdout, done.stderr),
                          "See the output above, then run ./install.sh again."))
     got = env_python()
-    if got != APP_PYTHON:
+    if not env_python_kept(got):
         made = f"on Python {got}" if got else "but its Python could not be read"
         sys.exit(problem(f"uv made .venv {made}, not on Python {APP_PYTHON}.",
                          "See the output above, then run ./install.sh again."))
@@ -3574,7 +3618,8 @@ def build_env(uv, have, quiet):
 def ensure_env(uv, quiet=False):
     """Make .venv stand on Python APP_PYTHON with the pinned packages in it,
     each file checked against the fingerprint requirements.txt gives it, so
-    nothing unlisted or changed goes in. A .venv already on it is kept; one that is missing, broken or on any other
+    nothing unlisted or changed goes in. A .venv already on it, or on a newer
+    3.14, is kept; one that is missing, broken, on an older 3.14 or on any other
     Python is built again, so every checkout runs the Python the board is tested
     on. The sync runs either way because it is idempotent and is how a changed
     requirements file is picked up. quiet prints nothing unless a step fails or
@@ -3584,9 +3629,9 @@ def ensure_env(uv, quiet=False):
     make_data()
     have = env_python()
     stopped = False
-    if have == APP_PYTHON:
+    if env_python_kept(have):
         if not quiet:
-            ok(f"Environment found in .venv (Python {APP_PYTHON}).")
+            ok(f"Environment found in .venv (Python {have}).")
     else:
         stopped = build_env(uv, have, quiet)
     done = run_held([uv, "pip", "sync", "--require-hashes", "--python", ".venv/bin/python",
@@ -3598,6 +3643,98 @@ def ensure_env(uv, quiet=False):
     if not quiet:
         ok("Packages installed.")
     return stopped
+
+
+# where lift_env builds the new .venv, and where the old one goes for the moment
+# of the swap; named as install's own records are, so uninstall never takes a
+# leftover one for the board's data
+VENV_NEW = DATA / ".facilitator-venv-new"
+VENV_OLD = DATA / ".facilitator-venv-old"
+
+
+def lift_env(dry=False, stop=False):
+    """Before run or restart starts the board: a .venv on a 3.14 older than
+    APP_PYTHON (the server warns on one) is built again on APP_PYTHON, the
+    way install builds it, but beside the old one, while the board still runs,
+    and put in its place only once it is complete. With stop (restart) this
+    folder's board is stopped just before that, as install stops it
+    (stop_for_rebuild), and restart then starts it on the new one: once .venv
+    points at the new Python, neither this command nor the app can tell a
+    server still running on the old one is this folder's, so nothing could
+    stop or take it over. run, which does not restart a running board, leaves
+    the .venv of one that runs to restart. When the build fails, the old .venv
+    is left as it was, one line says so, and the board starts on it as before.
+    A .venv on any other Python, or a link, is left to install."""
+    have = env_python()
+    if (have is None or VENV.is_symlink() or env_python_kept(have)
+            or have.split(".")[:2] != APP_PYTHON.split(".")[:2]):
+        return
+    if not stop and board_on_env() is not None:
+        return
+    if dry:
+        print(f"env: would rebuild .venv on Python {APP_PYTHON}: it is on Python {have}")
+        return
+    print(f"Rebuilding .venv on Python {APP_PYTHON}: it was on Python {have}.")
+    why = build_beside(stop)
+    if why:
+        print(f"⚠ The board starts on Python {have} for now: {why}. Run ./install.sh to rebuild .venv.")
+        return
+    ok(f"Python {APP_PYTHON} environment ready.")
+
+
+def first_said(stop, fallback):
+    """The first line of what a step stopped with, as part of a sentence: it
+    follows a colon, so it starts lowercase."""
+    said = str(stop.code or "").strip().splitlines()
+    if not said:
+        return fallback
+    line = said[0].lstrip("⚠ ").rstrip(".")
+    return line[:1].lower() + line[1:]
+
+
+def build_beside(stop=False):
+    """lift_env's build: None once the new environment is in .venv's place,
+    else what stopped it, with the new one taken away and .venv untouched.
+    With stop, this folder's board is stopped once the new one is complete
+    and before it goes in."""
+    try:
+        uv = ensure_uv(quiet=True)
+    except SystemExit as refused:
+        return first_said(refused, "uv could not be made ready")
+    shutil.rmtree(VENV_NEW, ignore_errors=True)
+    for argv, said in (
+            ([uv, "python", "install", "--no-bin", APP_PYTHON], f"uv could not install Python {APP_PYTHON}"),
+            ([uv, "venv", "--relocatable", "--managed-python", "--python", APP_PYTHON, VENV_NEW.name],
+             "uv could not create the new .venv"),
+            ([uv, "pip", "sync", "--require-hashes", "--python", f"{VENV_NEW.name}/bin/python",
+              str(HERE / "requirements.txt")], "uv could not sync requirements.txt")):
+        if run_held(argv).returncode != 0:
+            shutil.rmtree(VENV_NEW, ignore_errors=True)
+            return said
+    got = env_python(VENV_NEW)
+    if not env_python_kept(got):
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f"uv made it on Python {got}" if got else "uv made it, but its Python could not be read"
+    if stop:
+        try:
+            stop_for_rebuild()
+        except SystemExit as refused:
+            shutil.rmtree(VENV_NEW, ignore_errors=True)
+            return first_said(refused, "the board could not be stopped")
+    shutil.rmtree(VENV_OLD, ignore_errors=True)
+    try:
+        os.rename(VENV, VENV_OLD)
+    except OSError as e:
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f".venv could not be moved aside ({e.strerror})"
+    try:
+        os.rename(VENV_NEW, VENV)
+    except OSError as e:
+        os.rename(VENV_OLD, VENV)
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f"the new .venv could not be put in place ({e.strerror})"
+    shutil.rmtree(VENV_OLD, ignore_errors=True)
+    return None
 
 
 def ensure_config():

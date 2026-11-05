@@ -86,7 +86,7 @@ async function script(file: string, text: string) {
 // a few lines and then exit with an error. brew: true puts a fake Homebrew on
 // PATH that would install uv, so a test can show it is never asked.
 async function sandbox({ agents = ["claude"], python = "system", uv = "present",
-  venvPython = "3.14.0", uvVersion = "0.11.18", node = false, hang = "", fail = "", brew = false }: InstallerSandboxOptions = {}): Promise<InstallerSandbox> {
+  venvPython = "3.14.10", uvVersion = "0.13.7", pathUv = "", node = false, hang = "", fail = "", brew = false }: InstallerSandboxOptions = {}): Promise<InstallerSandbox> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "facilitator-installer-")));
   const home = path.join(dir, "home");
   const repo = path.join(dir, "repo");
@@ -154,6 +154,10 @@ case "$1" in
 esac
 `;
   if (uv === "present") await script(path.join(tools, "uv"), fakeUv);
+  if (pathUv) {
+    await script(path.join(tools, "uv"), fakeUv.replace(`echo "uv $*" >> "${log}"`, `echo "path-uv $*" >> "${log}"`)
+      .replace(`echo "uv ${uvVersion} (fake)"`, `echo "uv ${pathUv} (Homebrew, fake)"`));
+  }
   if (brew) {
     const target = path.join(home, ".local", "bin", "uv");
     await script(path.join(tools, "brew"), `#!/bin/sh
@@ -175,7 +179,7 @@ chmod +x "${target}"
 echo "the fake uv installer could not write uv" >&2
 exit 1
 ` : `echo "uv installer ran with UV_NO_MODIFY_PATH=$UV_NO_MODIFY_PATH" >> "${log}"
-echo "downloading uv 0.12.22 (fake installer)"
+echo "downloading uv 0.13.7 (fake installer)"
 echo "installing to $HOME/.local/bin"
 printf x > "$HOME/probe.txt"
 echo "uv installer checks with $(sha256sum -b "$HOME/probe.txt" | awk '{printf $1}')" >> "${log}"

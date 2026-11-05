@@ -97,7 +97,7 @@ test("a full run with no phone client makes the private environment and the comm
       + "Setup installs what Facilitator needs when it is missing.\n\n"
       + "✓ uv found.\n"), text);
     assert.doesNotMatch(text, /runs this setup|only the tests need|--dev/, "a line about the setup's Python or about --dev was printed:\n" + text);
-    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14 environment ready.\n✓ Packages installed.\n\n3. Mobile app\n"), text);
+    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14.10 environment ready.\n✓ Packages installed.\n\n3. Mobile app\n"), text);
     assert.doesNotMatch(text, /Setting up|Installing the packages|Board settings created|Starting board created/,
       "a line between the two ready lines was printed:\n" + text);
     assert.doesNotMatch(text, /fake uv|Board installed|Config lives beside|Environment created|Packages synced|Wrote run\.config/,
@@ -118,11 +118,11 @@ test("a full run with no phone client makes the private environment and the comm
       `${path.join(f.data, ".venv", "bin", "python3")} ${path.join(f.app, "claude-statusline.py")}`, "the status line entry is added");
     const calls = await f.calls();
     const at: (line: string) => number = line => calls.indexOf(line);
-    assert.ok(at("uv python install --no-bin 3.14") >= 0, calls.join(" | "));
-    assert.ok(at("uv python install --no-bin 3.14") < at("uv venv --clear --managed-python --python 3.14 .venv"),
-      "the app's Python 3.14 comes from uv even with a good python3 here: " + calls.join(" | "));
+    assert.ok(at("uv python install --no-bin 3.14.10") >= 0, calls.join(" | "));
+    assert.ok(at("uv python install --no-bin 3.14.10") < at("uv venv --clear --managed-python --python 3.14.10 .venv"),
+      "the app's Python 3.14.10 comes from uv even with a good python3 here: " + calls.join(" | "));
     assert.ok(!calls.some(line => line.startsWith("uv python find")), "a good python3 runs the setup, so none is fetched for it");
-    assert.equal(await fs.readFile(path.join(f.data, ".venv", "pyvenv.cfg"), "utf8"), "home = /fake\nversion_info = 3.14.0\n");
+    assert.equal(await fs.readFile(path.join(f.data, ".venv", "pyvenv.cfg"), "utf8"), "home = /fake\nversion_info = 3.14.10\n");
   });
 });
 
@@ -206,7 +206,7 @@ test("stopping at a question leaves the command alone, and running again finishe
     assert.equal(await f.has(path.join(f.home, ".local")), false, "the command was linked before the question was answered");
     const again = await f.terminal([[PHONE, "n"]]);
     assert.equal(again.code, 0, again.text);
-    assert.match(again.text, /✓ Environment found in \.venv \(Python 3\.14\)\./);
+    assert.match(again.text, /✓ Environment found in \.venv \(Python 3\.14\.10\)\./);
     assert.ok(again.text.includes(CLOSING), again.text);
   });
 });
@@ -245,7 +245,7 @@ test("Ctrl+C at the confirm prompt exits the same way, and no password is saved"
 
 test("Ctrl+C in the middle of the package sync exits the same way and shows nothing the sync had printed", async () => {
   await using({ hang: "sync" }, async f => {
-    const ready = "Python 3.14 environment ready.";
+    const ready = "Python 3.14.10 environment ready.";
     const stopped = await f.terminal([[ready, "\x03"]]);
     assertPlainExit(stopped, ready);
     assert.ok(stopped.text.includes(ready + "\n^C\n"), "the keypress is echoed on its own line");
@@ -276,7 +276,7 @@ test("Ctrl+C in the shell's own Python install exits with the same sentence and 
     const provide = "uv will provide one for the private environment.";
     const stopped = await f.terminal([[provide, "\x03"]]);
     assertPlainExit(stopped, provide);
-    assert.doesNotMatch(stopped.text, /installing Python \(fake uv\)|✓ Python 3\.14 installed/);
+    assert.doesNotMatch(stopped.text, /installing Python \(fake uv\)|✓ Python 3\.14\.10 installed/);
     assert.equal(await f.has(path.join(f.data, ".venv")), false, ".venv was made");
   });
 });
@@ -291,7 +291,7 @@ test("a second run on an installed copy keeps the password and the config and ma
     const second = await f.terminal([[PHONE, "y"], [BOTH, "y"], [ANSWER, "y"]]);
     assert.equal(second.code, 0, second.text);
     assert.deepEqual(second.unsent, []);
-    assert.match(second.text, /✓ Environment found in \.venv \(Python 3\.14\)\.\n/);
+    assert.match(second.text, /✓ Environment found in \.venv \(Python 3\.14\.10\)\.\n/);
     assert.match(second.text, /✓ run\.config\.json found\.\n✓ seed\.json found\./);
     assert.match(second.text, /3\.2 App password\n────────────────\n\n✓ Existing app password kept\. Use it to sign in on your phone\.\n\n/);
     assert.doesNotMatch(second.text, /App password \(input hidden\)|Open a new terminal to use facilitator/);
@@ -312,16 +312,16 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
         + "No Python this setup can use was found (it needs 3.9 or newer).\n"
         + "uv will provide one for the private environment.\n"
         + "uv is not installed. Installing it with the astral.sh installer\ninto your home.\n"), `${python}: ${text}`);
-      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14 environment ready\.\n✓ Packages installed\.\n\n3\. Mobile app\n/);
-      assert.doesNotMatch(text, /Installing Python|Python 3\.14 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
+      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\n\n3\. Mobile app\n/);
+      assert.doesNotMatch(text, /Installing Python|Python 3\.14\.10 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
         "a line between the uv lines and the two ready lines was printed:\n" + text);
-      assert.doesNotMatch(text, /Installed Python 3\.14\.0 \(fake uv\)/, "uv's own line was printed");
+      assert.doesNotMatch(text, /Installed Python 3\.14\.10 \(fake uv\)/, "uv's own line was printed");
       const calls = (await f.calls()).filter(line => !line.startsWith("python3"));
       const at: (name: string) => number = name => calls.findIndex(line => line.startsWith(name));
       assert.ok(at("uv installer ran") >= 0, calls.join(" | "));
-      assert.ok(at("uv installer ran") < at("uv python install --no-bin 3.14"), calls.join(" | "));
-      assert.ok(at("uv python install --no-bin 3.14") < at("uv python find --managed-python 3.14"), calls.join(" | "));
-      assert.ok(at("uv python find --managed-python 3.14") < at("uv venv --clear --managed-python --python 3.14 .venv"), calls.join(" | "));
+      assert.ok(at("uv installer ran") < at("uv python install --no-bin 3.14.10"), calls.join(" | "));
+      assert.ok(at("uv python install --no-bin 3.14.10") < at("uv python find --managed-python 3.14.10"), calls.join(" | "));
+      assert.ok(at("uv python find --managed-python 3.14.10") < at("uv venv --clear --managed-python --python 3.14.10 .venv"), calls.join(" | "));
       assert.equal(await f.has(path.join(f.data, ".venv", "bin", "python")), true);
     });
   }
@@ -369,7 +369,7 @@ for (const python of ["missing", "system"] as const) {
       assert.doesNotMatch(text, /downloading uv|installing to/, "the uv installer's own progress lines were printed:\n" + text);
       assert.doesNotMatch(text, /Homebrew|brew/, text);
       const calls = await f.calls();
-      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.12\.22\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
       assert.ok(!calls.some(line => /astral\.sh\/uv\/install\.sh/.test(line)), "the unpinned address was fetched");
       assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
       assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
@@ -403,7 +403,7 @@ for (const python of ["missing", "system"] as const) {
     await using({ python, fail: "python" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 1, text);
-      const headline = python === "missing" ? "uv could not install Python." : "uv could not install Python 3.14.";
+      const headline = python === "missing" ? "uv could not install Python." : "uv could not install Python 3.14.10.";
       assert.ok(text.endsWith(`\n⚠ ${headline}\n  Last lines from uv:\n    Downloading cpython (fake uv)\n`
         + "    error: could not fetch Python (fake uv)\n  See the output above, then run ./install.sh again.\n"), text);
       assert.doesNotMatch(text, /^(Downloading cpython|error: could not fetch)/m, "uv's lines were printed as they came");
@@ -433,23 +433,42 @@ for (const python of ["missing", "system"] as const) {
   });
 }
 
-test("a uv older than 0.9.0 cannot install Python 3.14, so the run stops in one line before .venv is made", async () => {
-  const LINE = "⚠ uv 0.8.19 is too old to install Python 3.14: upgrade it to 0.9.0 or newer "
-    + "(uv self update), then run ./install.sh again.\n";
+test("a uv too old for Python 3.14.10 on PATH, as Homebrew's 0.11.18 is, is left alone: uv's own installer puts the pinned uv in the home folder and the run goes on with it", async () => {
   // the command's own check, and the installer's when it needs uv for a Python first
   for (const python of ["system", "missing"] as const) {
-    await using({ python, uvVersion: "0.8.19" }, async f => {
+    await using({ python, uv: "curl", pathUv: "0.11.18", brew: true }, async f => {
+      const { code, text } = await f.piped();
+      assert.equal(code, 0, `${python}: ${text}`);
+      assert.ok(text.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
+        + "Installing uv 0.13.7 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
+      assert.doesNotMatch(text, /upgrade it to|brew/, `${python}: ${text}`);
+      const calls = await f.calls();
+      assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
+      // the old uv on PATH is only asked its version, and never changed
+      assert.deepEqual([...new Set(calls.filter(line => line.startsWith("path-uv")))], ["path-uv --version"], calls.join(" | "));
+      assert.ok(calls.includes("uv venv --clear --managed-python --python 3.14.10 .venv"), calls.join(" | "));
+      assert.equal(await f.has(path.join(f.home, ".local", "bin", "uv")), true);
+      assert.equal(await f.has(path.join(f.data, ".venv", "bin", "python")), true);
+    });
+  }
+});
+
+test("a uv still too old after uv's own installer ran stops the run in one line before .venv is made", async () => {
+  const LINE = " is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer (uv self update), then run ./install.sh again.\n";
+  for (const python of ["system", "missing"] as const) {
+    await using({ python, uv: "curl", pathUv: "0.8.19", uvVersion: "0.13.5" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 1, `${python}: ${text}`);
-      assert.ok(text.includes(LINE), `${python}: ${text}`);
+      assert.ok(text.includes("⚠ uv 0.8.19" + LINE), `${python}: ${text}`);
       const calls = await f.calls();
-      assert.ok(calls.includes("uv --version"), calls.join(" | "));
-      assert.ok(!calls.some(line => /^uv (python|venv|pip)/.test(line)), `${python}: uv was used anyway: ${calls.join(" | ")}`);
+      assert.ok(!calls.some(line => /^(path-)?uv (python|venv|pip)/.test(line)), `${python}: uv was used anyway: ${calls.join(" | ")}`);
       assert.equal(await f.has(path.join(f.data, ".venv")), false);
     });
   }
-  // the versions are compared as numbers: 0.10 is newer than 0.9
-  for (const uvVersion of ["0.9.0", "0.10.2"]) {
+  // the versions are compared as numbers: 0.13.10 is newer than 0.13.6
+  for (const uvVersion of ["0.13.6", "0.13.10"]) {
     await using({ python: "missing", uvVersion }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 0, `${uvVersion}: ${text}`);
