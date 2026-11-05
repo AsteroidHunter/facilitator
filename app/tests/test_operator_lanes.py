@@ -448,7 +448,7 @@ class Lanes(unittest.TestCase):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
         self.assertEqual(sorted(entry), ["agent", "cards", "folder", "lane", "model", "name", "reason", "session",
-                                        "started", "state", "usage"])
+                                        "started", "state", "usage", "working"])
         log = (self.folder / "operator.log").read_text()
         self.assertNotIn(self.board.key(), log)
         self.assertNotIn(self.board.base, log)

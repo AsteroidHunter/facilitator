@@ -20,6 +20,9 @@ this is.
     python3 agent_operator.py stop      stop it
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
+    python3 agent_operator.py --folder DIR succeed
+                                        on the Mac: take over from an operator of an
+                                        earlier version once its agents are between turns
 
 On the Mac the app and the facilitator command start it the same way, with
 --folder DIR before the word (the board's data/operator). It then reads mac.json
@@ -33,12 +36,17 @@ start, for this account alone, and which the board reads, and it acts on no
 answer that does not carry the board's seal made with that key (board.py). The
 agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
-version running and replaces it, so a restart of the board brings this one in.
+version running and replaces it, so a restart of the board brings this one in,
+but not while one of that operator's agents is in the middle of a turn: the
+replacement waits, in a process of its own (the word succeed), until no agent is,
+and stop ends that wait too.
 
 On the Mac it also starts and stops the agents of the board's projects when the
 board asks, from the board's own window or the signed-in phone only (lanes.py),
 keeps its record of them in agents.json in that folder, and ends them when it
-ends. A server's operator starts none.
+ends. When it starts again it brings back the agents the record says were
+running, with their conversations, and hands a card cut off mid-turn to its
+agent again (lanes.py). A server's operator starts none.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
@@ -68,8 +76,9 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "2"                  # sent in each poll; the board keeps it with the server
+VERSION = "3"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
+SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 BUSY_HOLD = 1                  # seconds the board holds a poll while an agent is being started or stopped,
@@ -112,7 +121,7 @@ def private_write(path, text):
 def files(rec):
     home = Path(rec["home"])
     return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
-            "log": home / "operator.log", "secret": home / KEY_FILE}
+            "log": home / "operator.log", "secret": home / KEY_FILE, "successor": home / "operator.successor.lock"}
 
 
 def note(rec, words):
@@ -145,11 +154,12 @@ def read_state(rec):
     return st if isinstance(st, dict) else {}
 
 
-def holder(rec):
+def holder(rec, which="lock"):
     """The pid of the operator that runs now, or None. Read off the lock, which
     the kernel lets go of however the operator ended, so a stale pid in the file
-    is never taken for a live one."""
-    path = files(rec)["lock"]
+    is never taken for a live one. which="successor" asks the same of the
+    process that waits to replace an operator of an earlier version."""
+    path = files(rec)[which]
     try:
         fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError:
@@ -168,10 +178,10 @@ def holder(rec):
         os.close(fd)
 
 
-def take_lock(rec):
+def take_lock(rec, which="lock"):
     """The lock for this operator, held until the process ends, or None when
     another operator holds it."""
-    fd = os.open(str(files(rec)["lock"]), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(str(files(rec)[which]), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -224,6 +234,9 @@ def run(rec, lanes=None, stopping=None):
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
                                        note=lambda words: note(LIVE["rec"], words))
+        LIVE["rec"] = rec
+        if lanes is not None:
+            lanes.reload()     # the agents the record says were running, brought back on threads of their own
         try:
             return poll_loop(rec, mac, lanes, stopping)
         finally:
@@ -330,40 +343,61 @@ def outdated(rec, pid):
     return st.get("pid") == pid and st.get("version") != VERSION
 
 
-def end(rec, pid):
+def end(rec, pid, which="lock"):
     """The operator pid ended, and the agents it started with it. True once it is gone."""
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
     ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
-    while time.monotonic() < ends and holder(rec):
+    while time.monotonic() < ends and holder(rec, which):
         time.sleep(0.1)
-    return not holder(rec)
+    return not holder(rec, which)
+
+
+def in_background(rec, word):
+    """This program with a word, in the background in a session of its own, so it
+    outlives the login that started it. Its output goes to the log."""
+    fd = os.open(str(files(rec)["log"]), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        folder = ["--folder", rec["home"]] if rec.get("mac") else []
+        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, word], cwd=rec["home"],
+                         stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True, close_fds=True)
+    finally:
+        os.close(fd)
+
+
+def in_a_turn(rec):
+    """The lanes of this Mac's agents that are in the middle of a turn, from
+    their record (agents.json), which the operator that runs them keeps."""
+    import lanes as lanes_module
+    return lanes_module.mid_turn(rec["home"])
 
 
 def start(rec, quiet=False):
     """The operator in the background, in a session of its own, so it outlives
     the login that started it. On the Mac, one of an earlier version that runs is
-    ended first, so the board's restart, which starts the operator, brings in
-    this one."""
+    replaced, so the board's restart, which starts the operator, brings in this
+    one: at once when none of its agents is in the middle of a turn, and
+    otherwise left running, with a process of its own (succeed) waiting to
+    replace it once none is, since replacing it ends its agents' turns."""
     pid = holder(rec)
     if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
-        note(rec, "an operator of an earlier version was running; it is replaced")
-        end(rec, pid)
-        pid = holder(rec)
+        busy = in_a_turn(rec)
+        if busy:
+            if not holder(rec, "successor"):
+                note(rec, "an operator of an earlier version runs, with %d agent(s) in the middle of a turn; "
+                          "it is replaced when none is" % len(busy))
+                in_background(rec, "succeed")
+        else:
+            note(rec, "an operator of an earlier version was running; it is replaced")
+            end(rec, pid)
+            pid = holder(rec)
     if pid:
         if not quiet:
             print("Already running. It stays connected to your board in the background.")
         return 0
-    log = files(rec)["log"]
-    fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        folder = ["--folder", rec["home"]] if rec.get("mac") else []
-        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, "run"], cwd=rec["home"],
-                         stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True, close_fds=True)
-    finally:
-        os.close(fd)
+    in_background(rec, "run")
     ends = time.monotonic() + 5
     while time.monotonic() < ends:
         pid = holder(rec)
@@ -373,11 +407,40 @@ def start(rec, quiet=False):
             return 0
         time.sleep(0.1)
     if not quiet:
-        print("Could not start. The reason may be in " + str(log))
+        print("Could not start. The reason may be in " + str(files(rec)["log"]))
     return 1
 
 
+def succeed(rec):
+    """On the Mac: wait until the operator of an earlier version that runs has no
+    agent in the middle of a turn, end it, and run in its place. One waits at a
+    time. Nothing is done when the operator that runs is not of an earlier
+    version (someone replaced it) or none runs and a stop was asked."""
+    waiting = take_lock(rec, "successor")
+    if waiting is None:
+        return 0
+    try:
+        while True:
+            pid = holder(rec)
+            if not pid or pid < 0:
+                break
+            if not outdated(rec, pid):
+                return 0
+            if not in_a_turn(rec):
+                note(rec, "the agents of an operator of an earlier version are between turns; it is replaced")
+                end(rec, pid)
+                break
+            time.sleep(SUCCEED_POLL)
+    finally:
+        os.close(waiting)
+    return run(rec)
+
+
 def stop(rec):
+    # a replacement still waiting is told to go first, so it cannot start one as this ends
+    waiting = holder(rec, "successor")
+    if waiting and waiting > 0:
+        end(rec, waiting, "successor")
     pid = holder(rec)
     if not pid or pid < 0:
         print("Not running, so there is nothing to stop." if not pid else "It is running, but it could not be found to stop it.")
@@ -416,7 +479,8 @@ def main(argv):
     words = argv[1:]
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
-    if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"]):
+    if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \
+            or (words == ["succeed"] and not FOLDER):
         print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
         return 2
     rec = record()
@@ -424,12 +488,12 @@ def main(argv):
         print("Not set up on this Mac yet. Run: facilitator run" if FOLDER
               else "This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
-    if words[0] == "run":
+    if words[0] in ("run", "succeed"):
         # stop ends the agents this started, which a bare SIGTERM would leave behind
         # in sessions of their own
         signal.signal(signal.SIGTERM, terminated)
         try:
-            return run(rec)
+            return run(rec) if words[0] == "run" else succeed(rec)
         except KeyboardInterrupt:
             return 0
     if words[0] == "start":

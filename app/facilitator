@@ -567,7 +567,8 @@ def on_app_env():
 # reads: the operator polls the board's own port proving it holds that key,
 # without sending it, and acts only on answers the board sealed with it. A start
 # replaces an operator of an earlier version, so restart and run bring in the one
-# on disk.
+# on disk, but not while one of its agents is in the middle of a turn: it is
+# replaced once none is.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
 OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
@@ -604,7 +605,8 @@ def operator_set_up(port):
 def start_operator(port):
     """The operator running for the board on this port: one that runs already is
     left as it is and finds the board's address afresh, unless it is of an
-    earlier version, which is replaced. True when it runs."""
+    earlier version, which is replaced once none of its agents is in the middle
+    of a turn. True when it runs."""
     try:
         operator_set_up(port)
     except OSError:

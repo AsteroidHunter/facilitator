@@ -25,6 +25,14 @@ Nor is it posted when the card was handed over again while the turn was open
 (the person wrote again after the agent's own reply): the lane holds the card
 then, but under the newer claim, whose turn answers it.
 
+A card whose turn was cut off by the operator's own end is handed over again
+when the operator comes back (held_card, again_text): the lane may still hold the
+card's claim, since nothing answered it, and then the card's title and the words
+still waiting on it are read from the board (GET /state) and given to the
+agent anew, with a line saying its earlier turn was lost. Nothing is handed over
+for a card the lane no longer holds: the agent answered it itself, or the board
+took the claim back and hands the card out on its own.
+
 A request the agent made that needed the person's OK was refused (phase 7
 brings approvals on cards); each refusal puts one plain line at the end of
 the reply that is posted.
@@ -54,6 +62,8 @@ MORE_ROUNDS = 5         # most times new words or a refused reply go back to the
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 REFUSALS_SHOWN = 5      # refused titles one reply lists; the rest are counted
+AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
+              "Answer it again, in full.")
 
 
 class BoardError(Exception):
@@ -174,6 +184,17 @@ def more_text(card, fresh):
     return "More came on card %s:\n\n%s" % (card, "\n\n".join(p for p in parts if p))
 
 
+def again_text(claim):
+    """The prompt for a card whose earlier turn was lost when the operator
+    ended: the card as prompt_text gives it, any words typed in its widget, and
+    a last line saying so."""
+    text = prompt_text(claim)
+    for entry in claim.get("widget_messages") or []:
+        if isinstance(entry, dict) and entry.get("text"):
+            text += "\n\nMessage typed in the card's widget:\n%s" % entry["text"]
+    return text + "\n\n" + AGAIN_NOTE
+
+
 def refusal_line(title):
     """The plain line one refused request puts on the card."""
     return ("Facilitator refused a request from the agent: %s. Asking you for an OK on a card is not built yet, "
@@ -209,6 +230,36 @@ def take_card(board, lane, agent_name, wait_seconds=30):
     if status != 200 or not isinstance(confirmed, dict) or confirmed.get("ok") is not True:
         raise BoardError("the board did not take the confirmation of the card")
     return claim
+
+
+def held_card(board, lane, cut_off):
+    """The card a lane still holds, as a claim to hand to the agent again, when it
+    is one of the cards in cut_off (ids); None when the lane holds no card or
+    another one, or nothing waits on the card. Raises BoardError when the board
+    cannot be reached or refuses a call. The board's own claim is not handed
+    out twice, so the card's title and the words waiting on it are read off
+    the board's state; where each was typed (the small card, voice) is not
+    there, and what the person typed in the card's widget since comes from the
+    check for new words, which hands it over once."""
+    status, fresh = board.call("GET", "/fresh", {"owner": lane})
+    if status != 200 or not isinstance(fresh, dict):
+        raise BoardError("the board answered %s to the check for new words" % status)
+    card = fresh.get("box")
+    if not isinstance(card, str) or card not in cut_off:
+        return None
+    status, state = board.call("GET", "/state", timeout=60)
+    if status != 200 or not isinstance(state, dict):
+        raise BoardError("the board answered %s to the request for its state" % status)
+    found = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
+    if found is None:
+        return None
+    texts = [t for t in found.get("pendingTexts") or [] if isinstance(t, str)]
+    by = list(found.get("pendingBy") or [])
+    widget = [w for w in fresh.get("widget_messages") or [] if isinstance(w, dict)]
+    if not texts and not widget:
+        return None
+    return {"box": card, "title": found.get("title"), "messages": texts, "message_via": [],
+            "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget}
 
 
 def finish_card(board, lane, claim, first, ask, newest=None):

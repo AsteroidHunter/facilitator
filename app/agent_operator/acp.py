@@ -14,6 +14,13 @@ the few steps the operator needs:
     turn = client.prompt("a message")      # turn.stop_reason, turn.messages
     client.close()
 
+A conversation the agent already holds is picked up again after the program
+was ended and started anew (resume_session): with session/resume when the agent
+offers it, which sends no history, else with session/load, which sends the
+whole history back as session/update messages; those are read and thrown away,
+and neither the callback nor any turn sees them (way_back says which the agent
+offers).
+
 A prompt can also be sent without waiting for its turn to end (start_prompt),
 which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
@@ -87,18 +94,25 @@ def _values(option):
 
 def choose_model(config_options, wanted):
     """(option id, value, name) of the model whose id or name holds the wanted
-    word, an exact id first. Raises AcpError when the agent offers no model
-    option or no such model."""
+    word: an exact id first, then an exact name (which is how a recorded model,
+    kept by its name, is found again), then a word inside either. Raises
+    AcpError when the agent offers no model option or no such model."""
     options = model_options(config_options)
     if not options:
         raise AcpError("the agent offers no model option, so the model cannot be chosen")
     word = wanted.strip().lower()
     if not word:
         raise AcpError("no model was asked for")
-    for exact in (True, False):
+    for how in ("id", "name", "inside"):
         for option in options:
             for value, name in _values(option):
-                if (value.lower() == word) if exact else (word in value.lower() or word in name.lower()):
+                if how == "id":
+                    found = value.lower() == word
+                elif how == "name":
+                    found = name.lower() == word
+                else:
+                    found = word in value.lower() or word in name.lower()
+                if found:
                     return option.get("id"), value, name
     offered = ", ".join(value for option in options for value, _ in _values(option))
     raise AcpError("the agent offers no model with %r in its id or name (it offers: %s)" % (wanted, offered))
@@ -110,6 +124,20 @@ def current_model(config_options):
         for value, name in _values(option):
             if value == option.get("currentValue"):
                 return value, name
+    return None
+
+
+def way_back(capabilities):
+    """How an agent offers to pick up a conversation it holds, from the
+    capabilities it gave at initialize: "resume" (session/resume, no history
+    sent back) when it offers that, else "load" (session/load, the whole history
+    sent back), else None."""
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    offered = caps.get("sessionCapabilities")
+    if isinstance(offered, dict) and isinstance(offered.get("resume"), dict):
+        return "resume"
+    if caps.get("loadSession") is True:
+        return "load"
     return None
 
 
@@ -194,6 +222,7 @@ class Client:
         self._pending = {}
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
+        self._replaying = False             # a session/load is under way: its history is read and dropped
         self._stderr = ""
         self._threads = []
 
@@ -291,6 +320,8 @@ class Client:
         update = params.get("update")
         if isinstance(update, dict):
             with self._lock:
+                if self._replaying:
+                    return      # the history of a conversation being loaded: read, and thrown away
                 turn = self._turns[0] if self._turns else None
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
@@ -387,6 +418,32 @@ class Client:
         if not isinstance(result.get("sessionId"), str):
             raise AcpError("the agent gave no session id")
         self.session_id = result["sessionId"]
+        self.config_options = result.get("configOptions") or []
+        return result
+
+    def resume_session(self, session_id, folder, how, meta=None):
+        """Pick up the conversation session_id, which this agent held before its
+        program was ended, in folder: how is "resume" or "load" (way_back). The
+        history a load sends back is read and thrown away. Raises AcpError when
+        the agent will not (it no longer knows the conversation, say)."""
+        if how not in ("resume", "load"):
+            raise AcpError("the agent offers neither session/resume nor session/load")
+        if not isinstance(folder, str) or not os.path.isabs(folder):
+            raise AcpError("a session needs an absolute folder")
+        if not isinstance(session_id, str) or not session_id:
+            raise AcpError("there is no recorded conversation to pick up")
+        params = {"sessionId": session_id, "cwd": folder, "mcpServers": []}
+        if meta:
+            params["_meta"] = meta
+        self.session_id = session_id
+        with self._lock:
+            self._replaying = how == "load"
+        try:
+            result = self.request("session/" + how, params, timeout=120)
+        finally:
+            # the program sends the history before it answers, and this reads in order
+            with self._lock:
+                self._replaying = False
         self.config_options = result.get("configOptions") or []
         return result
 

@@ -105,9 +105,10 @@ NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
 CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
 CHALLENGE_LIFE = 60.0          # seconds a challenge the board handed out is good for, once
 # the calls of this Mac's operator, and of the agents it started, whose answers the
-# board seals: its poll, and the listen, confirm, check and reply it makes for an agent
+# board seals: its poll, and the listen, confirm, check and reply it makes for an agent,
+# and the read of the board's state it makes to hand a card whose turn was lost anew
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
-                           ("GET", "/fresh"), ("POST", "/reply")})
+                           ("GET", "/fresh"), ("POST", "/reply"), ("GET", "/state")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from owner=, from the card box= names, or the key's own lane
