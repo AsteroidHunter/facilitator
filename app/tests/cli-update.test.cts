@@ -362,15 +362,19 @@ test("an environment sync that fails still prints uv's output, the error and wha
   assert.deepEqual(await world.markers(), [], "no step ran after the failed sync");
 });
 
-test("a uv too old to install Python 3.14.10 stops the update in one line, before .venv is touched", async () => {
+test("a uv too old for Python 3.14.10, as Homebrew's is, makes the update fetch the pinned uv, and a fetch that fails stops it in one line, before .venv is touched", async () => {
   const world = await makeWorld();
-  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.8.19" }));
+  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.11.18" }));
+  // no network here: the uv installer's download fails, as it would offline
+  await writeFile(path.join(world.bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host: astral.sh" >&2\nexit 6\n');
+  await chmod(path.join(world.bin, "curl"), 0o755);
   const pushed = await world.push({ "app/updates/0001-mark.sh": STEP_SH("sh") });
 
   const result = await world.update();
   assert.notEqual(result.code, 0);
-  assert.ok(result.stderr.includes("⚠ uv 0.8.19 is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer "
-    + "(uv self update), then run ./install.sh again.\n"), result.stderr);
+  assert.ok(result.stdout.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
+    + "Installing uv 0.13.7 with the astral.sh installer into your home.\n"), result.stdout);
+  assert.ok(result.stderr.includes("⚠ Could not download the uv installer.\n"), result.stderr);
   assert.match(result.stderr, /The board was not restarted\. Once the update goes through, run: facilitator restart/);
   assert.equal(await world.head(), pushed, "the pull still ran");
   assert.deepEqual(await world.uvCalls(), ["--version"], "uv was used anyway");

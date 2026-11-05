@@ -74,7 +74,7 @@ def fake_run(argv, **kw):
     if argv[1] in FAIL:
         return types.SimpleNamespace(returncode=2, stdout="", stderr="uv failed at " + argv[1] + "\n")
     if argv[1] == "venv":
-        venv = cli.DATA / ".venv"
+        venv = cli.DATA / argv[-1]
         if venv.exists():
             shutil.rmtree(venv)
         (venv / "bin").mkdir(parents=True)
@@ -295,6 +295,91 @@ test("an install that fails after stopping the board says the board is down", as
   assert.match(String(res.exit), /\n  The board was stopped to rebuild \.venv and is down\. Once this is fixed, start it with: facilitator run$/);
 });
 
+// run and restart, with the app and the board stubbed: what they did, in order
+const STARTS = String.raw`
+cli.ensure_uv = lambda quiet=False: (EVENTS.append("ensure_uv"), UV)[1]
+cli.load_config = lambda: {"port": 9100}
+cli.check_lanes = lambda cfg: None
+cli.idle_stop_note = lambda: None
+APP = {"installed": True, "running": True, "bundle": "/fake/Facilitator.app"}
+cli.desktop_app = lambda: APP
+cli.bring_in_new_copy = lambda app, port, dry: (EVENTS.append("app copy"), app)[1]
+cli.restart_through_app = lambda app, port, dry: EVENTS.append("restart on " + str(cli.env_python()))
+cli.run_through_app = lambda cfg, app, dry: EVENTS.append("run on " + str(cli.env_python()))
+`;
+const leftBeside: (dir: string) => Promise<string[]> = async dir =>
+  (await fs.readdir(data(dir))).filter(name => name.startsWith(".facilitator-venv")).sort();
+const LIFT_CALLS = (dir: string) => [`${UV} python install --no-bin 3.14.10`,
+  `${UV} venv --relocatable --managed-python --python 3.14.10 .facilitator-venv-new`,
+  `${UV} pip sync --require-hashes --python .facilitator-venv-new/bin/python ${path.join(dir, "requirements.txt")}`];
+
+test("restart, and run, move a .venv on a 3.14 older than 3.14.10 onto 3.14.10 before the board starts, building it beside the old one", async () => {
+  for (const [command, started] of [["restart", "restart on 3.14.10"], ["run", "run on 3.14.10"]]) {
+    const dir = await checkout();
+    // as Robin's is: made from Homebrew's Python 3.14.0, not one uv manages
+    await makeVenv(data(dir), { version: "3.14.0" });
+    await fs.writeFile(path.join(data(dir), ".venv", "pyvenv.cfg"), "home = /opt/homebrew/opt/python@3.14/bin\nversion_info = 3.14.0\n");
+    const res = await drive(dir, `${STARTS}\nfinish(lambda: cli.cmd_${command}(["${command}"]))`);
+    assert.equal(res.exit, null, res.out);
+    assert.equal(res.out, "Rebuilding .venv on Python 3.14.10: it was on Python 3.14.0.\n✓ Python 3.14.10 environment ready.\n");
+    assert.deepEqual(lines(res), LIFT_CALLS(dir));
+    assert.deepEqual(res.events.filter(e => !e.startsWith("python") && !e.startsWith("venv") && !e.startsWith("pip")),
+      command === "restart" ? ["ensure_uv", "app copy", started] : ["ensure_uv", started], command);
+    assert.equal(res.cfg, "home = /managed\nversion_info = 3.14.10\n");
+    assert.equal(res.old, false, "the old .venv is still in place");
+    assert.deepEqual(await leftBeside(dir), [], "the new or the old one was left beside .venv");
+  }
+});
+
+test("a rebuild that fails leaves the old .venv as it was, says so in one line, and the board still starts on it", async () => {
+  for (const [fail, why] of [
+    ["python", "uv could not install Python 3.14.10"],
+    ["venv", "uv could not create the new .venv"],
+    ["pip", "uv could not sync requirements.txt"],
+    ["uv", "Could not download the uv installer"],
+  ]) {
+    const dir = await checkout();
+    await makeVenv(data(dir), { version: "3.14.0" });
+    const body = [STARTS,
+      fail === "uv" ? 'cli.ensure_uv = lambda quiet=False: sys.exit(cli.problem("Could not download the uv installer.", "Check the internet connection, then run ./install.sh again."))'
+        : `FAIL.add("${fail}")`,
+      'finish(lambda: cli.cmd_restart(["restart"]))'].join("\n");
+    const res = await drive(dir, body);
+    assert.equal(res.exit, null, res.out);
+    assert.equal(res.out, "Rebuilding .venv on Python 3.14.10: it was on Python 3.14.0.\n"
+      + `⚠ The board starts on Python 3.14.0 for now: ${why}. Run ./install.sh to rebuild .venv.\n`, fail);
+    assert.equal(res.events[res.events.length - 1], "restart on 3.14.0", `${fail}: the board was not started`);
+    assert.equal(res.cfg, "home = /old\nversion_info = 3.14.0\n", fail);
+    assert.equal(res.old, true, `${fail}: the old .venv was touched`);
+    assert.deepEqual(await leftBeside(dir), [], `${fail}: the half-made one was left`);
+  }
+});
+
+test("run and restart leave alone a .venv on 3.14.10 or newer, on another Python, or a link, and --dry-run only says what it would do", async () => {
+  for (const version of ["3.14.10", "3.14.12", "3.13.5"]) {
+    const dir = await checkout();
+    await makeVenv(data(dir), { version });
+    const res = await drive(dir, `${STARTS}\nfinish(lambda: cli.cmd_restart(["restart"]))`);
+    assert.equal(res.out, "", version);
+    assert.deepEqual(res.calls, [], version);
+    assert.deepEqual(res.events, ["app copy", `restart on ${version}`], version);
+  }
+  const dir = await checkout();
+  const elsewhere = path.join(path.dirname(dir), "elsewhere");
+  await makeVenv(elsewhere, { version: "3.14.0" });
+  await fs.mkdir(data(dir));
+  await fs.symlink(path.join(elsewhere, ".venv"), path.join(data(dir), ".venv"));
+  const linked = await drive(dir, `${STARTS}\nfinish(lambda: cli.cmd_restart(["restart"]))`);
+  assert.deepEqual(linked.calls, [], "a linked .venv was rebuilt");
+
+  const dry = await checkout();
+  await makeVenv(data(dry), { version: "3.14.0" });
+  const said = await drive(dry, `${STARTS}\nfinish(lambda: cli.cmd_restart(["restart", "--dry-run"]))`);
+  assert.equal(said.out, "env: would rebuild .venv on Python 3.14.10: it is on Python 3.14.0\n");
+  assert.deepEqual(said.calls, []);
+  assert.equal(said.old, true);
+});
+
 test("the server refuses a Python older than 3.11 in one sentence and one log line, before its libraries load", async () => {
   const dir = await checkout();
   await fs.copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
@@ -329,47 +414,50 @@ except SystemExit as stop:
   assert.equal(refused[0].reason, "python is older than 3.11");
 });
 
-test("the server refuses a 3.14 older than 3.14.10 in one sentence and one log line, and lets 3.14.10 past", async () => {
+test("the server starts on a 3.14 older than 3.14.10 with one warning line and one log line, and on 3.14.10 without", async () => {
   // as above, the version is set after the standard library loads; anyio, the
-  // first of the server's libraries, is blocked, so a version let past both
-  // floors ends at the server's missing-libraries line instead of starting
+  // first of the server's libraries, is blocked, so a version let past the
+  // floor ends at the server's missing-libraries line instead of starting
   const code = String.raw`
-import json, runpy, sys
-import asyncio, base64, contextlib, fcntl, gzip, hashlib, logging, logging.handlers, os, re, random
+import contextlib, io, json, runpy, sys
+import asyncio, base64, fcntl, gzip, hashlib, logging, logging.handlers, os, re, random
 import secrets, shutil, signal, socket, stat, struct, subprocess, tempfile, threading, time, traceback
 import urllib.error, urllib.request, urllib.parse, pathlib
 sys.version_info = tuple(json.loads(sys.argv[2]))
 sys.modules["anyio"] = None
+err = io.StringIO()
 try:
-    runpy.run_path(sys.argv[1], run_name="server_floor_check")
-    print("RESULT " + json.dumps({"exit": "it went on", "libraries": "starlette" in sys.modules}))
+    with contextlib.redirect_stderr(err):
+        runpy.run_path(sys.argv[1], run_name="server_floor_check")
+    print("RESULT " + json.dumps({"exit": "it went on", "said": err.getvalue()}))
 except SystemExit as stop:
-    print("RESULT " + json.dumps({"exit": str(stop.code), "libraries": "starlette" in sys.modules}))
+    print("RESULT " + json.dumps({"exit": str(stop.code), "said": err.getvalue()}))
 `;
   const MISSING = "facilitator needs the packages in requirements.txt: beside server.py run ./install.sh, "
     + "which builds .venv on Python 3.14 and installs them, then start the board with facilitator run";
-  for (const [version, said, reason] of [
-    [[3, 14, 0, "final", 0], "facilitator's server needs Python 3.14.10 or newer and this is 3.14.0. Run ./install.sh "
-      + "to rebuild .venv, then start it with facilitator run.", "python 3.14 is older than 3.14.10"],
-    [[3, 14, 9, "final", 0], "facilitator's server needs Python 3.14.10 or newer and this is 3.14.9. Run ./install.sh "
-      + "to rebuild .venv, then start it with facilitator run.", "python 3.14 is older than 3.14.10"],
-    [[3, 14, 10, "final", 0], MISSING, "requirements are not installed"],
-    [[3, 14, 11, "final", 0], MISSING, "requirements are not installed"],
-  ] as [(number | string)[], string, string][]) {
+  const warned = (v: string) => `facilitator's server is running on Python ${v}, which does not block the compromised `
+    + "eMudhra certificates; Python 3.14.10 does. Run ./install.sh to rebuild .venv on it.\n";
+  for (const [version, said] of [
+    [[3, 14, 0, "final", 0], warned("3.14.0")],
+    [[3, 14, 9, "final", 0], warned("3.14.9")],
+    [[3, 14, 10, "final", 0], ""],
+    [[3, 14, 11, "final", 0], ""],
+  ] as [(number | string)[], string][]) {
     const dir = await checkout();
     await fs.copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
     const logs = path.join(dir, "logs");
     const { stdout } = await exec(PYTHON, ["-c", code, path.join(dir, "server.py"), JSON.stringify(version)],
       { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: logs }, timeout: 30000 });
     const res = JSON.parse(stdout.trim().split("\n").find(l => l.startsWith("RESULT "))!.slice("RESULT ".length));
-    assert.equal(res.exit, said, version.join("."));
-    assert.equal(res.libraries, false, "starlette was imported before the refusal");
+    assert.equal(res.exit, MISSING, `${version.join(".")}: it was not let past the floor`);
+    assert.equal(res.said, said, version.join("."));
     const written: any[] = [];
     for (const name of await fs.readdir(logs)) {
       for (const line of (await fs.readFile(path.join(logs, name), "utf8")).split("\n")) if (line) written.push(JSON.parse(line));
     }
-    const refused = written.filter(event => event.kind === "startuprefused");
-    assert.deepEqual(refused.map(event => event.reason), [reason], JSON.stringify(written));
+    const old = written.filter(event => event.kind === "oldpython");
+    assert.deepEqual(old.map(event => [event.level, event.python, event.wants]),
+      said ? [["warning", version.slice(0, 3).join("."), "3.14.10"]] : [], JSON.stringify(written));
   }
 });
 
@@ -385,10 +473,11 @@ test("the pin is one Python and one uv, named the same in the command and the in
   }
   const [, major, minor, patch] = cli.match(/^UV_MIN = \((\d+), (\d+), (\d+)\)/m)!;
   assert.match(sh, new RegExp(`^UV_MIN='${major}\\.${minor}\\.${patch}'`, "m"));
-  // every environment uv makes is made on the pinned, uv-managed Python
+  // every environment uv makes is made on the pinned, uv-managed Python: in
+  // place by install and update, beside the old one by run and restart
   const made = cli.match(/\[uv, "venv"[^\]]*\]/g);
-  assert.ok(made && made.length > 0);
-  for (const call of made) assert.equal(call, '[uv, "venv", "--clear", "--managed-python", "--python", APP_PYTHON, ".venv"]');
+  assert.deepEqual(made, ['[uv, "venv", "--clear", "--managed-python", "--python", APP_PYTHON, ".venv"]',
+    '[uv, "venv", "--relocatable", "--managed-python", "--python", APP_PYTHON, VENV_NEW.name]']);
   // no .python-version: it would change what python3 means here for pyenv users
   await assert.rejects(fs.access(path.join(ROOT, ".python-version")));
   await assert.rejects(fs.access(path.join(ROOT, "..", ".python-version")));

@@ -1728,14 +1728,16 @@ if sys.version_info < (3, 11):
     _error("startuprefused", reason="python is older than 3.11")
     sys.exit(f"facilitator's server needs Python 3.11 or newer and this is {_running}. Start it with "
              "facilitator run, which uses the Python 3.14 in .venv, or run ./install.sh to rebuild .venv.")
-# A 3.14 older than 3.14.10 is turned away too: 3.14.10 is the first whose ssl
-# module distrusts the compromised eMudhra CA keys (CVE-2026-115557). Keep in
-# step with APP_PYTHON in facilitator, which rebuilds a .venv on an older one.
+# A 3.14 older than 3.14.10 is warned about in one line and one log line, and
+# the board still starts: 3.14.10 is the first whose ssl module distrusts the
+# compromised eMudhra CA keys (CVE-2026-115557), but a board left down is worse.
+# facilitator run and restart rebuild such a .venv before they start the board,
+# and install and update rebuild it too. Keep in step with APP_PYTHON there.
 if sys.version_info[:2] == (3, 14) and sys.version_info[:3] < (3, 14, 10):
     _running = ".".join(str(part) for part in sys.version_info[:3])
-    _error("startuprefused", reason="python 3.14 is older than 3.14.10")
-    sys.exit(f"facilitator's server needs Python 3.14.10 or newer and this is {_running}. Run ./install.sh "
-             "to rebuild .venv, then start it with facilitator run.")
+    _warning("oldpython", python=_running, wants="3.14.10")
+    print(f"facilitator's server is running on Python {_running}, which does not block the compromised "
+          "eMudhra certificates; Python 3.14.10 does. Run ./install.sh to rebuild .venv on it.", file=sys.stderr)
 try:
     import anyio
     import h11

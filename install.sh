@@ -92,19 +92,28 @@ usable_python3() {
   "$found" -c "import sys; sys.exit(0 if sys.version_info >= (${MIN_PYTHON/./, }) else 1)" >/dev/null 2>&1
 }
 
+# find_uv: the uv on PATH, then the two places uv's own installer puts it.
+# When there are several, the first new enough to install Python
+# $MANAGED_PYTHON, so the one installed here wins over a too old one on PATH
+# (Homebrew's, which cannot update itself); with none new enough, the first.
 find_uv() {
-  local candidate
-  if command -v uv >/dev/null 2>&1; then
-    command -v uv
-    return 0
-  fi
+  local candidate found=()
+  candidate="$(command -v uv 2>/dev/null)" && found+=("$candidate")
   for candidate in "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
-    if [ -x "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return 0
+    if [ -x "$candidate" ] && [ "$candidate" != "${found[0]:-}" ]; then
+      found+=("$candidate")
     fi
   done
-  return 1
+  [ "${#found[@]}" -gt 0 ] || return 1
+  if [ "${#found[@]}" -gt 1 ]; then
+    for candidate in "${found[@]}"; do
+      if uv_new_enough "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+  printf '%s\n' "${found[0]}"
 }
 
 # sha256_of <file>: the file's SHA-256 as lowercase hex, from shasum (macOS)
@@ -125,15 +134,21 @@ sha256_of() {
 # It checks what it downloads against the fingerprints it carries only when a
 # sha256sum command exists, and macOS has shasum instead, so one is put first
 # on PATH for it. Under Rosetta it asks the Mac, not uname, and installs the
-# uv built for Apple silicon.
+# uv built for Apple silicon. $1, when given, names a uv already here that is
+# too old, which is left as it is.
 install_uv() {
   local dir file got out status=0
   command -v curl >/dev/null 2>&1 || stop 'curl is needed to fetch the uv installer.' 'Install uv yourself, then run ./install.sh again.'
   if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
     stop 'Cannot check what the uv installer downloads: neither sha256sum nor shasum is here.' 'Nothing was run. Install uv yourself, then run ./install.sh again.'
   fi
-  say 'uv is not installed. Installing it with the astral.sh installer'
-  say 'into your home.'
+  if [ -n "${1:-}" ]; then
+    say "$1 is too old to install Python $MANAGED_PYTHON."
+    say "Installing uv $UV_PIN with the astral.sh installer into your home."
+  else
+    say 'uv is not installed. Installing it with the astral.sh installer'
+    say 'into your home.'
+  fi
   dir="$(mktemp -d 2>/dev/null)" || stop 'Could not make a folder for the uv installer.' 'Install uv yourself, then run ./install.sh again.'
   file="$dir/install.sh"
   # curl's own error is held back and shown only if it fails
@@ -187,6 +202,14 @@ bootstrap_python() {
   if ! uv="$(find_uv)"; then
     found=0
     install_uv
+    uv="$(find_uv)" || stop 'uv is installed but still not found.' 'Open a new shell so it is on PATH, then run ./install.sh again.'
+  elif ! uv_new_enough "$uv"; then
+    # a uv too old to install the Python, such as Homebrew's, which cannot
+    # update itself: uv's own installer puts the pinned one in the home folder
+    local old="uv $UV_VERSION"
+    [ -n "$UV_VERSION" ] || old="The uv at $uv, whose version could not be read,"
+    found=0
+    install_uv "$old"
     uv="$(find_uv)" || stop 'uv is installed but still not found.' 'Open a new shell so it is on PATH, then run ./install.sh again.'
   fi
   if ! uv_new_enough "$uv"; then

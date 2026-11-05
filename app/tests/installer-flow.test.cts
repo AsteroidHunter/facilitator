@@ -433,18 +433,37 @@ for (const python of ["missing", "system"] as const) {
   });
 }
 
-test("a uv older than 0.13.6 cannot install Python 3.14.10, so the run stops in one line before .venv is made", async () => {
-  const LINE = "⚠ uv 0.8.19 is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer "
-    + "(uv self update), then run ./install.sh again.\n";
+test("a uv too old for Python 3.14.10 on PATH, as Homebrew's 0.11.18 is, is left alone: uv's own installer puts the pinned uv in the home folder and the run goes on with it", async () => {
   // the command's own check, and the installer's when it needs uv for a Python first
   for (const python of ["system", "missing"] as const) {
-    await using({ python, uvVersion: "0.8.19" }, async f => {
+    await using({ python, uv: "curl", pathUv: "0.11.18", brew: true }, async f => {
+      const { code, text } = await f.piped();
+      assert.equal(code, 0, `${python}: ${text}`);
+      assert.ok(text.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
+        + "Installing uv 0.13.7 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
+      assert.doesNotMatch(text, /upgrade it to|brew/, `${python}: ${text}`);
+      const calls = await f.calls();
+      assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
+      // the old uv on PATH is only asked its version, and never changed
+      assert.deepEqual([...new Set(calls.filter(line => line.startsWith("path-uv")))], ["path-uv --version"], calls.join(" | "));
+      assert.ok(calls.includes("uv venv --clear --managed-python --python 3.14.10 .venv"), calls.join(" | "));
+      assert.equal(await f.has(path.join(f.home, ".local", "bin", "uv")), true);
+      assert.equal(await f.has(path.join(f.data, ".venv", "bin", "python")), true);
+    });
+  }
+});
+
+test("a uv still too old after uv's own installer ran stops the run in one line before .venv is made", async () => {
+  const LINE = " is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer (uv self update), then run ./install.sh again.\n";
+  for (const python of ["system", "missing"] as const) {
+    await using({ python, uv: "curl", pathUv: "0.8.19", uvVersion: "0.13.5" }, async f => {
       const { code, text } = await f.piped();
       assert.equal(code, 1, `${python}: ${text}`);
-      assert.ok(text.includes(LINE), `${python}: ${text}`);
+      assert.ok(text.includes("⚠ uv 0.8.19" + LINE), `${python}: ${text}`);
       const calls = await f.calls();
-      assert.ok(calls.includes("uv --version"), calls.join(" | "));
-      assert.ok(!calls.some(line => /^uv (python|venv|pip)/.test(line)), `${python}: uv was used anyway: ${calls.join(" | ")}`);
+      assert.ok(!calls.some(line => /^(path-)?uv (python|venv|pip)/.test(line)), `${python}: uv was used anyway: ${calls.join(" | ")}`);
       assert.equal(await f.has(path.join(f.data, ".venv")), false);
     });
   }

@@ -108,8 +108,10 @@ function loadCli(dir: string) {
 // npmFails: npm ci stops partway, after it has made the folder. shFails: the
 // uv installer script, run by sh, prints its lines and then exits with an error;
 // either way it prints progress lines of its own, as the real one does.
-function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 0.13.7 (fake)",
-  installer = "good", sha256sum = "/fake/sha256sum", shasum = null, npmFails = false, shFails = false }: { uv?: boolean; node?: boolean; brew?: boolean; up?: boolean | "refused"; uvSays?: string; installer?: "good" | "tampered" | "empty"; sha256sum?: string | null; shasum?: string | null; npmFails?: boolean; shFails?: boolean } = {}) {
+// installedSays: what uv says its version is once uv's installer has run, when
+// that differs from uvSays (an old uv on PATH, a new one put in the home folder).
+function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 0.13.7 (fake)", installedSays = null,
+  installer = "good", sha256sum = "/fake/sha256sum", shasum = null, npmFails = false, shFails = false }: { uv?: boolean; node?: boolean; brew?: boolean; up?: boolean | "refused"; uvSays?: string; installedSays?: string | null; installer?: "good" | "tampered" | "empty"; sha256sum?: string | null; shasum?: string | null; npmFails?: boolean; shFails?: boolean } = {}) {
   const served = { good: "INSTALLER", tampered: "b'#!/bin/sh\\necho changed\\n'", empty: "b''" }[installer];
   const tool: (path: string | null) => string = path => path ? JSON.stringify(path) : "None";
   return [
@@ -119,7 +121,7 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     "BREW = '/fake/brew'",
     `WHICH = {'uv': ${uv ? "UV" : "None"}, 'node': ${node ? "'/fake/node'" : "None"}, 'npm': ${node ? "NPM" : "None"}, 'brew': ${brew ? "BREW" : "None"}, 'curl': '/fake/curl', 'sha256sum': ${tool(sha256sum)}, 'shasum': ${tool(shasum)}}`,
     "cli.shutil.which = lambda name: WHICH.get(name)",
-    `UVSTATE = {'uv': ${uv ? "UV" : "None"}}`,
+    `UVSTATE = {'uv': ${uv ? "UV" : "None"}, 'says': ${JSON.stringify(uvSays + "\n")}}`,
     "cli.find_uv = lambda: UVSTATE['uv']",
     "INSTALLER = b'#!/bin/sh\\ntrue\\n'",
     "cli.UV_INSTALL_SHA256 = hashlib.sha256(INSTALLER).hexdigest()",
@@ -142,7 +144,7 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     "    if argv[:3] == [UV, 'python', 'install']:",
     "        return types.SimpleNamespace(returncode=0, stdout='', stderr='')",
     "    if argv == [UV, '--version']:",
-    `        return types.SimpleNamespace(returncode=0, stdout=${JSON.stringify(uvSays + "\n")}, stderr='')`,
+    "        return types.SimpleNamespace(returncode=0, stdout=UVSTATE['says'], stderr='')",
     "    if argv[:3] == [UV, 'pip', 'sync']:",
     "        return types.SimpleNamespace(returncode=0, stdout='Audited', stderr='')",
     "    if argv[:2] == [NPM, 'ci']:",
@@ -161,6 +163,7 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     `        return types.SimpleNamespace(returncode=0, stdout=${served}, stderr=b'')`,
     "    if argv and argv[0] == 'sh':",
     "        UVSTATE['uv'] = UV",
+    ...(installedSays ? [`        UVSTATE['says'] = ${JSON.stringify(installedSays + "\n")}`] : []),
     "        SH['capture'] = kw.get('capture_output')",
     "        env = kw.get('env') or {}",
     "        SH['no_modify'] = env.get('UV_NO_MODIFY_PATH')",
@@ -612,12 +615,27 @@ test("where sha256sum already exists the installer is given no stand-in, and wit
   assert.equal(none.calls.some(c => c[0] === "sh"), false);
 });
 
-test("a uv older than 0.13.6, or one that cannot say its version, stops install in one line before anything is made", async () => {
+test("a uv older than 0.13.6, or one that cannot say its version, is left alone and uv's own installer puts the pinned one in the home folder", async () => {
+  const INSTALLING = " is too old to install Python 3.14.10.\nInstalling uv 0.13.7 with the astral.sh installer into your home.\n";
+  for (const [label, uvSays, who] of [
+    ["Homebrew's", "uv 0.11.18 (Homebrew 2026-06-01 aarch64-apple-darwin)", "uv 0.11.18"],
+    ["one short", "uv 0.13.5", "uv 0.13.5"],
+    ["unreadable", "something else", `The uv at ${UV}, whose version could not be read,`],
+  ] as [string, string, string][]) {
+    const dir = await freshClone();
+    const res = await run(dir, stubs({ uvSays, installedSays: "uv 0.13.7" }) + "\n" + snapshot("cli.cmd_install(['install'])"));
+    assert.equal(res.exit, null, `${label}: ${res.out}`);
+    assert.ok(res.out.startsWith(`${who}${INSTALLING}✓ uv installed.\n`), `${label}: ${JSON.stringify(res.out)}`);
+    const curl = res.calls.find(c => c[0] === "curl");
+    assert.deepEqual(curl, ["curl", "--proto", "=https", "--tlsv1.2", "-LsSf", `https://astral.sh/uv/${UV_PIN}/install.sh`], label);
+    assert.equal(res.files.venv, true, label);
+  }
+});
+
+test("a uv still too old after uv's own installer ran stops install in one line before anything is made", async () => {
   const TAIL = " is too old to install Python 3.14.10: upgrade it to 0.13.6 or newer (uv self update), then run ./install.sh again.";
   for (const [label, options, who] of [
     ["found", { uvSays: "uv 0.8.19 (Homebrew 2025-09-19)" }, "uv 0.8.19"],
-    ["found, too old for 3.14.10", { uvSays: "uv 0.11.18 (Homebrew 2026-06-01 aarch64-apple-darwin)" }, "uv 0.11.18"],
-    ["found, one short", { uvSays: "uv 0.13.5" }, "uv 0.13.5"],
     ["just installed", { uv: false, uvSays: "uv 0.8.19" }, "uv 0.8.19"],
     ["unreadable", { uvSays: "something else" }, `The uv at ${UV}, whose version could not be read,`],
   ] as [string, { uv?: boolean; uvSays?: string }, string][]) {
@@ -634,18 +652,32 @@ test("a uv older than 0.13.6, or one that cannot say its version, stops install 
     const dir = await freshClone();
     const res = await run(dir, stubs({ uvSays }) + "\n" + snapshot("cli.cmd_install(['install'])"));
     assert.equal(res.exit, null, `${uvSays}: ${res.out}`);
+    assert.equal(res.calls.some(c => c[0] === "curl"), false, `${uvSays}: the installer was fetched`);
   }
 });
 
-test("find_uv prefers a uv on PATH", async () => {
+test("find_uv prefers a uv on PATH, and a new enough one in the home folder over a too old one there", async () => {
   const dir = await freshClone();
   const bin = path.join(dir, "bin");
+  const home = path.join(dir, "home");
+  const homeBin = path.join(home, ".local", "bin");
+  const fsp = await import("node:fs/promises");
   await mkdir(bin, { recursive: true });
-  await writeFile(path.join(bin, "uv"), "#!/bin/sh\n");
-  await import("node:fs/promises").then(fs => fs.chmod(path.join(bin, "uv"), 0o755));
-  const { stdout } = await execFileAsync("python3", ["-c", `${loadCli(dir)}\nprint(cli.find_uv())`],
-    { cwd: dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
-  assert.equal(stdout.trim(), path.join(bin, "uv"));
+  await mkdir(homeBin, { recursive: true });
+  const fake = async (file: string, says: string) => {
+    await writeFile(file, `#!/bin/sh\necho "${says}"\n`);
+    await fsp.chmod(file, 0o755);
+  };
+  const found = async () => (await execFileAsync("python3", ["-c", `${loadCli(dir)}\nprint(cli.find_uv())`],
+    { cwd: dir, env: { ...process.env, HOME: home, PATH: `${bin}${path.delimiter}${process.env.PATH}` } })).stdout.trim();
+  await fake(path.join(bin, "uv"), "uv 0.13.7 (Homebrew)");
+  assert.equal(await found(), path.join(bin, "uv"), "only the one on PATH");
+  await fake(path.join(homeBin, "uv"), "uv 0.13.7");
+  assert.equal(await found(), path.join(bin, "uv"), "both new enough: PATH first");
+  await fake(path.join(bin, "uv"), "uv 0.11.18 (Homebrew 2026-06-01 aarch64-apple-darwin)");
+  assert.equal(await found(), path.join(homeBin, "uv"), "the too old one on PATH won");
+  await fake(path.join(homeBin, "uv"), "uv 0.12.22");
+  assert.equal(await found(), path.join(bin, "uv"), "none new enough: PATH first");
 });
 
 test("uninstall removes the environment, test packages and config, and keeps the board's data", async () => {
