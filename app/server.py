@@ -4727,14 +4727,15 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # forms in some words takes the kind of the first. A link the card already has to
 # the card named, with no kind, is given the kind, and a link that has one keeps
 # it. A waiting title keeps its kind beside it, in box["waiting_kinds"], for the
-# link made when a card has the title. The pages draw the title alone, as they
-# draw any other, and leave the word and the colons out (card-markdown.js).
+# link made when a card has the title. The pages draw the three forms as one short
+# line in parentheses, "(Continued from Title.)", "(Split from Title.)" or "(Merged
+# into Title.)", the title drawn as any other is (card-markdown.js).
 #
 # new:: before a title, written the same way, says the title is a card still to
 # be made: it is named all the same, as a waiting title until a card has it, and
 # is not checked against the board's titles (see checked titles below). It is no
 # kind and keeps none; a title a card already has links as any other. The pages
-# leave new:: out as they leave the three words out.
+# draw the title alone for new::, with the word and the colons left out.
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
