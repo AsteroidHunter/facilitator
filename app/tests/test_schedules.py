@@ -43,10 +43,20 @@ hands and the Mac's time zone fixed.
             one that can never come due refused within a second, all worked
             out with the board's lock free; a board without the library
             refuses them and runs the rest
-  details   a post opens with a line on its reminder and carries the same as
-            message_reminder in /wait and /fresh; other answers keep their shape
+  details   a reminder that went off reaches the agent in reminder_messages, in
+            /wait and never /fresh, with its words, a line on it and its
+            details; /fresh with held=1 gives again the ones the claim handed
+            over, and nothing new; other answers keep their shape
   pause     pause, resume and edit, on the reminder's own card only
-  done      a post on a card in Done takes it out, as a person's message does
+  done      a reminder going off leaves its card in its section, in Done too;
+            the agent's reply to a claim that carried one brings a card in Done,
+            Docked or Deferred to Doing, and a reply to the person's own words
+            alone leaves it where it is
+  nobubble  nothing of it reaches the card's thread or the readings, and the
+            transcript keeps it as a row of its own; with no listener it
+            waits; a claim nobody confirms, or a widget answer, leaves it
+            held; a dismissal drops it; a post an older board kept among the
+            card's messages moves to the reminder queue
   zones     the Mac's page and the phone report their zone, the latest wins,
             reminders are worked out in it through clock changes, and move
             with it keeping their local time, but for steps of minutes and
@@ -234,18 +244,23 @@ class Base(unittest.TestCase):
         return S._sched_iso(ts)
 
     def posted(self, bid="m1"):
-        """The words of each message on the card, past a reminder's opening line."""
-        return [body(m["text"]) for m in S._box(bid)["pending"]]
+        """The words of each reminder that went off on the card and waits for
+        its agent, in the order they went off."""
+        return [m["text"] for m in S._box(bid).get("reminder_pending") or []]
+
+    def said(self, bid="m1"):
+        """Each of those as the agent reads it: the board's line, then the words."""
+        return [m["line"] + "\n\n" + m["text"] for m in S._box(bid).get("reminder_pending") or []]
 
     def answer(self, bid="m1", owner="facilitator"):
         """The lane's agent takes the card and replies, which is what takes a
-        reminder's post out of the card's pending list."""
+        reminder's post out of the card's reminder queue."""
         status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, bid), got)
         self.assertEqual(self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")[0], 200)
         status, said = self.agent("POST", "/reply", f"box={bid}", b"Done.")
         self.assertEqual(status, 200, said)
-        self.assertEqual(S._box(bid)["pending"], [])
+        self.assertEqual((S._box(bid)["pending"], S._box(bid).get("reminder_pending")), ([], None))
 
 
 class Set(Base):
@@ -510,7 +525,7 @@ class Cancel(Base):
         self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")
         self.later(2 * HOUR)
         self.assertEqual(self.tick(), 0)
-        self.assertEqual(S._box("m1")["pending"], [])
+        self.assertEqual(self.posted(), [])
 
 
 class Fires(Base):
@@ -523,11 +538,12 @@ class Fires(Base):
         self.later(1)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.posted(), ["Check the logs"])
-        msg = S._box("m1")["pending"][0]
-        self.assertEqual((msg["by"], msg["agent"]), ("agent", "reminder"))
+        # nothing on the card: its messages, its turn and its colour are as they were
+        card = S._box("m1")
+        self.assertEqual((card["pending"], card["ball"], card["state"]), ([], "you", "new"))
         self.assertIn("m1", S._state["inbox"])
-        self.assertEqual(S._box("m1")["ball"], "me")
-        self.assertEqual(body(self.saved_card()["pending"][0]["text"]), "Check the logs")
+        saved = self.saved_card()
+        self.assertEqual((saved["pending"], [m["text"] for m in saved["reminder_pending"]]), ([], ["Check the logs"]))
 
     def test_the_log_line_keeps_its_kind_and_carries_no_words(self):
         self.schedule({"text": "Words that must stay out of the log", "at": "2026-11-03T10:01"})
@@ -558,8 +574,9 @@ class Fires(Base):
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
         self.assertEqual(status, 200, got)
         self.assertEqual(got["box"], "m1")
-        self.assertEqual([body(t) for t in got["messages"]], ["Look at the logs from the last three days"])
-        self.assertEqual((got["message_by"], got["message_agent"]), (["agent"], ["reminder"]))
+        self.assertEqual((got["messages"], got["message_by"], got["message_agent"]), ([], [], []))
+        self.assertEqual([(r["from"], r["text"]) for r in got["reminder_messages"]],
+                         [("reminder", "Look at the logs from the last three days")])
 
     def test_each_card_posts_on_its_own_lane(self):
         self.schedule({"text": "for the demo lane", "at": "2026-11-03T10:05"}, box="m3")
@@ -569,7 +586,7 @@ class Fires(Base):
         self.assertEqual((self.posted("m1"), self.posted("m3"), self.posted("m2")),
                          (["for the main lane"], ["for the demo lane"], []))
         status, got = self.wait("owner=demo&timeout=2&agent=claude")
-        self.assertEqual((got["box"], [body(t) for t in got["messages"]]), ("m3", ["for the demo lane"]))
+        self.assertEqual((got["box"], [r["text"] for r in got["reminder_messages"]]), ("m3", ["for the demo lane"]))
 
     def test_a_repeat_posts_and_moves_on(self):
         sid = self.schedule({"text": "Every two hours", "every": "2 hours"})[1]["id"]
@@ -618,7 +635,7 @@ class Gap(Base):
         self.schedule({"text": "Hourly", "every": "1 hour"})   # next 11:00
         self.later(5 * HOUR + 10 * MINUTE)                     # the board comes back at 15:10
         self.assertEqual(self.tick(), 1)
-        self.assertEqual(len(S._box("m1")["pending"]), 1, "a burst")
+        self.assertEqual(len(self.posted()), 1, "a burst")
         row = self.listed()[0]
         self.assertEqual(row["next"], self.iso(local(2026, 11, 3, 16, 0)))
         self.assertEqual((row["lastDue"], row["last"]), (self.iso(local(2026, 11, 3, 11, 0)), self.iso(self.now)))
@@ -645,7 +662,7 @@ class Gap(Base):
         row = self.listed()[0]
         self.assertEqual(row["next"], self.iso(local(2026, 11, 11, 9, 0)))
         self.assertEqual(row["missed"], 7)
-        self.assertEqual(len(S._box("m1")["pending"]), 1)
+        self.assertEqual(len(self.posted()), 1)
 
     def test_a_year_of_five_minute_steps_does_not_spin(self):
         self.schedule({"text": "Often", "every": "5 minutes"})
@@ -666,7 +683,7 @@ class Gap(Base):
             worker.start()
             try:
                 for _ in range(100):
-                    if S._box("m1")["pending"]:
+                    if self.posted():
                         break
                     time.sleep(0.05)
             finally:
@@ -675,7 +692,6 @@ class Gap(Base):
                 S._STOPPING.clear()
         self.assertFalse(worker.is_alive())
         self.assertEqual(self.posted(), ["While it was down"])
-        self.assertEqual(len(S._box("m1")["pending"]), 1)
 
 
 class Restart(Base):
@@ -713,7 +729,7 @@ class Save(Base):
         self.later(HOUR)
         with mock.patch.object(S, "_durable_fsync", side_effect=OSError(5, "disk")):
             self.assertEqual(self.tick(), 0)
-        self.assertEqual(S._box("m1")["pending"], [])
+        self.assertEqual(self.posted(), [])
         row = self.listed()[0]
         self.assertNotIn("last", row)
         self.assertEqual(row["next"], self.iso(self.now), "the schedule moved on without posting")
@@ -726,7 +742,7 @@ class Save(Base):
         self.later(HOUR)
         self.tick()
         saved = self.saved_card()
-        self.assertEqual([body(m["text"]) for m in saved["pending"]], ["Together"])
+        self.assertEqual([m["text"] for m in saved["reminder_pending"]], ["Together"])
         self.assertEqual(saved["schedules"][0]["next"], self.now + HOUR)
         self.assertEqual(saved["schedules"][0]["last"], self.now)
 
@@ -749,7 +765,7 @@ class Bin(Base):
         self.assertEqual(self.tick(), 0)
         entry = S._binned("m1")
         self.assertEqual(len(entry["card"]["schedules"]), 1)
-        self.assertEqual(entry["card"]["pending"], [])
+        self.assertNotIn("reminder_pending", entry["card"])
         self.assertEqual(self.agent("GET", "/schedules", "box=m1")[0], 400, "a binned card answered")
         self.assertEqual(self.agent("POST", "/schedule", "box=m1", json.dumps({"text": "x", "every": "1 hour"}).encode())[0], 400)
 
@@ -760,7 +776,7 @@ class Bin(Base):
         self.tick()
         self.restore("m1")
         self.assertEqual(self.tick(), 1)
-        self.assertEqual(len(S._box("m1")["pending"]), 1)
+        self.assertEqual(len(self.posted()), 1)
         self.assertEqual(self.tick(), 0)
         self.assertGreater(self.listed()[0]["missed"], 0)
 
@@ -941,11 +957,11 @@ class PileUp(Base):
         self.assertNotIn("waiting", self.listed()[0])
         self.later(HOUR)
         self.assertEqual(self.tick(), 1)
-        text = S._box("m1")["pending"][0]["text"]
-        self.assertTrue(text.startswith(f"Reminder {sid}, due Tue Nov 3, 2:00 PM MST, skipped twice while its last "
-                                        "message waited for an answer."), text)
+        text = self.said()[0]
+        self.assertTrue(text.startswith(f"Reminder {sid}, due Tue Nov 3, 2:00 PM MST, skipped twice while the last "
+                                        "one waited for an answer."), text)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.assertEqual((got["message_reminder"][0]["skipped"], got["message_reminder"][0]["missed"]), (2, 0))
+        self.assertEqual((got["reminder_messages"][0]["skipped"], got["reminder_messages"][0]["missed"]), (2, 0))
         # the count since the last post starts again; the whole count stays
         self.assertEqual(self.listed()[0]["skipped"], 2)
 
@@ -999,14 +1015,14 @@ class Ends(Base):
         self.now = local(2026, 11, 4, 9, 0)
         self.assertEqual(self.tick(), 1)
         self.assertIn("Repeats every day at 9:00 AM until Thu Nov 5, next Thu Nov 5, 9:00 AM MST.",
-                      S._box("m1")["pending"][0]["text"])
+                      self.said()[0])
         self.answer()
         self.now = local(2026, 11, 5, 9, 0)
         self.assertEqual(self.tick(), 1)
-        text = S._box("m1")["pending"][0]["text"]
+        text = self.said()[0]
         self.assertIn("Repeats every day at 9:00 AM; that was the last time.", text)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        meta = got["message_reminder"][0]
+        meta = got["reminder_messages"][0]
         self.assertEqual((meta["next"], meta["last"]), (None, True))
         self.assertEqual(self.listed(), [], "an ended repeat was kept")
         self.later(DAY)
@@ -1020,7 +1036,7 @@ class Ends(Base):
         for _ in range(4):
             self.later(2 * HOUR)
             posts.append(self.tick())
-            if S._box("m1")["pending"]:
+            if self.posted():
                 self.answer()
         self.assertEqual(posts, [1, 1, 1, 0])
         self.assertNotIn(sid, [r["id"] for r in self.listed()])
@@ -1159,7 +1175,7 @@ class CalendarRules(Base):
                          ("FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0", "every month on the last Friday at 9:00 AM"))
         self.now = local(2026, 11, 27, 9, 0)
         self.assertEqual(self.tick(), 1)
-        self.assertTrue(S._box("m1")["pending"][0]["text"].startswith(
+        self.assertTrue(self.said()[0].startswith(
             "Reminder r1, due Fri Nov 27, 9:00 AM MST. Repeats every month on the last Friday at 9:00 AM, "
             "next Fri Dec 25, 9:00 AM MST.\n\nMonth end"))
         kept = S._box("m1")["schedules"][0]
@@ -1292,46 +1308,82 @@ class Details(Base):
         self.now = local(2026, 11, 6, 15, 0)       # Wed, Thu and Fri at 9:00 went by with the board off
         self.assertEqual(self.tick(), 1)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.assertEqual(got["message_agent"], ["reminder"])
-        self.assertEqual(got["message_reminder"], [{
-            "id": sid, "due": self.iso(local(2026, 11, 4, 9, 0)), "late": int(2 * DAY + 6 * HOUR),
+        self.assertEqual((got["messages"], got["message_agent"]), ([], []))
+        entry = dict(got["reminder_messages"][0])
+        self.assertIsInstance(entry.pop("ts"), float)
+        self.assertEqual(entry, {
+            "from": "reminder", "id": sid, "due": self.iso(local(2026, 11, 4, 9, 0)), "late": int(2 * DAY + 6 * HOUR),
             "skipped": 0, "missed": 2, "every": "weekdays at 9:00 AM", "words": "on weekdays at 9:00 AM",
             "next": self.iso(local(2026, 11, 9, 9, 0)), "last": False, "zone": "America/Phoenix",
-            "by": "opus", "made": self.iso(local(2026, 11, 3, 10, 0)), "snoozed": None}])
-        self.assertEqual(got["messages"], [
-            f"Reminder {sid}, due Wed Nov 4, 9:00 AM MST, posted 2 days late, missed twice while the board was off. "
-            "Repeats on weekdays at 9:00 AM, next Mon Nov 9, 9:00 AM MST.\n\nLook at the logs"])
+            "by": "opus", "made": self.iso(local(2026, 11, 3, 10, 0)), "snoozed": None,
+            "text": "Look at the logs",
+            "line": f"Reminder {sid}, due Wed Nov 4, 9:00 AM MST, went off 2 days late, missed twice while the board "
+                    "was off. Repeats on weekdays at 9:00 AM, next Mon Nov 9, 9:00 AM MST."})
 
     def test_a_once_post_says_it_does_not_repeat(self):
         sid = self.schedule({"text": "Once", "at": "2026-11-03T10:30"})[1]["id"]
         self.later(30 * MINUTE)
         self.tick()
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        meta = got["message_reminder"][0]
+        meta = got["reminder_messages"][0]
         self.assertEqual((meta["once"], meta["next"], meta["last"], meta["late"]), (True, None, True, 0))
-        self.assertEqual(got["messages"], [f"Reminder {sid}, due Tue Nov 3, 10:30 AM MST. It does not repeat.\n\nOnce"])
+        self.assertEqual((meta["line"], meta["text"]), (f"Reminder {sid}, due Tue Nov 3, 10:30 AM MST. It does not repeat.", "Once"))
 
-    def test_fresh_hands_them_over_mid_work_and_other_answers_read_as_before(self):
+    def test_fresh_never_hands_one_over_and_the_next_wait_does(self):
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Start on this")[0], 200)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.assertNotIn("message_reminder", got, "a claim with no reminder in it changed shape")
+        self.assertNotIn("reminder_messages", got, "a claim with no reminder in it changed shape")
         self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
         self.schedule({"text": "Mid-work", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
         status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
-        self.assertEqual([body(t) for t in fresh["messages"]], ["Mid-work"])
-        self.assertEqual(fresh["message_reminder"][0]["id"], "r1")
-        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
         self.assertEqual(fresh, {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []})
+        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 1, "claimed": 1})
+        # the reply answers the person's words alone; the reminder waits for the next claim
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Started.")[0], 200)
+        self.assertEqual(self.posted(), ["Mid-work"])
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual((got["box"], got["messages"], [r["text"] for r in got["reminder_messages"]]),
+                         ("m1", [], ["Mid-work"]))
+        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 0, "claimed": 1})
 
-    def test_a_reminder_beside_a_person_message_has_null_beside_that_one(self):
+    def test_fresh_with_held_gives_again_what_the_claim_handed_over_and_nothing_new(self):
+        self.schedule({"text": "Handed", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.schedule({"text": "After the claim", "at": "2026-11-03T10:10"})
+        self.later(5 * MINUTE)
+        self.tick()
+        plain = {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []}
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator")[1], plain)
+        status, again = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        self.assertEqual((status, again), (200, {**plain, "reminder_messages": got["reminder_messages"]}))
+        # asking again hands nothing over: the reply answers the one handed over, and the other waits
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1], again)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Handled.")[0], 200)
+        self.assertEqual(self.posted(), ["After the claim"])
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1],
+                         {"messages": [], "message_via": [], "message_by": [], "message_agent": []})
+
+    def test_a_reminder_beside_a_person_message_comes_in_its_own_list(self):
+        # a first answer, so the card's answered batches are its own from here
+        self.page("POST", "/send", "box=m1", b"hello")
+        self.answer()
         self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
         self.assertEqual(self.page("POST", "/send", "box=m1", b"and mine")[0], 200)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.assertEqual([m is None for m in got["message_reminder"]], [False, True])
+        self.assertEqual((got["messages"], [r["text"] for r in got["reminder_messages"]]), (["and mine"], ["Due"]))
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Both done.")[0], 200)
+        card = S._box("m1")
+        self.assertEqual((card["pending"], "reminder_pending" in card, "reminder_held" in card), ([], False, False))
+        # what the reply answered is the person's message alone, as the pages draw it
+        self.assertEqual([m["text"] for m in card["answered"]], ["and mine"])
 
     def test_the_readings_carry_nothing_of_the_details(self):
         self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
@@ -1365,7 +1417,7 @@ class PauseEdit(Base):
         self.assertEqual(self.tick(), 0)
         self.agent("POST", "/schedule/resume", f"id={sid}&box=m1")
         self.assertEqual(self.tick(), 1)
-        self.assertIn("posted 60 minutes late", S._box("m1")["pending"][0]["text"])
+        self.assertIn("went off 60 minutes late", self.said()[0])
 
     def test_pause_and_resume_twice_change_nothing_more(self):
         sid = self.schedule({"text": "x", "every": "1 hour"})[1]["id"]
@@ -1426,29 +1478,206 @@ class PauseEdit(Base):
 
 
 class DoneCards(Base):
-    def test_a_post_on_a_done_card_brings_it_out_of_done(self):
-        self.schedule({"text": "Come back to this", "at": "2026-11-03T10:05"})
-        self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
-        self.assertTrue(S._box("m1")["done"])
-        self.later(5 * MINUTE)
-        self.assertEqual(self.tick(), 1)
-        card = S._box("m1")
-        self.assertEqual((card["done"], card["state"], "done_ts" in card), (False, "queued", False))
-        self.assertIn("m1", S._state["inbox"])
-        self.assertFalse(self.saved_card()["done"])
-        status, board = self.page("GET", "/state")
-        self.assertFalse(next(b for b in board["boxes"] if b["id"] == "m1")["done"])
+    FIELDS = ("done", "docked", "parked", "state", "ball", "pending", "testing")
 
-    def test_it_matches_what_a_person_message_and_the_pages_flip_do(self):
-        self.assertEqual(self.page("POST", "/done", "box=m2&v=1")[0], 200)
-        self.page("POST", "/send", "box=m2", b"back to this")
-        self.page("POST", "/done", "box=m2&v=0")      # the page's flip after its send
-        self.schedule({"text": "x", "at": "2026-11-03T10:05"})
-        self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
+    def test_a_reminder_going_off_leaves_the_card_where_it_is(self):
+        for bid, route in (("m1", "done"), ("m2", "dock")):
+            self.schedule({"text": f"Come back to {bid}", "at": "2026-11-03T10:05"}, box=bid)
+            self.assertEqual(self.page("POST", f"/{route}", f"box={bid}&v=1")[0], 200)
+        self.schedule({"text": "Come back to m3", "at": "2026-11-03T10:05"}, box="m3")
+        self.assertEqual(self.page("POST", "/park", "box=m3&v=1")[0], 200)
+        before = {bid: [S._box(bid).get(f) for f in self.FIELDS] for bid in ("m1", "m2", "m3")}
+        self.later(5 * MINUTE)
+        self.assertEqual(self.tick(), 3)
+        self.assertEqual({bid: [S._box(bid).get(f) for f in self.FIELDS] for bid in ("m1", "m2", "m3")}, before)
+        self.assertTrue(self.saved_card()["done"])
+        status, board = self.page("GET", "/state")
+        self.assertTrue(next(b for b in board["boxes"] if b["id"] == "m1")["done"])
+        # and the agent is handed it all the same
+        self.assertIn("m1", S._state["inbox"])
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual([r["text"] for r in got["reminder_messages"]], [f"Come back to {got['box']}"])
+
+    def section(self, bid):
+        card = S._box(bid)
+        return ("done" if card["done"] else "parked" if card.get("parked") else "docked" if card.get("docked")
+                else "doing")
+
+    def moves(self, bid):
+        rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]
+        return [r["kind"] for r in rows if r.get("box") == bid and r["kind"] in ("undone", "undock", "unpark")]
+
+    def reply(self, bid, owner="facilitator"):
+        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+        self.assertEqual(got["box"], bid)
+        self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")
+        self.assertEqual(self.agent("POST", "/reply", f"box={bid}", b"Handled it.")[0], 200)
+        return got
+
+    def test_the_reply_to_a_reminder_brings_a_deferred_card_to_doing(self):
+        self.schedule({"text": "Come back to this", "at": "2026-11-03T10:05"})
+        self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 200)
         self.later(5 * MINUTE)
         self.tick()
-        fields = ("done", "docked", "parked", "state", "ball")
-        self.assertEqual([S._box("m1").get(f) for f in fields], [S._box("m2").get(f) for f in fields])
+        self.assertEqual(self.section("m1"), "parked", "the card moved as the reminder went off")
+        self.reply("m1")
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("doing", ["unpark"]))
+        self.assertNotIn("parked_ts", self.saved_card())
+        status, board = self.page("GET", "/state")
+        self.assertFalse(next(b for b in board["boxes"] if b["id"] == "m1")["parked"])
+
+    def test_done_and_docked_cards_come_back_the_same_way(self):
+        for bid, route, flag, move in (("m1", "done", "done", "undone"), ("m2", "dock", "docked", "undock")):
+            with self.subTest(route=route):
+                self.schedule({"text": "x", "at": "2026-11-03T10:05"}, box=bid)
+                self.assertEqual(self.page("POST", f"/{route}", f"box={bid}&v=1")[0], 200)
+        self.later(5 * MINUTE)
+        self.tick()
+        for bid, move in (("m1", "undone"), ("m2", "undock")):
+            self.reply(bid)
+            self.assertEqual((self.section(bid), self.moves(bid)), ("doing", [move]))
+
+    def test_a_claim_with_a_reminder_and_the_persons_words_counts_as_a_reminders(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"and mine")[0], 200)
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=1")[0], 200)
+        got = self.reply("m1")
+        self.assertEqual((got["messages"], len(got["reminder_messages"])), (["and mine"], 1))
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_a_reply_to_the_persons_words_alone_leaves_a_deferred_card_where_it_is(self):
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"Look into this later")[0], 200)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 200)
+        # a reminder going off meanwhile is not in this claim
+        self.schedule({"text": "Due meanwhile", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Looked.")[0], 200)
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("parked", []))
+        self.assertEqual(self.posted(), ["Due meanwhile"], "the reminder the claim never carried was answered")
+
+    def test_a_card_in_doing_is_left_as_it_is(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        before = S._box("m1").get("done_ts"), S._box("m1").get("docked_ts"), S._box("m1").get("parked_ts")
+        self.reply("m1")
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("doing", []))
+        self.assertEqual((S._box("m1").get("done_ts"), S._box("m1").get("docked_ts"), S._box("m1").get("parked_ts")),
+                         before)
+
+
+class NoBubble(Base):
+    """A reminder going off reaches the card's agent and puts nothing on the card."""
+
+    def test_nothing_reaches_the_cards_thread_or_the_readings(self):
+        sid = self.schedule({"text": "Words only the agent reads", "at": "2026-11-03T10:05"})[1]["id"]
+        self.later(5 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+        status, thread = self.page("GET", "/thread", "box=m1")
+        self.assertEqual((status, thread["messages"]), (200, []))
+        status, board = self.page("GET", "/state")
+        card = next(b for b in board["boxes"] if b["id"] == "m1")
+        self.assertEqual((card["pending"], card["pendingTexts"]), (0, []))
+        status, phone = asyncio.run(ask(self.app, "GET", "/m/state", "", b"", PAGE_READ,
+                                        server=("127.0.0.1", S.BRIDGE_PORT)))
+        self.assertNotIn("Words only the agent reads", json.dumps(phone))
+        self.assertNotIn("Words only the agent reads", json.dumps(board))
+        # the transcript keeps it whole, as a row of its own kind
+        rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]
+        row = next(r for r in rows if r["kind"] == "reminder")
+        self.assertEqual((row["box"], row["text"], row["reminder"]["id"]), ("m1", "Words only the agent reads", sid))
+        self.assertTrue(row["line"].startswith(f"Reminder {sid}, due Tue Nov 3, 10:05 AM MST."), row["line"])
+        self.assertEqual(row["mid"], S._box("m1")["reminder_pending"][0]["mid"])
+
+    def test_one_that_goes_off_with_no_listener_waits_and_is_handed_over_later(self):
+        self.schedule({"text": "Wait for me", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(S._waiters["facilitator"], 0)
+        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 1, "claimed": 0})
+        self.later(3 * HOUR)
+        self.assertEqual(self.tick(), 0)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual((got["box"], [r["text"] for r in got["reminder_messages"]]), ("m1", ["Wait for me"]))
+        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 0, "claimed": 1})
+
+    def test_a_claim_nobody_confirms_leaves_it_waiting(self):
+        self.schedule({"text": "Bounce", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        with S._lock:
+            S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1
+            S._release_unacked()
+        self.assertEqual((self.posted(), "reminder_held" in S._box("m1")), (["Bounce"], True))
+        status, again = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual([r["text"] for r in again["reminder_messages"]], ["Bounce"])
+
+    def test_a_dismissal_drops_it_and_the_repeat_goes_on(self):
+        self.schedule({"text": "Hourly", "every": "1 hour"})
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, said = self.agent("POST", "/dismiss", "box=m1")
+        self.assertEqual((status, said["dropped"]), (200, 1))
+        self.assertEqual((self.posted(), "reminder_held" in S._box("m1")), ([], False))
+        self.assertNotIn("m1", S._state["inbox"])
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1, "the next time was skipped though nothing waited")
+
+    def test_a_widget_answer_does_not_let_go_a_claim_holding_one(self):
+        status, made = self.agent("POST", "/magic", "box=m1&kind=html&widget=tasks",
+                                  b"<!doctype html><p>a widget</p>")
+        self.assertEqual(status, 200, made)
+        status, said = self.page("POST", "/magic/send", f"box=m1&rev={made['rev']}",
+                                 json.dumps({"text": "Is t4 needed?", "about": "t4"}).encode())
+        self.assertEqual(status, 200, said)
+        self.schedule({"text": "Held", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual(([w["text"] for w in got["widget_messages"]], [r["text"] for r in got["reminder_messages"]]),
+                         (["Is t4 needed?"], ["Held"]))
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        status, said = self.agent("POST", "/magic/answer", "box=m1&about=t4&agent=opus", b"Yes.")
+        self.assertEqual((status, said["answered"], said["released"]), (200, 1, False))
+        self.assertEqual(S._state["busy"]["facilitator"], "m1")
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Done the held work.")[0], 200)
+        self.assertEqual((self.posted(), S._state["busy"]["facilitator"]), ([], None))
+
+    def test_a_post_saved_among_the_messages_by_an_older_board_moves_to_the_queue(self):
+        sid = self.schedule({"text": "Hourly", "every": "1 hour"})[1]["id"]
+        self.later(HOUR)
+        self.tick()
+        with S._lock:
+            box = S._box("m1")
+            post = box.pop("reminder_pending")[0]
+            box.pop("reminder_held", None)
+            # the shape an older board saved it in, and the card as that left it
+            box["pending"] = [{"mid": post["mid"], "text": post["line"] + "\n\n" + post["text"], "ts": post["ts"],
+                               "by": "agent", "agent": "reminder", "reminder": post["reminder"]},
+                              {"mid": 999, "text": "the person's own", "ts": post["ts"] + 1}]
+            box["state"], box["ball"] = "queued", "me"
+            S._save()
+        S._state = {}
+        S._load()
+        card = S._box("m1")
+        self.assertEqual([m["text"] for m in card["pending"]], ["the person's own"])
+        self.assertEqual([(m["mid"], m["id"], m["text"], m["line"]) for m in card["reminder_pending"]],
+                         [(post["mid"], sid, "Hourly", post["line"])])
+        self.assertEqual(card["state"], "queued", "the person's message still waits")
+        # the repeat still waits on it
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.assertEqual((got["messages"], [r["text"] for r in got["reminder_messages"]]),
+                         (["the person's own"], ["Hourly"]))
+        self.assertNotIn("message_reminder", got)
 
 
 class TimeZones(Zoned):
@@ -1479,7 +1708,7 @@ class TimeZones(Zoned):
         self.assertEqual(said["next"], "2026-11-03T18:00:00-08:00")
         self.now = in_zone("America/Los_Angeles", 2026, 11, 4, 9, 0)
         self.assertEqual(self.tick(), 2)
-        self.assertTrue(S._box("m1")["pending"][1]["text"].startswith("Reminder r1, due Wed Nov 4, 9:00 AM PST."))
+        self.assertTrue(self.said()[1].startswith("Reminder r1, due Wed Nov 4, 9:00 AM PST."))
 
     def test_a_zone_change_moves_every_reminder_to_the_same_local_time(self):
         self.report("America/Los_Angeles")
@@ -1510,7 +1739,7 @@ class TimeZones(Zoned):
         self.answer()
         self.later(MINUTE)
         self.assertEqual(self.tick(), 1)
-        self.assertTrue(S._box("m1")["pending"][0]["text"].startswith(f"Reminder {daily}, due Wed Nov 4, 9:00 AM EST."))
+        self.assertTrue(self.said()[0].startswith(f"Reminder {daily}, due Wed Nov 4, 9:00 AM EST."))
 
     def test_an_edit_and_a_new_reminder_are_worked_out_in_the_zone_now(self):
         self.report("America/Los_Angeles")
@@ -1641,11 +1870,11 @@ class Snooze(Zoned):
         self.answer()
         self.now = local(2026, 11, 4, 11, 10)
         self.assertEqual(self.tick(), 1)
-        self.assertEqual(S._box("m1")["pending"][0]["text"],
+        self.assertEqual(self.said()[0],
                          f"Reminder {sid}, due Wed Nov 4, 11:10 AM MST, snoozed from Wed Nov 4, 9:00 AM MST. Repeats "
                          "on weekdays at 9:00 AM, 4 more times, next Thu Nov 5, 9:00 AM MST.\n\nStandup notes")
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        meta = got["message_reminder"][0]
+        meta = got["reminder_messages"][0]
         self.assertEqual((meta["due"], meta["next"], meta["last"], meta["snoozed"]),
                          (self.iso(local(2026, 11, 4, 11, 10)), self.iso(local(2026, 11, 5, 9, 0)), False,
                           {"from": self.iso(local(2026, 11, 4, 9, 0)), "made": self.iso(local(2026, 11, 4, 9, 10)),
@@ -1668,7 +1897,7 @@ class Snooze(Zoned):
         self.assertEqual(self.snooze(sid, {"for": "30 minutes"})[1]["snooze"]["from"], self.iso(local(2026, 11, 3, 10, 30)))
         self.later(30 * MINUTE)
         self.tick()
-        self.assertIn("snoozed from Tue Nov 3, 10:30 AM MST", S._box("m1")["pending"][-1]["text"])
+        self.assertIn("snoozed from Tue Nov 3, 10:30 AM MST", self.said()[-1])
 
     def test_a_once_reminder_is_kept_again_for_its_snooze_and_keeps_the_board_up(self):
         sid = self.schedule({"text": "Call back", "at": "2026-11-03T10:30"})[1]["id"]
@@ -1685,7 +1914,7 @@ class Snooze(Zoned):
         self.answer()
         self.now = local(2026, 11, 3, 15, 0)
         self.assertEqual(self.tick(), 1)
-        self.assertEqual(S._box("m1")["pending"][0]["text"], f"Reminder {sid}, due Tue Nov 3, 3:00 PM MST, snoozed from "
+        self.assertEqual(self.said()[0], f"Reminder {sid}, due Tue Nov 3, 3:00 PM MST, snoozed from "
                                                              "Tue Nov 3, 10:30 AM MST. It does not repeat.\n\nCall back")
         self.assertEqual(self.listed(), [])
         self.assertFalse(S._reminder_waiting())
@@ -1699,7 +1928,7 @@ class Snooze(Zoned):
         self.answer()
         self.later(15 * MINUTE)
         self.assertEqual(self.tick(), 1)
-        self.assertTrue(S._box("m1")["pending"][0]["text"].endswith("Its repeat has ended.\n\nTwice"))
+        self.assertTrue(self.said()[0].endswith("Its repeat has ended.\n\nTwice"))
 
     def test_snoozes_that_cannot_be_kept_are_refused_with_the_reason(self):
         sid = self.schedule({"text": "Hourly", "every": "1 hour"})[1]["id"]

@@ -133,7 +133,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # /schedule/cancel, which names the card too, so the lane can be read from it
 # and the board refuses a schedule that is on another card), and marks its
 # lane's cards' work done (/work-done), which posts the follow-ups waiting on it
-# (the board lets a follow-up set through here wait on the lane's cards alone)
+# (the board lets a follow-up set through here wait on the lane's cards alone),
+# and reads its lane's reminder history (/schedules/history, which names a card
+# or the lane and is handed the lane, so it answers that lane's events alone,
+# a card deleted for good included)
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
@@ -145,7 +148,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box",
-    ("GET", "/schedules/all"): "owner",
+    ("GET", "/schedules/all"): "owner", ("GET", "/schedules/history"): "own",
     ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own",
 }
 # the door's own routes, which the gate answers itself

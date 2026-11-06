@@ -180,15 +180,16 @@ Endpoints:
                                time, unless they carry an offset. Answers
                                {ok, id, next, added, zone, every and words or
                                once, until, count and left, upcoming (the next
-                               few times), more}. The board posts the text on
-                               the card when the time comes, as POST
-                               /send?by=agent would from the agent "reminder",
-                               after a line saying which reminder it is and when
-                               it was due (see "scheduled messages" below).
+                               few times), more}. When the time comes the
+                               reminder goes off: the card's agent is handed its
+                               words, a line saying which reminder it is and
+                               when it was due, and its details, in the next
+                               /wait's reminder_messages, and nothing is put on
+                               the card (see "scheduled messages" below).
                                {"text": "...", "after": "m12", "latest":
                                "2026-12-15T17:00"} sets a follow-up instead:
-                               it posts when card m12's work is marked done
-                               (POST /work-done), or once at latest that it
+                               it goes off when card m12's work is marked done
+                               (POST /work-done), or once at latest to say it
                                is still waiting and goes on waiting (see
                                "follow-ups" below). Only an agent asks this
   GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
@@ -204,6 +205,22 @@ Endpoints:
   GET  /schedules/all?owner=O[&upcoming=N&from=T&to=T] -> the same for every
                                card of the lane, soonest first, each with its
                                box and title
+  GET  /schedules/history?box=ID|owner=O[&id=ID&limit=N&before=S] -> what
+                               happened to the card's reminders and follow-ups,
+                               or the lane's, newest first, kept for good (see
+                               "reminder history" below): {ok, box or owner,
+                               events, more, before}, each event {seq, at, ts,
+                               event (set, fired, answered, changed or ended),
+                               outcome, id, kind, box, lane, by (who acted,
+                               "board" for its own clock), text, reminder (as
+                               it stood, as /schedules shows it), details,
+                               source (live or backfill)}. id keeps one
+                               reminder's; limit is 50 when not given, at most
+                               500; before is the seq a page ended at, for the
+                               one after it (more says whether there is one).
+                               A card deleted for good
+                               keeps its history. Agents only; a server's agent
+                               reads its own lane's alone
   POST /schedule/cancel?id=ID&box=ID -> take one schedule away
   POST /schedule/snooze?id=ID&box=ID[&agent=NAME] -> body {"for": "2 hours"} or
                                {"until": "2026-11-05T15:00"}: put the
@@ -1118,8 +1135,9 @@ Endpoints:
                                pages have all been removed keeps an empty list
                                rather than being given a new one
   POST /assign?box=ID&task=T -> file a chat under a task (empty task unfiles)
-  POST /dismiss?box=ID      -> drop the box's queued messages unanswered (they
-                               stay in the transcript)
+  POST /dismiss?box=ID      -> drop the box's queued messages unanswered, and
+                               the reminders that went off on it (they stay in
+                               the transcript)
   POST /progress            -> removed (2026-10-19), as /note was: always a 400
                                saying progress updates were removed and to send
                                progress as a normal /reply under /working.
@@ -1194,7 +1212,7 @@ Endpoints:
   gives an agent its lane's key and the first word of the profile's name
   (none for no name), GET /remote/lane answers that lane's busy
   and listening state, and the agent routes answer for that lane alone
-  GET  /fresh?owner=O       -> while O's agent holds a card: any messages that
+  GET  /fresh?owner=O[&held=1] -> while O's agent holds a card: any messages that
                                landed on that card after the claim, handed over
                                and folded into the claim, so the one reply
                                covers them and nothing is delivered twice.
@@ -1204,8 +1222,13 @@ Endpoints:
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
                                spoken one and null for a big card one, and
-                               message_by and message_agent as /wait has them,
-                               and message_reminder as /wait has it. A mini
+                               message_by and message_agent as /wait has them.
+                               A reminder that went off is never handed over
+                               here: it waits for the next /wait. held=1 adds
+                               reminder_messages, as /wait has it, holding the
+                               reminders the claim handed over already, which
+                               the operator gives an agent again after a
+                               restart cut its turn off. A mini
                                message handed over here
                                becomes the newest message the claim covers, so
                                it is the one that decides /reply's 100 word cap,
@@ -1240,13 +1263,18 @@ Endpoints:
                                and the sending agent's name (null when it gave
                                none) for a message an agent sent for the reader
                                (/send by=agent), null for the reader's own.
-                               message_reminder, only when the claim holds a
-                               reminder's post, runs beside them the same way:
-                               the reminder's details (id, due, late, skipped,
-                               missed, every and words or once, until, left,
-                               next, last, zone, by, made, and snoozed: from,
-                               made and by for a snoozed post, else null) beside its post and
-                               null beside any other message. A
+                               A card with reminders that went off adds
+                               reminder_messages, each {from: "reminder", text
+                               (its words as set), line (which reminder, when it
+                               was due and when it comes next), ts, and its
+                               details: id, due, late, skipped, missed, every and
+                               words or once, until, left, next, last, zone, by,
+                               made, snoozed (from, made and by, or null), and
+                               for a follow-up followUp, after, markedBy and
+                               latest}, never in messages and never on the card;
+                               the reply that answers the claim answers them,
+                               and brings a card in Done, Docked or Deferred
+                               back to Doing. A
                                card whose widget has messages waiting adds
                                widget_messages, each {from: "widget", widget,
                                about, text, ts}, which are never in messages
@@ -1346,7 +1374,9 @@ keeps that lane's working cards green.
 State persists to state.json next to this file; every send/reply also appends
 to transcript.jsonl so the discussion survives anything. search-index.sqlite
 beside them is built from those two by a thread of its own (card_search.py)
-and may be deleted at any time: the board builds it again. The desktop pages'
+and may be deleted at any time: the board builds it again. board.sqlite beside
+them is the board's own database (board_db.py), which keeps the reminder
+history for good. The desktop pages'
 settings and the Spotify sign-in persist to settings.json beside it. A first-ever start
 (no state.json) seeds the board title and boxes from seed.json if present;
 the shipped seed.example.json holds a title and no boxes, so a new install
@@ -1432,6 +1462,12 @@ try:
     import operator_link
 except ImportError:
     operator_link = None
+# the board's own database (board_db.py), which keeps the reminder history. A
+# copy of the board without the file, as the tests' fixtures make, keeps none
+try:
+    import board_db
+except ImportError:
+    board_db = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -4209,6 +4245,9 @@ def _migrate() -> None:
     # from now on. cards saved before, in the Bin as well, are given both once
     # from the transcript and from then on _log keeps them
     _backfill_card_times()
+    # a reminder's post waiting among a card's messages (2026-11-06): moved to
+    # the card's reminder queue, where a reminder that goes off waits now
+    _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     _save()
 
@@ -4225,15 +4264,17 @@ _committed_rev = 0
 # A mutation is one held stretch of _lock: change the state, note the events,
 # save. Two kinds of thing must not happen before the save has installed the
 # new file, because a save can fail and the state then goes back: the
-# transcript row and log line of each event, and the push that tells a phone
-# a card turned to its owner. Both are queued here by the routes and helpers
-# and written or started by _save once the rename has succeeded; a failed save
-# drops them. So the transcript never presents a rolled-back message as
-# history, the log never says a rolled-back event happened, and no phone is
-# woken for a reply the board does not have.
+# transcript row, log line and reminder history row of each event, and the
+# push that tells a phone a card turned to its owner. Both are queued here by
+# the routes and helpers and written or started by _save once the rename has
+# succeeded; a failed save drops them. So the transcript and the reminder
+# history never present a rolled-back change as history, the log never says a
+# rolled-back event happened, and no phone is woken for a reply the board does
+# not have.
 _transcript_due: list = []   # (event row, kind, box, chars, log fields), under _lock
 _push_due: list = []         # box ids whose turn is to be pushed once the save lands, under _lock
 _magic_sweep_due: list = []  # card ids whose older magic box files go once the save lands, under _lock
+_history_due: list = []      # reminder history rows (see reminder history), under _lock
 
 
 def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
@@ -4252,10 +4293,11 @@ def _commit_side_effects() -> None:
     installed, so a transcript that cannot be appended is written down as its
     own failure and never fails the save; the state stays the source of truth
     and the transcript is the record that follows it."""
-    global _transcript_due, _push_due, _magic_sweep_due
+    global _transcript_due, _push_due, _magic_sweep_due, _history_due
     due, _transcript_due = _transcript_due, []
     pushes, _push_due = _push_due, []
     swept, _magic_sweep_due = _magic_sweep_due, []
+    history, _history_due = _history_due, []
     if due:
         try:
             # Encode the batch before opening the file. A malformed internal
@@ -4278,6 +4320,13 @@ def _commit_side_effects() -> None:
             except Exception as e:
                 _side_effect_failure("logfail", box, event=kind,
                                      reason=type(e).__name__)
+    # the reminder history follows the state as the transcript does
+    if history:
+        try:
+            _history_write(history)
+        except Exception as e:
+            _side_effect_failure("historyfail", rows=len(history),
+                                 reason=getattr(e, "strerror", None) or type(e).__name__)
     for bid in pushes:
         try:
             threading.Thread(target=_push_turn, args=(bid,), daemon=True).start()
@@ -4302,6 +4351,7 @@ def _discard_side_effects() -> None:
     _transcript_due.clear()
     _push_due.clear()
     _magic_sweep_due.clear()
+    _history_due.clear()
 
 
 def _restore_last_durable() -> None:
@@ -4470,11 +4520,13 @@ def _box(bid: str) -> dict | None:
 def _box_has_content(box: dict) -> bool:
     """The persisted conversation test used by every destructive close path.
     What was said in the card's widget counts: wrev moves with every message
-    and answer in it."""
+    and answer in it. So does a reminder that went off and waits for the
+    card's agent."""
     return (box.get("replies", 0) > 0 or
             bool((box.get("reply") or "").strip()) or
             bool(box.get("pending")) or
             bool(box.get("widget_pending")) or
+            bool(box.get("reminder_pending")) or
             bool((box.get("magic") or {}).get("wrev")))
 
 
@@ -4517,9 +4569,11 @@ def _remove_empty_meta_box(box: dict) -> str:
         for note in _state.get("quicknotes", []):
             if note.get("card") == bid:
                 note["card"] = None
-    # its links go with it, both ways, and what waits on its work is told
+    # its links go with it, both ways, what waits on its work is told, and
+    # its own reminders end with it
     _drop_links(box)
     _followups_orphaned(box)
+    _history_gone_with(box)
     # its magic box goes with it, once the save that removes the card lands
     if box.get("magic"):
         _magic_sweep_due.append(bid)
@@ -4590,7 +4644,7 @@ def _restore_binned(entry: dict) -> dict:
     at = at if isinstance(at, int) and 0 <= at <= len(_state["boxes"]) else len(_state["boxes"])
     _register_owner(card.get("owner", "facilitator"))
     _state["boxes"].insert(at, card)
-    if (card.get("pending") or card.get("widget_pending")) and card["id"] not in _state["inbox"]:
+    if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
     _connect_waiting(card)
@@ -4613,6 +4667,7 @@ def _bin_expire(now: float | None = None) -> list:
                 note["card"] = None
         _drop_links(card)
         _followups_orphaned(card)
+        _history_gone_with(card)
         if card.get("magic"):
             _magic_sweep_due.append(card["id"])
         _log("expire", card["id"], card.get("title", ""))
@@ -5004,12 +5059,11 @@ def _drop_links(card: dict) -> None:
 # An agent's [[title]] that names no card is either a card still to be made or a
 # slip on one that is there. The board tells the two apart for an agent's own
 # words (POST /reply, and POST /send with the board's key), never for the
-# person's from the pages or the phone, nor for a scheduled message, which
-# carries the person's words: a title that names no card and is close to a
-# card's title (_close_titles) is refused, with nothing stored, by a 409 that
-# names the close titles, so the agent fixes it or marks a card still to be made
-# with new:: in front. A title close to none is kept waiting, as before, so a new
-# idea far from every title costs no second try.
+# person's from the pages or the phone: a title that names no card and is close
+# to a card's title (_close_titles) is refused, with nothing stored, by a 409
+# that names the close titles, so the agent fixes it or marks a card still to be
+# made with new:: in front. A title close to none is kept waiting, as before, so
+# a new idea far from every title costs no second try.
 #
 # Close is weighed against every card on the board and in the Bin; for an agent
 # on a paired server, only against its own lane's. A title is close to a card's
@@ -5157,11 +5211,11 @@ def _close_titles(title: str, cards: list) -> list:
 def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
     """The words a 409 refuses an agent's words with when a title in them names
     no card and is close to one (see checked titles), or "" when the words may
-    be kept: the person's, a scheduled message, and every title that names a
-    card, is marked with new::, is exactly a card's in the Bin or is close to
-    none. Caller holds _lock."""
+    be kept: the person's, and every title that names a card, is marked with
+    new::, is exactly a card's in the Bin or is close to none. Caller holds
+    _lock."""
     waiting = [t for t, found in refs.items() if not found]
-    if not q.agent or q.scheduled or not waiting:
+    if not q.agent or not waiting:
         return ""
     marked = _card_ref_new(*texts)
     cards = _lane_cards(q.remote_lane)
@@ -5539,6 +5593,8 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     # the widget messages the claim handed over go with it the same way: a
     # reply on the card takes them, so they are never handed over again
     _widget_let_go(b, _state["busy"][ow] == b["id"])
+    # and so do the reminders it handed over (see scheduled messages)
+    _reminder_let_go(b, _state["busy"][ow] == b["id"])
     if _state["busy"][ow] == b["id"]:
         _state["busy"][ow] = None
         _state["claimed"][ow] = []
@@ -5551,9 +5607,9 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
 
 def _waiting(b: dict) -> bool:
     """Whether anything on the card waits for its agent: the person's
-    messages on the card, or theirs typed in its widget. What puts a card in
-    its lane's queue and keeps it there."""
-    return bool(b["pending"] or b.get("widget_pending"))
+    messages on the card, theirs typed in its widget, or a reminder that went
+    off. What puts a card in its lane's queue and keeps it there."""
+    return bool(b["pending"] or b.get("widget_pending") or b.get("reminder_pending"))
 
 
 def _widget_let_go(b: dict, held: bool) -> None:
@@ -5580,13 +5636,26 @@ def _sender(m: dict) -> dict:
     return out
 
 
-def _reminder_list(messages: list) -> dict:
-    """message_reminder for /wait and /fresh: one entry per message in the same
-    order, a reminder's details (_reminder_meta) beside its post and null
-    beside any other; nothing at all when none of them is a reminder's, so
-    every other answer reads exactly as it did before reminders carried them."""
-    found = [m.get("reminder") if isinstance(m.get("reminder"), dict) else None for m in messages]
-    return {"message_reminder": found} if any(found) else {}
+def _reminder_let_go(b: dict, held: bool) -> None:
+    """The reminders a claim on the card handed over leave the card's
+    reminder queue with the claim (held: the lane's claim is this card's),
+    which is what answers them; the record of what was handed over goes
+    either way. Callers hold _lock."""
+    handed = set(b.pop("reminder_held", None) or [])
+    if held and handed and b.get("reminder_pending"):
+        b["reminder_pending"] = [m for m in b["reminder_pending"] if m.get("mid") not in handed]
+    if "reminder_pending" in b and not b["reminder_pending"]:
+        del b["reminder_pending"]
+
+
+def _reminder_entry(m: dict) -> dict:
+    """One reminder that went off, as its card's agent is handed it in
+    reminder_messages: marked as the reminder's, its words as they were set,
+    the line the board writes about it, when it went off, and its details
+    (_reminder_meta, or _followup_meta for a follow-up) beside them."""
+    meta = m.get("reminder") if isinstance(m.get("reminder"), dict) else {}
+    return {"from": "reminder", **meta, "text": m.get("text", ""), "line": m.get("line", ""),
+            "ts": m.get("ts", 0)}
 
 
 def _handed_record(m: dict) -> dict:
@@ -6795,7 +6864,6 @@ class Query(dict):
     gated: bool = False
     agent: bool = False
     remote_lane: str | None = None
-    scheduled: bool = False
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -7213,6 +7281,16 @@ def _get_unread(q: Query, _):
                     claimed += 1
                 else:
                     queued += 1
+        # and the reminders that went off on the lane's cards
+        for b in _state["boxes"]:
+            if b.get("owner", "facilitator") != owner or not b.get("reminder_pending"):
+                continue
+            handed = set(b.get("reminder_held") or []) if b["id"] == busy else set()
+            for m in b["reminder_pending"]:
+                if m.get("mid") in handed:
+                    claimed += 1
+                else:
+                    queued += 1
         return 200, {"queued": queued, "claimed": claimed}
 
 
@@ -7261,13 +7339,23 @@ def _get_fresh(q: Query, _):
         # that never sees the marker gets its reply refused out of nowhere.
         # message_by and message_agent say which came from an agent sending
         # for the reader, as /wait says it
-        # and widget_messages beside them, as /wait has it, only when there are any
+        # and widget_messages beside them, as /wait has it, only when there are any.
+        # a reminder that went off since the claim is never handed over here: it
+        # waits in the card's reminder queue, and the claim the reply lets go
+        # puts the card back in the lane's queue, so the next /wait hands it
+        # over with nothing folded into a reply written before it came.
+        # held=1 gives again the reminders this claim handed over, as /wait
+        # gave them: the operator asks it for a card whose turn its restart
+        # cut off, since nothing else the board answers holds them. They were
+        # handed over already, so nothing new is
+        mids = set(fbox.get("reminder_held") or []) if q.one("held") == "1" else set()
+        again = [_reminder_entry(m) for m in fbox.get("reminder_pending") or [] if m.get("mid") in mids]
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
-                                **_reminder_list(fresh),
-                                **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {})})
+                                **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {}),
+                                **({"reminder_messages": again} if again else {})})
 
 
 def _get_thread(q: Query, _):
@@ -8408,6 +8496,12 @@ def _wait_poll(owner: str):
                     box["widget_held"] = [m["wid"] for m in typed]
                 else:
                     box.pop("widget_held", None)
+                # and the reminders that went off on it, the same way
+                due = box.get("reminder_pending") or []
+                if due:
+                    box["reminder_held"] = [m["mid"] for m in due]
+                else:
+                    box.pop("reminder_held", None)
                 # the hand-over itself, which is the one moment that can say
                 # what a reply was given: this claim's own messages are noted
                 # right here where the delivery happens. the claim is minted
@@ -8452,10 +8546,6 @@ def _wait_poll(owner: str):
                     # reader's own. how it arrived stays message_via's
                     "message_by": [_sender(m).get("by") for m in box["pending"]],
                     "message_agent": [_sender(m).get("agent") for m in box["pending"]],
-                    # a reminder's details beside its post, null beside any
-                    # other: only when the claim holds one, so every other
-                    # claim reads exactly as it always did
-                    **_reminder_list(box["pending"]),
                     "queued_after": sum(1 for i in _state["inbox"]
                                         if (_box(i) or {}).get("owner", "facilitator") == owner),
                     # the receipt this hand-off has to come back with
@@ -8466,6 +8556,12 @@ def _wait_poll(owner: str):
                 # any, so every other claim reads exactly as it always did
                 if typed:
                     payload["widget_messages"] = [_widget_entry(m) for m in typed]
+                # the reminders that went off on the card, in a list of their own
+                # in the order they went off, each with its words and details:
+                # never among messages and never on the card, and only on a
+                # claim that has any
+                if due:
+                    payload["reminder_messages"] = [_reminder_entry(m) for m in due]
                 return payload, None
             return None, min((_typing_left(i, now) for i in queued), default=None)
         return None, None
@@ -9323,8 +9419,8 @@ def _post_magic_answer(q: Query, text: str):
     (about, which may be empty). The answer goes into the widget's record and
     the open page, never onto the card. The widget messages about that id the
     agent holds in its claim on the card are answered by it; once its claim
-    holds nothing else, neither the card's messages nor the widget's, the
-    claim is let go, and the card is left as it was."""
+    holds nothing else, neither the card's messages, the widget's nor a
+    reminder, the claim is let go, and the card is left as it was."""
     if not q.agent:
         return 403, {"error": "only the card's agent answers in its widget"}
     bid, about = q.one("box"), q.one("about")
@@ -9365,7 +9461,8 @@ def _post_magic_answer(q: Query, text: str):
                     del box["widget_pending"]
                 if not box["widget_held"]:
                     del box["widget_held"]
-                if not box.get("widget_held") and not _state["claimed"][ow]:
+                # a reminder the claim handed over is answered by a reply alone
+                if not box.get("widget_held") and not _state["claimed"][ow] and not box.get("reminder_held"):
                     _state["busy"][ow] = None
                     _state["claimed"][ow] = []
                     _state["ack"][ow] = None
@@ -9407,6 +9504,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "usage-install.json", "usage-install.json.tmp", "usage-phone.json", "usage-phone.json.tmp",
                  "usage-baseline.json", "usage-baseline.json.tmp", "profile.json", "profile.json.tmp",
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
+                 "board.sqlite", "board.sqlite-wal", "board.sqlite-shm",
                  "server.lock", "agent.key", "agent.key.tmp", "agent.curl", "agent.curl.tmp",
                  "window-keys.json", "window-keys.json.tmp")
 PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log", "chromelog-*.log")
@@ -9600,9 +9698,7 @@ SEND_VIAS = ("mini", "voice")
 SEND_BYS = ("agent",)
 
 
-def _post_send(q: Query, text: str, extra: dict | None = None):
-    # extra: fields the board's own posts keep on the message (a reminder's
-    # details, see scheduled messages); no request passes any
+def _post_send(q: Query, text: str):
     bid = q.one("box")
     via = q.one("via") if q.one("via") in SEND_VIAS else ""
     # an agent's send is an agent's whatever it says: only the board's own
@@ -9661,8 +9757,6 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
                 msg["agent"] = agent
         if op:
             msg["op"] = op
-        if extra:
-            msg.update(extra)
         # the cards the words name by [[title]], found now and kept with the
         # message as {title: id} (see cards named in messages); a message that
         # names none carries no field, so every message stored before it reads
@@ -9715,21 +9809,40 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
 
 
 # ---- scheduled messages ----------------------------------------------------------
-# An agent sets a schedule on a card (POST /schedule) and the board posts its
-# message on that card when the time comes: through _post_send, as POST
-# /send?by=agent&agent=reminder would, so the lane's listening agent receives
-# it through /wait like any other message, with message_agent "reminder" and
-# the reminder's own details beside it (message_reminder). The board keeps the
-# time, so nothing runs on the Mac outside the board: no cron, no login item.
+# An agent sets a schedule on a card (POST /schedule) and, when the time comes,
+# it goes off: the board hands it to the card's agent and puts nothing on the
+# card. The board keeps the time, so nothing runs on the Mac outside the board:
+# no cron, no login item.
+#
+# Going off adds a post to the card's reminder queue, box["reminder_pending"],
+# each {mid, id, text, line, ts, reminder}: a message id from the board's own
+# counter, the reminder's id, its words as set, the line the board writes about
+# it (_reminder_head, _followup_head), when it went off, and its details
+# (_reminder_meta, _followup_meta). A post in the queue puts the card in its
+# lane's queue as a message does. The claim /wait makes hands the whole queue
+# over as reminder_messages, beside the card's messages and never among them,
+# and notes what it handed over in reminder_held; the reply that answers the
+# claim takes those posts off the queue, as it takes the messages, and the
+# claim's other ways of ending leave them waiting for the next claim. /fresh
+# never hands one over. /dismiss drops the queue with the card's messages. The
+# card's messages, replies, answered batches, /thread and the pages' readings
+# never see a post: the transcript keeps each as a row of its own kind,
+# reminder, which none of them reads. The card keeps its section and its colour
+# while a post waits, and a claim on it shows green as any claim does; the
+# agent's reply to a claim that handed one over brings a card resting in Done,
+# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
+# words alone does not. A board from before kept a reminder's post among the
+# card's messages, from the agent "reminder"; _migrate moves one still waiting
+# into the queue.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
-# one save) and a restart reads it back. Firing posts the message and moves the
+# one save) and a restart reads it back. Going off queues the post and moves the
 # schedule on in that same save: a crash lands before both or after both, so a
-# message is never posted twice for one time and never lost for want of the
-# note that it was posted. A card in the Bin takes its schedules with it and
-# the board does not look at them there; a restore has them due again if their
-# time went by. A card deleted for good takes them along.
+# reminder never goes off twice for one time and is never lost for want of the
+# note that it went off. A card in the Bin takes its schedules and its queue
+# with it and the board does not look at them there; a restore has them due
+# again if their time went by. A card deleted for good takes them along.
 #
 # Each record: id, kind ("once" or "every", or "after" for a follow-up, see
 # follow-ups), text, by (the agent that set it),
@@ -9742,7 +9855,7 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
 # repeat may end: until (the last moment a time may fall on) or count (how many
 # due times in all), with runs counting the due times gone by, posted, skipped
 # or passed over. paused, with pausedAt, holds it. After a run: last (when it
-# posted), lastDue (the time it was for), lastMid (the message it posted),
+# posted), lastDue (the time it was for), lastMid (the post it queued),
 # missed (how many times came and went without a post on time: one that posted
 # late counts, and so does each time a long gap passed over), skipped (times
 # not posted because its last message still waited), and skipping and missing
@@ -9757,15 +9870,13 @@ def _post_send(q: Query, text: str, extra: dict | None = None):
 # Mac slept posts once, when the board next looks; the repeat then goes on from
 # the rule's next time after now, so nothing is ever posted in a burst. A once
 # schedule is let go after it posts, and so is a repeat after its last time. A
-# repeat whose last message is still unanswered on the card (still in the
-# card's pending list, which the reply that answers it empties) does not post
-# again: that time is skipped and counted, and the next post says how many
-# were. A post on a card in Done takes it out of Done, as a person's message
-# there does (the pages send /done v=0 after it). The posting is a save like
-# any send, so it is activity for the idle stop and the agent that reads the
-# message finds the board up. While any card on the board holds a schedule
-# still to post and not paused, the board does not stop itself after its three
-# unused days (_reminder_waiting).
+# repeat whose last post is still unanswered (still in the card's reminder
+# queue, which the reply that answers the claim holding it empties) does not
+# post again: that time is skipped and counted, and the next post says how
+# many were. Going off is a save like any send, so it is activity for the idle
+# stop and the agent handed the post finds the board up. While any card on the
+# board holds a schedule still to post and not paused, the board does not stop
+# itself after its three unused days (_reminder_waiting).
 #
 # Repeats ("every"): the board's words, "N minutes", "N hours" (at least
 # SCHEDULE_SHORTEST apart), "N days" and "N days at 9:00 AM", "day at 9:00 AM",
@@ -9797,7 +9908,8 @@ SCHEDULE_LONGEST = 366 * 86400  # seconds: the longest step in words, and the fu
 SCHEDULE_TEXT_MAX = 10000       # characters in a scheduled message
 SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
-SCHEDULE_SENDER = "reminder"    # the agent name its messages carry
+SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put among a card's messages
+HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
 SCHEDULE_FIELDS = ("text", "at", "every", "until", "count")
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
 SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
@@ -10723,11 +10835,36 @@ def _drop_schedule(card: dict, s: dict) -> None:
     _set_schedules(card, [x for x in card.get("schedules") or [] if x is not s])
 
 
+def _move_reminder_posts() -> None:
+    """Every card's reminder posts saved among its messages by a board from
+    before the reminder queue, from the agent "reminder" with their details
+    beside them, moved to its reminder queue in the order they came, their
+    words parted from the line the board wrote over them. The message id
+    stays, so a repeat still waits on its last one and a snooze still finds
+    it. A card left with nothing from the person is set where it rests. Runs
+    in _migrate; a board with none changes nothing."""
+    for b in _state["boxes"]:
+        held = b.get("pending") if isinstance(b.get("pending"), list) else []
+        moved = [m for m in held if isinstance(m, dict) and isinstance(m.get("reminder"), dict)
+                 and m.get("agent") == SCHEDULE_SENDER and isinstance(m.get("text"), str)]
+        if not moved:
+            continue
+        b["pending"] = [m for m in held if not any(m is x for x in moved)]
+        for m in moved:
+            line, gap, words = m["text"].partition("\n\n")
+            b.setdefault("reminder_pending", []).append(
+                {"mid": m.get("mid"), "id": m["reminder"].get("id", ""), "text": words if gap else m["text"],
+                 "line": line if gap else "", "ts": m.get("ts", 0), "reminder": m["reminder"]})
+        if not b["pending"] and b.get("state") == "queued" and not b.get("flag"):
+            b["state"] = _rest(b)
+
+
 def _sched_unanswered(card: dict, s: dict) -> bool:
-    """Whether the message a schedule last posted still waits on its card: it
-    stays in the card's pending list until the reply that answers it."""
+    """Whether the post a schedule last queued still waits on its card: it
+    stays in the card's reminder queue until the reply that answers the claim
+    holding it."""
     mid = s.get("lastMid")
-    return type(mid) is int and any(m.get("mid") == mid for m in card.get("pending") or [])
+    return type(mid) is int and any(m.get("mid") == mid for m in card.get("reminder_pending") or [])
 
 
 def _schedule_copies(card: dict, zone) -> list:
@@ -10773,9 +10910,10 @@ def _snooze_out(z: dict, tz, pending: bool = True) -> dict:
 
 
 def _reminder_post(card: dict, sid: str) -> dict | None:
-    """A reminder's latest post still waiting on its card (in its pending
-    list, which the reply that answers it empties), or None."""
-    return next((m for m in reversed(card.get("pending") or [])
+    """A reminder's latest post still waiting on its card (in its reminder
+    queue, which the reply that answers the claim holding it empties), or
+    None."""
+    return next((m for m in reversed(card.get("reminder_pending") or [])
                  if isinstance(m.get("reminder"), dict) and m["reminder"].get("id") == sid), None)
 
 
@@ -10915,6 +11053,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
         rec["fixed"] = True
     # the whole list is written back, so a damaged record already there is kept as it is
     _set_schedules(box, [*(box.get("schedules") or []), rec])
+    _history("set", "", box, rec, actor=agent, ts=now)
     _save()
     _info("schedule", bid, outcome="set", id=sid, repeat=rec["kind"] == "every",
           rule=bool(plan["rule"]) and plan["rule"]["unit"] == "rrule" or None)
@@ -10992,6 +11131,57 @@ def _get_schedules_all(q: Query, _):
                                for bid, title, s, waiting in rows]}
 
 
+HISTORY_SHOWN = 50   # events a history read answers unless asked for another number
+HISTORY_SEQ = re.compile(r"[0-9]{1,15}")
+
+
+def _get_schedules_history(q: Query, _):
+    """A card's reminder history (box=) or a lane's (owner=), newest first,
+    from the board's database (see reminder history): id= keeps one
+    reminder's, limit= says how many (HISTORY_SHOWN when not asked, at most
+    board_db.READ_MAX) and before= names the seq the page before ended at. A
+    card is read by its id, so a card deleted for good still has its history.
+    An agent on a server reads only its own lane's."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    if board_db is None:
+        return 503, {"error": "this board keeps no reminder history"}
+    bid, owner = q.one("box"), q.one("owner")
+    if bool(bid) == bool(owner):
+        return 400, {"error": "name the card, box=ID, or the lane, owner=LANE"}
+    if owner and owner not in OWNERS:
+        return 400, {"error": "unknown owner"}
+    limit, before = q.one("limit", str(HISTORY_SHOWN)), q.one("before")
+    if not HISTORY_SEQ.fullmatch(limit) or not 1 <= int(limit) <= board_db.READ_MAX:
+        return 400, {"error": f"limit is how many events to answer, from 1 to {board_db.READ_MAX}"}
+    if before and not HISTORY_SEQ.fullmatch(before):
+        return 400, {"error": "before is the seq of the oldest event already read"}
+    lane = owner or None
+    zone = _person_zone()
+    with _lock:
+        if q.remote_lane is not None:
+            card = (_box(bid) or (_binned(bid) or {}).get("card")) if bid else None
+            if (owner and owner != q.remote_lane) or (card and card.get("owner", "facilitator") != q.remote_lane):
+                return 403, {"error": "this key is for another project"}
+            lane = q.remote_lane
+        path = _history_path()
+    # read with no lock held and on a connection of its own, so the board
+    # never waits for it
+    try:
+        rows, more = board_db.read(path, box=bid or None, lane=lane, reminder=q.one("id").strip() or None,
+                                   before=int(before) if before else None, limit=int(limit))
+    except Exception as e:
+        _error("historyfail", step="read", reason=type(e).__name__)
+        return 503, {"error": "the reminder history could not be read"}
+    tz = _sched_zone(zone)
+    events = [{"seq": r["seq"], "at": _sched_iso(r["ts"], tz), "ts": r["ts"], "event": r["event"],
+               "outcome": r["outcome"], "id": r["reminder"], "kind": r["kind"], "box": r["box"],
+               "lane": r["lane"], "by": r["actor"], "text": r["text"], "reminder": r["record"],
+               "details": r["details"], "source": r["source"]} for r in rows]
+    return 200, {"ok": True, **({"box": bid} if bid else {"owner": owner}), "events": events, "more": more,
+                 "before": events[-1]["seq"] if more else None}
+
+
 def _schedule_named(q: Query):
     """The card and the schedule id= and box= name, or (None, the refusal): the
     schedule must be on the card named, as with cancel."""
@@ -11026,6 +11216,10 @@ def _post_schedule_cancel(q: Query, text: str):
                 continue
             if box["id"] != bid:
                 return 400, {"error": f"schedule {sid} is not on card {bid}"}
+            # the end of a well-formed one goes in the history, as it stood
+            for s in _card_schedules(box):
+                if s["id"] == sid:
+                    _history("ended", "cancelled", box, s, actor=_history_actor(q, box))
             _set_schedules(box, [s for s in held if not (isinstance(s, dict) and s.get("id") == sid)])
             _save()
             _info("schedule", box["id"], outcome="cancelled", id=sid)
@@ -11115,7 +11309,7 @@ def _post_schedule_snooze(q: Query, text: str):
             snooze["fixed"] = True
         if s is None:
             # the reminder let go after this post: kept again, for the snooze alone
-            s = {"id": sid, "kind": "once", "text": post["text"].partition("\n\n")[2] or post["text"],
+            s = {"id": sid, "kind": "once", "text": post["text"],
                  "by": meta.get("by") if isinstance(meta.get("by"), str) else agent,
                  "made": _sched_read_iso(meta.get("made")) or now, "next": at, "said": "", "start": None,
                  "snoozeOnly": "repeat" if meta.get("every") else "once"}
@@ -11133,6 +11327,7 @@ def _post_schedule_snooze(q: Query, text: str):
         if s.get("lastMid") == post["mid"]:
             s.pop("lastMid")    # handled: the repeat's next time does not wait on it
         s["snooze"] = snooze
+        _history("changed", "snoozed", box, s, actor=agent, ts=now, snooze=_snooze_out(snooze, tz), post=post["mid"])
         _save()
         _info("schedule", bid, outcome="snoozed", id=sid, length=round(at - now))
         nxt = s["next"] if s["kind"] == "every" else None
@@ -11183,10 +11378,13 @@ def _schedule_hold(q: Query, pause: bool):
                     _sched_add(s, "runs", 1 + over)
                     if nxt is None:
                         _drop_schedule(box, s)
+                        _history("changed", "resumed", box, s, actor=_history_actor(q, box), ts=now)
+                        _history("ended", "ran out", box, s, ts=now)
                         _save()
                         _info("schedule", box["id"], outcome="ended", id=sid)
                         return 200, {"ok": True, "id": sid, "paused": False, "ended": True}
                     _sched_move(s, nxt, wall)
+            _history("changed", "paused" if pause else "resumed", box, s, actor=_history_actor(q, box), ts=now)
             _save()
             _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
         nxt = _followup_next(s) if s["kind"] == "after" else _sched_iso(s["next"], tz)
@@ -11220,7 +11418,7 @@ def _post_schedule_edit(q: Query, text: str):
             if box is None:
                 return s
             if s["kind"] == "after":
-                return _run_state_request(_followup_edit, box, s, asked, words, now, zone)
+                return _run_state_request(_followup_edit, box, s, asked, words, now, zone, _history_actor(q, box))
             if asked.keys() & set(FOLLOWUP_FIELDS):
                 return 400, {"error": f"after and latest belong to a follow-up, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
@@ -11281,6 +11479,7 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
     _schedules_follow(zone)
     if json.loads(json.dumps(s)) != seen:
         return None
+    before = _history_record(box, s)
     if words is not None:
         s["text"] = words
     plan = change["plan"]
@@ -11306,6 +11505,8 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
             s.pop(name, None)
         else:
             s[name] = value
+    _history("changed", "edited", box, s, actor=_history_actor(q, box), ts=now, fields=sorted(asked),
+             before=before)
     _save()
     _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
     return 200, {"ok": True, "id": s["id"], "next": _sched_iso(s["next"], _sched_tz(s)), "edited": True,
@@ -11313,14 +11514,14 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
 
 
 def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, nxt, snoozed=None) -> dict:
-    """What a reminder's post carries beside its words, for the agent that
-    reads it (message_reminder in /wait and /fresh): which reminder, when it
-    was due, how late it posted in seconds, how many of its times went
-    unposted since its last post (skipped while that post waited, missed while
-    the board was off), its repeat as given and in words, its end, its next
-    time or that this was its last, its zone, who set it and when, and for a
-    post a snooze put off, snoozed: the time it was first due, and when and by
-    whom it was snoozed (null for any other post)."""
+    """What a reminder's post carries beside its words, for the agent handed
+    it (reminder_messages in /wait): which reminder, when it was due, how late
+    it went off in seconds, how many of its times went unposted since its last
+    post (skipped while that post waited, missed while the board was off), its
+    repeat as given and in words, its end, its next time or that this was its
+    last, its zone, who set it and when, and for a post a snooze put off,
+    snoozed: the time it was first due, and when and by whom it was snoozed
+    (null for any other post)."""
     tz = _sched_tz(s)
     meta = {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)),
             "skipped": skipped, "missed": missed}
@@ -11343,17 +11544,18 @@ def _reminder_meta(s: dict, due: float, now: float, skipped: int, missed: int, n
 
 
 def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, nxt, snoozed=None) -> str:
-    """The line a reminder's post opens with, so a person reading the card sees
-    what the agent is told: which reminder, when it was due, how late, what
-    it was snoozed from, what went unposted, and its repeat."""
+    """The line the board writes about a reminder that went off, handed to
+    the agent beside its words (line in reminder_messages): which reminder,
+    when it was due, how late, what it was snoozed from, what went unposted,
+    and its repeat."""
     tz = _sched_tz(s)
     bits = [f"Reminder {s['id']}, due {_sched_when(due, tz, now)}"]
     if snoozed:
         bits.append(f"snoozed from {_sched_when(snoozed['from'], tz, now)}")
     if now - due > SCHEDULE_LATE:
-        bits.append(f"posted {_sched_span(now - due)} late")
+        bits.append(f"went off {_sched_span(now - due)} late")
     if skipped:
-        bits.append(f"skipped {_sched_times_word(skipped)} while its last message waited for an answer")
+        bits.append(f"skipped {_sched_times_word(skipped)} while the last one waited for an answer")
     if missed:
         bits.append(f"missed {_sched_times_word(missed)} while the board was off")
     line = ", ".join(bits) + "."
@@ -11367,12 +11569,37 @@ def _reminder_head(s: dict, due: float, now: float, skipped: int, missed: int, n
             f"next {_sched_when(nxt, tz, now)}.")
 
 
+def _reminder_deliver(box: dict, s: dict, line: str, meta: dict, now: float,
+                      ends: str = "", ended_by: str = HISTORY_BOARD) -> None:
+    """A reminder going off: its post joins the card's reminder queue, for the
+    card's agent and never on the card (see scheduled messages), the card goes
+    in its lane's queue, the transcript keeps a row of the reminder kind, and
+    the history an event, with the reminder's end after it when this was its
+    last (ends, and who ended it), all in one save. Callers hold _lock and
+    have moved the schedule on."""
+    bid = box["id"]
+    mid = _state["next_mid"]
+    _state["next_mid"] += 1
+    post = {"mid": mid, "id": s["id"], "text": s["text"], "line": line, "ts": time.time(), "reminder": meta}
+    box.setdefault("reminder_pending", []).append(post)
+    if bid not in _state["inbox"] and _state["busy"].get(box.get("owner", "facilitator")) != bid:
+        _state["inbox"].append(bid)
+    _log("reminder", bid, s["text"], line=line, reminder=meta, mid=mid)
+    _history("fired", "late" if meta.get("late", 0) > SCHEDULE_LATE else "on time", box, s, ts=now,
+             details={**meta, "line": line, "mid": mid})
+    if ends:
+        _history("ended", ends, box, s, actor=ended_by, ts=now)
+    # activity for the idle stop, like any send: the agent handed it finds the board up
+    _save()
+
+
 def _schedule_fire(bid: str, sid: str, now: float) -> bool:
-    """Post one due schedule's message on its card and move the schedule on, in
-    one save. True when it posted. A repeat whose last message still waits
-    unanswered is moved on without a post, the time counted as skipped. Callers
-    hold _lock; a save that fails puts the board back with the message
-    unposted and the schedule still due, so the next look tries again."""
+    """One due schedule goes off: its post is queued for the card's agent
+    (_reminder_deliver) and the schedule moves on, in one save. True when it
+    went off. A repeat whose last post still waits unanswered is moved on
+    without one, the time counted as skipped. Callers hold _lock; a save that
+    fails puts the board back with nothing queued and the schedule still due,
+    so the next look tries again."""
     box = _box(bid)
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
     if s is None or s.get("paused"):
@@ -11397,11 +11624,16 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
             _drop_schedule(box, s)
         else:
             _sched_move(s, nxt, wall)
+        _history("fired", "skipped", box, s, ts=now, due=_sched_iso(due, _sched_tz(s)), waiting=s.get("lastMid"))
+        if over:
+            _history("fired", "missed", box, s, ts=now, count=over, after=_sched_iso(due, _sched_tz(s)))
+        if nxt is None:
+            _history("ended", "ran out", box, s, ts=now)
         # the board's own clock with nobody there: not activity for the idle stop
         _save(active=False)
         _info("schedule", bid, outcome="skipped", id=sid, ended=nxt is None or None)
         return False
-    skipped, missed, nxt = _sched_int(s, "skipping"), _sched_int(s, "missing"), None
+    skipped, missed, nxt, over = _sched_int(s, "skipping"), _sched_int(s, "missing"), None, 0
     if s["kind"] == "once":
         _drop_schedule(box, s)
     else:
@@ -11417,30 +11649,21 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
             _drop_schedule(box, s)
         else:
             _sched_move(s, nxt, wall)
-            # the message about to be posted, which the next time looks for
+            # the post about to be queued, which the next time looks for
             s["lastMid"] = _state["next_mid"]
     meta = _reminder_meta(s, due, now, skipped, missed, nxt)
-    text = _reminder_head(s, due, now, skipped, missed, nxt) + "\n\n" + s["text"]
-    # a card in Done comes back out of it, as a person's message there takes
-    # it out (the pages send /done v=0 after their send)
-    if box.get("done"):
-        box["done"] = False
-        _log("undone", bid, "")
-    # the same call POST /send?box=ID&by=agent&agent=reminder makes
-    sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
-    # the board's own post, which carries the person's words: its titles are
-    # never checked (see checked titles)
-    sent.scheduled = True
-    # the post is activity for the idle stop, like any send: the agent that
-    # reads it finds the board up
-    _post_send(sent, text, extra={"reminder": meta})
+    if over:
+        # the times passed over between the one due and now, which never go off
+        _history("fired", "missed", box, s, ts=now, count=over, after=_sched_iso(due, _sched_tz(s)))
+    _reminder_deliver(box, s, _reminder_head(s, due, now, skipped, missed, nxt), meta, now,
+                      ends="ran out" if nxt is None else "")
     _info("schedule", bid, outcome="posted", id=sid, repeat=s["kind"] == "every", late=round(now - due),
           missed=missed or None, skipped=skipped or None, last=s["kind"] == "every" and nxt is None or None)
     return True
 
 
 def _snooze_fire(box: dict, s: dict, snooze: dict, now: float) -> bool:
-    """Post a snoozed reminder again, its line saying what it was snoozed
+    """A snoozed reminder goes off again, its line saying what it was snoozed
     from, in one save with the snooze let go. A repeat's own times stay as
     they were, and this post is the one its next time looks for; a schedule
     kept only for the snooze goes with it. Callers hold _lock."""
@@ -11452,16 +11675,11 @@ def _snooze_fire(box: dict, s: dict, snooze: dict, now: float) -> bool:
         nxt = None
     else:
         nxt = s["next"] if s["kind"] == "every" else None
-        # the message about to be posted, which the next time looks for
+        # the post about to be queued, which the next time looks for
         s["lastMid"] = _state["next_mid"]
     meta = _reminder_meta(s, snooze["at"], now, 0, 0, nxt, snooze)
-    text = _reminder_head(s, snooze["at"], now, 0, 0, nxt, snooze) + "\n\n" + s["text"]
-    if box.get("done"):
-        box["done"] = False
-        _log("undone", bid, "")
-    sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
-    sent.scheduled = True
-    _post_send(sent, text, extra={"reminder": meta})
+    _reminder_deliver(box, s, _reminder_head(s, snooze["at"], now, 0, 0, nxt, snooze), meta, now,
+                      ends="ran out" if only else "")
     _info("schedule", bid, outcome="posted", id=sid, snoozed=True, late=round(now - snooze["at"]))
     return True
 
@@ -11556,15 +11774,14 @@ def _post_timezone(q: Query, text: str):
 # work or be merged late or never. The agent working the other card marks its
 # work done when it is (POST /work-done?box=ID), and the card keeps the mark,
 # workDone {ts, agent}, which GET /props reads. Every follow-up waiting on that
-# card is readied in the same save as the mark and posts at once on its own
-# card through _post_send, as the agent "reminder" (a board-made post, marked
-# scheduled), its first line saying it is a follow-up and what it waited on,
-# with message_reminder beside it; a card in Done comes out of it, as with a
-# reminder, and the follow-up is let go. One that cannot post at once (its card
-# in the Bin, it paused, or the save refused) posts at the board's next look
-# that finds it free. A mark fires only what waits at that moment: one set
-# later waits for the next mark, so marking again is harmless and a card that
-# is worked on again can be waited on again.
+# card is readied in the same save as the mark and goes off at once on its own
+# card as a reminder does (_reminder_deliver): handed to that card's agent in
+# reminder_messages, its line saying it is a follow-up and what it waited on,
+# with nothing put on the card, and the follow-up is let go. One that cannot go
+# off at once (its card in the Bin, it paused, or the save refused) goes off at
+# the board's next look that finds it free. A mark fires only what waits at
+# that moment: one set later waits for the next mark, so marking again is
+# harmless and a card that is worked on again can be waited on again.
 #
 # Its latest time is when the mark should have come by. Past it with no mark,
 # it posts once that it is still waiting (overdue holds when) and goes on
@@ -11712,6 +11929,7 @@ def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fix
     if fixed:
         rec["fixed"] = True
     _set_schedules(box, [*(box.get("schedules") or []), rec])
+    _history("set", "", box, rec, actor=agent, ts=now)
     _save()
     _info("schedule", bid, outcome="set", id=sid, repeat=False, followUp=True)
     return 200, {"ok": True, "id": sid, "next": _followup_next(rec), "added": True,
@@ -11724,7 +11942,7 @@ def _followup_next(s: dict) -> str | None:
     return _sched_iso(s["next"], _sched_tz(s)) if _followup_due_at(s) == s["next"] else None
 
 
-def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone):
+def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone, actor: str = ""):
     """Change a follow-up's text or its latest time, keeping its id. A new
     latest time sets it to say again that it still waits, if the mark has not
     come by then. Callers hold _lock."""
@@ -11738,6 +11956,7 @@ def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone):
         except ValueError as refused:
             return 400, {"error": str(refused)}
     _schedules_follow(zone)
+    before = _history_record(box, s)
     if words is not None:
         s["text"] = words
     if latest is not None:
@@ -11747,6 +11966,7 @@ def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone):
         else:
             s.pop("fixed", None)
         s.pop("overdue", None)
+    _history("changed", "edited", box, s, actor=actor, ts=now, fields=sorted(asked), before=before)
     _save()
     _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
     return 200, {"ok": True, "id": s["id"], "next": _followup_next(s), "edited": True,
@@ -11807,8 +12027,8 @@ def _post_work_done(q: Query, text: str):
 
 
 def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
-    """The line a follow-up's post opens with: that it is one, and what it
-    waited on."""
+    """The line the board writes about a follow-up that went off: that it is
+    one, and what it waited on."""
     tz = _sched_tz(s)
     if why == "done":
         return f'Follow-up {s["id"]}: the work on "{title}" was marked done {_sched_when(due, tz, now)}.'
@@ -11819,8 +12039,8 @@ def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str
 
 
 def _followup_meta(s: dict, why: str, due: float, title: str, marked: str | None, now: float) -> dict:
-    """What a follow-up's post carries for the agent that reads it, as
-    message_reminder: a reminder's fields, and followUp (done, late or
+    """What a follow-up's post carries for the agent handed it, in
+    reminder_messages: a reminder's fields, and followUp (done, late or
     deleted), after (the card it waited on), markedBy and latest."""
     tz = _sched_tz(s)
     return {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)), "skipped": 0, "missed": 0,
@@ -11831,9 +12051,9 @@ def _followup_meta(s: dict, why: str, due: float, title: str, marked: str | None
 
 
 def _followup_fire(box: dict, s: dict, now: float) -> bool:
-    """Post a follow-up that fired, and let it go; or, its latest time gone by
-    with no mark, post once that it still waits and keep it. One save each,
-    as a reminder's. Callers hold _lock."""
+    """A follow-up that fired goes off, and is let go; or, its latest time gone
+    by with no mark, it goes off once to say it still waits, and is kept. One
+    save each, as a reminder's. Callers hold _lock."""
     ready = _followup_ready(s)
     if ready is None:
         if _a_time(s.get("overdue")) or s["next"] > now:
@@ -11848,17 +12068,250 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
         title = ready.get("title") if isinstance(ready.get("title"), str) else s["after"]
     marked = ready.get("agent") if ready is not None and why == "done" else None
     meta = _followup_meta(s, why, due, title, marked if isinstance(marked, str) else None, now)
-    text = _followup_head(s, why, due, title, now) + "\n\n" + s["text"]
     bid = box["id"]
-    if box.get("done"):
-        box["done"] = False
-        _log("undone", bid, "")
-    # the same call a reminder's post makes, marked as the board's own
-    sent = Query({"box": [bid], "by": ["agent"], "agent": [SCHEDULE_SENDER]})
-    sent.scheduled = True
-    _post_send(sent, text, extra={"reminder": meta})
+    _reminder_deliver(box, s, _followup_head(s, why, due, title, now), meta, now,
+                      ends={"done": "work done", "deleted": "awaited card deleted"}.get(why, ""),
+                      ended_by=marked if isinstance(marked, str) and marked else HISTORY_BOARD)
     _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
     return True
+
+
+# ---- reminder history -------------------------------------------------------------
+# Every event of every reminder and follow-up is kept for good in the board's
+# own database (board_db.py, board.sqlite beside state.json), one row each:
+# set; fired, on time, late, skipped (a repeat's time passed by while its last
+# post waited) or missed (times passed over while the board was off or the Mac
+# slept); answered (the agent's reply to the claim that handed its post
+# over); changed, edited, paused, resumed or snoozed; and ended, ran out,
+# cancelled, work done or awaited card deleted (a follow-up), or card deleted
+# (its own card deleted for good). Each row has the reminder as it stood then
+# (as GET /schedules shows it), its card and that card's lane, when, who acted
+# (the agent's name, or "board" for the board's own clock) and what the event
+# alone says. The live reminders stay on their cards; this only records.
+#
+# A row is noted under the lock beside the change it records (_history) and
+# written once the save that makes the change has landed (_commit_side_effects),
+# so a change the board took back leaves no row and a row never stands for a
+# change the board does not have. An agent reads a card's or a lane's rows,
+# newest first, with GET /schedules/history.
+#
+# The record starts complete: as the board starts, the first time it opens the
+# file, it writes in once what it kept before the file (_history_backfill): an
+# event for each reminder and follow-up post in the transcript, read from the
+# line the board wrote over it, and a set event for each one waiting on a card
+# now. The file's meta key backfill says it was done, so a restart does not do
+# it again.
+_history_conn = None        # (path, connection) of the file beside the state file, under _lock
+HISTORY_OLD_LINE = re.compile(r"(Reminder|Follow-up) (r[0-9]+)\b")
+HISTORY_OLD_TIMES = r"(once|twice|[0-9]+ times)"
+
+
+def _history_path() -> Path:
+    return STATE_PATH.with_name(board_db.NAME)
+
+
+def _history_db():
+    """The board's connection to the file beside its state file, opened on
+    first use. Callers hold _lock."""
+    global _history_conn
+    path = _history_path()
+    if _history_conn is not None and _history_conn[0] == path:
+        return _history_conn[1]
+    if _history_conn is not None:
+        try:
+            _history_conn[1].close()
+        except Exception:
+            pass
+        _history_conn = None
+    db = board_db.connect(path)
+    _history_conn = (path, db)
+    return db
+
+
+def _history_write(rows: list) -> None:
+    board_db.record(_history_db(), rows)
+
+
+def _history_record(box: dict, s: dict) -> dict:
+    """A reminder as it stands, as GET /schedules shows it. Callers hold _lock."""
+    return _schedule_out(_followup_seen(s) if s["kind"] == "after" else s, _sched_unanswered(box, s))
+
+
+def _history_actor(q: Query, box: dict) -> str:
+    """Who asked: the agent= name, as /schedule keeps it, or the lane's agent."""
+    return ("".join(c for c in q.one("agent").strip() if c.isprintable())[:24]
+            or _agent_class(box.get("owner", "facilitator")) or "agent")
+
+
+def _history(event: str, outcome: str, box: dict, s: dict, actor: str = HISTORY_BOARD,
+             ts: float | None = None, record: dict | None = None, details: dict | None = None,
+             **more) -> None:
+    """Note one event of reminder s on card box, to be written once the save
+    that follows has landed (see reminder history): details, and more beside
+    them, are what the event alone says. Callers hold _lock."""
+    if board_db is None:
+        return
+    details = {**(details or {}), **more}
+    _history_due.append({
+        "ts": _sched_now() if ts is None else ts, "event": event, "outcome": outcome, "reminder": s["id"],
+        "kind": s["kind"], "box": box["id"], "lane": box.get("owner", "facilitator"),
+        "actor": actor or HISTORY_BOARD, "text": s["text"],
+        "record": json.dumps(record if record is not None else _history_record(box, s)),
+        "details": json.dumps(details), "source": "live"})
+
+
+def _history_answered(box: dict, posts: list, actor: str) -> None:
+    """The reminder and follow-up posts the agent's reply answered, the ones
+    the claim it answers handed over: an answered event each, with the
+    reminder as it stands when it is still on the card, else its id and words,
+    and the post, when it was due, the line handed over and the reply. Callers
+    hold _lock and save."""
+    for post in posts:
+        meta = post.get("reminder") if isinstance(post.get("reminder"), dict) else {}
+        sid = str(post.get("id") or meta.get("id") or "")
+        s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
+        record = None
+        if s is None:
+            s = {"id": sid, "text": post.get("text") if isinstance(post.get("text"), str) else "",
+                 "kind": "after" if meta.get("followUp") else "every" if meta.get("every") else "once"}
+            record = {"id": sid, "text": s["text"]}
+        _history("answered", "", box, s, actor=actor, record=record, mid=post.get("mid"), due=meta.get("due"),
+                 line=post.get("line", ""), reply=box.get("reply_id"))
+
+
+def _history_gone_with(card: dict) -> None:
+    """A card deleted for good: each reminder on it ends with it. Callers hold
+    _lock and save."""
+    for s in _card_schedules(card):
+        _history("ended", "card deleted", card, s)
+
+
+def _history_start() -> None:
+    """The history as the board starts: the file opened, made when it is
+    missing, and filled once with what the board kept before it. A file that
+    cannot be opened is written down and the board runs on; the first event
+    tries again. Callers hold _lock."""
+    if board_db is None:
+        return
+    try:
+        added = _history_backfill(_history_db())
+    except Exception as e:
+        _error("historyfail", step="start", reason=getattr(e, "strerror", None) or type(e).__name__)
+        return
+    if added is not None:
+        _info("history", outcome="backfill", events=added)
+
+
+def _history_old_times(line: str, word: str) -> int:
+    found = re.search(rf"{word} {HISTORY_OLD_TIMES}", line)
+    if not found:
+        return 0
+    said = found[1]
+    return 1 if said == "once" else 2 if said == "twice" else int(said.split()[0])
+
+
+def _history_old_post(e: dict, cards: dict) -> list:
+    """The events one reminder or follow-up post kept in the transcript by a
+    board from before the history stands for, read from the line the board
+    wrote over its words: the times skipped and missed that its line counts,
+    then the post itself, on time or late. Each carries its card's lane when
+    the card is still kept, and the end its line tells as ending."""
+    text = e.get("text") if isinstance(e.get("text"), str) else ""
+    line, gap, words = text.partition("\n\n")
+    found = HISTORY_OLD_LINE.match(line)
+    if not found or not isinstance(e.get("box"), str) or not _a_time(e.get("ts")):
+        return []
+    follow, rid, ts = found[1] == "Follow-up", found[2], float(e["ts"])
+    card = cards.get(e["box"])
+    s = {"id": rid, "text": words if gap else text,
+         "kind": "after" if follow else "every" if (" Repeats " in line or "Its repeat has ended." in line) else "once"}
+    box = {"id": e["box"], "owner": card.get("owner", "facilitator") if card else ""}
+    record = {"id": rid, "text": s["text"]}
+    details = {"line": line}
+    if follow:
+        why = "done" if " was marked done " in line else "deleted" if " was deleted, " in line else "late"
+        details["followUp"] = why
+        ends = {"done": "work done", "deleted": "awaited card deleted"}.get(why)
+    else:
+        ends = "ran out" if (line.endswith(" It does not repeat.") or line.endswith(" Its repeat has ended.")
+                             or line.endswith("; that was the last time.")) else None
+        details["snoozed"] = ", snoozed from " in line
+    late = re.search(r", posted (.+?) late", line)
+    rows = []
+    for outcome in ("skipped", "missed"):
+        count = _history_old_times(line, outcome)
+        if count:
+            rows.append(("fired", outcome, {"count": count, "line": line}))
+    rows.append(("fired", "late" if late else "on time", {**details, **({"late": late[1]} if late else {})}))
+    out = []
+    for event, outcome, said in rows:
+        out.append({"ts": ts, "event": event, "outcome": outcome, "reminder": rid, "kind": s["kind"],
+                    "box": box["id"], "lane": box["owner"], "actor": HISTORY_BOARD, "text": s["text"],
+                    "record": json.dumps(record), "details": json.dumps(said), "source": "backfill"})
+    return [(out, ends)]
+
+
+def _history_backfill(db) -> int | None:
+    """Write into a history file that has never been filled what the board
+    kept before it (see reminder history), once: the events of each reminder
+    and follow-up post in the transcript, from the agent "reminder", with an
+    ended event after the last post of one that is no longer on its card when
+    its line said that was its end; and a set event, with a paused or snoozed
+    one after it, for each reminder on a card now (on the board or in the Bin)
+    that the file holds nothing of. All in time order, in one transaction with
+    the mark that it was done. Answers how many it wrote, or None when the
+    file was filled before. Callers hold _lock."""
+    if board_db.get_meta(db, "backfill") is not None:
+        return None
+    cards = {b["id"]: b for b in _state["boxes"]}
+    for entry in _bin_entries():
+        cards.setdefault(entry["card"]["id"], entry["card"])
+    live = {(cid, s["id"]) for cid, card in cards.items() for s in _card_schedules(card)}
+    posts = []      # (events of one post, the end its line tells), in the transcript's order
+    try:
+        with TRANSCRIPT_PATH.open(errors="replace") as f:
+            for raw in f:
+                if f'"{SCHEDULE_SENDER}"' not in raw:
+                    continue
+                try:
+                    e = json.loads(raw)
+                except ValueError:
+                    continue
+                if (isinstance(e, dict) and e.get("kind") == "user" and e.get("by") == "agent"
+                        and e.get("agent") == SCHEDULE_SENDER):
+                    posts.extend(_history_old_post(e, cards))
+    except FileNotFoundError:
+        pass
+    last = {}
+    for i, (events, _ends) in enumerate(posts):
+        last[(events[-1]["box"], events[-1]["reminder"])] = i
+    rows = []
+    for i, (events, ends) in enumerate(posts):
+        rows.extend(events)
+        key = (events[-1]["box"], events[-1]["reminder"])
+        if ends and last[key] == i and key not in live:
+            rows.append({**events[-1], "event": "ended", "outcome": ends, "details": json.dumps({})})
+    for cid, card in cards.items():
+        for s in _card_schedules(card):
+            if board_db.known(db, s["id"], cid):
+                continue
+            record = _history_record(card, s)
+            noted = [("set", "", s.get("made"), s.get("by"), {})]
+            if s.get("paused"):
+                noted.append(("changed", "paused", s.get("pausedAt"), "", {}))
+            snooze = _sched_snooze(s)
+            if snooze is not None:
+                noted.append(("changed", "snoozed", snooze["made"], snooze.get("by"),
+                              {"snooze": _snooze_out(snooze, _sched_tz(s))}))
+            for event, outcome, when, actor, said in noted:
+                rows.append({"ts": float(when) if _a_time(when) else 0.0, "event": event, "outcome": outcome,
+                             "reminder": s["id"], "kind": s["kind"], "box": cid,
+                             "lane": card.get("owner", "facilitator"),
+                             "actor": actor if isinstance(actor, str) and actor else "agent", "text": s["text"],
+                             "record": json.dumps(record), "details": json.dumps(said), "source": "backfill"})
+    rows.sort(key=lambda row: row["ts"])
+    board_db.record(db, rows, meta={"backfill": json.dumps({"at": time.time(), "events": len(rows)})})
+    return len(rows)
 
 
 def _post_ack(q: Query, text: str):
@@ -11951,7 +12404,18 @@ def _post_reply(q: Query, text: str):
         box["ts"] = now
         if ctx:
             box["context"] = ctx
+        # a claim that handed over a reminder that went off: the reply is what
+        # the agent did about it, so a card resting in Done, Docked or Deferred
+        # comes back to Doing for the person to see it (_to_doing). A reply to
+        # the person's own words alone leaves the card where it is
+        reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
+        # the posts it handed over, which the release below takes off the
+        # card's reminder queue: each answered, in the reminder history
+        handed = set(box.get("reminder_held") or []) if reminded else set()
+        settled = [m for m in box.get("reminder_pending") or [] if m.get("mid") in handed]
         _release_claim(box, for_answer=True)
+        if reminded:
+            _to_doing(box)
         # What this reply answers, recorded with the reply itself. It is made of
         # the board's own claim identities and of nothing else: what the claim
         # in force at this moment handed over, which the release above has just
@@ -11977,6 +12441,7 @@ def _post_reply(q: Query, text: str):
         answerer = box.pop("claim_agent", None) or _agent_class(ow)
         if answerer:
             box["agent"] = answerer
+        _history_answered(box, settled, answerer or "agent")
         if _flag_live(box):
             box["state"] = "deferred"
         else:
@@ -11996,6 +12461,22 @@ def _post_reply(q: Query, text: str):
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
+
+
+def _to_doing(box: dict) -> None:
+    """Bring a card back to Doing from Done, Docked or Deferred the way their
+    own routes take it out (/done, /dock and /park with v=0): each flag that is
+    on goes off with a row in the transcript (undone, undock, unpark), and the
+    stamps keep step. A card in Doing is left as it is. Callers hold _lock and
+    save."""
+    moved = False
+    for flag, event in (("done", "undone"), ("docked", "undock"), ("parked", "unpark")):
+        if box.get(flag):
+            box[flag] = False
+            _log(event, box["id"], "")
+            moved = True
+    if moved:
+        _stamp_rest(box, time.time())
 
 
 def _post_note_removed(q: Query, text: str):
@@ -13182,8 +13663,12 @@ def _post_dismiss(q: Query, text: str):  # drop a box's queued messages, unanswe
         box = _box(bid)
         if box is None:
             return 400, {"error": "unknown box"}
-        n = len(box["pending"])
+        # the reminders that went off on it are dropped with its messages,
+        # which is what answers them (see scheduled messages)
+        n = len(box["pending"]) + len(box.get("reminder_pending") or [])
         box["pending"] = []
+        box.pop("reminder_pending", None)
+        box.pop("reminder_held", None)
         if bid in _state["inbox"]:
             _state["inbox"].remove(bid)
         ow = box.get("owner", "facilitator")
@@ -15513,6 +15998,7 @@ ROUTES = [
     Route("/schedule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
+    Route("/schedules/history", _endpoint(_get_schedules_history), methods=["GET"]),
     Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
@@ -16341,6 +16827,8 @@ def main() -> None:
         _lock_up()
         _load()
         with _lock:
+            # the reminder history opened, and filled once with what came before it
+            _history_start()
             _state["busy"] = {ow: None for ow in OWNERS}  # a restart never resumes mid-claim
             _state["claimed"] = {ow: [] for ow in OWNERS}
             _state["ack"] = {ow: None for ow in OWNERS}   # and no token outlives it

@@ -18,8 +18,9 @@ real process runs); its start again is a new Lanes on the same record.
             record that names an agent the operator does not know are each
             recorded as failed, with the reason, and start nothing
   again     a card whose turn the end cut off, while the lane still holds it, is
-            handed to the reloaded agent again with all the words waiting on it and
-            a line saying its earlier turn was lost, and answered once
+            handed to the reloaded agent again with all the words waiting on it,
+            the reminders its claim handed over, and a line saying its earlier turn
+            was lost, and answered once
   worker    a card the agent answered itself and then held its turn open on for a
             worker, which the restart ended: the agent is told so in a message with
             no card attached, the operator posts nothing for it, and the turn stays
@@ -470,14 +471,17 @@ class Cut(unittest.TestCase):
     handed over again and which the agent is told about."""
 
     class Board:
-        def __init__(self, held, boxes, widget=None):
-            self.held, self.boxes, self.widget = held, boxes, widget
+        def __init__(self, held, boxes, widget=None, reminders=None):
+            self.held, self.boxes, self.widget, self.reminders = held, boxes, widget, reminders
             self.asked = []
 
         def call(self, method, route, query=None, body=None, timeout=30):
             self.asked.append(route)
             if route == "/fresh":
-                return 200, {"box": self.held, "widget_messages": self.widget or []}
+                # the reminders the claim handed over come back only when held=1 asks for them
+                again = self.reminders if (query or {}).get("held") == "1" else None
+                return 200, {"box": self.held, "widget_messages": self.widget or [],
+                             **({"reminder_messages": again} if again else {})}
             return 200, {"boxes": self.boxes}
 
     def test_the_held_card_is_handed_again_and_a_card_with_nothing_waiting_is_told_about(self):
@@ -502,6 +506,25 @@ class Cut(unittest.TestCase):
         self.assertEqual(cards.cut_off_cards(self.Board("m1", boxes), "lane", ["m1"]), (None, []))
         claim, told = cards.cut_off_cards(self.Board("m1", boxes, [{"text": "typed in the widget"}]), "lane", ["m1"])
         self.assertEqual((claim["messages"], claim["widget_messages"], told), ([], [{"text": "typed in the widget"}], []))
+
+    def test_the_reminders_the_claim_handed_over_are_handed_again(self):
+        reminder = {"from": "reminder", "id": "r7", "due": "2026-11-05T09:00:00-08:00", "late": 0, "once": True,
+                    "text": "Check 3 days of phone logs for freezes",
+                    "line": "Reminder r7, due Thu Nov 5, 9:00 AM PST. It does not repeat.", "ts": 1793120400.0}
+        # a card with nothing but a reminder waiting on it, and one with the person's words beside it
+        for texts in ([], ["and the battery"]):
+            boxes = [{"id": "m1", "title": "Phone logs", "pendingTexts": texts, "pendingBy": [None] * len(texts)}]
+            claim, told = cards.cut_off_cards(self.Board("m1", boxes, reminders=[reminder]), "lane", ["m1"])
+            self.assertEqual((claim["box"], claim["messages"], claim["reminder_messages"], told),
+                             ("m1", texts, [reminder], []))
+            text = cards.again_text(claim)
+            self.assertTrue(text.startswith("Card m1: Phone logs\n\n"), text)
+            self.assertIn("Reminder from the board, not the person's words:\n"
+                          "Reminder r7, due Thu Nov 5, 9:00 AM PST. It does not repeat.\n"
+                          "Check 3 days of phone logs for freezes\n"
+                          "Details: id: r7; due: 2026-11-05T09:00:00-08:00; late: 0; once: yes", text)
+            self.assertEqual("Message from the person:\nand the battery" in text, bool(texts))
+            self.assertTrue(text.endswith(cards.AGAIN_NOTE))
 
 
 class Plainly(unittest.TestCase):

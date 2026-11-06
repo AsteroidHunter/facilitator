@@ -19,19 +19,20 @@ function tree(files: string[]) {
   return root;
 }
 
-test("the walk finds the search index, the app's record and the servers' files, and nothing else", async () => {
+test("the walk finds the search index, the board's database, the app's record and the servers' files, and nothing else", async () => {
   const { boardDataIn } = await import(MODULE);
   const root = tree([
     "Contents/Resources/app.asar", "Contents/Resources/search-index.sqlite", "Contents/Frameworks/x/search-index.sqlite-wal",
     "Contents/Resources/remote/keys.json", "Contents/Resources/remote/notes.txt", "Contents/Resources/desktop-app.json",
     "Contents/Resources/other/servers.json", "Contents/Resources/keys.json", "Contents/Resources/usage-counts.json",
-    "Contents/Resources/state.json",
+    "Contents/Resources/state.json", "Contents/Resources/board.sqlite", "Contents/Frameworks/y/board.sqlite-shm",
   ]);
   try {
     assert.deepEqual(boardDataIn(root).sort(), [
       "Contents/Frameworks/x/search-index.sqlite-wal", "Contents/Resources/desktop-app.json",
       "Contents/Resources/remote/keys.json", "Contents/Resources/search-index.sqlite", "Contents/Resources/state.json",
-      "Contents/Resources/usage-counts.json"].sort());
+      "Contents/Resources/usage-counts.json", "Contents/Resources/board.sqlite",
+      "Contents/Frameworks/y/board.sqlite-shm"].sort());
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
