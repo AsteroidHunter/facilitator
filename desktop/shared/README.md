@@ -329,7 +329,7 @@ The worktree needs its own `data/.venv` first (`data/` is never committed): uv's
 Python 3.14 with `app/requirements.txt` synced into it, as `./install.sh` builds it:
 
     uv venv --managed-python --python 3.14 data/.venv
-    uv pip sync --require-hashes --python data/.venv/bin/python app/requirements.txt
+    uv pip sync --require-hashes --require-build-hashes --build-constraints app/build-constraints.txt --python data/.venv/bin/python app/requirements.txt
 
 A fixture is `<system temp>/facilitator-app-fixture-XXXXXXXX/`. It prints one line:
 `{"fixture", "board", "profile", "env_file", "port"}` (plus `judging` for a judging
