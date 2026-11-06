@@ -366,8 +366,9 @@ async function pack(arch: Chip, bakedFile: string, ptyStage: string, out: string
     overwrite: true,
     // the app has no runtime packages: pruning alone leaves empty scope folders and
     // npm's hidden lockfile in the archive, so node_modules is left out whole. ts holds
-    // the typescript that src/ is erased from, which the app never runs
-    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md)$/,
+    // the typescript that src/ is erased from, which the app never runs. .npmrc is
+    // npm's setting for this folder, which the app never reads either
+    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
              /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
     download: electronDownload(),
     out,
