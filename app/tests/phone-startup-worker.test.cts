@@ -122,6 +122,11 @@ before(async () => {
   for (const name of ASSETS) {
     await copyFile(path.join(ROOT, "assets", name), path.join(fixtureDir, "assets", name));
   }
+  // the font files the worker keeps for its white screen
+  await mkdir(path.join(fixtureDir, "fonts"));
+  for (const name of ["board.css", "ibm-plex-sans-latin.woff2", "ibm-plex-mono-500-latin.woff2"]) {
+    await copyFile(path.join(ROOT, "fonts", name), path.join(fixtureDir, "fonts", name));
+  }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "startup worker fixture",
     items: [
@@ -215,18 +220,20 @@ test("the worker keeps static assets but no page or reading of the board", async
       channel.port1.onmessage = e => resolve(e.data);
       navigator.serviceWorker.controller!.postMessage({ kind: "diagnostic-worker" }, [channel.port2]);
     }));
-    assert.deepEqual(workerIdentity, { kind: "diagnostic-worker", cache: "facilitator-m-13" });
+    assert.deepEqual(workerIdentity, { kind: "diagnostic-worker", cache: "facilitator-m-14" });
     // let the page take several readings, so anything that was going to be kept
     // has had every chance to be
     await page.waitForFunction(() => lastState !== null, { timeout: 20000 });
     await new Promise(resolve => setTimeout(resolve, 3000));
     const kept = await keptPaths(page);
     const names = Object.keys(kept);
-    assert.deepEqual(names, ["facilitator-m-13"], "the worker kept more than one cache: " + names);
-    const paths = kept["facilitator-m-13"];
+    assert.deepEqual(names, ["facilitator-m-14"], "the worker kept more than one cache: " + names);
+    const paths = kept["facilitator-m-14"];
     for (const want of ["/m-splash-squid.png",
                         // the editor the composer's typed formatting is drawn with
-                        "/cm-markdown.js"]) {
+                        "/cm-markdown.js",
+                        // the web fonts the white screen is set in
+                        "/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"]) {
       assert.ok(paths.includes(want), "the worker did not keep " + want + ": " + paths);
     }
     // THE PAGE'S CODE IS NEVER KEPT. No copy of it exists to be served in place
@@ -300,24 +307,24 @@ test("a changed page is served over the kept one, and a new cache version replac
     await writeFile(path.join(fixtureDir, "m.html"),
       pageSource.replace("<body>", "<body>\n<!-- m627-stale-check -->"));
     const workerSource = await readFile(path.join(fixtureDir, "m-sw.js"), "utf8");
-    assert.ok(workerSource.includes('const CACHE = "facilitator-m-13"'), "the cache name moved");
+    assert.ok(workerSource.includes('const CACHE = "facilitator-m-14"'), "the cache name moved");
     await writeFile(path.join(fixtureDir, "m-sw.js"),
-      workerSource.replace('const CACHE = "facilitator-m-13"', 'const CACHE = "facilitator-m-14"'));
+      workerSource.replace('const CACHE = "facilitator-m-14"', 'const CACHE = "facilitator-m-15"'));
 
     await page.reload({ waitUntil: "domcontentloaded" });
     // network first: the page that comes back is the server's, not the kept one
     const second = await page.evaluate(() => document.documentElement.outerHTML.includes("m627-stale-check"));
     assert.equal(second, true, "the kept page was served over the changed one");
     // and the new worker drops the cache the old one filled
-    await page.waitForFunction(async () => (await caches.keys()).includes("facilitator-m-14"),
+    await page.waitForFunction(async () => (await caches.keys()).includes("facilitator-m-15"),
       { timeout: 25000 });
-    await page.waitForFunction(async () => !(await caches.keys()).includes("facilitator-m-13"),
+    await page.waitForFunction(async () => !(await caches.keys()).includes("facilitator-m-14"),
       { timeout: 25000 });
     const kept = await keptPaths(page);
-    assert.deepEqual(Object.keys(kept), ["facilitator-m-14"]);
-    assert.ok(kept["facilitator-m-14"].includes("/m-splash-squid.png"),
+    assert.deepEqual(Object.keys(kept), ["facilitator-m-15"]);
+    assert.ok(kept["facilitator-m-15"].includes("/m-splash-squid.png"),
       "the new cache did not take the squid with it");
-    assert.ok(kept["facilitator-m-14"].includes("/cm-markdown.js"),
+    assert.ok(kept["facilitator-m-15"].includes("/cm-markdown.js"),
       "the new cache did not take the composer's editor with it");
     // The authenticated page is intentionally absent from the new cache.
     const keptPage = await page.evaluate(async () => {

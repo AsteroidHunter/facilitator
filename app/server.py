@@ -476,6 +476,11 @@ Endpoints:
                                run.config.json's compose_format_default (off
                                when the key is missing), is written in front
                                of the file as it goes out
+  GET  /fonts/<name>.css, /fonts/<name>.woff2 -> the pages' web fonts (IBM Plex,
+                               Newsreader, Inter), plain files under fonts/ that
+                               the pages' own sheets name, so no page asks
+                               another site for a typeface. The files are kept
+                               by the browser for a day (FONT_MAX_AGE)
   GET  /home-widgets.js, /home-widgets.css -> the home page's token panel: its
                                heatmap and line chart, the pill that switches
                                them, and their sheet, fetched by the board the
@@ -6823,6 +6828,30 @@ def _omni_art(p: Path, ctype: str):
         return 404, {"error": "not found"}
     return Response(p.read_bytes(), status_code=200, media_type=ctype,
                     headers={"Cache-Control": f"private, max-age={OMNI_ART_MAX_AGE}"})
+
+
+# how long a browser keeps a web font file before it asks again. The files in
+# fonts/ change only with a release that names a new one beside them, so a day
+# is long enough that a page open never waits on a typeface it has had
+FONT_MAX_AGE = 86400
+FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
+
+
+def _get_font(q: Query, _):
+    """One of the board's web font files under fonts/: a sheet of @font-face
+    rules (.css, answered as every sheet is) or a font file (.woff2, kept by the
+    browser for FONT_MAX_AGE; private keeps shared caches out). One plain file
+    name of those two kinds; anything else, a path, or a file not there is 404."""
+    name = q.path[len("/fonts/"):]
+    ctype = FONT_TYPES.get(Path(name).suffix)
+    p = HERE / "fonts" / name
+    if (not ctype or "/" in name or "\\" in name or name.startswith(".")
+            or not p.is_file()):
+        return 404, {"error": "not found"}
+    if ctype.startswith("text/"):
+        return _packed(q, p.read_bytes(), ctype)
+    return Response(p.read_bytes(), status_code=200, media_type=ctype,
+                    headers={"Cache-Control": f"private, max-age={FONT_MAX_AGE}"})
 
 
 def _get_root(q: Query, _):
@@ -15409,6 +15438,7 @@ ROUTES = [
     Route("/cm-markdown.js", _static("cm-markdown.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/card-markdown.js", _static("card-markdown.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/card-tokens.css", _static("card-tokens.css", "text/css; charset=utf-8"), methods=["GET"]),
+    Route("/fonts/{name}", _endpoint(_get_font), methods=["GET"]),
     Route("/card-logic.js", _static("card-logic.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/board-line.js", _static("board-line.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/board-line-worker.js", _static("board-line-worker.js", "application/javascript; charset=utf-8"),

@@ -70,8 +70,11 @@ const PAGE_NAMES = PAGES.map(([, name]) => name);
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
 // executable and whose pty.node is loaded by the main process
 const TERMINAL = path.join(SHARED, "terminal");
+// the page's fonts are in it too (terminal/fonts: the sheet, IBM Plex's files, their licence),
+// as the page's policy lets it read nothing but its own files
 const TERMINAL_FILES = ["terminal.html", "terminal.css", "terminal.js", "keys.js", "vendor/xterm.js",
-                        "vendor/xterm.css", "vendor/addon-fit.js", "vendor/LICENSE-xterm.txt"];
+                        "vendor/xterm.css", "vendor/addon-fit.js", "vendor/LICENSE-xterm.txt",
+                        ...fs.readdirSync(path.join(TERMINAL, "fonts")).sort().map(name => `fonts/${name}`)];
 const PTY_STAGE = path.join(OUT, "staging", "node-pty");
 const ptyFiles = arch => ["package.json", "LICENSE", "lib/index.js", "lib/unixTerminal.js",
   `prebuilds/darwin-${arch}/pty.node`, `prebuilds/darwin-${arch}/spawn-helper`];

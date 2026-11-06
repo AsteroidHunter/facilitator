@@ -40,9 +40,12 @@ async function startBoard({ seed = SEED, config, env = {}, extra = [], prepare, 
   await writeFile(path.join(app, "server.py"), patched);
   copyBridgeFiles(app);
   for (const name of [...PAGE_FILES, ...extra]) await copyFile(path.join(ROOT, name), path.join(app, name));
-  await mkdir(path.join(app, "assets"));
-  for (const name of await readdir(path.join(ROOT, "assets")))
-    await copyFile(path.join(ROOT, "assets", name), path.join(app, "assets", name));
+  // the board's pictures and its web fonts, each a folder of plain files
+  for (const folder of ["assets", "fonts"]) {
+    await mkdir(path.join(app, folder));
+    for (const name of await readdir(path.join(ROOT, folder)))
+      await copyFile(path.join(ROOT, folder, name), path.join(app, folder, name));
+  }
   await writeFile(path.join(data, "seed.json"), JSON.stringify(seed));
   if (config) await writeFile(path.join(data, "run.config.json"), JSON.stringify(config));
   if (prepare) await prepare({ app, data, logs, outer });

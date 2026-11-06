@@ -14,14 +14,15 @@
    at all: the browser asks the server for each file itself and waits for it
    however long it takes, and there is no kept copy of it to fall back to, so
    the page runs on the latest files or does not start (m.html then shows the
-   down screen). Only the squid and the editor bundle below are kept.
+   down screen). Only the squid, the editor bundle and the white screen's font
+   files below are kept.
 
    No board data is kept anywhere here. The page's startup screen waits for a
    live reading before it shows the board, so a stored copy could not shorten a
    start; it could only make one look connected when it was not. */
 
 /* New cache name drops previously kept authenticated pages and manifests. */
-const CACHE = "facilitator-m-13";
+const CACHE = "facilitator-m-14";
 /* The squid the page paints the phone's own launch image from. It is kept
    so a page already open through a short interruption can still paint it. */
 const SPLASH = "/m-splash-squid.png";
@@ -33,6 +34,13 @@ const SPLASH = "/m-splash-squid.png";
    build where it is missing cannot take anything else down with it. A rebuilt
    bundle arrives with the cache name above. */
 const VENDORED = "/cm-markdown.js";
+/* The web fonts the white screen below is set in: the board's font sheet and the
+   two files of it the screen draws its words and its spinner from (IBM Plex Sans
+   400 and IBM Plex Mono 500, latin). They are kept on the same terms as the
+   editor, because that screen is shown exactly when the Mac cannot be reached,
+   and a sheet asked of the Mac then would leave the words in the fallback face.
+   A changed font arrives with the cache name above. */
+const FONTS = ["/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
 const SPLASH_DEADLINE_MS = 8000;   // the squid waits this long before the kept copy
 
 /* A record of each push, and of each tap on a notification, kept in the
@@ -75,8 +83,8 @@ const DOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const DOWN_RETRY = '<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"></span>Retrying<span class="in"> in 3 seconds</span></p>';
 const DOWN_MARKUP = '<div id="serverdown" role="alert"><div class="say"><p>' + DOWN_ICON + DOWN_WORDS + '</p>' + DOWN_RETRY + '</div></div>';
 /* the page's first web font sheet, the one m.html asks for, so the words are in
-   the same face and a copy the phone already holds is used */
-const DOWN_FONTS = "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap";
+   the same face; the worker answers it from the copy it keeps (FONTS) */
+const DOWN_FONTS = "/fonts/board.css";
 const DOWN_PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -381,6 +389,7 @@ self.addEventListener("install", event => {
       const cache = await caches.open(CACHE);
       await cache.add(SPLASH).catch(() => {});
       await cache.add(VENDORED).catch(() => {});
+      for (const font of FONTS) await cache.add(font).catch(() => {});
     } catch (error) {}
   })());
 });
@@ -414,14 +423,15 @@ self.addEventListener("fetch", event => {
     if (url.pathname === "/m") event.respondWith(openPage(request));
     return;
   }
-  /* The one thing read from the copy before the server is asked. The squid
+  /* The only things read from the copy before the server is asked. The squid
      below is network first, because it can change under an installed app and
-     a stale copy of it would be wrong. This file cannot: it
-     is a vendored build that arrives with a new cache name or not at all, and
-     reading it from the copy is what keeps the composer's formatting from
-     costing 1.6 MB of the phone's connection on every open. Its first
-     download is waited for however long it takes. */
-  if (url.pathname === VENDORED) {
+     a stale copy of it would be wrong. These cannot: the editor is a vendored
+     build that arrives with a new cache name or not at all, and reading it from
+     the copy is what keeps the composer's formatting from costing 1.6 MB of the
+     phone's connection on every open; the font files (FONTS) change the same
+     way, and the white screen needs them when the server cannot be asked. The
+     first download of each is waited for however long it takes. */
+  if (url.pathname === VENDORED || FONTS.includes(url.pathname)) {
     event.respondWith((async () => {
       const kept = await caches.match(request);
       if (kept) return kept;

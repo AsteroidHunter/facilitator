@@ -60,7 +60,7 @@ before(async () => {
     const indexPath = path.join(fixtureDir, "index.html");
     let html = await readFile(indexPath, "utf8");
     html = html.replace(/<link rel="preconnect"[^>]+>\s*/g, "")
-      .replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2\?[^>]+>\s*/g, "")
+      .replace(/<link href="\/fonts\/[^>]+>\s*/g, "")
       .replace("</head>", `<style data-local-fonts>\n${css}\n</style>\n</head>`);
     await writeFile(indexPath, html);
   }
