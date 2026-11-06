@@ -3211,7 +3211,7 @@ function landFocus(){
     localStorage.removeItem("focusbox");
     if (FOCUS) select(fb);
     else els[fb].box.scrollIntoView({ block: "center" });
-    editTitle(fb);
+    editTitle(fb, { keepOnLeave: true });   // the window losing the focus a moment later must not name it
   }
 }
 

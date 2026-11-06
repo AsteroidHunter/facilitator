@@ -8406,7 +8406,11 @@ function titleLimit(e, t){
 }
 
 // a just-created card: the cursor starts in the title; Enter saves the name
-// and drops the cursor into the message input
+// and drops the cursor into the message input. keepOnLeave is the Mac board's new
+// card: with no name typed the box stays open when the window itself loses the focus
+// (the reader switched to another app, which also blurs the box), so the name can be
+// typed on coming back. a click or key of the reader's own inside the page still
+// closes it as before, and so does a name already typed
 function editTitle(id, opts){
   opts = opts || {};
   const el = els[id]; if (!el) return;
@@ -8483,7 +8487,12 @@ function editTitle(id, opts){
       if (keyboardTitle) el.ta.focus();
     }
   };
-  t.onblur = () => { if (t.isContentEditable) commit(); };
+  t.onblur = () => {
+    if (!t.isContentEditable) return;
+    const nameless = (!old || old === "…") && !t.textContent.trim();
+    if (opts.keepOnLeave && nameless && !document.hasFocus() && document.activeElement === t) return;
+    commit();
+  };
 }
 
 // Tab on a card walks three stops and no others: the title, the box the reader types
