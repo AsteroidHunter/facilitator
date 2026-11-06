@@ -17,7 +17,7 @@ From the agent conversation that owns your lane, repeat the current two-call pro
     curl --max-time 430 -sS -K "$KEY" "http://127.0.0.1:$PORT/wait?owner=facilitator&timeout=420&agent=opus"
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/ack?owner=facilitator&token=<the ack field>"
 
-`agent=` names you; a card you answer shows that name on its ticket. Name yourself by your model's short family name in lowercase, without the version number: `opus` for Opus 5.5, `sonnet` for Sonnet 5.5, `haiku` for Haiku 4.5, `astra` for Astra, and the same for any other model. Never use the name of the tool or host you run in, such as `claude`, `claude-code` or `codex`. `/wait` returns `{"box": id, "title": ..., "messages": [...], "queued_after": n, "ack": token}` on a claim, or `{"idle": true}` on timeout. Beside `messages`, `message_by` says which ones an agent sent for the person (see Sending for the person), and `widget_messages`, only when there are any, holds what the person typed in the card's widget (see The magic box); `messages` may then be empty.
+`agent=` names you; a card you answer shows that name on its ticket. Name yourself by your model's short family name in lowercase, without the version number: `opus` for Opus 5.5, `sonnet` for Sonnet 5.5, `haiku` for Haiku 4.5, `astra` for Astra, and the same for any other model. Never use the name of the tool or host you run in, such as `claude`, `claude-code` or `codex`. `/wait` returns `{"box": id, "title": ..., "messages": [...], "queued_after": n, "ack": token}` on a claim, or `{"idle": true}` on timeout. Beside `messages`, `message_by` says which ones an agent sent for the person (see Sending for the person), `widget_messages`, only when there are any, holds what the person typed in the card's widget (see The magic box), and `reminder_messages`, only when there are any, holds the reminders and follow-ups that went off on the card (see Reminders); `messages` may then be empty.
 
 The `ack` token is the receipt for the card you were just handed, and confirming it is part of claiming, not an extra. A hand-off is provisional until you confirm it, because the answer can die on the wire: your own kill timer fires, the connection drops, and the server thinks it delivered a card nobody ever saw. Confirm it the moment the claim lands, before you start reading or working. A card nobody confirms goes back to the front of its lane's queue after 90 seconds and its colour falls back to the queued grey, so nothing sits green with nobody on it. Confirming twice is fine; the second call answers the same `{"ok": true}`.
 
@@ -92,7 +92,7 @@ An agent can also run on one of the person's own servers, paired with the board 
 
 - `scripts/onboard.py wait --reply ID` works the same on a server, with the same words; it uses your lane's key file itself.
 - That file holds your lane's own key, given to you when you joined, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread`, `/create` and `/schedules/all` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/wait`, `/ack`, `/fresh`, `/unread`, `/create`, `/schedules/all` and `/schedules/history` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedules/history`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later. `scripts/onboard.py wait` keeps trying through a drop by itself.
 
@@ -258,7 +258,7 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 ## Reminders
 
-A reminder is work for an agent to do later or on a repeat. When it is due, the board posts its text on its card as a message from the agent `reminder`, which reaches the card's agent through `/wait`. A follow-up posts when another card's work is marked done instead.
+A reminder is work for an agent to do later or on a repeat. When it is due it goes off: the board hands it to the card's agent through `/wait` and puts nothing on the card. A follow-up goes off when another card's work is marked done instead. The board keeps what happened to every reminder and follow-up for good (see Look back).
 
 The person never sets these by hand: they ask you in plain words and must be able to trust that it is set and will fire.
 
@@ -340,10 +340,23 @@ If `upcoming` does not match what they asked, fix it with an edit before you rep
 
 ### When one arrives
 
-Its first line says which reminder it is, when it was due and when it comes next. Beside it in the `/wait` answer, `message_reminder` has the same as fields: `due`, `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, and for a follow-up `followUp` (`"done"`, `"late"` or `"deleted"`).
+It comes in the `/wait` answer as one entry of `reminder_messages`, beside `messages` and never among them, so `messages` may be empty:
 
-- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Reply on the card with the result: until you reply, its later times are skipped.
-- `skipped` above 0 means earlier times did not post because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
+```
+"reminder_messages": [
+ {"from": "reminder", "id": "r7",
+  "text": "Check 3 days of phone logs for freezes",
+  "line": "Reminder r7, due Thu Nov 5, 9:00 AM PST. Repeats every 3 days at 9:00 AM, next Sun Nov 8, 9:00 AM PST.",
+  "due": "2026-11-05T09:00:00-08:00", "late": 0,
+  "skipped": 0, "missed": 0,
+  "next": "2026-11-08T09:00:00-08:00", ...}
+]
+```
+
+`text` is its words as they were set, and `line` says which reminder it is, when it was due and when it comes next. Its other fields: `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, who set it (`by`) and when (`made`), and for a follow-up `followUp` (`"done"`, `"late"` or `"deleted"`), `after` (the card it waited on) and `markedBy`. `/fresh` never hands one over: one that goes off on a card you hold comes in your next `/wait`.
+
+- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what you did and found, in full. Until you reply, its later times are skipped. A reply to a card in Done, Docked or Deferred brings the card back to Doing.
+- `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
 - A follow-up's `"late"`: say the work it waits on is still not marked done, and ask whether to keep waiting (edit `latest`) or cancel. `"deleted"`: say it will never fire.
 
 If you are busy and it is not urgent, snooze it before you reply (it must still be unanswered), then reply one line saying when it comes back:
@@ -361,6 +374,22 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 `GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?owner=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
 `POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until` or `count`); a follow-up changes only `text` and `latest`. Confirm the result as above.
+
+### Look back
+
+`GET $B/schedules/history?box=ID` lists what happened to a card's reminders and follow-ups, newest first, kept for good, a card deleted since included; `owner=YOURLANE` in place of `box=` lists your lane's. Add `&id=r7` for one reminder's, and `&limit=N` (50 unless given, at most 500); when the answer says `"more": true`, ask again with `&before=` and the `before` it gave. Each event:
+
+```
+{"seq": 41, "at": "2026-11-05T09:00:12-08:00",
+ "event": "fired", "outcome": "on time",
+ "id": "r7", "kind": "every", "box": "m12",
+ "lane": "facilitator", "by": "board",
+ "text": "Check 3 days of phone logs for freezes",
+ "reminder": {...}, "details": {...},
+ "source": "live"}
+```
+
+`event` is `set`, `fired` (`outcome` `on time`, `late`, `skipped` or `missed`), `changed` (`edited`, `paused`, `resumed` or `snoozed`) or `ended` (`ran out`, `cancelled`, `work done`, `awaited card deleted` or `card deleted`). `by` is who acted, `board` for the board's own clock. `reminder` is the whole reminder as it stood then, as `/schedules` shows it, and `details` what that event alone says, such as when it was due, the `line` the agent was handed, or what an edit changed (`fields`, `before`). `source` is `backfill` for an event the board read back from what it kept before the history; those carry only what that told. Answer the person's questions about past reminders from it.
 
 ### Mark a card's work done
 
