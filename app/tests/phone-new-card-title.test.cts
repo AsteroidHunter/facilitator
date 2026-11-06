@@ -96,8 +96,9 @@ test("the plus's own tap does the focus, with nothing deferred", () => {
   // a second press while the card is on its way takes the keyboard up again too
   const pending = body.slice(body.indexOf("if (pendingCreate())"), body.indexOf('const op = mintOp("create"'));
   assert.match(pending, /catchTitle\(\)/);
-  // it is the click of the plus, the tap itself
-  assert.match(PHONE, /getElementById\("tikadd"\)\.addEventListener\("click", createCard\)/);
+  // it is the click of the plus, the tap itself, which makes the card once the row is still
+  // (dockStill, the plus takes no tap while the row is coming back)
+  assert.match(PHONE, /getElementById\("tikadd"\)\.addEventListener\("click", e => \{ if \(dockStill\(\)\) createCard\(e\); \}\)/);
 });
 
 test("the focus moves to the name once the card is drawn, and is let go on every miss", () => {

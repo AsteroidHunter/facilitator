@@ -1072,6 +1072,19 @@ const OPS_MAX = 50;
 // shared with the desktop in card-logic.js
 const OP_GIVE_UP_MS = 15 * 60 * 1000;
 const OP_ASK_MAX = 32;                       // receipts one reading may ask after, the board's own cap
+// a new card's request that did not get through is sent again only while it is still the press
+// that made it: this page has not been reloaded since, the project it was pressed on is the one
+// on screen, and the press is under CREATE_RESEND_MS old. past any of those the reader has moved
+// on, and a card landing then would be an empty one in a project they are no longer in. nothing
+// more is sent for it: it is kept as unsure, and every reading asks the board for its receipt, so
+// a card that did land after all is shown as any other late one is. a send is not held to this:
+// its words are the reader's own, and they are sent however long the retries take (OP_GIVE_UP_MS)
+const CREATE_RESEND_MS = 15 * 1000;
+const CREATE_MOVED_ON = "the reader moved on before the card was made";
+function createPressOver(op: PhoneOpOf<"create">){
+  if (op.fresh === false || homeOpen || activeOwner !== op.owner) return CREATE_MOVED_ON;
+  return Date.now() - op.ts > CREATE_RESEND_MS ? "no answer from the board for a few seconds" : "";
+}
 // pending: being sent and resent. unsure: no more sends, the outcome unknown,
 // kept and asked about. failed: the board refused it or has no receipt inside
 // the window where that proves it never landed
@@ -1148,6 +1161,10 @@ function runOps(lane: string){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
         if (!op) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
+        if (op.kind === "create"){
+          const over = createPressOver(op);
+          if (over){ markUnsure(op, over); continue; }
+        }
         if (await tryOp(op) === "retry"){
           op.waiting = true;
           drawOpState(op);
@@ -1280,7 +1297,7 @@ function markUnsure(op: PhoneOp, why: string){
   if (op.kind === "create"){
     letGoTitleCatch();
     drawCreatePending();
-    drawerNote("Could not confirm the card was made; it will show here if it was");
+    if (why !== CREATE_MOVED_ON) drawerNote("Could not confirm the card was made; it will show here if it was");
   } else {
     const el = els[op.box];
     if (el) drawSent(el, op.box);
@@ -1298,12 +1315,13 @@ function failOp(op: PhoneOp, why: string, by?: string){
   tracePhone("note", "operation", { op: op.id, box: op.box, outcome: "failed" });
   if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
   op.advance = false;
+  const was = op.why;
   op.state = "failed"; op.why = why; op.by = by || "phone";
   if (op.kind === "create"){
     ops = ops.filter(o => o !== op);
     letGoTitleCatch();
     drawCreatePending();
-    drawerNote("The card could not be made: " + why);
+    if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why);
   } else {
     const el = els[op.box];
     if (el) drawSent(el, op.box);
@@ -2598,7 +2616,7 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
     name.addEventListener("keyup", e => { if (e.key === "Enter" || e.key === " ") release(); });
   }
 }
-document.getElementById("tikadd")!.addEventListener("click", createCard);
+document.getElementById("tikadd")!.addEventListener("click", e => { if (dockStill()) createCard(e); });
 // the card held in its place after a send (holdListOrder) takes its real place on
 // a tap in the list; the cards around the one on show are the new neighbours once it has
 installHeldOrder(document.getElementById("tickets"), () => {
@@ -4970,6 +4988,13 @@ const DOCK_HIDE_MS = 400;   // the longest the move waits for the fade's end, wh
 const dockEl = document.getElementById("dock")!;
 const touchScreen = window.matchMedia! ? matchMedia("(pointer: coarse)") : { matches: false };
 let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockInset = 0, dockRise = 0, dockBand = 0;
+// the row takes no tap on its plus until it has been in one place for DOCK_STILL_MS: after a
+// send the keyboard goes down and the row comes back into its place under the finger of a
+// reader who is still moving on, and a tap landing then made a card nobody asked for. the
+// moment the row last came or went or moved is dockMovedAt
+const DOCK_STILL_MS = 450;
+let dockMovedAt = -Infinity;
+function dockStill(){ return !dockAway && !dockHeld() && performance.now() - dockMovedAt >= DOCK_STILL_MS; }
 // a field that takes typing; a switch or a button focused in the settings does not
 function typingFocus(){
   if (!document.hasFocus()) return false;   // back from another app the phone gives the page no keys until a tap, so a caret left in the box is not typing
@@ -5019,6 +5044,7 @@ function syncDock(obstructed: boolean | undefined, lifting: boolean, inset: numb
     typing && "field"].filter(Boolean).join("+"));
   if (away !== dockAway){
     dockAway = away;
+    dockMovedAt = performance.now();
     dockEl.classList.toggle("away", away);
     dockHidden = false;
     clearTimeout(dockTimer);
@@ -5033,6 +5059,7 @@ function placeDock(){
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
   dockRise = rise;
+  dockMovedAt = performance.now();
   dockEl.style.setProperty("--dock-rise", rise + "px");
 }
 // ---- the typing row: the plus steps aside for the text while the caret is in a card's box ----------
