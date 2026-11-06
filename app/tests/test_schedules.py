@@ -45,7 +45,8 @@ hands and the Mac's time zone fixed.
             refuses them and runs the rest
   details   a reminder that went off reaches the agent in reminder_messages, in
             /wait and never /fresh, with its words, a line on it and its
-            details; other answers keep their shape
+            details; /fresh with held=1 gives again the ones the claim handed
+            over, and nothing new; other answers keep their shape
   pause     pause, resume and edit, on the reminder's own card only
   done      a reminder going off leaves its card in its section, in Done too;
             the agent's reply to a claim that carried one brings a card in Done,
@@ -1346,6 +1347,26 @@ class Details(Base):
         self.assertEqual((got["box"], got["messages"], [r["text"] for r in got["reminder_messages"]]),
                          ("m1", [], ["Mid-work"]))
         self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 0, "claimed": 1})
+
+    def test_fresh_with_held_gives_again_what_the_claim_handed_over_and_nothing_new(self):
+        self.schedule({"text": "Handed", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.schedule({"text": "After the claim", "at": "2026-11-03T10:10"})
+        self.later(5 * MINUTE)
+        self.tick()
+        plain = {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []}
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator")[1], plain)
+        status, again = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        self.assertEqual((status, again), (200, {**plain, "reminder_messages": got["reminder_messages"]}))
+        # asking again hands nothing over: the reply answers the one handed over, and the other waits
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1], again)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Handled.")[0], 200)
+        self.assertEqual(self.posted(), ["After the claim"])
+        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1],
+                         {"messages": [], "message_via": [], "message_by": [], "message_agent": []})
 
     def test_a_reminder_beside_a_person_message_comes_in_its_own_list(self):
         # a first answer, so the card's answered batches are its own from here

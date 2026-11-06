@@ -28,8 +28,9 @@ then, but under the newer claim, whose turn answers it.
 A card whose turn was cut off by the operator's own end is dealt with when the
 operator comes back (cut_off_cards, again_text, worker_ended_text). The lane may
 still hold the card's claim, since nothing answered it, and then the card's title
-and the words still waiting on it are read from the board (GET /state) and given
-to the agent anew, with a line saying its earlier turn was lost. A card the lane
+and the words still waiting on it are read from the board (GET /state), with the
+reminders the claim handed over (GET /fresh with held=1), and given to the agent
+anew, with a line saying its earlier turn was lost. A card the lane
 no longer holds was answered by the agent itself, which is what an agent does
 before its turn is held open for a worker: its note is on the card, the worker
 died with the agent's program, and nothing would hand the card back. The agent
@@ -65,6 +66,9 @@ from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
+# a reminder's fields that are not among its details: the mark, its words and its
+# line, which have places of their own, and when it went off, which due and late say
+REMINDER_SHOWN = ("from", "text", "line", "ts")
 REFUSALS_SHOWN = 5      # refused titles one reply lists; the rest are counted
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
@@ -172,13 +176,45 @@ def _messages(texts, vias, bys, agents):
     return "\n\n".join(lines)
 
 
+def _detail(value):
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, dict):
+        return ", ".join("%s %s" % (name, _detail(inner)) for name, inner in value.items())
+    return str(value)
+
+
+def _reminders(entries):
+    """Each reminder or follow-up that went off on the card (reminder_messages),
+    marked as the board's and not the person's: the line the board wrote about
+    it, its words, and every detail beside them."""
+    parts = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        lines = ["%s from the board, not the person's words:" % ("Follow-up" if entry.get("followUp") else "Reminder")]
+        if entry.get("line"):
+            lines.append(entry["line"])
+        lines.append(entry.get("text") or "")
+        details = "; ".join("%s: %s" % (name, _detail(value)) for name, value in entry.items()
+                            if name not in REMINDER_SHOWN)
+        if details:
+            lines.append("Details: " + details)
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
+
+
 def prompt_text(claim):
     """The prompt for a claim the board handed over: the card's id and title,
-    then each message with how it was typed and who sent it. The last message
-    comes last."""
-    return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)", _messages(
-        claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
-        claim.get("message_agent") or []))
+    then each message with how it was typed and who sent it, the last message
+    last, then each reminder or follow-up that went off on the card."""
+    parts = [_messages(claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
+                       claim.get("message_agent") or []),
+             _reminders(claim.get("reminder_messages") or [])]
+    return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
+                                  "\n\n".join(p for p in parts if p))
 
 
 def more_text(card, fresh):
@@ -255,13 +291,15 @@ def cut_off_cards(board, lane, cut_off):
     words waiting on it are read off the board's state; where each was typed
     (the small card, voice) is not there, and what the person typed in the card's
     widget since comes from the check for new words, which hands it over once.
+    The reminders and follow-ups the claim handed over are never in the board's
+    state: the same check, asked with held=1, gives them again.
 
     The ids are the cards of cut_off the lane does not hold that the board shows
     with no words waiting: the agent answered each itself and held its turn open
     for a worker, which the restart ended. A card with words waiting is handed
     out by the board on its own, and a card the board does not show is gone.
     Raises BoardError when the board cannot be reached or refuses a call."""
-    status, fresh = board.call("GET", "/fresh", {"owner": lane})
+    status, fresh = board.call("GET", "/fresh", {"owner": lane, "held": "1"})
     if status != 200 or not isinstance(fresh, dict):
         raise BoardError("the board answered %s to the check for new words" % status)
     held = fresh.get("box")
@@ -275,9 +313,11 @@ def cut_off_cards(board, lane, cut_off):
         texts = [t for t in found.get("pendingTexts") or [] if isinstance(t, str)]
         by = list(found.get("pendingBy") or [])
         widget = [w for w in fresh.get("widget_messages") or [] if isinstance(w, dict)]
-        if texts or widget:
+        reminders = [r for r in fresh.get("reminder_messages") or [] if isinstance(r, dict)]
+        if texts or widget or reminders:
             claim = {"box": held, "title": found.get("title"), "messages": texts, "message_via": [],
-                     "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget}
+                     "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget,
+                     "reminder_messages": reminders}
     told = []
     for card in cut_off:
         found = boxes.get(card)

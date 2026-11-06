@@ -19,6 +19,9 @@ of the board on a free port in a /tmp folder, never 8877.
   card      on the scratch board the answer lands on the card, credited to
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
+  prompt    a reminder or follow-up that went off on the card is in the
+            agent's prompt, marked as the board's, with its line, its words
+            and its details, after the person's words when there are any
 
     python3 -B -m unittest tests/test_operator_acp.py -v
 """
@@ -285,6 +288,95 @@ class OneCard(unittest.TestCase):
         self.assertEqual(done["reply"], "ECHO: second thought")
         self.assertEqual(self.board.card(card)["reply"], "ECHO: second thought")
         self.assertFalse(self.board.holds_claim(self.lane))
+
+    def test_a_follow_up_that_went_off_reaches_the_agent_and_its_reply_answers_it(self):
+        card = self.board.new_card(self.lane, "Phone logs")
+        work = self.board.new_card(self.lane, "Fix the freeze")
+        latest = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 30 * 86400))
+        status, made = self.board.call("POST", "/schedule?box=%s&agent=opus" % card,
+                                       json.dumps({"text": "Check the logs again", "after": work, "latest": latest}))
+        self.assertEqual(status, 200, made)
+        status, marked = self.board.call("POST", "/work-done?box=%s&agent=opus" % work, "")
+        self.assertEqual((status, marked.get("posted")), (200, [made["id"]]), marked)
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], len(asked)), (card, 1), done)
+        self.assertTrue(asked[0].startswith(
+            'Card %s: Phone logs\n\nFollow-up from the board, not the person\'s words:\n'
+            'Follow-up %s: the work on "Fix the freeze" was marked done ' % (card, made["id"])), asked[0])
+        self.assertIn("\nCheck the logs again\nDetails: id: %s; " % made["id"], asked[0])
+        self.assertIn("; followUp: done; after: box %s, title Fix the freeze; markedBy: opus; " % work, asked[0])
+        self.assertTrue(done["reply"].startswith("ECHO: Details: id: "), done)
+        self.assertEqual(self.board.card(card)["reply"], done["reply"])
+        # the reply answered it: nothing waits for the lane, and the history says who answered
+        self.assertFalse(self.board.holds_claim(self.lane))
+        self.assertEqual(self.board.call("GET", "/unread?owner=" + self.lane)[1], {"queued": 0, "claimed": 0})
+        status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
+        self.assertEqual(status, 200, history)
+        answered = history["events"][0]
+        self.assertEqual((answered["event"], answered["by"], answered["details"]["line"]),
+                         ("answered", "fake", asked[0].split("\n")[3]))
+
+
+# a reminder and a follow-up as /wait hands them over in reminder_messages
+REMINDER = {"from": "reminder", "id": "r7", "due": "2026-11-05T09:00:00-08:00", "late": 0, "skipped": 0,
+            "missed": 1, "every": "3 days at 9:00 AM", "words": "every 3 days at 9:00 AM",
+            "next": "2026-11-08T09:00:00-08:00", "last": False, "zone": "America/Los_Angeles", "by": "opus",
+            "made": "2026-11-01T10:00:00-08:00", "snoozed": None,
+            "text": "Check 3 days of phone logs for freezes",
+            "line": "Reminder r7, due Thu Nov 5, 9:00 AM PST, missed once while the board was off. "
+                    "Repeats every 3 days at 9:00 AM, next Sun Nov 8, 9:00 AM PST.",
+            "ts": 1793120400.0}
+FOLLOW_UP = {"from": "reminder", "id": "r9", "due": "2026-11-05T11:00:00-08:00", "late": 0, "skipped": 0,
+             "missed": 0, "followUp": "done", "after": {"box": "m3", "title": "Fix the freeze"}, "markedBy": "opus",
+             "latest": "2026-11-20T17:00:00-08:00", "next": None, "last": True, "zone": "America/Los_Angeles",
+             "by": "opus", "made": "2026-11-02T10:00:00-08:00", "snoozed": None,
+             "text": "Check the phone logs again once the fix is in",
+             "line": 'Follow-up r9: the work on "Fix the freeze" was marked done Thu Nov 5, 11:00 AM PST.',
+             "ts": 1793127600.0}
+
+
+class Prompt(unittest.TestCase):
+    def test_a_claim_holding_only_a_reminder_gives_its_line_words_and_details(self):
+        claim = {"box": "m12", "title": "Phone logs", "messages": [], "message_via": [], "message_by": [],
+                 "message_agent": [], "reminder_messages": [REMINDER]}
+        self.assertEqual(cards.prompt_text(claim), (
+            "Card m12: Phone logs\n\n"
+            "Reminder from the board, not the person's words:\n"
+            "Reminder r7, due Thu Nov 5, 9:00 AM PST, missed once while the board was off. "
+            "Repeats every 3 days at 9:00 AM, next Sun Nov 8, 9:00 AM PST.\n"
+            "Check 3 days of phone logs for freezes\n"
+            "Details: id: r7; due: 2026-11-05T09:00:00-08:00; late: 0; skipped: 0; missed: 1; "
+            "every: 3 days at 9:00 AM; words: every 3 days at 9:00 AM; next: 2026-11-08T09:00:00-08:00; last: no; "
+            "zone: America/Los_Angeles; by: opus; made: 2026-11-01T10:00:00-08:00; snoozed: none"))
+        self.assertNotIn("Message from", cards.prompt_text(claim))
+
+    def test_a_claim_holding_both_gives_the_persons_words_then_each_reminder(self):
+        claim = {"box": "m12", "title": "Phone logs", "messages": ["and look at the battery too"],
+                 "message_via": ["mini"], "message_by": [None], "message_agent": [None],
+                 "reminder_messages": [REMINDER, FOLLOW_UP]}
+        text = cards.prompt_text(claim)
+        person, reminder, follow_up = text.split("\n\n")[1:]
+        self.assertEqual(person, "Message from the person, typed in the small card:\nand look at the battery too")
+        self.assertTrue(reminder.startswith("Reminder from the board, not the person's words:\nReminder r7, due "))
+        self.assertIn("\nCheck 3 days of phone logs for freezes\nDetails: id: r7;", reminder)
+        self.assertEqual(follow_up.split("\n")[:3], [
+            "Follow-up from the board, not the person's words:",
+            'Follow-up r9: the work on "Fix the freeze" was marked done Thu Nov 5, 11:00 AM PST.',
+            "Check the phone logs again once the fix is in"])
+        self.assertIn("; followUp: done; after: box m3, title Fix the freeze; markedBy: opus; "
+                      "latest: 2026-11-20T17:00:00-08:00; next: none; last: yes;", follow_up)
+
+    def test_a_claim_without_reminders_reads_as_it_always_did(self):
+        claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],
+                 "message_agent": [None]}
+        self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
 
 
 if __name__ == "__main__":

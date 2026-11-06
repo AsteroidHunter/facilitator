@@ -1212,7 +1212,7 @@ Endpoints:
   gives an agent its lane's key and the first word of the profile's name
   (none for no name), GET /remote/lane answers that lane's busy
   and listening state, and the agent routes answer for that lane alone
-  GET  /fresh?owner=O       -> while O's agent holds a card: any messages that
+  GET  /fresh?owner=O[&held=1] -> while O's agent holds a card: any messages that
                                landed on that card after the claim, handed over
                                and folded into the claim, so the one reply
                                covers them and nothing is delivered twice.
@@ -1224,7 +1224,11 @@ Endpoints:
                                spoken one and null for a big card one, and
                                message_by and message_agent as /wait has them.
                                A reminder that went off is never handed over
-                               here: it waits for the next /wait. A mini
+                               here: it waits for the next /wait. held=1 adds
+                               reminder_messages, as /wait has it, holding the
+                               reminders the claim handed over already, which
+                               the operator gives an agent again after a
+                               restart cut its turn off. A mini
                                message handed over here
                                becomes the newest message the claim covers, so
                                it is the one that decides /reply's 100 word cap,
@@ -7339,12 +7343,19 @@ def _get_fresh(q: Query, _):
         # a reminder that went off since the claim is never handed over here: it
         # waits in the card's reminder queue, and the claim the reply lets go
         # puts the card back in the lane's queue, so the next /wait hands it
-        # over with nothing folded into a reply written before it came
+        # over with nothing folded into a reply written before it came.
+        # held=1 gives again the reminders this claim handed over, as /wait
+        # gave them: the operator asks it for a card whose turn its restart
+        # cut off, since nothing else the board answers holds them. They were
+        # handed over already, so nothing new is
+        mids = set(fbox.get("reminder_held") or []) if q.one("held") == "1" else set()
+        again = [_reminder_entry(m) for m in fbox.get("reminder_pending") or [] if m.get("mid") in mids]
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
-                                **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {})})
+                                **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {}),
+                                **({"reminder_messages": again} if again else {})})
 
 
 def _get_thread(q: Query, _):
