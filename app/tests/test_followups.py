@@ -208,9 +208,9 @@ class Mark(Base):
         sends, queued = [], []
         real = S._reminder_deliver
 
-        def spy(box, s, line, meta):
+        def spy(box, s, line, meta, *more, **named):
             queued.append((box["id"], meta["followUp"]))
-            return real(box, s, line, meta)
+            return real(box, s, line, meta, *more, **named)
         with mock.patch.object(S, "_post_send", lambda *a: sends.append(a)), \
                 mock.patch.object(S, "_reminder_deliver", spy):
             self.mark()
