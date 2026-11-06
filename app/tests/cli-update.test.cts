@@ -45,7 +45,7 @@ const REAL_PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 // uv runs in data/, where .venv is made; the requirements come from app/
 const VENV_CALL = "venv --clear --managed-python --python 3.14.10 .venv";
 const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14.10", VENV_CALL,
-  `pip sync --require-hashes --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
+  `pip sync --require-hashes --require-build-hashes --build-constraints ${path.join(world.user, "app", "build-constraints.txt")} --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
 function fakeUv({ failSync = false, version = "0.13.7" }: { failSync?: boolean; version?: string } = {}) {
   return [
     "#!/bin/sh",

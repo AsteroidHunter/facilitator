@@ -114,7 +114,9 @@ async function drive(dir: string, body: string): Promise<AppPythonResult> {
 
 const VENV_CALL = `${UV} venv --clear --managed-python --python 3.14.10 .venv`;
 const INSTALL_CALL = `${UV} python install --no-bin 3.14.10`;
-const SYNC_CALL: (dir: string) => string = dir => `${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`;
+// every sync checks the build tools too, against build-constraints.txt beside requirements.txt
+const BUILD_PINS: (dir: string) => string = dir => `--require-build-hashes --build-constraints ${path.join(dir, "build-constraints.txt")}`;
+const SYNC_CALL: (dir: string) => string = dir => `${UV} pip sync --require-hashes ${BUILD_PINS(dir)} --python .venv/bin/python ${path.join(dir, "requirements.txt")}`;
 const lines: (res: AppPythonResult) => string[] = res => res.calls.map(c => c.join(" "));
 
 test("the Python .venv is on is read from pyvenv.cfg, and a python3 that cannot run reads as none", async () => {
@@ -311,7 +313,7 @@ const leftBeside: (dir: string) => Promise<string[]> = async dir =>
   (await fs.readdir(data(dir))).filter(name => name.startsWith(".facilitator-venv")).sort();
 const LIFT_CALLS = (dir: string) => [`${UV} python install --no-bin 3.14.10`,
   `${UV} venv --relocatable --managed-python --python 3.14.10 .facilitator-venv-new`,
-  `${UV} pip sync --require-hashes --python .facilitator-venv-new/bin/python ${path.join(dir, "requirements.txt")}`];
+  `${UV} pip sync --require-hashes ${BUILD_PINS(dir)} --python .facilitator-venv-new/bin/python ${path.join(dir, "requirements.txt")}`];
 
 test("restart, and run, move a .venv on a 3.14 older than 3.14.10 onto 3.14.10 before the board starts, building it beside the old one", async () => {
   for (const [command, started] of [["restart", "restart on 3.14.10"], ["run", "run on 3.14.10"]]) {
