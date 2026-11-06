@@ -41,11 +41,11 @@ STEPS = (
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     -- one row for each thing that happened to a reminder or a follow-up:
     --   ts        when it happened, seconds since 1970
-    --   event     set, fired, changed or ended
+    --   event     set, fired, answered, changed or ended
     --   outcome   for fired: on time, late, skipped or missed; for changed:
     --             edited, paused, resumed or snoozed; for ended: ran out,
     --             cancelled, work done, awaited card deleted or card deleted;
-    --             empty for set
+    --             empty for set and answered
     --   reminder  its id (r7); kind once, every or after (a follow-up)
     --   box, lane the card it is on, and that card's lane then
     --   actor     who acted: the agent's name, or board for the board's own clock

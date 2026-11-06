@@ -389,7 +389,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
  "source": "live"}
 ```
 
-`event` is `set`, `fired` (`outcome` `on time`, `late`, `skipped` or `missed`), `changed` (`edited`, `paused`, `resumed` or `snoozed`) or `ended` (`ran out`, `cancelled`, `work done`, `awaited card deleted` or `card deleted`). `by` is who acted, `board` for the board's own clock. `reminder` is the whole reminder as it stood then, as `/schedules` shows it, and `details` what that event alone says, such as when it was due, the `line` the agent was handed, or what an edit changed (`fields`, `before`). `source` is `backfill` for an event the board read back from what it kept before the history; those carry only what that told. Answer the person's questions about past reminders from it.
+`event` is `set`, `fired` (`outcome` `on time`, `late`, `skipped` or `missed`), `answered` (the agent replied to the claim that handed it over), `changed` (`edited`, `paused`, `resumed` or `snoozed`) or `ended` (`ran out`, `cancelled`, `work done`, `awaited card deleted` or `card deleted`). `by` is who acted, `board` for the board's own clock. `reminder` is the whole reminder as it stood then, as `/schedules` shows it, and `details` what that event alone says, such as when it was due, the `line` the agent was handed, or what an edit changed (`fields`, `before`). `source` is `backfill` for an event the board read back from what it kept before the history; those carry only what that told. Answer the person's questions about past reminders from it.
 
 ### Mark a card's work done
 

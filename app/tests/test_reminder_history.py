@@ -8,6 +8,9 @@ demo's, the Mac in Phoenix, the schedules' clock in the test's hands.
             reminder as it stood, its card and lane, when and who acted
   repeat    a repeat goes off late after the board was off, with the times it
             passed over as missed, skips while its last post waits, and runs out
+  answered  the agent's reply to the claim that handed a post over is an
+            event, with the post, the line handed over and the reply; a reply
+            that answered none records none, nor does one whose save fails
   changes   an edit (what it changed and what it was), a pause, a resume, a
             snooze and a cancel, each with the agent that asked
   follow    a follow-up goes off when the work is marked done and ends with
@@ -110,11 +113,76 @@ class Repeat(Base):
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.events(f"box=m1&id={sid}"),
                          [("set", "", "opus"), ("fired", "on time", "board"), ("fired", "skipped", "board"),
-                          ("fired", "on time", "board"), ("ended", "ran out", "board")])
+                          ("answered", "", "claude"), ("fired", "on time", "board"), ("ended", "ran out", "board")])
         events = list(reversed(self.history()["events"]))
         self.assertTrue(events[1]["reminder"]["waiting"], "the repeat as it stood had its post waiting")
         self.assertEqual((events[2]["details"]["waiting"], events[2]["details"]["due"]),
                          (post, "2026-11-03T12:00:00-07:00"))
+        self.assertEqual(events[3]["details"]["mid"], post)
+        self.assertNotIn("waiting", events[3]["reminder"], "the repeat as it stood after the reply still waited")
+
+
+class Answered(Base):
+    def claim(self, agent="sonnet"):
+        # the name the listener gives is the lane's from then on; later tests start without one
+        self.addCleanup(S._agent_names.pop, "facilitator", None)
+        status, got = self.wait(f"owner=facilitator&timeout=2&agent={agent}")
+        self.assertEqual((status, got.get("box")), (200, "m1"), got)
+        self.assertEqual(self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")[0], 200)
+        return got
+
+    def test_the_reply_to_the_claim_that_handed_it_over_is_an_answered_event(self):
+        sid = self.schedule({"text": "Check the logs", "every": "day at 10:30 AM"})[1]["id"]
+        self.later(30 * MINUTE)
+        self.assertEqual(self.tick(), 1)
+        post = S._box("m1")["reminder_pending"][0]
+        got = self.claim()
+        self.assertEqual([r["id"] for r in got["reminder_messages"]], [sid])
+        self.later(MINUTE)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Logs checked.")[0], 200)
+        self.assertEqual(self.events(), [("set", "", "opus"), ("fired", "on time", "board"),
+                                         ("answered", "", "sonnet")])
+        answered = self.history()["events"][0]
+        self.assertEqual((answered["id"], answered["kind"], answered["box"], answered["lane"], answered["text"],
+                          answered["source"], answered["at"]),
+                         (sid, "every", "m1", "facilitator", "Check the logs", "live", "2026-11-03T10:31:00-07:00"))
+        self.assertEqual(answered["details"], {"mid": post["mid"], "due": "2026-11-03T10:30:00-07:00",
+                                               "line": post["line"], "reply": S._box("m1")["reply_id"]})
+        self.assertEqual((answered["reminder"]["id"], "waiting" in answered["reminder"]), (sid, False))
+
+    def test_a_reminder_let_go_after_it_went_off_keeps_its_id_and_words(self):
+        sid = self.schedule({"text": "Once only", "at": "2026-11-03T10:05"})[1]["id"]
+        self.later(5 * MINUTE)
+        self.tick()
+        self.claim()
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Done.")[0], 200)
+        answered = self.history()["events"][0]
+        self.assertEqual((answered["event"], answered["id"], answered["kind"], answered["text"], answered["reminder"]),
+                         ("answered", sid, "once", "Once only", {"id": sid, "text": "Once only"}))
+
+    def test_a_reply_that_answered_no_reminder_records_none(self):
+        self.page("POST", "/send", "box=m1", b"Start on this")
+        self.claim()
+        self.schedule({"text": "Mid-work", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        went_off = [("set", "", "opus"), ("fired", "on time", "board"), ("ended", "ran out", "board")]
+        self.assertEqual(self.events(), went_off)
+        # it went off after the claim, so the reply answers the person's words alone
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Started.")[0], 200)
+        self.assertEqual(self.events(), went_off)
+        # the next claim hands it over, and the reply to that one answers it
+        self.answer()
+        self.assertEqual(self.events(), went_off + [("answered", "", "claude")])
+
+    def test_a_reply_whose_save_fails_records_nothing(self):
+        self.schedule({"text": "Careful", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.claim()
+        with mock.patch.object(S, "_durable_fsync", side_effect=OSError(5, "disk")):
+            self.assertNotEqual(self.agent("POST", "/reply", "box=m1", b"Done.")[0], 200)
+        self.assertNotIn("answered", [event for event, _, _ in self.events()])
 
 
 class Changes(Base):
