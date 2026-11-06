@@ -4,7 +4,9 @@ board is in test_remote_board.py.
 
   pair      with no --name, pair says in one line that the name is needed and
             how to give it, and changes nothing; with no board running, pair
-            says to start it and prints no code; a stray word is refused
+            says to start it and prints no code; a stray word is refused; a
+            running board older than the setup program's SHA-256 is to be
+            restarted, and no line or code is printed
   add       retired: it says the board no longer logs in to servers, points
             at pair, and changes nothing
   list      no servers, and servers read from the file while the board is down
@@ -17,6 +19,7 @@ board is in test_remote_board.py.
     python3 -B -m unittest tests/test_remote_cli.py
 """
 
+import http.server
 import json
 import os
 import shutil
@@ -24,6 +27,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -47,6 +51,7 @@ class RemoteCommand(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
+        self.port = port
         (self.data / "run.config.json").write_text(json.dumps({"port": port, "lanes": []}))
         self.cli_path = outer / "app" / "facilitator"
         self.env = {**os.environ, "HOME": str(self.root / "mac"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -82,6 +87,31 @@ class RemoteCommand(unittest.TestCase):
         self.assertNotIn("Pairing code", said)
         self.assertEqual(self.cli("remote", "pair", "--name")[0], 1)
         self.assertEqual(self.cli("remote", "pair", "you@lab")[0], 1)
+
+    def test_pair_asks_for_a_restart_of_a_board_older_than_the_check(self):
+        class OldBoard(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                raw = json.dumps({"code": "ABCD-EFGH-JKLM", "minutes": 10, "port": 8870,
+                                  "addresses": ["100.64.0.1"]}).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        board = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), OldBoard)
+        threading.Thread(target=board.serve_forever, daemon=True).start()
+        try:
+            code, said = self.cli("remote", "pair", "--name", "lab")
+        finally:
+            board.shutdown()
+            board.server_close()
+        self.assertEqual(code, 1)
+        self.assertEqual(said.strip(), "⚠ The running board is older than this command.\n"
+                                       "  Restart it with facilitator restart, then pair again.")
 
     def test_add_is_retired_and_changes_nothing(self):
         code, said = self.cli("remote", "add", "you@lab")

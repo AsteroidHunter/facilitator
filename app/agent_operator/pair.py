@@ -4,10 +4,12 @@
 The owner runs it here, logged in to this server by hand, with the line
 `facilitator remote pair` prints on the Mac:
 
-    curl -fsS --noproxy '*' http://ADDRESS:8870/remote/setup | python3 - http://ADDRESS:8870
+    curl -fsS --noproxy '*' http://ADDRESS:8870/remote/setup | python3 -c "CHECK" http://ADDRESS:8870 SHA256
 
-It asks for the pairing code printed with that line, trades it at the
-board's agent door for this server's own key, puts the skill, the runbook
+where CHECK runs this program only when its SHA-256 is the SHA256 after it,
+the one the Mac printed. It asks for the pairing code printed with that line,
+trades it at the board's agent door for this server's own key, checks the
+files that come with the key against FILES_SHA256, puts the skill, the runbook
 and the docs in ~/.facilitator/skill and the operator in
 ~/.facilitator/operator, links the skill where Claude Code and Codex look for
 skills (never over anything else), stops the link program of an earlier
@@ -21,6 +23,7 @@ a new code to bring a newer skill here or to pair afresh.
 Runs on python3 3.7 and newer, standard library only."""
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -46,6 +49,11 @@ KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 # no proxy, ever: a proxy named in this account's settings would be handed
 # the pairing code and the key that comes back
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# the SHA-256 of the files the board sends with this server's key, which the
+# board writes in here as its door hands this program out. The pairing line
+# ran this program only when its own SHA-256 was the one the Mac printed, so
+# files that do not match this are refused before anything is written
+FILES_SHA256 = ""
 
 
 def say(line=""):
@@ -135,6 +143,8 @@ def trade(board, code):
             or not isinstance(said.get("name"), str) or not isinstance(said.get("files"), dict)
             or not KEY_SHAPE.fullmatch(said["key"])):
         stop("The board's answer could not be read; nothing was changed here.")
+    if hashlib.sha256(json.dumps(said["files"], sort_keys=True).encode()).hexdigest() != FILES_SHA256:
+        stop("The files that came back did not match the ones on your Mac, so nothing was changed here.")
     return said
 
 
@@ -266,7 +276,7 @@ def start_operator(top):
 
 def main(argv):
     if len(argv) != 2:
-        stop("usage: curl -fsS --noproxy '*' BOARD/remote/setup | python3 - BOARD",
+        stop("usage: curl -fsS --noproxy '*' BOARD/remote/setup | python3 -c \"CHECK\" BOARD SHA256",
              "Run the line `facilitator remote pair` prints on the Mac.")
     board = board_url(argv[1])
     code = read_code()

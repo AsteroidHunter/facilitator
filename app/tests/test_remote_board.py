@@ -7,8 +7,11 @@ anywhere: the server side connects out to the door, as on a real server.
   name      with no name, `facilitator remote pair` and the board's own
             /remote/pair/new both refuse, and no server or door changes
   pair      `facilitator remote pair --name lab` prints the line to run on the
-            server and a code; that line, run in a terminal there with the code typed at
+            server and a code; the line with another SHA-256 in it runs
+            nothing and says so, and the code still works; the line, run in a
+            terminal there with the code typed at
             its prompt, fetches the setup program from the door with no key,
+            runs it only as the SHA-256 the line carries, checks its files,
             trades the code for the server's key, puts the skill, the runbook
             and the docs in ~/.facilitator/skill for the account alone, links
             the skill and starts the link, which connects; the Mac keeps the
@@ -33,6 +36,7 @@ anywhere: the server side connects out to the door, as on a real server.
     python3 -B -m unittest tests/test_remote_board.py
 """
 
+import hashlib
 import json
 import os
 import pty
@@ -361,7 +365,8 @@ class ServerEndToEnd(unittest.TestCase):
         # pair: the line and the code, printed on the Mac
         paired = self.cli("remote", "pair", "--name", "lab")
         self.assertEqual(paired.returncode, 0, paired.stdout + paired.stderr + self.board_log())
-        line = re.search(r"curl -fsS --noproxy '\*' (http://\S+)/remote/setup \| python3 - (http://\S+)", paired.stdout)
+        line = re.search(r"curl -fsS --noproxy '\*' (http://\S+)/remote/setup \| python3 -c \"[^\"]+\" "
+                         r"(http://\S+) ([0-9a-f]{64})$", paired.stdout, re.M)
         code = re.search(r"Pairing code: (\S+)", paired.stdout).group(1)
         self.assertEqual(line.group(1), f"http://127.0.0.1:{self.door}")
         self.assertEqual(line.group(1), line.group(2))
@@ -369,11 +374,22 @@ class ServerEndToEnd(unittest.TestCase):
         door = f"http://127.0.0.1:{self.relay.port}"
         with NO_PROXY.open(door + "/remote/setup", timeout=10) as r:
             setup = r.read()
-        self.assertEqual(setup, (CLONE / "app/agent_operator/pair.py").read_bytes())
+        # pair.py with the SHA-256 of the pairing's files written in, and the
+        # line carries the SHA-256 of that
+        self.assertEqual(hashlib.sha256(setup).hexdigest(), line.group(3))
+        files = re.search(rb'\nFILES_SHA256 = "([0-9a-f]{64})"\n', setup)
+        self.assertEqual(setup.replace(files.group(0), b'\nFILES_SHA256 = ""\n'),
+                         (CLONE / "app/agent_operator/pair.py").read_bytes())
         # the owner's one line, in a terminal on the server, the code typed
         # at its prompt: the program comes in on standard input, so the code
         # has to come from the terminal
         printed = line.group(0).replace(line.group(1), door)
+        # with another SHA-256 in it, the line runs nothing, writes nothing
+        # and leaves the code unused
+        status, shown = self.in_terminal(printed.replace(line.group(3), "0" * 64), code)
+        self.assertEqual(status, 1, shown)
+        self.assertEqual(shown.strip(), "The setup program did not match the one on your Mac, so nothing was run.")
+        self.assertFalse((self.home / ".facilitator").exists())
         status, shown = self.in_terminal(printed, code)
         self.assertEqual(status, 0, shown)
         self.assertIn("Pairing code from the Mac:", shown)

@@ -829,6 +829,69 @@ test("an unsigned commit that adds a key to the list is refused, and the key it 
   assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
 });
 
+// a branch off main in dev, its commits each signed with the key given or
+// unsigned for null, then merged into main by the maintainer's signed merge,
+// as a release merges premain, and pushed
+async function mergedRelease(world: CliUpdateWorld, commits: [Record<string, string>, CliUpdateKey | null][]) {
+  await world.mustGit(world.dev, "pull", "--ff-only");
+  await world.mustGit(world.dev, "checkout", "-q", "-b", "premain");
+  for (const [files, key] of commits) {
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(world.dev, name), text);
+    await world.mustGit(world.dev, "add", "-A");
+    if (key) await world.mustGit(world.dev, "-c", `user.signingkey=${key.file}`, "commit", "-q", "-m", "On premain");
+    else await world.mustGit(world.dev, "commit", "-q", "--no-gpg-sign", "-m", "On premain");
+  }
+  await world.mustGit(world.dev, "checkout", "-q", "main");
+  await world.mustGit(world.dev, "merge", "-q", "--no-ff", "-S", "-m", "Release", "premain");
+  await world.mustGit(world.dev, "branch", "-q", "-D", "premain");
+  await world.mustGit(world.dev, "push", "origin", "main");
+  assert.match(await world.mustGit(world.dev, "cat-file", "commit", "HEAD"), /^gpgsig /m, "the merge is signed");
+  return world.mustGit(world.dev, "rev-parse", "HEAD");
+}
+
+test("a signed merge does not trust a key an unsigned commit inside it added, until a signed commit puts the list back", async () => {
+  const world = await makeWorld();
+  const stranger = await makeKey(world, "stranger");
+  await mergedRelease(world, [[{ "app/update-signers": `${world.key!.line}\n${stranger.line}\n`,
+    "app/index.html": page("v0.2.2") }, null]]);
+  await assertRefused(world, UNSIGNED);
+
+  await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
+  await assertRefused(world, UNSIGNED);
+  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
+
+  // the maintainer signs the list back to what it was: that commit is taken,
+  // and the key the unsigned commit added counts for nothing after it
+  const back = await world.push({ "app/update-signers": `${world.key!.line}\n` }, "Put the list back");
+  await world.push({ "app/index.html": page("v0.2.4") }, "Signed by the added key again", { key: stranger });
+  const result = await world.update();
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(await world.head(), back);
+  assert.ok(result.stdout.includes(WAITS + "\n"), result.stdout);
+});
+
+test("a commit a listed key signed does not trust a key an unsigned commit before it added", async () => {
+  const world = await makeWorld();
+  const stranger = await makeKey(world, "stranger");
+  await world.push({ "app/update-signers": `${world.key!.line}\n${stranger.line}\n` }, "Add a key", { key: null });
+  await world.push({ "app/index.html": page("v0.2.2") }, "Release");
+  await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
+  await assertRefused(world, UNSIGNED);
+  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
+});
+
+test("a key a listed key signed onto the list counts inside a signed merge, with unsigned commits beside it", async () => {
+  const world = await makeWorld();
+  const next = await makeKey(world, "next");
+  await mergedRelease(world, [[{ "app/update-signers": `${world.key!.line}\n${next.line}\n` }, world.key!],
+    [{ "app/index.html": page("v0.2.2") }, null]]);
+  const signed = await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the next key", { key: next });
+  const result = await world.update();
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(await world.head(), signed);
+  assert.match(result.stdout, /New version: v0\.2\.3\n/);
+});
+
 test("a signed commit that changes the list is accepted, and the next update uses the new list", async () => {
   const world = await makeWorld();
   const next = await makeKey(world, "next");

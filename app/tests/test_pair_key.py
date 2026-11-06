@@ -11,12 +11,20 @@ only when it is the shape of the board's keys.
             the skill with its link.* files, is moved over by pairing again:
             the old program is stopped and removed with its files, and the
             operator is put in ~/.facilitator/operator and started
+  files     files that are not the ones whose SHA-256 the door wrote in the
+            program stop with one line, before anything is written here
+  line      the pairing line runs the program curl fetched only when its
+            SHA-256 is the one after it, in sh, bash and zsh: another program
+            says so in one line and runs nothing; the right one runs with the
+            board's address as its one argument
 
     python3 -B -m unittest tests/test_pair_key.py
 """
 
 import contextlib
+import hashlib
 import http.server
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -37,6 +45,10 @@ HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
 PAIR = CLONE / "app" / "agent_operator" / "pair.py"
 UNREADABLE = "The board's answer could not be read; nothing was changed here."
+NOT_THE_FILES = "The files that came back did not match the ones on your Mac, so nothing was changed here."
+NOT_THE_PROGRAM = "The setup program did not match the one on your Mac, so nothing was run."
+sys.path.insert(0, str(CLONE / "app"))
+import operator_link  # noqa: E402
 
 # the operator, stood in for: started, it says it is connected
 LINK = ("import json, os, sys\n"
@@ -71,19 +83,39 @@ class Board(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+# the files the stand-in board sends with the key, whose SHA-256 the door
+# writes in the program it hands out
+FILES = {"app/agent_operator/agent_operator.py": [LINK, 0o700]}
+
+
+def filled(files=FILES):
+    """The setup program as the door hands it out with those files."""
+    text = PAIR.read_bytes()
+    assert operator_link.FILES_LINE in text
+    return text.replace(operator_link.FILES_LINE,
+                        b'\nFILES_SHA256 = "' + operator_link.files_digest(files).encode() + b'"\n', 1)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     key = None
     seen = []
+    files = FILES
+    program = b""
 
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("content-length", str(len(Handler.program)))
+        self.end_headers()
+        self.wfile.write(Handler.program)
 
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         Handler.seen.append((self.command, self.path, self.headers.get("authorization")))
-        files = {"app/agent_operator/agent_operator.py": [LINK, 0o700]}
-        raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": files}).encode()
+        raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": Handler.files}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(raw)))
@@ -100,20 +132,25 @@ def free_port():
 class ServerKey(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="pk-", dir="/tmp")).resolve()
+        self.work = Path(tempfile.mkdtemp(prefix="pk-work-", dir="/tmp")).resolve()
         self.board = Board(("127.0.0.1", free_port()), Handler)
         self.door = f"http://127.0.0.1:{self.board.server_address[1]}"
         threading.Thread(target=self.board.serve_forever, daemon=True).start()
-        Handler.key, Handler.seen = None, []
+        Handler.key, Handler.seen, Handler.files, Handler.program = None, [], FILES, b""
 
     def tearDown(self):
         self.board.shutdown()
         self.board.server_close()
         shutil.rmtree(self.home, ignore_errors=True)
+        shutil.rmtree(self.work, ignore_errors=True)
 
     def pair(self):
-        """The setup program as the owner runs it, the code on standard input
-        since there is no terminal: a session of its own has none."""
-        return subprocess.run([sys.executable, "-B", str(PAIR), self.door], input="CODE-1234\n",
+        """The setup program as the door hands it out and the owner runs it,
+        the code on standard input since there is no terminal: a session of
+        its own has none."""
+        program = self.work / "pair.py"
+        program.write_bytes(filled())
+        return subprocess.run([sys.executable, "-B", str(program), self.door], input="CODE-1234\n",
                               env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True,
                               timeout=60, start_new_session=True)
 
@@ -153,6 +190,49 @@ class ServerKey(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(held).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(held.parent).st_mode), 0o700)
         self.assertEqual(Handler.seen, [("POST", "/remote/pair", "Bearer CODE-1234")])
+
+    def test_files_that_are_not_the_ones_the_program_names_write_nothing(self):
+        Handler.key = secrets.token_urlsafe(32)
+        Handler.files = {"app/agent_operator/agent_operator.py": [LINK + "print('someone else')\n", 0o700]}
+        r = self.pair()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], NOT_THE_FILES)
+        self.assertNotIn(Handler.key, r.stdout + r.stderr)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+        # and the program as it is in the checkout, with no SHA-256 written in, takes none
+        Handler.files = FILES
+        unfilled = subprocess.run([sys.executable, "-B", str(PAIR), self.door], input="CODE-1234\n",
+                                  env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True,
+                                  timeout=60, start_new_session=True)
+        self.assertEqual(unfilled.stdout.strip().splitlines()[-1], NOT_THE_FILES)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_the_line_runs_only_the_program_the_mac_printed(self):
+        loader = importlib.machinery.SourceFileLoader("facilitator_cli", str(CLONE / "app" / "facilitator"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        cli = importlib.util.module_from_spec(spec)
+        loader.exec_module(cli)
+        marker = self.work / "ran"
+        right = f"import sys\nopen({str(marker)!r}, 'w').write(repr(sys.argv))\nprint('ran')\n".encode()
+        other = right.replace(b"print('ran')", b"print('someone else ran')")
+        shells = [s for s in ("/bin/sh", "/bin/bash", "/bin/zsh") if os.access(s, os.X_OK)]
+        self.assertTrue(shells)
+        for shell in shells:
+            for served, outcome in ((other, "refused"), (right, "ran")):
+                with self.subTest(shell=shell, program=outcome):
+                    if marker.exists():
+                        marker.unlink()
+                    Handler.program = served
+                    line = (f"curl -fsS --noproxy '*' {self.door}/remote/setup | python3 -c \"{cli.PAIR_CHECK}\" "
+                            f"{self.door} {hashlib.sha256(right).hexdigest()}")
+                    r = subprocess.run([shell, "-c", line], env={**os.environ, "HOME": str(self.home)},
+                                       capture_output=True, text=True, timeout=60, start_new_session=True)
+                    if outcome == "refused":
+                        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", NOT_THE_PROGRAM + "\n"))
+                        self.assertFalse(marker.exists(), "the other program ran")
+                    else:
+                        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "ran\n", ""))
+                        self.assertEqual(marker.read_text(), repr(["-c", self.door]))
 
     def test_a_server_paired_before_is_moved_over_by_pairing_again(self):
         top = self.home / ".facilitator"

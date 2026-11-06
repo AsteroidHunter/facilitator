@@ -306,7 +306,11 @@ class Gate(unittest.TestCase):
     def test_the_setup_program_needs_no_key_and_is_the_skills_own(self):
         status, body = call(self.gate, "GET", "/remote/setup", raw=True)
         self.assertEqual(status, 200)
-        self.assertEqual(body, (CLONE / operator_link.SETUP).read_bytes())
+        # pair.py, with the SHA-256 of the files a pairing hands out written in
+        written = b'\nFILES_SHA256 = "' + operator_link.files_digest(operator_link.bundle(CLONE)).encode() + b'"\n'
+        self.assertIn(written, body)
+        self.assertEqual(body.replace(written, operator_link.FILES_LINE),
+                         (CLONE / operator_link.SETUP).read_bytes())
         self.nothing_behind()
 
     def test_a_pairing_code_trades_for_a_server_key_once(self):
