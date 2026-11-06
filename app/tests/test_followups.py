@@ -12,10 +12,9 @@ demo's, the Mac in Phoenix.
             more than a year off, a reminder's times beside it, and latest
             without after each answer 400 in words
   mark      /work-done keeps the mark on the card, /props reads it, and every
-            follow-up waiting on that card posts at once on its own card, as
-            the agent "reminder", its first line saying what it waited on and
-            message_reminder beside it, a closed card coming out of Done; a
-            post is the board's own (scheduled)
+            follow-up waiting on that card goes off at once for its own card's
+            agent, in reminder_messages, its line saying what it waited on,
+            with nothing put on the card and a closed card left in Done
   not       closing the card, sending on it or a page asking fires nothing; a
             mark on a card nothing waits on changes nothing else; marking
             again posts nothing again; one set after a mark waits for the next
@@ -67,7 +66,9 @@ class Base(ts.Base):
         return self.agent("POST", "/work-done", f"box={box}&agent={who}")
 
     def texts(self, bid="m1"):
-        return [m["text"] for m in S._box(bid)["pending"]]
+        """Each follow-up that went off on the card and waits for its agent, as
+        the agent reads it: the board's line, then the words."""
+        return [m["line"] + "\n\n" + m["text"] for m in S._box(bid).get("reminder_pending") or []]
 
     def kept(self, bid="m1"):
         return [s["id"] for s in S._card_schedules(S._box(bid))]
@@ -174,39 +175,46 @@ class Mark(Base):
                                             'Tue Nov 3, 11:00 AM MST.\n\nTell the demo lane'])
         self.assertEqual(self.kept(), [other], "a follow-up stayed after it posted")
         self.assertEqual(self.kept("m3"), [])
-        self.assertEqual(S._box("m2")["pending"], [], "the marked card was posted on")
+        self.assertEqual(self.texts("m2"), [], "the marked card was handed one")
+        self.assertEqual((S._box("m1")["pending"], S._box("m3")["pending"]), ([], []), "a card was posted on")
 
     def test_the_listener_reads_it_as_the_reminder_with_its_details(self):
         sid = self.follow()[1]["id"]
         self.later(30 * MINUTE)
         self.mark()
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.assertEqual((got["box"], got["message_agent"]), ("m1", ["reminder"]))
-        self.assertEqual(got["message_reminder"], [{
-            "id": sid, "due": self.iso(self.now), "late": 0, "skipped": 0, "missed": 0, "followUp": "done",
-            "after": {"box": "m2", "title": "Second card"}, "markedBy": "codex",
+        self.assertEqual((got["box"], got["messages"], got["message_agent"]), ("m1", [], []))
+        entry = dict(got["reminder_messages"][0])
+        self.assertIsInstance(entry.pop("ts"), float)
+        self.assertEqual(entry, {
+            "from": "reminder", "id": sid, "due": self.iso(self.now), "late": 0, "skipped": 0, "missed": 0,
+            "followUp": "done", "after": {"box": "m2", "title": "Second card"}, "markedBy": "codex",
             "latest": "2026-11-10T17:00:00-07:00", "next": None, "last": True, "zone": "America/Phoenix",
-            "by": "opus", "made": self.iso(ts.local(2026, 11, 3, 10, 0)), "snoozed": None}])
+            "by": "opus", "made": self.iso(ts.local(2026, 11, 3, 10, 0)), "snoozed": None,
+            "text": "Start the dots build",
+            "line": f'Follow-up {sid}: the work on "Second card" was marked done Tue Nov 3, 10:30 AM MST.'})
 
-    def test_a_closed_card_comes_out_of_done(self):
+    def test_a_closed_card_stays_in_done_and_its_agent_is_handed_it(self):
         self.follow()
         self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
+        state = S._box("m1")["state"]
         self.mark()
         card = S._box("m1")
-        self.assertEqual((card["done"], card["state"]), (False, "queued"))
+        self.assertEqual((card["done"], card["state"], card["pending"]), (True, state, []))
         self.assertIn("m1", S._state["inbox"])
 
-    def test_the_post_is_the_boards_own(self):
+    def test_it_goes_off_through_the_reminder_queue_and_never_as_a_send(self):
         self.follow()
-        seen = []
-        real = S._post_send
+        sends, queued = [], []
+        real = S._reminder_deliver
 
-        def spy(q, text, extra=None):
-            seen.append((q.scheduled, q.one("agent"), extra["reminder"]["followUp"]))
-            return real(q, text, extra)
-        with mock.patch.object(S, "_post_send", spy):
+        def spy(box, s, line, meta):
+            queued.append((box["id"], meta["followUp"]))
+            return real(box, s, line, meta)
+        with mock.patch.object(S, "_post_send", lambda *a: sends.append(a)), \
+                mock.patch.object(S, "_reminder_deliver", spy):
             self.mark()
-        self.assertEqual(seen, [(True, "reminder", "done")])
+        self.assertEqual((sends, queued), ([], [("m1", "done")]))
 
     def test_the_lane_card_list_reads_the_mark_as_props_does(self):
         self.agent("POST", "/link", "from=m1&to=m2&agent=opus")
@@ -231,7 +239,7 @@ class NotFired(Base):
         self.assertEqual(self.page("POST", "/close", "box=m2")[1]["action"], "done")
         self.later(HOUR)
         self.assertEqual(self.tick(), 0)
-        self.assertEqual(S._box("m1")["pending"], [])
+        self.assertEqual(self.texts(), [])
         self.assertEqual(len(self.kept()), 1)
 
     def test_only_an_agent_marks_and_only_a_card_on_the_board(self):
@@ -315,7 +323,7 @@ class Later(Base):
             status, said = self.mark()
         self.assertEqual((status, said["posted"], said["later"]), (200, [], [sid]))
         self.assertEqual(self.saved_card("m2")["workDone"]["agent"], "codex", "the mark was not kept")
-        self.assertEqual(S._box("m1")["pending"], [])
+        self.assertEqual(self.texts(), [])
         self.assertEqual(self.tick(), 1)
         self.assertEqual(len(self.texts()), 1)
 
@@ -334,7 +342,7 @@ class Latest(Base):
         self.assertEqual((row["id"], row["next"], row["overdue"], row["upcoming"]),
                          (sid, None, self.iso(self.now), []))
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        meta = got["message_reminder"][0]
+        meta = got["reminder_messages"][0]
         self.assertEqual((meta["followUp"], meta["last"], meta["next"], meta["markedBy"], meta["due"]),
                          ("late", False, None, None, "2026-11-10T17:00:00-07:00"))
         self.later(30 * DAY)
@@ -348,7 +356,7 @@ class Latest(Base):
         self.now = ts.local(2026, 11, 20, 9, 0)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.tick(), 0)
-        self.assertEqual(self.wait("owner=facilitator&timeout=2&agent=claude")[1]["message_reminder"][0]["late"],
+        self.assertEqual(self.wait("owner=facilitator&timeout=2&agent=claude")[1]["reminder_messages"][0]["late"],
                          int(9 * DAY + 16 * HOUR))
 
     def test_a_new_latest_time_tells_it_again(self):
@@ -378,7 +386,7 @@ class Manage(Base):
         sid = self.follow()[1]["id"]
         self.assertEqual(self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")[0], 200)
         self.assertEqual(self.mark()[1]["posted"], [])
-        self.assertEqual(S._box("m1")["pending"], [])
+        self.assertEqual(self.texts(), [])
 
     def test_its_text_and_latest_change_and_nothing_else(self):
         sid = self.follow()[1]["id"]
@@ -466,7 +474,7 @@ class Deleted(Base):
         self.assertEqual(self.tick(), 1)
         self.assertTrue(self.texts()[0].startswith(f'Follow-up {sid}: "Second card" was deleted'))
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        meta = got["message_reminder"][0]
+        meta = got["reminder_messages"][0]
         self.assertEqual((meta["followUp"], meta["last"], meta["markedBy"]), ("deleted", True, None))
 
 
