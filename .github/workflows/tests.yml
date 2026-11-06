@@ -11,7 +11,9 @@ name: tests
 # list here. The browser suites stay local.
 #
 # The runner gets what ./install.sh would make for the tests: data/.venv built
-# by uv on Python 3.14 from app/requirements.txt, checked against its hashes.
+# by uv on Python 3.14 from app/requirements.txt, checked against its hashes,
+# with the tools that build a package from source checked against
+# app/build-constraints.txt.
 # One npm install: tools/typescript, from its lockfile, for
 # typescript-output.test.cts, which runs the TypeScript build check. No other
 # chosen test loads a package from npm.
@@ -70,7 +72,8 @@ jobs:
           cd data
           uv python install --no-bin 3.14
           uv venv --managed-python --python 3.14 .venv
-          uv pip sync --require-hashes --python .venv/bin/python ../app/requirements.txt
+          uv pip sync --require-hashes --require-build-hashes --build-constraints ../app/build-constraints.txt \
+            --python .venv/bin/python ../app/requirements.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install the TypeScript tools

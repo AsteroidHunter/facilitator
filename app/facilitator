@@ -3617,10 +3617,18 @@ def build_env(uv, have, quiet):
     return stopped
 
 
+# what every sync adds so the tools that build a package from source are
+# checked too: http-ece comes as source only, and building it fetches
+# setuptools, which --require-hashes does not cover. build-constraints.txt pins
+# each such tool with its fingerprints and says why
+BUILD_PINS = ("--require-build-hashes", "--build-constraints", str(HERE / "build-constraints.txt"))
+
+
 def ensure_env(uv, quiet=False):
     """Make .venv stand on Python APP_PYTHON with the pinned packages in it,
-    each file checked against the fingerprint requirements.txt gives it, so
-    nothing unlisted or changed goes in. A .venv already on it, or on a newer
+    each file checked against the fingerprint requirements.txt gives it (and
+    each build tool against build-constraints.txt), so nothing unlisted or
+    changed goes in. A .venv already on it, or on a newer
     3.14, is kept; one that is missing, broken, on an older 3.14 or on any other
     Python is built again, so every checkout runs the Python the board is tested
     on. The sync runs either way because it is idempotent and is how a changed
@@ -3636,7 +3644,7 @@ def ensure_env(uv, quiet=False):
             ok(f"Environment found in .venv (Python {have}).")
     else:
         stopped = build_env(uv, have, quiet)
-    done = run_held([uv, "pip", "sync", "--require-hashes", "--python", ".venv/bin/python",
+    done = run_held([uv, "pip", "sync", "--require-hashes", *BUILD_PINS, "--python", ".venv/bin/python",
                      str(HERE / "requirements.txt")])
     if done.returncode != 0:
         sys.exit(problem("uv could not sync requirements.txt.",
@@ -3708,7 +3716,7 @@ def build_beside(stop=False):
             ([uv, "python", "install", "--no-bin", APP_PYTHON], f"uv could not install Python {APP_PYTHON}"),
             ([uv, "venv", "--relocatable", "--managed-python", "--python", APP_PYTHON, VENV_NEW.name],
              "uv could not create the new .venv"),
-            ([uv, "pip", "sync", "--require-hashes", "--python", f"{VENV_NEW.name}/bin/python",
+            ([uv, "pip", "sync", "--require-hashes", *BUILD_PINS, "--python", f"{VENV_NEW.name}/bin/python",
               str(HERE / "requirements.txt")], "uv could not sync requirements.txt")):
         if run_held(argv).returncode != 0:
             shutil.rmtree(VENV_NEW, ignore_errors=True)

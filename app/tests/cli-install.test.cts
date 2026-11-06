@@ -34,7 +34,7 @@ async function freshClone() {
   const dir = path.join(clone, "app");
   await mkdir(dir, { recursive: true });
   for (const name of ["facilitator", "shell_integration.py", "claude-statusline.py", "data_folder.py",
-                      "run.config.example.json", "seed.example.json", "requirements.txt"]) {
+                      "run.config.example.json", "seed.example.json", "requirements.txt", "build-constraints.txt"]) {
     await copyFile(path.join(ROOT, name), path.join(dir, name));
   }
   await copyFile(path.join(ROOT, "..", "facilitator"), path.join(clone, "facilitator"));
@@ -296,7 +296,8 @@ test("install creates the environment and the config in one run, and no test pac
   const at: (line: string) => number = line => lines.indexOf(line);
   assert.ok(at(`${UV} python install --no-bin 3.14.10`) >= 0, lines.join(" | "));
   assert.ok(at(`${UV} python install --no-bin 3.14.10`) < at(`${UV} venv --clear --managed-python --python 3.14.10 .venv`), lines.join(" | "));
-  assert.ok(at(`${UV} venv --clear --managed-python --python 3.14.10 .venv`) < at(`${UV} pip sync --require-hashes --python .venv/bin/python ${path.join(dir, "requirements.txt")}`), lines.join(" | "));
+  assert.ok(at(`${UV} venv --clear --managed-python --python 3.14.10 .venv`) < at(`${UV} pip sync --require-hashes --require-build-hashes `
+    + `--build-constraints ${path.join(dir, "build-constraints.txt")} --python .venv/bin/python ${path.join(dir, "requirements.txt")}`), lines.join(" | "));
   // .venv is made in data/, beside app/, and never beside the code
   const venvCall = res.calls.findIndex(c => c[0] === UV && c[1] === "venv");
   assert.ok(venvCall >= 0);
@@ -304,25 +305,31 @@ test("install creates the environment and the config in one run, and no test pac
   assert.equal(require("node:fs").existsSync(path.join(dir, ".venv")), false, "a .venv beside the code");
 });
 
-test("every requirement is one exact version with the fingerprint of each of its files, and the sync demands them", async () => {
+test("every requirement and build tool is one exact version with the fingerprint of each of its files, and the sync demands them", async () => {
   const dir = await freshClone();
-  const text = await readFile(path.join(dir, "requirements.txt"), "utf8");
-  const entries = text.replace(/\\\n/g, " ").split("\n").filter(line => line.trim() && !line.startsWith("#"));
-  assert.ok(entries.length >= 11, `only ${entries.length} requirements`);
-  for (const entry of entries) {
-    const parts = entry.trim().split(/\s+/);
-    assert.match(parts[0], /^[A-Za-z0-9_.-]+==[0-9][A-Za-z0-9_.!+-]*$/, `not an exact version: ${entry.slice(0, 60)}`);
-    const hashes = parts.slice(1);
-    assert.ok(hashes.length >= 1, `${parts[0]} has no fingerprint`);
-    for (const hash of hashes) assert.match(hash, /^--hash=sha256:[0-9a-f]{64}$/, `${parts[0]}: ${hash}`);
-    assert.equal(new Set(hashes).size, hashes.length, `${parts[0]} lists a fingerprint twice`);
+  // requirements.txt holds the board's packages; build-constraints.txt the tools a
+  // package published as source only (http-ece) is built with
+  for (const [name, least] of [["requirements.txt", 11], ["build-constraints.txt", 1]] as const) {
+    const text = await readFile(path.join(dir, name), "utf8");
+    const entries = text.replace(/\\\n/g, " ").split("\n").filter(line => line.trim() && !line.startsWith("#"));
+    assert.ok(entries.length >= least, `only ${entries.length} entries in ${name}`);
+    for (const entry of entries) {
+      const parts = entry.trim().split(/\s+/);
+      assert.match(parts[0], /^[A-Za-z0-9_.-]+==[0-9][A-Za-z0-9_.!+-]*$/, `not an exact version: ${entry.slice(0, 60)}`);
+      const hashes = parts.slice(1);
+      assert.ok(hashes.length >= 1, `${parts[0]} has no fingerprint`);
+      for (const hash of hashes) assert.match(hash, /^--hash=sha256:[0-9a-f]{64}$/, `${parts[0]}: ${hash}`);
+      assert.equal(new Set(hashes).size, hashes.length, `${parts[0]} lists a fingerprint twice`);
+    }
+    assert.doesNotMatch(text, /^\s*-(?!-hash=)/m, `an option line (index, link, editable) is in ${name}`);
+    assert.doesNotMatch(text, /@\s*(git\+|https?:|file:)/, `an entry in ${name} comes from an address`);
   }
-  assert.doesNotMatch(text, /^\s*-(?!-hash=)/m, "an option line (index, link, editable) is in the requirements");
-  assert.doesNotMatch(text, /@\s*(git\+|https?:|file:)/, "a requirement comes from an address");
+  assert.match(await readFile(path.join(dir, "build-constraints.txt"), "utf8"), /^setuptools==/m, "setuptools, which builds http-ece, is not pinned");
 
   const res = await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install'])"));
   const sync = res.calls.find(c => c[0] === UV && c[1] === "pip" && c[2] === "sync");
-  assert.deepEqual(sync, [UV, "pip", "sync", "--require-hashes", "--python", ".venv/bin/python", path.join(dir, "requirements.txt")]);
+  assert.deepEqual(sync, [UV, "pip", "sync", "--require-hashes", "--require-build-hashes", "--build-constraints",
+                          path.join(dir, "build-constraints.txt"), "--python", ".venv/bin/python", path.join(dir, "requirements.txt")]);
 });
 
 test("uv is found before the Python is checked, so a missing Python can be left to uv", async () => {

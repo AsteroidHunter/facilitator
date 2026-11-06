@@ -66,6 +66,21 @@ test("the Intel libraries differ from the board's in cryptography alone, and eve
   assert.deepEqual([...new Set(differ)], ["cryptography"]);
 });
 
+test("the libraries install with every file and every build tool checked against a listed fingerprint", async () => {
+  const { installArgs, BUILD_CONSTRAINTS, REQUIREMENTS } = await import(PYTHON);
+  assert.equal(BUILD_CONSTRAINTS, path.join(path.dirname(BOARD_REQUIREMENTS), "build-constraints.txt"));
+  const tools = pins(BUILD_CONSTRAINTS);
+  assert.ok(Object.keys(tools).some(name => name.startsWith("setuptools==")), "setuptools, which builds http-ece, is not pinned");
+  for (const [name, hashes] of Object.entries(tools)) assert.ok(hashes.length > 0, `${name} has no hash`);
+  for (const chip of ["arm64", "x64"] as const) {
+    const args: string[] = installArgs("/runner/python3.14", "/target", chip);
+    assert.deepEqual(args.slice(0, 3), ["pip", "install", "--no-config"]);
+    for (const flag of ["--require-hashes", "--require-build-hashes"]) assert.ok(args.includes(flag), `${chip}: no ${flag}`);
+    assert.equal(args[args.indexOf("--build-constraints") + 1], BUILD_CONSTRAINTS);
+    assert.equal(args[args.indexOf("-r") + 1], REQUIREMENTS[chip]);
+  }
+});
+
 test("--arch names arm64 or x64, arm64 when absent, and nothing else", async () => {
   const { parseArch, CHIPS, DEFAULT_CHIP } = await import(ENV);
   assert.deepEqual(CHIPS, ["arm64", "x64"]);
