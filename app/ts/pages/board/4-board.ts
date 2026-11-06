@@ -3435,7 +3435,7 @@ async function doSend(id: string, opts: DeskSendOpts){
     if (followView()) renderCarousel(lastState!);
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
     if (reopen) undone(id);   // the message is in; the flip rides behind it
-    poll();
+    poll(!document.hidden);   // drawn in slices between the frames, so the roll of the words keeps its frames
   };
   try {
     const result = await sentTry(sentItem);
@@ -9295,11 +9295,13 @@ let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whole draw: the page has drawn a reading, and holds nothing of its own that
 // only a draw of the board's word lets go of (a seen mark, a flag's tap, a card
 // put in the Bin, the bar's order still held at the last draw, a second Enter's
-// window, the onboarding); while one stands, every reading is drawn whole
+// window, a send out or landed since the last draw, the onboarding); while one
+// stands, every reading is drawn whole
 function deskStill(){
   return !!lastState && !onboard.frame && !enterAgain && !binGone.size &&
     !Object.keys(seenHeld).length && !Object.keys(flagHolds).length &&
-    !(tabsHeld && tabsHeld.until > drawnAsked);
+    !(tabsHeld && tabsHeld.until > drawnAsked) &&
+    !Object.values(els).some(el => (el.sendGuard || 0) > drawnAsked);
 }
 // the fetch and the render each get their own try. One try around both is
 // what told the reader the server was unreachable when a card had failed to draw:
