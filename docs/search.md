@@ -95,26 +95,26 @@ Install numpy as in step 2 above, then name it in `data/run.config.json`, with t
 
 This runs the model in the board's own process, which then needs roughly 1 to 2 GB more memory, and the model takes some seconds to load after each restart. torch needs macOS 14 or newer.
 
-1. Install the packages, several hundred megabytes of them with torch:
+1. Install the packages, several hundred megabytes of them with torch. Every package, and all it pulls in, is pinned to one version with the fingerprints of its files, and an install that finds a file that differs refuses it:
 
    ```sh
    uv pip install --python data/.venv/bin/python --target data/search-packages \
-       numpy==2.5.4 sentence-transformers==6.1.0 "transformers>=5.19.0,<6" torch==2.14.1
+       --require-hashes -r app/requirements-search.txt -r app/requirements-search-transformers.txt
    ```
 
-2. Fetch the model (1.5 GB) into the Hugging Face cache; the board never downloads it itself:
+2. Fetch the model (1.5 GB) into the Hugging Face cache, at one fixed revision; the board never downloads it itself. The command prints the folder it saved the model in, after `path=`:
 
    ```sh
-   uvx --from huggingface_hub hf download google/embeddinggemma-2
+   PYTHONPATH=data/search-packages data/search-packages/bin/hf download google/embeddinggemma-2 --revision f9972ac22e696a105c482202646979e33e4b5a1e
    ```
 
 3. Name it in `data/run.config.json`:
 
    ```json
-   "search": {"embedder": "sentence-transformers", "model": "google/embeddinggemma-2", "dims": 512}
+   "search": {"embedder": "sentence-transformers", "model": "<the folder the download step prints after path=>", "dims": 512}
    ```
 
-   `"model"` may also name a folder the model was downloaded to. `"dtype": "bfloat16"` halves the memory; the default is `float32`. Never use float16, which breaks this model without an error.
+   A model downloaded at a fixed revision is not found by its name, so `"model"` names the folder. `"dtype": "bfloat16"` halves the memory; the default is `float32`. Never use float16, which breaks this model without an error.
 
 4. Restart the board and check `/search/status` as in step 4 above.
 
