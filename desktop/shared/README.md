@@ -629,8 +629,9 @@ The page draws the glass's face, grain, lighting and rims on a clear background
 corner; an engine that can blurs what lies under the panel itself, as the page
 cannot. The shells' face is Berkeley Mono where the Mac has it installed, by either
 of its family names (`Berkeley Mono`, `TX-02`), else IBM Plex Mono, the board's mono.
-No font file is here: Berkeley Mono's licences let a person use their installed copy
-in a terminal and let no app carry it.
+No Berkeley Mono file is here: its licences let a person use their installed copy in a
+terminal and let no app carry it. IBM Plex Mono and IBM Plex Sans ship in
+`terminal/fonts/`, with their licence.
 
 What the page does: a tab per shell; a shell that exits with status 0 closes its tab,
 any other exit leaves "[Process completed]"; the last tab of the shown project closing
