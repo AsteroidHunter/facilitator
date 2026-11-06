@@ -1,7 +1,8 @@
 // READ-ONLY page health probe + create/delete round-trip (no messages sent)
 const fs: typeof import("fs") = require("fs");
 const path: typeof import("path") = require("path");
-const puppeteer: typeof import("puppeteer-core") = require(require.resolve("puppeteer-core", { paths: [__dirname, path.join(__dirname, "tests")] }));
+// only the pinned copy the board's tests install in app/tests, never one found further up
+const puppeteer: typeof import("puppeteer-core") = require(path.join(__dirname, "tests", "node_modules", "puppeteer-core"));
 
 // the board's port is the one run.config.json beside this file names, which
 // `facilitator run` moves when something else holds it; 8877 when it names none
