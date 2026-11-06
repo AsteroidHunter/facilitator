@@ -47,7 +47,10 @@ hands and the Mac's time zone fixed.
             /wait and never /fresh, with its words, a line on it and its
             details; other answers keep their shape
   pause     pause, resume and edit, on the reminder's own card only
-  done      a reminder going off leaves its card in its section, in Done too
+  done      a reminder going off leaves its card in its section, in Done too;
+            the agent's reply to a claim that carried one brings a card in Done,
+            Docked or Deferred to Doing, and a reply to the person's own words
+            alone leaves it where it is
   nobubble  nothing of it reaches the card's thread or the readings, and the
             transcript keeps it as a row of its own; with no listener it
             waits; a claim nobody confirms, or a widget answer, leaves it
@@ -1473,6 +1476,78 @@ class DoneCards(Base):
         self.assertIn("m1", S._state["inbox"])
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
         self.assertEqual([r["text"] for r in got["reminder_messages"]], [f"Come back to {got['box']}"])
+
+    def section(self, bid):
+        card = S._box(bid)
+        return ("done" if card["done"] else "parked" if card.get("parked") else "docked" if card.get("docked")
+                else "doing")
+
+    def moves(self, bid):
+        rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]
+        return [r["kind"] for r in rows if r.get("box") == bid and r["kind"] in ("undone", "undock", "unpark")]
+
+    def reply(self, bid, owner="facilitator"):
+        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+        self.assertEqual(got["box"], bid)
+        self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")
+        self.assertEqual(self.agent("POST", "/reply", f"box={bid}", b"Handled it.")[0], 200)
+        return got
+
+    def test_the_reply_to_a_reminder_brings_a_deferred_card_to_doing(self):
+        self.schedule({"text": "Come back to this", "at": "2026-11-03T10:05"})
+        self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 200)
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.section("m1"), "parked", "the card moved as the reminder went off")
+        self.reply("m1")
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("doing", ["unpark"]))
+        self.assertNotIn("parked_ts", self.saved_card())
+        status, board = self.page("GET", "/state")
+        self.assertFalse(next(b for b in board["boxes"] if b["id"] == "m1")["parked"])
+
+    def test_done_and_docked_cards_come_back_the_same_way(self):
+        for bid, route, flag, move in (("m1", "done", "done", "undone"), ("m2", "dock", "docked", "undock")):
+            with self.subTest(route=route):
+                self.schedule({"text": "x", "at": "2026-11-03T10:05"}, box=bid)
+                self.assertEqual(self.page("POST", f"/{route}", f"box={bid}&v=1")[0], 200)
+        self.later(5 * MINUTE)
+        self.tick()
+        for bid, move in (("m1", "undone"), ("m2", "undock")):
+            self.reply(bid)
+            self.assertEqual((self.section(bid), self.moves(bid)), ("doing", [move]))
+
+    def test_a_claim_with_a_reminder_and_the_persons_words_counts_as_a_reminders(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"and mine")[0], 200)
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=1")[0], 200)
+        got = self.reply("m1")
+        self.assertEqual((got["messages"], len(got["reminder_messages"])), (["and mine"], 1))
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_a_reply_to_the_persons_words_alone_leaves_a_deferred_card_where_it_is(self):
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"Look into this later")[0], 200)
+        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 200)
+        # a reminder going off meanwhile is not in this claim
+        self.schedule({"text": "Due meanwhile", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Looked.")[0], 200)
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("parked", []))
+        self.assertEqual(self.posted(), ["Due meanwhile"], "the reminder the claim never carried was answered")
+
+    def test_a_card_in_doing_is_left_as_it_is(self):
+        self.schedule({"text": "Due", "at": "2026-11-03T10:05"})
+        self.later(5 * MINUTE)
+        self.tick()
+        before = S._box("m1").get("done_ts"), S._box("m1").get("docked_ts"), S._box("m1").get("parked_ts")
+        self.reply("m1")
+        self.assertEqual((self.section("m1"), self.moves("m1")), ("doing", []))
+        self.assertEqual((S._box("m1").get("done_ts"), S._box("m1").get("docked_ts"), S._box("m1").get("parked_ts")),
+                         before)
 
 
 class NoBubble(Base):

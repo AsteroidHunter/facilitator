@@ -1267,7 +1267,9 @@ Endpoints:
                                made, snoozed (from, made and by, or null), and
                                for a follow-up followUp, after, markedBy and
                                latest}, never in messages and never on the card;
-                               the reply that answers the claim answers them. A
+                               the reply that answers the claim answers them,
+                               and brings a card in Done, Docked or Deferred
+                               back to Doing. A
                                card whose widget has messages waiting adds
                                widget_messages, each {from: "widget", widget,
                                about, text, ts}, which are never in messages
@@ -9814,9 +9816,12 @@ def _post_send(q: Query, text: str):
 # card's messages, replies, answered batches, /thread and the pages' readings
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
-# while a post waits, and a claim on it shows green as any claim does. A board
-# from before kept a reminder's post among the card's messages, from the agent
-# "reminder"; _migrate moves one still waiting into the queue.
+# while a post waits, and a claim on it shows green as any claim does; the
+# agent's reply to a claim that handed one over brings a card resting in Done,
+# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
+# words alone does not. A board from before kept a reminder's post among the
+# card's messages, from the agent "reminder"; _migrate moves one still waiting
+# into the queue.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
@@ -12367,7 +12372,14 @@ def _post_reply(q: Query, text: str):
         box["ts"] = now
         if ctx:
             box["context"] = ctx
+        # a claim that handed over a reminder that went off: the reply is what
+        # the agent did about it, so a card resting in Done, Docked or Deferred
+        # comes back to Doing for the person to see it (_to_doing). A reply to
+        # the person's own words alone leaves the card where it is
+        reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         _release_claim(box, for_answer=True)
+        if reminded:
+            _to_doing(box)
         # What this reply answers, recorded with the reply itself. It is made of
         # the board's own claim identities and of nothing else: what the claim
         # in force at this moment handed over, which the release above has just
@@ -12412,6 +12424,22 @@ def _post_reply(q: Query, text: str):
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
+
+
+def _to_doing(box: dict) -> None:
+    """Bring a card back to Doing from Done, Docked or Deferred the way their
+    own routes take it out (/done, /dock and /park with v=0): each flag that is
+    on goes off with a row in the transcript (undone, undock, unpark), and the
+    stamps keep step. A card in Doing is left as it is. Callers hold _lock and
+    save."""
+    moved = False
+    for flag, event in (("done", "undone"), ("docked", "undock"), ("parked", "unpark")):
+        if box.get(flag):
+            box[flag] = False
+            _log(event, box["id"], "")
+            moved = True
+    if moved:
+        _stamp_rest(box, time.time())
 
 
 def _post_note_removed(q: Query, text: str):

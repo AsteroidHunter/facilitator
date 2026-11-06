@@ -14,7 +14,8 @@ demo's, the Mac in Phoenix.
   mark      /work-done keeps the mark on the card, /props reads it, and every
             follow-up waiting on that card goes off at once for its own card's
             agent, in reminder_messages, its line saying what it waited on,
-            with nothing put on the card and a closed card left in Done
+            with nothing put on the card and a closed card left in Done until
+            the agent's reply brings it back
   not       closing the card, sending on it or a page asking fires nothing; a
             mark on a card nothing waits on changes nothing else; marking
             again posts nothing again; one set after a mark waits for the next
@@ -194,7 +195,7 @@ class Mark(Base):
             "text": "Start the dots build",
             "line": f'Follow-up {sid}: the work on "Second card" was marked done Tue Nov 3, 10:30 AM MST.'})
 
-    def test_a_closed_card_stays_in_done_and_its_agent_is_handed_it(self):
+    def test_a_closed_card_stays_in_done_until_its_agent_replies(self):
         self.follow()
         self.assertEqual(self.page("POST", "/done", "box=m1&v=1")[0], 200)
         state = S._box("m1")["state"]
@@ -202,6 +203,8 @@ class Mark(Base):
         card = S._box("m1")
         self.assertEqual((card["done"], card["state"], card["pending"]), (True, state, []))
         self.assertIn("m1", S._state["inbox"])
+        self.answer()
+        self.assertFalse(S._box("m1")["done"], "the reply to the follow-up left its card in Done")
 
     def test_it_goes_off_through_the_reminder_queue_and_never_as_a_send(self):
         self.follow()
