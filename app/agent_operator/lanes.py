@@ -6,9 +6,11 @@ only for a request that came from the board's own window or the signed-in
 phone). Starting one:
 
   - looks the agent's name up in the agents table (agents.py), which nothing the
-    board sends can add to; a name that is not in it, a Node that is missing or
-    too old, and a program that is not installed are each refused in a plain
-    sentence;
+    board sends can add to, finds Node, installs the agent's pinned program into
+    the operator's folder when it is not installed yet, and reads the agent's
+    sign-in; a name that is not in the table, no Node new enough, an install
+    that fails and a sign-in that is not a Claude plan's are each refused in a
+    plain sentence, which goes to the operator's log as well;
   - fences the project's folder as the folder picker does (folders.py): its real
     path inside the home folder, no hidden folder, no link out of it;
   - starts the agent's program (acp.py), opens a session in the folder, picks the
@@ -272,7 +274,7 @@ class Orchestrator:
             return "project folder unavailable: %s" % why
         self.folder = real
         try:
-            argv, env = agents.launch(self.agent, table, environ=self.owner.environ)
+            argv, env = agents.launch(self.agent, table, environ=self.owner.environ, folder=self.owner.folder)
         except agents.AgentUnavailable as refused:
             return _short(refused)
         self.client = acp.Client(argv, self.folder, env, on_update=self._update, on_refused=self._refused)
@@ -298,7 +300,7 @@ class Orchestrator:
 
     def _launch(self, table):
         try:
-            return agents.launch(self.agent, table, environ=self.owner.environ)
+            return agents.launch(self.agent, table, environ=self.owner.environ, folder=self.owner.folder)
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused))
 
@@ -499,11 +501,14 @@ class Lanes:
     the agents table (agents.KNOWN by default; a test passes its own), home the
     folder every project folder must be inside (the account's home by default),
     session_meta what each session is opened with (nothing by default; the live
-    test asks for no user settings), environ what Node is looked for in, and note
-    a function that writes a line to the operator's log."""
+    test asks for no user settings), environ what Node, an installed agent
+    program and the agents' environment are looked for in, and note a function
+    that writes a line to the operator's log. An agent program is installed into
+    folder's agents/ the first time it is needed (agents.py)."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
                  seal_file=None):
+        self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
         self.seal_file = seal_file if seal_file is not None else Path(folder) / KEY_FILE
@@ -621,6 +626,8 @@ class Lanes:
             out = self.handle(ask.get("op"), ask.get("args"))
             answered = {"id": qid, "answer": out}
         except Refusal as why:
+            if ask.get("op") == "start":
+                self.note("did not start an agent: %s" % why)
             answered = {"id": qid, "error": str(why)}
         except Exception as problem:
             self.note("a request to %s an agent broke: %s" % (ask.get("op"), type(problem).__name__))

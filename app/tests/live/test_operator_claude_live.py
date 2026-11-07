@@ -1,6 +1,16 @@
 """The first proof, live: the operator starts one real Claude Code agent through
-its ACP program on Haiku, hands it one message from a card on a scratch board,
-and the agent's answer lands on that card. Then everything it started is gone.
+its ACP program on Haiku 5.5, hands it one message from a card on a scratch
+board, and the agent's answer lands on that card. Then everything it started is
+gone.
+
+Before that, the start goes the way the Mac app's operator goes, with PATH set to
+the app guard's fixed PATH (desktop/shared/board_guard.py, FIXED_PATH), which
+holds no keg-only Homebrew Node: Node 22 is found by the operator's own lookup,
+the pinned ACP program is installed by the operator into a scratch operator
+folder (npm ci --ignore-scripts with that Node's own npm, nothing run by hand),
+the install is checked to hold the SDK's own Claude Code for this machine (an
+optional package with no install script), and the sign-in is read from that
+Claude Code before any prompt.
 
 This starts a real agent on the person's own Claude login and spends a few
 tokens of their plan, so it never runs by itself:
@@ -8,8 +18,7 @@ tokens of their plan, so it never runs by itself:
   - it skips unless FACILITATOR_LIVE_AGENTS=1 is set
   - it skips whenever CI is set, so GitHub's CI can never run it (CI also
     lists only the files directly in app/tests, and this one is a folder below)
-  - it skips, naming the install line, when Node 22 or the installed ACP
-    program is missing
+  - it skips when no Node 22 or newer is found
 
 The board is a scratch copy on a free port in /tmp/acp-proof-<8 hex digits>,
 never 8877, with its own home; HOME stays the real one for the agent, where
@@ -22,14 +31,14 @@ Haiku before the prompt is sent. The turn's token use is printed.
 Whatever happens, it ends the agent's process group, stops the board, deletes
 the scratch folder, and deletes Claude Code's transcript folder for the
 scratch project (named from the scratch folder, checked to hold its unique
-part). Nothing else under ~/.claude is touched. The whole test has 180 seconds.
+part). Nothing else under ~/.claude is touched; npm keeps what it downloaded in
+its own cache, as any install does. The whole test has 180 seconds after the
+install, which has its own limit (agents.INSTALL_SECONDS).
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
-
-Install the program first, from the top of the checkout:
-    npm ci --prefix app/agent_operator/agents/claude
 """
 
+import hashlib
 import json
 import os
 import re
@@ -53,6 +62,16 @@ from scratch_board import ScratchBoard  # noqa: E402
 
 TIME_LIMIT = 180
 WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": []}}}
+GUARD = TESTS.parent.parent / "desktop" / "shared" / "board_guard.py"
+
+
+def guard_environment():
+    """This process's environment as the app's guard gives it to the operator:
+    PATH is the guard's fixed one, and no Node or agents folder is named."""
+    fixed = re.search(r'^FIXED_PATH = "([^"]+)"$', GUARD.read_text(), re.M).group(1)
+    environ = {k: v for k, v in os.environ.items() if k not in ("FACILITATOR_NODE", "FACILITATOR_AGENTS_DIR")}
+    environ["PATH"] = fixed
+    return environ
 
 
 class TookTooLong(Exception):
@@ -72,11 +91,11 @@ def transcript_folder_name(real_path):
 class ClaudeLive(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        try:
-            cls.argv, cls.env = agents.launch("claude")
-        except agents.AgentUnavailable as missing:
-            raise unittest.SkipTest("%s To install the Claude Code ACP program, from the top of the checkout: %s"
-                                    % (missing, agents.KNOWN["claude"]["install"]))
+        cls.environ = guard_environment()
+        node, _ = agents.find_node(agents.KNOWN["claude"]["node"], cls.environ)
+        if node is None:
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+                                    % agents.KNOWN["claude"]["node"])
 
     def test_one_card_answered_by_claude_on_haiku(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
@@ -84,7 +103,8 @@ class ClaudeLive(unittest.TestCase):
             raise TookTooLong("the live test took more than %d seconds" % TIME_LIMIT)
 
         signal.signal(signal.SIGALRM, too_long)
-        signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
+        signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT + agents.INSTALL_SECONDS)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
         started = time.monotonic()
 
         # -- the scratch place: letters, digits and hyphens only, for the owner alone
@@ -100,11 +120,41 @@ class ClaudeLive(unittest.TestCase):
         folder.mkdir()
         real_folder = folder.resolve()
 
+        # -- the operator's start, up to the program: Node found on the guard's PATH, the
+        # program installed into the scratch operator folder, the sign-in read. The pinned
+        # package files are copied to a scratch checkout, so a checkout where npm ci was run
+        # by hand (which the operator would use) is not used here.
+        entry = agents.KNOWN["claude"]
+        checkout = root / "checkout"
+        package = checkout / entry["package"]
+        package.mkdir(parents=True)
+        for part in agents.PACKAGE_FILES:
+            shutil.copyfile(str(agents.HERE / entry["package"] / part), str(package / part))
+        operator_folder = root / "operator"
+        operator_folder.mkdir(mode=0o700)
+        agents._signed_in.clear()
+        installing = time.monotonic()
+        try:
+            argv, env = agents.launch("claude", environ=self.environ, base=checkout, folder=operator_folder)
+        except agents.AgentUnavailable as refused:
+            self.fail("the operator did not start Claude Code: %s" % refused)
+        installed = operator_folder / "agents" / "claude"
+        print("\nnode: %s (PATH was %s)" % (argv[0], self.environ["PATH"]))
+        print("installed by the operator in %.1f s" % (time.monotonic() - installing))
+        self.assertEqual(argv[1], str(installed / entry["program"]))
+        self.assertEqual((installed / agents.STAMP).read_text().strip(),
+                         hashlib.sha256((package / "package-lock.json").read_bytes()).hexdigest())
+        claude = agents.claude_code(entry, installed)
+        self.assertIsNotNone(claude, "the install holds no Claude Code for %s" % agents.platform_names())
+        self.assertIn(str(claude), agents._signed_in, "the sign-in was not read before the start")
+        self.assertIsNone(agents._signed_in[str(claude)][1])
+        signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
+
         # whatever happens from here on, this runs: the transcript folder is dealt with after
         # the agent and the board are gone (cleanups run last in, first out)
         self.addCleanup(self.remove_transcripts, real_folder, unique)
         self.addCleanup(board.stop)
-        client = acp.Client(self.argv, real_folder, self.env)
+        client = acp.Client(argv, real_folder, env, environ=self.environ)
         self.addCleanup(self.end_agent, client)
         self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
 
@@ -128,6 +178,7 @@ class ClaudeLive(unittest.TestCase):
             self.assertIsNotNone(model)
             self.assertIn("haiku", (model[0] + " " + model[1]).lower(),
                           "the model is not Haiku, so no prompt is sent")
+            self.assertIn("5.5", model[1], "the model is not Haiku 5.5, so no prompt is sent")
             timing["from"] = time.monotonic()
             try:
                 return client.prompt(text, timeout=150)
@@ -176,6 +227,11 @@ class ClaudeLive(unittest.TestCase):
             return
         shutil.rmtree(str(found))
         print("removed ~/.claude/projects/%s" % name)
+        # any other folder named from the scratch folder (the rule: -private-tmp-acp-proof-<hex>*)
+        for other in projects.glob(transcript_folder_name(Path("/private/tmp/acp-proof-" + unique)) + "*"):
+            if other.is_dir() and not other.is_symlink() and other.parent == projects and unique in other.name:
+                shutil.rmtree(str(other))
+                print("removed ~/.claude/projects/%s" % other.name)
 
 
 if __name__ == "__main__":

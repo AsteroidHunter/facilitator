@@ -9,8 +9,7 @@ tokens of their plan, so it never runs by itself:
   - it skips unless FACILITATOR_LIVE_AGENTS=1 is set
   - it skips whenever CI is set, so GitHub's CI can never run it (CI also
     lists only the files directly in app/tests, and this one is a folder below)
-  - it skips, naming the install line, when Node 22 or the installed ACP
-    program is missing
+  - it skips when no Node 22 or newer is found
 
 The board is a scratch copy on a free port in /tmp/acp-proof-<8 hex digits>,
 never 8877, with its lock on and its own home; HOME stays the real one for the
@@ -37,8 +36,9 @@ seconds.
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_reload_live.py -v
 
-Install the program first, from the top of the checkout:
-    npm ci --prefix app/agent_operator/agents/claude
+The operator installs the Claude Code ACP program into the scratch operator
+folder the first time it starts the agent, unless the checkout holds one
+installed by hand, which it uses.
 """
 
 import json
@@ -83,11 +83,10 @@ def transcript_folder_name(real_path):
 class ReloadLive(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        try:
-            agents.launch("claude")
-        except agents.AgentUnavailable as missing:
-            raise unittest.SkipTest("%s To install the Claude Code ACP program, from the top of the checkout: %s"
-                                    % (missing, agents.KNOWN["claude"]["install"]))
+        node, _ = agents.find_node(agents.KNOWN["claude"]["node"])
+        if node is None:
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+                                    % agents.KNOWN["claude"]["node"])
 
     def test_an_agent_brought_back_after_the_operator_restarts_remembers_its_conversation(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
