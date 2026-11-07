@@ -23,6 +23,13 @@ real Node, npm, network or Claude Code is used.
   sign-in   Claude Code's `auth status --json`: a Claude plan's sign-in starts
             the agent; an API key, signed out, an answer that is not JSON and no
             answer are each refused; an answer is kept for a minute
+  codex     Codex's `login status`, run with the Node found: only "Logged in using
+            ChatGPT" with exit 0 starts the agent; an API key (which exits 0 too),
+            another way of signing in, signed out, garbage and no answer are each
+            refused; it runs with the clean environment, CODEX_HOME passed on only
+            when set; a start installs Codex's package and reads its sign-in
+  choice    with no agent named, Claude Code when it can start (alone or beside
+            Codex), else Codex, else one refusal naming both reasons
   operator  a start and a reload both install into the operator's folder, and a
             refusal goes to the operator's log and to the start's answer
 
@@ -80,7 +87,8 @@ try:
     for made in control.get("makes", []):
         path = cwd / made
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(control.get("claude", "") if made.endswith("/claude") else "// the program\n")
+        path.write_text((control.get("texts") or {}).get(made)
+                        or (control.get("claude", "") if made.endswith("/claude") else "// the program\n"))
         path.chmod(0o755)
 finally:
     busy.unlink()
@@ -96,6 +104,26 @@ time.sleep(control.get("sleep", 0))
 sys.stdout.write(control.get("out", ""))
 sys.exit(control.get("code", 0))
 '''
+
+# the fake Codex command line: run by the fake node with this test's Python, it answers login
+# status as its control file says, on standard error as Codex does
+CODEX_CLI = "node_modules/@openai/codex/bin/codex.js"
+FAKE_CODEX = r'''
+import json, os, sys, time
+control = json.loads(open(%(control)r).read())
+with open(%(runs)r, "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+if control.get("env"):
+    with open(control["env"], "w") as seen:
+        json.dump(dict(os.environ), seen)
+time.sleep(control.get("sleep", 0))
+sys.stdout.write(control.get("out", ""))
+sys.stderr.write(control.get("err", ""))
+sys.exit(control.get("code", 0))
+'''
+CHATGPT = {"err": "Logged in using ChatGPT\n", "code": 0}
+CODEX_API_KEY = {"err": "API key configured - Codex will use usage-based billing with your API key.\n", "code": 0}
+CODEX_SIGNED_OUT = {"err": "Not logged in\n", "code": 1}
 
 SIGNED_IN = {"out": json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}),
              "code": 0}
@@ -177,6 +205,15 @@ class Scratch(unittest.TestCase):
 
     def claude_runs(self):
         log = self.dir / "claude-runs.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def codex_text(self, answer, sleep=0, env=None):
+        control = self.dir / ("codex-%d.json" % len(list(self.dir.glob("codex-*.json"))))
+        control.write_text(json.dumps(dict(answer, sleep=sleep, env=env)))
+        return FAKE_CODEX % {"control": str(control), "runs": str(self.dir / "codex-runs.log")}
+
+    def codex_runs(self):
+        log = self.dir / "codex-runs.log"
         return log.read_text().splitlines() if log.exists() else []
 
     def launch(self, **given):
@@ -506,6 +543,151 @@ class SignIn(Scratch):
         with self.assertRaisesRegex(agents.AgentUnavailable, r"^The fake agent is installed, but its own copy of "
                                                              r"Claude Code for %s.* is missing" % PLATFORM):
             self.launch()
+
+
+class CodexSignIn(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.node = fake_node(self.dir / "node22" / "bin" / "node", "v22.22.2", npm=False)
+
+    def codex(self, answer, sleep=0, env=None):
+        return executable(self.dir / ("codex-cli-%d.js" % len(list(self.dir.glob("codex-cli-*.js")))),
+                          self.codex_text(answer, sleep, env))
+
+    def read(self, answer, **given):
+        return agents.read_codex_sign_in(self.node, self.codex(answer), self.env, **given)
+
+    def test_a_chatgpt_sign_in_starts_the_agent(self):
+        self.assertIsNone(self.read(CHATGPT))
+        self.assertEqual(self.codex_runs(), ["login status"])
+        self.assertIsNone(self.read({"out": "Logged in using ChatGPT\n", "code": 0}))
+
+    def test_an_api_key_is_refused_though_it_exits_0(self):
+        self.assertEqual(self.read(CODEX_API_KEY), "Codex is signed in with an API key, not ChatGPT, and Facilitator "
+                                                   "never uses API keys. Sign in with ChatGPT: run codex login.")
+
+    def test_another_way_of_signing_in_is_refused(self):
+        self.assertEqual(self.read({"err": "Logged in using access token\n", "code": 0}),
+                         'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT: '
+                         "run codex login.")
+
+    def test_signed_out_and_a_chatgpt_line_with_a_failing_exit_are_refused(self):
+        signed_out = "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
+        self.assertEqual(self.read(CODEX_SIGNED_OUT), signed_out)
+        self.assertEqual(self.read({"err": "Logged in using ChatGPT\n", "code": 1}), signed_out)
+        self.assertEqual(self.read({"err": "", "code": 1}), signed_out)
+
+    def test_garbage_errors_and_no_answer_are_refused(self):
+        unread = "Codex's sign-in could not be read: its answer was not one it gives."
+        self.assertEqual(self.read({"err": "Welcome!\n", "code": 0}), unread)
+        self.assertEqual(self.read({"err": "Logged in using ChatGPT, maybe\n", "code": 0}), unread)
+        self.assertEqual(self.read({"err": "Error checking login status: broken\n", "code": 1}), unread)
+        self.assertEqual(agents.read_codex_sign_in(self.node, self.codex(CHATGPT, sleep=10), self.env, seconds=1),
+                         "Codex's sign-in could not be read: it did not answer within 1 seconds.")
+
+    def test_it_runs_with_the_clean_environment_and_codex_home_only_when_set(self):
+        for home in (None, str(self.dir / "codex-home")):
+            seen = self.dir / ("seen-%s.json" % bool(home))
+            env = dict(self.env, OPENAI_API_KEY="sk-never", CODEX_API_KEY="sk-never", CODEX_PATH="/x",
+                       CODEX_CONFIG="{}", MODEL_PROVIDER="x", DEFAULT_AUTH_REQUEST="{}", APP_SERVER_LOGS="/x")
+            if home:
+                env["CODEX_HOME"] = home
+            self.assertIsNone(agents.read_codex_sign_in(self.node, self.codex(CHATGPT, env=str(seen)), env))
+            got = json.loads(seen.read_text())
+            for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_PATH", "CODEX_CONFIG", "MODEL_PROVIDER",
+                         "DEFAULT_AUTH_REQUEST", "APP_SERVER_LOGS", "ANTHROPIC_API_KEY"):
+                self.assertNotIn(name, got)
+            self.assertEqual(got.get("CODEX_HOME"), home)
+            self.assertEqual(got["HOME"], str(self.home))
+
+    def test_an_answer_is_kept_for_a_minute(self):
+        program = self.codex(CODEX_SIGNED_OUT)
+        first = agents.read_codex_sign_in(self.node, program, self.env)
+        self.assertEqual(agents.read_codex_sign_in(self.node, program, self.env), first)
+        self.assertEqual(len(self.codex_runs()), 1)
+        with mock.patch.object(agents, "SIGN_IN_KEPT", 0):
+            agents.read_codex_sign_in(self.node, program, self.env)
+        self.assertEqual(len(self.codex_runs()), 2)
+
+    def test_a_start_installs_codex_and_reads_its_sign_in(self):
+        node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.table = {"fake": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
+                               "codex_cli": CODEX_CLI, "env": {"FAKE": "1"}}}
+        self.npm_control(node, makes=[PROGRAM, CODEX_CLI], texts={CODEX_CLI: self.codex_text(CODEX_API_KEY)})
+        with self.assertRaisesRegex(agents.AgentUnavailable, r"^Codex is signed in with an API key"):
+            self.launch()
+        self.assertEqual(len(self.npm_calls(node)), 1)
+        self.assertEqual(self.codex_runs(), ["login status"])
+        agents._signed_in.clear()
+        (self.operator / "agents" / "fake" / self.lock_sha()[:16] / CODEX_CLI).write_text(self.codex_text(CHATGPT))
+        argv, env = self.launch()
+        self.assertEqual(argv[0], node)
+        self.assertTrue(argv[1].endswith(PROGRAM))
+        self.npm_control(node, makes=[PROGRAM])
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 2}\n')
+        with self.assertRaisesRegex(agents.AgentUnavailable, r"^Codex is installed, but its own Codex command line"):
+            self.launch()
+
+    def lock_sha(self):
+        return hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
+
+
+class Choice(Scratch):
+    """With no agent named, the first of Claude Code and Codex that can start."""
+
+    def setUp(self):
+        super().setUp()
+        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.table = {"claude": {"label": "Claude Code", "node": 22, "package": "agents/fake", "program": PROGRAM,
+                                 "claude_code": CLAUDE},
+                      "codex": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
+                                "codex_cli": CODEX_CLI}}
+
+    def signed(self, claude, codex):
+        agents._signed_in.clear()
+        self.npm_control(self.node, makes=[PROGRAM, CLAUDE.format(platform=PLATFORM), CODEX_CLI],
+                         claude=self.claude_text(claude), texts={CODEX_CLI: self.codex_text(codex)})
+        shutil.rmtree(str(self.operator / "agents"), ignore_errors=True)
+
+    def choose(self):
+        return agents.choose(self.table, self.env, self.checkout, self.operator, self.root)
+
+    def test_claude_when_it_is_signed_in_alone_or_beside_codex(self):
+        self.signed(SIGNED_IN, CHATGPT)
+        self.assertEqual(self.choose(), "claude")
+        self.assertEqual(self.codex_runs(), [])         # Codex was not asked
+        self.signed(SIGNED_IN, CODEX_SIGNED_OUT)
+        self.assertEqual(self.choose(), "claude")
+
+    def test_codex_when_claude_cannot_start(self):
+        self.signed(SIGNED_OUT, CHATGPT)
+        self.assertEqual(self.choose(), "codex")
+        self.signed(API_KEY, CHATGPT)
+        self.assertEqual(self.choose(), "codex")
+
+    def test_neither_is_one_refusal_naming_both(self):
+        self.signed(SIGNED_OUT, CODEX_API_KEY)
+        with self.assertRaises(agents.AgentUnavailable) as refused:
+            self.choose()
+        self.assertEqual(str(refused.exception),
+                         "Neither Claude Code nor Codex can start here. Claude Code: Claude Code is not signed in on "
+                         "this machine. Sign in with a Claude plan: run claude auth login. Codex: Codex is signed in "
+                         "with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in with ChatGPT: "
+                         "run codex login.")
+
+    def test_a_start_that_names_no_agent_chooses(self):
+        self.signed(SIGNED_OUT, CODEX_SIGNED_OUT)
+        project = self.home / "work"
+        project.mkdir()
+        for entry in self.table.values():
+            entry["package"] = str(self.package)
+        mine = lanes.Lanes(self.operator, "http://127.0.0.1:1", self.dir / "agent.key", table=self.table,
+                           home=str(self.home), environ=self.env)
+        with mock.patch.object(agents, "NODE_PLACES", tuple(
+                str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES)):
+            with self.assertRaisesRegex(lanes.Refusal, r"^Neither Claude Code nor Codex can start here\. "):
+                mine.start("work", "", "", "", str(project), "Work")
+        self.assertIsNone(mine.record.get("work"))
 
 
 class Tidy(Scratch):

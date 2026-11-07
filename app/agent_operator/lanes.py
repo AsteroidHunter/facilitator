@@ -9,8 +9,10 @@ phone). Starting one:
     board sends can add to, finds Node, installs the agent's pinned program into
     the operator's folder when it is not installed yet, and reads the agent's
     sign-in; a name that is not in the table, no Node new enough, an install
-    that fails and a sign-in that is not a Claude plan's are each refused in a
-    plain sentence, which goes to the operator's log as well;
+    that fails and a sign-in that is not a Claude plan's (for Claude Code) or
+    ChatGPT's (for Codex) are each refused in a plain sentence, which goes to
+    the operator's log as well. A start that names no agent gets the first that
+    can start here (agents.choose): Claude Code when it is signed in, else Codex;
   - fences the project's folder as the folder picker does (folders.py): its real
     path inside the home folder, no hidden folder, no link out of it;
   - starts the agent's program (acp.py), opens a session in the folder, sets it
@@ -29,15 +31,19 @@ Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
 allows, and the efforts it offers are the model's. The model is the one asked
 for, or the one recorded, or else the entry's default (agents.py: Opus 5.5 for
-Claude), found in the agent's live list; when the agent offers no such model it
-stays on its own default, with a line in the log. The mode is auto (the entry's
-mode). An agent that will not take it, or puts the session in another mode
-(the Claude agent uses Accept edits when the model has no auto mode), is put in
-Manual mode (the entry's manual_mode), never one that accepts edits or skips the
-asking, and the first reply it posts says so in one line of the operator's own
-(cards.MANUAL_LINE); an agent that takes neither is not started. The effort is
-the one recorded, or the entry's default (xhigh), when the model offers it; when
-it does not, the model's own default stays, with a line in the log.
+Claude, gpt-6-astra for Codex), found in the agent's live list; when the agent
+offers no such model it stays on its own default, with a line in the log. The
+mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
+session/set_mode, or with the session's mode option for an agent that answers
+session/set_mode with nothing (Codex), and read back. An agent that will not
+take it, or puts the session in another mode (the Claude agent uses Accept
+edits when the model has no auto mode), is put in Manual mode (the entry's
+manual_mode: Claude's default, Codex's workspace-write), never one that
+accepts edits or skips the asking, and the first reply it posts says so in one
+line of the operator's own (cards.MANUAL_LINE); an agent that takes neither is
+not started. The effort is the one recorded, or the entry's default (xhigh),
+when the model offers it; when it does not, the model's own default stays,
+with a line in the log.
 
 The agent's name is the lane, its model's class and the UTC time its
 conversation first started, as facilitator-opus-20261106_221351Z. It is made at
@@ -104,11 +110,14 @@ open turn's claim, so the turn's end posts the reply on it (with no turn open,
 the card is handed to the agent with a line saying which option was passed
 on). Anything else counts as No: words, a number not listed, several messages,
 a widget message, a reminder, or a message an agent sent. The agent's turn is
-stopped first (session/cancel, which also answers the request; the agents
-table says how each agent takes words, and for the Claude agent that is the
-only way, since a plain No does not end its turn), and then the whole claim
-goes to the agent as its next message, in the usual card form. Prompts the
-agent had queued behind the stopped turn end with it, and are sent again.
+stopped first, the way the agents table says the agent takes words: for the
+Claude agent with session/cancel, which also answers the request (a plain No
+does not end its turn); for Codex by answering the request with its option
+"No, and tell Codex what to do differently", which ends the turn itself. Then
+the whole claim goes to the agent as its next message, in the usual card form.
+Prompts the Claude agent had queued behind a turn stopped with session/cancel
+end with it, and are sent again; Codex starts each prompt only once the turn
+before it has ended, and they go on.
 While the lane holds a claim on another card (a card handed over while the
 request waited, which the agent works only after the waiting turn), the
 person's answer cannot be handed over, so the operator reads it off the
@@ -122,7 +131,19 @@ Each step auto mode blocked adds one line to the reply posted on its turn's
 card (cards.blocked_lines). Steps from a turn that posts nothing go out on
 their own on the same card when the turn ends, or with the card's next reply
 when the card was handed over again. Steps that come with no turn open are
-gathered for GATHER_SECONDS and posted on the agent's most recent card.
+gathered for GATHER_SECONDS and posted on the agent's most recent card. A
+Codex turn that Auto review's denial limit ended gets its own line in place of
+the line for a stopped turn (cards.end_line).
+
+Codex never starts a turn by itself, so work it started in a turn that ends
+after the turn closed (a background command, a subagent) would wait unseen
+until its next message. Such an end comes as a tool call ending with no turn
+open; for an agent whose entry says late_work "wake", the ends are gathered for
+LATE_SECONDS and the agent is sent one message per card, naming the card the
+turn was for (the agent's most recent card when that turn is not known) and
+each piece of work that ended, telling it to post on that card itself if the
+person needs to know (cards.late_text). The operator posts nothing for that
+message, as for a worker's result the Claude agent reports in a turn of its own.
 
 A card whose turn ends with no reply to post gets one plain line in its place
 (cards.finish_card), so the lane's claim on it is let go: the board keeps a claim
@@ -170,6 +191,7 @@ CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
 GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
+LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -413,6 +435,8 @@ class Orchestrator:
         self._owed = {}                 # card -> blocked steps no post carried yet, for its next reply
         self._stray = []                # blocked steps with no turn open, being gathered
         self._gathering = False
+        self._late_work = []            # (card or None, title, status) of work that ended with no turn open
+        self._late_gathering = False
 
     # -- starting
     def start(self, table):
@@ -451,7 +475,7 @@ class Orchestrator:
 
     def _client(self, argv, env):
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
-                          on_blocked=self._stray_step)
+                          on_blocked=self._stray_step, on_late=self._late)
 
     def _go(self):
         """Listen for the lane's cards, and ask the agent's requests on cards."""
@@ -553,7 +577,7 @@ class Orchestrator:
         wanted = entry.get("mode") or agents.MODE
         manual = entry.get("manual_mode") or agents.MANUAL_MODE
         try:
-            got = self.client.set_mode(wanted)
+            got = self._put_mode(entry, wanted)
         except acp.AcpError as problem:
             got = "none (%s)" % _short(problem)
         if got == wanted:
@@ -561,7 +585,7 @@ class Orchestrator:
         self.owner.note("the agent is in %s mode, not %s, so it is put in %s mode (lane %s)"
                         % (got, wanted, manual, self.lane))
         try:
-            got = self.client.set_mode(manual)
+            got = self._put_mode(entry, manual)
         except acp.AcpError as problem:
             raise acp.AcpError("it could not be put in %s mode or %s mode: %s" % (wanted, manual, problem))
         if got != manual:
@@ -569,6 +593,14 @@ class Orchestrator:
         if was != manual:
             self.notice = cards.Notice(cards.MANUAL_LINE)
         return manual
+
+    def _put_mode(self, entry, mode_id):
+        """Ask the agent for mode_id the entry's way (mode_by) and return the
+        mode the session is in after."""
+        if entry.get("mode_by") == "option":
+            self.client.set_option("mode", mode_id)
+            return self.client.mode()
+        return self.client.set_mode(mode_id)
 
     def _label(self, table):
         entry = table.get(self.agent)
@@ -802,7 +834,7 @@ class Orchestrator:
         reply = last.last_message() if last.stop_reason == "end_turn" else ""
         lines = cards.blocked_lines(steps)
         if last.stop_reason != "end_turn":
-            line = cards.stopped_line(last.stop_reason)
+            line = cards.end_line(last)
             texts = [line + "\n\n" + lines, line] if lines else [line]
         elif not reply.strip():
             texts = [lines or cards.NO_MESSAGE_LINE]
@@ -1025,22 +1057,48 @@ class Orchestrator:
         return True
 
     def _words(self, asking):
-        """Words count as No: the agent's turn is stopped (session/cancel, which
-        answers its open requests too), and the words go to it next."""
+        """Words count as No: the agent's turn is stopped the way the agents
+        table says (words): session/cancel, which answers its open requests too,
+        or the request answered with the option that ends the turn. The words go
+        to it next."""
         how = (self.table.get(self.agent) or {}).get("words") or agents.WORDS
-        if how != agents.WORDS:
+        if how.startswith(agents.WORDS_OPTION):
+            if self._end_with(asking.request, how[len(agents.WORDS_OPTION):]):
+                return
+        elif how != agents.WORDS:
             self.owner.note("the agents table names no known way for %s to take words (%s), so its turn is stopped"
                             % (self.agent, json.dumps(str(how)[:40])))
         self._stop(asking.hand)
+
+    def _end_with(self, request, option_id):
+        """Answer the request with its option option_id, which ends the agent's
+        turn. False when the request offers no such option, or is no longer open."""
+        if option_id not in [o["optionId"] for o in request.options]:
+            self.owner.note("a request offered no %s option, so the agent's turn is stopped instead (lane %s)"
+                            % (json.dumps(option_id[:40]), self.lane))
+            return False
+        with self._ask_ready:
+            self._requests = []
+        if request.turn is not None:
+            request.turn.cancel_asked = True
+            if isinstance(request.turn.tag, _Hand):
+                # the words answer the card, as the card again: the turn they end posts nothing
+                request.turn.tag.superseded = True
+        try:
+            return self.client.answer_permission(request.id, option_id)
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+            return True
 
     def _stop(self, hand):
         """Stop the agent's turn (session/cancel, which answers its open requests
         too). The prompts it had queued behind that turn end with it, so they are
         sent again; hand's is not."""
-        with self._handed_lock:
-            for other in self._open_hands:
-                if other is not hand and other.open():
-                    other.resend = True
+        if (self.table.get(self.agent) or {}).get("cancel_ends_queued", True):
+            with self._handed_lock:
+                for other in self._open_hands:
+                    if other is not hand and other.open():
+                        other.resend = True
         with self._ask_ready:
             self._requests = []
         try:
@@ -1168,6 +1226,56 @@ class Orchestrator:
     def _take_owed(self, card):
         with self._ask_lock:
             return self._owed.pop(card, [])
+
+    # -- work that ended after its turn closed
+    def _late(self, update, tag):
+        """A tool call ended with no turn open (on the client's reader thread):
+        for an agent that never starts a turn by itself, it is gathered for
+        LATE_SECONDS, then the agent is told (_wake). tag is the hand-over of the
+        turn the call was started in, when known."""
+        if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
+            return
+        card = tag.card if isinstance(tag, _Hand) else None
+        title = acp.one_line(update.get("title") or self.client.title(update.get("toolCallId")), acp.TITLE_SHOWN)
+        with self._ask_lock:
+            self._late_work.append((card, title, update.get("status")))
+            if self._late_gathering:
+                return
+            self._late_gathering = True
+        threading.Thread(target=self._wake, daemon=True).start()
+
+    def _wake(self):
+        """Tell the agent, in one message per card with no card attached, what
+        work of that card's turn ended. The operator posts nothing for it (as for
+        a worker the restart ended, _finish_told)."""
+        self.stopping.wait(LATE_SECONDS)
+        with self._ask_lock:
+            work, self._late_work, self._late_gathering = self._late_work, [], False
+        if self.stopping.is_set() or not work:
+            return
+        by_card = {}
+        for card, title, status in work:
+            card = card or self._last_card
+            if card is None:
+                self.owner.note("work an agent started ended after its turn, with no card to name (lane %s)" % self.lane)
+                continue
+            by_card.setdefault(card, []).append((title, status))
+        for card, works in by_card.items():
+            self.owner.note("told an agent that %d piece(s) of work it started ended after its turn (lane %s)"
+                            % (len(works), self.lane))
+            hand = _Hand({"box": card}, None, cards.late_text(card, works))
+            with self._handed_lock:
+                self._open_hands.add(hand)
+            self.owner.record.start_turn(self.lane, card)
+            try:
+                turn = self._prompt(hand, hand.text)
+            except acp.AcpError as problem:
+                self._finished(hand)
+                self._fail(str(problem))
+                return
+            thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
@@ -1389,11 +1497,17 @@ class Lanes:
     # -- start and stop
     def start(self, lane, agent, name, model, folder, project):
         """Start the project's agent on the model asked for, or on the entry's
-        default when model is empty. name is not used: the operator names the
-        agent itself (agent_name)."""
+        default when model is empty. An empty agent is chosen (agents.choose):
+        Claude Code when it can start here, else Codex. name is not used: the
+        operator names the agent itself (agent_name)."""
         model, project = model.strip(), project.strip()
         if not LANE.fullmatch(lane):
             raise Refusal("that is not a project")
+        if not agent:
+            try:
+                agent = agents.choose(self.table, environ=self.environ, folder=self.folder)
+            except agents.AgentUnavailable as refused:
+                raise Refusal(str(refused))
         if agent not in self.table:
             raise Refusal("this operator does not know an agent called %s" % json.dumps(agent[:40]))
         if len(model) > MODEL_MAX or _control(model):

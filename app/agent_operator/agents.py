@@ -23,6 +23,9 @@ An entry says:
   claude_code  Claude Code inside the installed package, whose sign-in is read
                before every start; {platform} is this system and chip, such as
                darwin-arm64
+  codex_cli    the Codex command line inside the installed package (a script
+               run with the Node found), whose sign-in is read before every
+               start
   model        the model an agent is started on when none is asked for, as its
                family and version ("Opus 5.5"): the agent's model whose id is
                model_alias, when its name or description names it, else the
@@ -35,14 +38,41 @@ An entry says:
   manual_mode  the mode a session is put in when the agent will not take mode,
                one that asks before every step that needs an OK (MANUAL_MODE
                when left out); never one that accepts edits or skips the asking
+  mode_by      how a mode is set: "set_mode" (session/set_mode, which the Claude
+               agent answers with the mode it put the session in; the default),
+               or "option", the session's option of category mode
+               (session/set_config_option), for an agent that answers
+               session/set_mode with nothing, so its mode can be read back only
+               from the option
   words        how the agent takes words in answer to its request for the
                person's OK (WORDS when left out): "cancel", its turn is stopped
                (session/cancel, which also answers the request) and the words
-               are sent as its next message
+               are sent as its next message; "option:<optionId>", the request is
+               answered with that option, which ends the agent's turn itself
+               (Codex's "No, and tell Codex what to do differently"), and the
+               words are sent as its next message; a request that does not offer
+               the option is dealt with as "cancel"
+  cancel_ends_queued  whether session/cancel also ends the prompts sent after the
+               turn it stops (True when left out: the Claude agent queues them
+               and ends them with it, so the operator sends them again; Codex
+               starts each only once the turn before it has ended, and a cancel
+               leaves them be)
+  late_work    what the operator does when a step the agent started in a turn
+               ends after that turn closed (a background command, a subagent),
+               which the agent reports as a tool call update with no prompt
+               open: "wake", the agent never starts a turn by itself, so it is
+               sent one message naming the card the turn was for and the work
+               that ended (lanes.py); left out, nothing, as for the Claude
+               agent, which starts a turn of its own for such work
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found, the installed package is found or installed, the sign-in is read, and
 the command line is given back.
+
+Which agent a project gets when none is named (choose): the first of CHOICE
+that can start here, Claude Code when it is signed in with a Claude plan (alone
+or beside Codex), else Codex when it is signed in with ChatGPT; when neither
+can, a refusal naming both reasons.
 
 Node is the first of these whose major version is at least the entry's node:
 FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
@@ -76,6 +106,13 @@ The sign-in is read from Claude Code itself, `claude auth status --json`, in
 the clean environment, for at most SIGN_IN_SECONDS, and the answer is kept for
 SIGN_IN_KEPT seconds. Only a Claude plan's sign-in (loggedIn true, authMethod
 claude.ai) lets the agent start: API keys are never used.
+
+Codex's sign-in is read the same way from the Codex that came with its package,
+`codex login status`, run with the Node found. Codex's docs say it prints the
+active authentication mode and exits 0 when logged in, and it exits 0 for an
+API key too, so its words are read: only the line "Logged in using ChatGPT" (on
+standard error) lets the agent start. "API key configured", an access token and
+every other way are refused, as is any exit but 0.
 
 A refusal (AgentUnavailable) is a plain sentence that names what is missing.
 
@@ -114,11 +151,39 @@ KNOWN = {
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
     },
+    "codex": {
+        "label": "Codex",
+        "node": 22,
+        "package": "agents/codex",
+        # the adapter runs the Codex that came with it (@openai/codex, its per-platform binary an
+        # optional package with no install script), unless CODEX_PATH names another, which is
+        # never passed on
+        "program": "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
+        "codex_cli": "node_modules/@openai/codex/bin/codex.js",
+        # INITIAL_AGENT_MODE: every session opens in Auto review (the mode is set again all the
+        # same); NO_BROWSER: the adapter offers no browser sign-in. CODEX_HOME reaches it only
+        # when the operator's own environment holds it (acp.KEEP)
+        "env": {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"},
+        "model": "gpt-6-astra",
+        "effort": "xhigh",
+        "mode": "agent",                # Auto review: there is no mode called auto
+        "manual_mode": "workspace-write",   # the person approves; never agent-full-access
+        "mode_by": "option",            # session/set_mode answers nothing and sends no update
+        "words": "option:cancel",       # "No, and tell Codex what to do differently" ends the turn
+        "cancel_ends_queued": False,
+        "late_work": "wake",
+    },
 }
+
+# which agent a project gets when none is named: the first that can start here
+CHOICE = ("claude", "codex")
 
 MODE = "auto"               # the mode a session is put in when the entry names none
 MANUAL_MODE = "default"     # and the one when that mode is refused: the Claude agent's Manual
 WORDS = "cancel"            # how an agent takes words in answer to a request, when its entry names none
+WORDS_OPTION = "option:"    # words answered with the option named after it, which ends the turn
+LATE_WAKE = "wake"          # late_work: the agent is sent a message when work ends after its turn
+CODEX_SIGNED_IN = "Logged in using ChatGPT"     # the line `codex login status` gives for a ChatGPT sign-in
 
 # where Node is looked for after FACILITATOR_NODE and before PATH, in order; NVM_NODE is
 # inside the home folder and stands for the newest of its matches
@@ -474,6 +539,56 @@ def _ask_sign_in(program, environ, seconds):
     return None
 
 
+def codex_cli(entry, folder):
+    """The Codex command line inside the installed package, or None when it is not there."""
+    path = Path(folder) / entry["codex_cli"]
+    return path if path.is_file() else None
+
+
+def read_codex_sign_in(node, program, environ=None, seconds=SIGN_IN_SECONDS):
+    """Why Codex, its command line program run with node, may not start an
+    agent, in plain words, or None when it is signed in with ChatGPT. Each answer
+    is kept for SIGN_IN_KEPT seconds."""
+    key = "%s %s" % (node, program)
+    now = time.monotonic()
+    with _signed_in_lock:
+        kept = _signed_in.get(key)
+        if kept is not None and now - kept[0] < SIGN_IN_KEPT:
+            return kept[1]
+    why = _ask_codex_sign_in(str(node), str(program), environ, seconds)
+    with _signed_in_lock:
+        _signed_in[key] = (time.monotonic(), why)
+    return why
+
+
+def _ask_codex_sign_in(node, program, environ, seconds):
+    try:
+        done = subprocess.run([node, program, "login", "status"], env=acp.clean_environment(None, environ),
+                              cwd=os.path.dirname(program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=seconds, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return "Codex's sign-in could not be read: it did not answer within %d seconds." % seconds
+    except OSError as problem:
+        return "Codex's sign-in could not be read: it did not start (%s)." % (problem.strerror or type(problem).__name__)
+    lines = [" ".join(line.split()) for raw in (done.stderr, done.stdout)
+             for line in raw.decode("utf-8", "replace").splitlines()]
+    lines = [line for line in lines if line]
+    if done.returncode == 0 and CODEX_SIGNED_IN in lines:
+        return None
+    if any(line.startswith("API key configured") for line in lines):
+        return ("Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. "
+                "Sign in with ChatGPT: run codex login.")
+    said = next((line for line in lines if line.startswith("Logged in using ")
+                 and not line.startswith(CODEX_SIGNED_IN)), None)
+    if done.returncode == 0 and said is not None:
+        return ("Codex is signed in another way (%s), not with ChatGPT. Sign in with ChatGPT: run codex login."
+                % json.dumps(said[len("Logged in using "):][:40]))
+    if "Not logged in" in lines or (done.returncode != 0 and not any(
+            line.startswith("Error checking login status") for line in lines)):
+        return "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
+    return "Codex's sign-in could not be read: its answer was not one it gives."
+
+
 # ---- starting -------------------------------------------------------------------------
 
 def launch(name, table=None, environ=None, base=None, folder=None, root=None):
@@ -483,8 +598,8 @@ def launch(name, table=None, environ=None, base=None, folder=None, root=None):
     (this folder by default); root stands for / where Node is looked for (a test
     passes a scratch tree). Raises AgentUnavailable, with the reason in plain
     words, when the name is not in the table, Node is missing or too old, the
-    program is not installed and cannot be, or Claude Code is not signed in with
-    a Claude plan."""
+    program is not installed and cannot be, Claude Code is not signed in with a
+    Claude plan, or Codex is not signed in with ChatGPT."""
     argv, env, _ = launch_from(name, table, environ, base, folder, root)
     return argv, env
 
@@ -521,6 +636,13 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
             why = read_sign_in(claude, environ)
             if why is not None:
                 raise AgentUnavailable(why)
+        if entry.get("codex_cli"):
+            codex = codex_cli(entry, where)
+            if codex is None or node is None:
+                raise AgentUnavailable("%s is installed, but its own Codex command line is missing from it." % label)
+            why = read_codex_sign_in(node, codex, environ)
+            if why is not None:
+                raise AgentUnavailable(why)
     else:
         program = Path(entry["program"])
         if not program.is_absolute():
@@ -530,3 +652,28 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     argv.append(str(program))
     argv.extend(entry.get("args") or [])
     return argv, dict(entry.get("env") or {}), where
+
+
+def choose(table=None, environ=None, base=None, folder=None, root=None):
+    """The agent a project gets when none is named: the first of CHOICE in the
+    table that can start here (launch_from, which installs it when it is not
+    installed yet and reads its sign-in). Raises AgentUnavailable naming each
+    one's reason when none can."""
+    known = KNOWN if table is None else table
+    reasons = []
+    for name in CHOICE:
+        if name not in known:
+            continue
+        try:
+            launch_from(name, known, environ, base, folder, root)
+            return name
+        except AgentUnavailable as refused:
+            reasons.append((known[name].get("label") or name, str(refused)))
+    if not reasons:
+        raise AgentUnavailable("this operator knows no agent it can choose")
+    if len(reasons) == 1:
+        raise AgentUnavailable(reasons[0][1])
+    labels = [label for label, _ in reasons]
+    raise AgentUnavailable("Neither %s nor %s can start here. %s" % (", ".join(labels[:-1]), labels[-1], " ".join(
+        "%s: %s" % (label, why) for label, why in reasons)))
+

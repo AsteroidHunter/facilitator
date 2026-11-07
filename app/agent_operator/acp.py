@@ -55,9 +55,21 @@ status failed, and either _meta.claudeCode.toolResponse.decisionReasonType
 "classifier" or a _meta.claudeCode.nonExecutionKind starting "automode") is
 counted once per tool call, since two updates come for each and the first can
 go missing: its title is the one the call's own tool_call gave, its reason the
-words after "Permission denied: ". It goes to the oldest open turn's blocked
-list, or to on_blocked when no turn is open (the Claude agent can start work of
-its own after a background task ends).
+words after "Permission denied: ". A step Codex's Auto review blocked is its
+review's own tool call (an id starting "guardian_assessment:") ending failed:
+its title is the review's "Action:" line, its reason the "Rationale:" line, and
+it is marked review, since too many of them end Codex's turn "cancelled" with
+nothing else said. Either goes to the oldest open turn's blocked list, or to
+on_blocked when no turn is open (the Claude agent can start work of its own
+after a background task ends).
+
+A step the agent started in a turn can end after that turn closed: a
+background command, or a subagent. The agent then reports a tool call ending
+(completed or failed) with no prompt open, which goes to on_late with the tag
+of the turn the step was started in (a subagent's end names its thread, which
+the call that started it named), or None when that turn is not known. A turn
+the client stopped (cancel) is marked cancel_asked, so a "cancelled" it ends
+with is not taken for one the agent chose.
 
 Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
@@ -76,8 +88,9 @@ CLIENT_NAME = "facilitator-operator"
 CLIENT_VERSION = "0"
 
 # what the program may know of the caller, and no more: never a key, never the
-# variables a Claude Code session sets for its own children
-KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR")
+# variables a Claude Code session sets for its own children. CODEX_HOME is the
+# folder Codex keeps its sign-in and settings in, passed on only when it is set
+KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR", "CODEX_HOME")
 
 STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
@@ -86,6 +99,11 @@ REASON_SHOWN = 200      # characters of the reason auto mode gave for blocking a
 CALLS_KEPT = 500        # tool calls whose titles, and blocked steps whose ids, are remembered
 METHOD_NOT_FOUND = -32601
 DENIED = "Permission denied: "     # how the Claude agent's report of a blocked step begins
+REVIEW = "guardian_assessment:"     # how the id of the tool call of a Codex Auto review begins
+REVIEW_ACTION = "Action: "          # the lines of its text naming the step and the reason
+REVIEW_REASON = "Rationale: "
+REVIEW_SOURCES = ("shell ", "exec ")    # how Codex starts the action of a command, before the command
+ENDED = ("completed", "failed")     # the statuses a tool call ends with
 # how the Claude agent's own line saying it put the session in Accept edits in place of
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
@@ -195,14 +213,16 @@ def names(text, wanted):
 
 def model_named(config_options, wanted, alias=None):
     """(option id, value, name) of the model the agent offers that is wanted
-    (such as "Opus 5.5"): the one whose id is alias, when its name or
-    description names wanted; else the first whose id or name names it; else
-    None."""
-    for how in ("alias", "named"):
+    (such as "Opus 5.5", or Codex's "gpt-6-astra"): the one whose id is wanted
+    exactly; else the one whose id is alias, when its name or description names
+    wanted; else the first whose id or name names it; else None."""
+    for how in ("id", "alias", "named"):
         for option in model_options(config_options):
             for item in _items(option):
                 value, name = item["value"], str(item.get("name") or "")
-                if how == "alias":
+                if how == "id":
+                    found = value == wanted
+                elif how == "alias":
                     found = alias is not None and value == alias and (
                         names(name, wanted) or names(item.get("description"), wanted))
                 else:
@@ -229,6 +249,40 @@ def auto_blocked(update):
     response = claude.get("toolResponse") if isinstance(claude.get("toolResponse"), dict) else {}
     kind = claude.get("nonExecutionKind")
     return response.get("decisionReasonType") == "classifier" or (isinstance(kind, str) and kind.startswith("automode"))
+
+
+def review_blocked(update):
+    """Whether a session update reports a step Codex's Auto review blocked: its
+    review's tool call ending failed (denied, aborted or timed out)."""
+    ident = update.get("toolCallId")
+    return (update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("status") == "failed"
+            and isinstance(ident, str) and ident.startswith(REVIEW))
+
+
+def review_parts(update):
+    """(the step, the reason) a Codex review's text names on its "Action:" and
+    "Rationale:" lines, each on one line and cut, or None for one it does not
+    name. A command's step is the command, without the word Codex puts before
+    it. The reason is the review's last line and may run on past it."""
+    action = reason = None
+    for item in update.get("content") or []:
+        inner = item.get("content") if isinstance(item, dict) else None
+        text = inner.get("text") if isinstance(inner, dict) else None
+        if not isinstance(text, str):
+            continue
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            if line.startswith(REVIEW_ACTION) and action is None:
+                action = line[len(REVIEW_ACTION):]
+                for source in REVIEW_SOURCES:
+                    if action.startswith(source):
+                        action = action[len(source):]
+                        break
+            elif line.startswith(REVIEW_REASON) and reason is None:
+                reason = " ".join([line[len(REVIEW_REASON):]] + lines[n + 1:])
+    action = one_line(action, TITLE_SHOWN) if action and action.strip() else None
+    reason = one_line(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
+    return action, reason
 
 
 def denied_reason(update):
@@ -269,6 +323,7 @@ class Turn:
         self.usage = None       # the last usage_update
         self.blocked = []       # each step auto mode blocked while this turn was the oldest open: {id, title, reason}
         self.tag = tag
+        self.cancel_asked = False   # the client stopped it (cancel), or answered a request with an option that ends it
         self.done = threading.Event()
         self.error = None
         self._last_chunk = False
@@ -357,13 +412,14 @@ class _Waiter:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None):
+                 on_blocked=None, on_late=None):
         self.argv = list(argv)
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
         self.on_permission = on_permission  # called with each Request as it comes, on a thread of its own
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
+        self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
         self.session_id = None
         self.config_options = []
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
@@ -383,6 +439,8 @@ class Client:
         self._telling = False
         self._titles = {}                   # tool call id -> its title, the newest CALLS_KEPT
         self._blocked = {}                  # tool call id -> its blocked step, the newest CALLS_KEPT
+        self._tags = {}                     # tool call id, or "thread " and a subagent's thread id -> the tag of
+                                            # the turn the call was started in, the newest CALLS_KEPT
 
     # -- the program
     def start(self):
@@ -489,10 +547,11 @@ class Client:
                 if self._replaying:
                     return      # the history of a conversation being loaded: read, and thrown away
                 turn = self._turns[0] if self._turns else None
-            step = None
+            step = late = None
             if params.get("sessionId") == self.session_id:
                 self._follow(update)
                 step = self._step(update)
+                late = self._late(update, turn)
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
                 if step is not None:
@@ -502,6 +561,11 @@ class Client:
                     self.on_blocked(step)
                 except Exception:
                     pass
+            elif late is not None and self.on_late is not None:
+                try:
+                    self.on_late(update, late[0])
+                except Exception:
+                    pass
             if self.on_update is not None:
                 try:
                     self.on_update(params)
@@ -509,9 +573,9 @@ class Client:
                     pass
 
     def _step(self, update):
-        """A new blocked step this update reports ({id, title, reason}), or None.
-        Every tool call's title is remembered on the way, and a step seen before
-        only gets the reason it lacked."""
+        """A new blocked step this update reports ({id, title, reason}, and
+        review for Codex's), or None. Every tool call's title is remembered on
+        the way, and a step seen before only gets the reason it lacked."""
         ident = update.get("toolCallId")
         if not isinstance(ident, str) or not ident:
             return None
@@ -519,6 +583,13 @@ class Client:
             if update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("title"):
                 self._titles[ident] = one_line(update["title"], TITLE_SHOWN)
                 _trim(self._titles)
+            if review_blocked(update):
+                if ident in self._blocked:
+                    return None
+                title, reason = review_parts(update)
+                step = self._blocked[ident] = {"id": ident, "title": title or "", "reason": reason, "review": True}
+                _trim(self._blocked)
+                return step
             if not auto_blocked(update):
                 return None
             reason = denied_reason(update)
@@ -530,6 +601,33 @@ class Client:
             step = self._blocked[ident] = {"id": ident, "title": self._titles.get(ident, ""), "reason": reason}
             _trim(self._blocked)
             return step
+
+    def _late(self, update, turn):
+        """For a tool call update: while a turn is open, the call (and each
+        subagent thread it names) is remembered with that turn's tag, and None
+        is given back; with none open, a call ending (completed or failed) that
+        is not a review gives back a one-item tuple, the tag of the turn it was
+        started in (None when that is not known); anything else gives None."""
+        ident = update.get("toolCallId")
+        if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
+                or not ident or ident.startswith(REVIEW):
+            return None
+        raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        with self._lock:
+            if turn is not None:
+                self._tags[ident] = turn.tag
+                threads = raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else []
+                for thread in threads:
+                    if isinstance(thread, str) and thread:
+                        self._tags["thread " + thread] = turn.tag
+                _trim(self._tags)
+                return None
+            if update.get("status") not in ENDED:
+                return None
+            if ident in self._tags:
+                return (self._tags[ident],)
+            thread = raw.get("agentThreadId")
+            return (self._tags.get("thread " + thread) if isinstance(thread, str) and thread else None,)
 
     def _follow(self, update):
         """The session's options and mode, as the agent changes them."""
@@ -587,6 +685,11 @@ class Client:
             except Exception:
                 pass
 
+    def title(self, ident):
+        """The title the agent last gave the tool call ident, on one line and cut, or ''."""
+        with self._lock:
+            return self._titles.get(ident, "")
+
     def asking(self):
         """The permission requests open now, oldest first."""
         with self._lock:
@@ -616,6 +719,9 @@ class Client:
         that is running included. AcpError when the program has ended."""
         if self.session_id is None:
             raise AcpError("there is no session to cancel")
+        with self._lock:
+            for turn in self._turns:
+                turn.cancel_asked = True
         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
         with self._lock:
             asked, self._asking = list(self._asking.values()), {}

@@ -106,14 +106,14 @@ class Table(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return str(path)
 
-    def test_the_default_table_holds_claude_and_nothing_adds_to_it(self):
-        self.assertEqual(sorted(agents.KNOWN), ["claude"])
+    def test_the_default_table_holds_claude_and_codex_and_nothing_adds_to_it(self):
+        self.assertEqual(sorted(agents.KNOWN), ["claude", "codex"])
         entry = agents.KNOWN["claude"]
         self.assertEqual(entry["node"], 22)
         self.assertEqual(entry["env"], {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"})
         with self.assertRaisesRegex(agents.AgentUnavailable, "does not know an agent called 'rm'"):
             agents.launch("rm")
-        self.assertEqual(sorted(agents.KNOWN), ["claude"])
+        self.assertEqual(sorted(agents.KNOWN), ["claude", "codex"])
 
     def scratch(self, **env):
         """An environment and a root for / with no node anywhere but where env says

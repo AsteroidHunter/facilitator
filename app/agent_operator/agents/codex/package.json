@@ -1,0 +1,9 @@
+{
+  "name": "facilitator-operator-codex-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Codex ACP adapter the Facilitator operator starts, pinned to one exact version.",
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.5.0"
+  }
+}

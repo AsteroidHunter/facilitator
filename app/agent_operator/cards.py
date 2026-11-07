@@ -69,6 +69,18 @@ alone, in place of the line saying it wrote none. A Notice given to finish_card
 adds its line after the reply too, once: the line saying the agent runs in
 Manual mode, since auto mode is not available to it.
 
+A Codex turn that ends "cancelled" with no cancel from the operator, after
+Codex's Auto review blocked a step in it, was ended by Auto review's denial
+limit (three blocks in a row, or ten of the last fifty): its card gets the line
+saying so (end_line), with the blocked steps, in place of the line for a turn
+that stopped before its end.
+
+Work an agent started in a turn that ends after the turn closed (a background
+command, a subagent) is told to an agent that never starts a turn by itself in
+one message with no card attached (late_text): it names the card and the work,
+and the operator posts nothing for it, so the agent posts on the card itself
+when the person needs to know.
+
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
 `blocked` (steps, each {id, title, reason}) and `last_message()` (acp.Turn is
@@ -116,6 +128,16 @@ NO_MESSAGE_LINE = "The agent finished without writing a reply. Write on this car
 REFUSED_LINE = ("The board turned down the agent's reply each time it was written, so it was not posted. "
                 "Write on this card again to have it try once more.")
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
+LIMIT_LINE = ("Auto review stopped the agent after it blocked too many steps. "
+              "Write on this card again to have it carry on.")
+
+# what an agent that never starts a turn by itself is told when work it started ends after its turn
+LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nNothing you write in "
+             "answer to this message is posted for you. Check the result, and if the person needs to know, post "
+             "on card %s yourself, with the two calls the runbook gives for a reply.")
+LATE_WORK = "- %s (%s)"
+LATE_STATUS = {"completed": "finished", "failed": "failed"}
+LATE_UNNAMED = "a step it did not name"
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -451,6 +473,24 @@ def stopped_line(stop_reason):
     return STOPPED_LINE % why
 
 
+def end_line(turn):
+    """The line for a turn that stopped before its end: LIMIT_LINE for one that
+    Codex's Auto review ended (cancelled, not by the operator, after a step it
+    blocked in the turn), else stopped_line."""
+    if turn.stop_reason == "cancelled" and not getattr(turn, "cancel_asked", False) and any(
+            step.get("review") for step in getattr(turn, "blocked", None) or []):
+        return LIMIT_LINE
+    return stopped_line(turn.stop_reason)
+
+
+def late_text(card, works):
+    """The message, with no card attached, telling an agent that work it started
+    while answering card ended after that turn closed. works: (title, status)
+    for each, status completed or failed."""
+    lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status in works]
+    return LATE_NOTE % (card, "\n".join(lines), card)
+
+
 class Notice:
     """One line the next reply posted carries at its end, once (MANUAL_LINE, say)."""
 
@@ -621,7 +661,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             return done
         if turn.stop_reason != "end_turn":
             done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
-            line, found = stopped_line(turn.stop_reason), steps()
+            line, found = end_line(turn), steps()
             lines = blocked_lines(found)
             text = line + ("\n\n" + lines if lines else "")
             unheld = released is not None and released()
