@@ -95,11 +95,6 @@ BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scr
 VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
-# and what this Mac's operator is asked besides: to start the agent of a project
-# and to stop it. A server's operator is never asked these
-MAC_OPS = OPS | {"start", "stop"}
-START_TIMEOUT = 60.0           # seconds the board waits for this Mac's operator to start an agent
-STOP_TIMEOUT = 20.0            # and to stop one
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
 MAC_KEY_FILE = "operator.key"  # in data/operator, for the owner alone
@@ -600,6 +595,7 @@ class Channel:
         self.wakers: set = set()
         self.count = 0
         self.version = None    # the operator's version, as its last poll said
+        self.nudged = False    # its held poll is to go home now (Remote.nudge_mac)
 
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
@@ -913,6 +909,15 @@ class Remote:
             self._mac_used[challenge] = now
         return True
 
+    def nudge_mac(self) -> None:
+        """Something the answer to this Mac's operator's poll carries besides
+        its questions has changed (a lane became wanted): the poll held now
+        goes home at once with its answer, or the next one does when none is
+        held."""
+        with self._lock:
+            self.mac.nudged = True
+            self._wake(self.mac)
+
     def mac_operator(self, now: float | None = None) -> dict:
         """What the machines list says of this Mac's operator: whether it is
         connected and which version it last sent."""
@@ -945,6 +950,9 @@ class Remote:
                     if ch.asks:
                         taken, ch.asks = ch.asks[:ASKS_MAX], ch.asks[ASKS_MAX:]
                         return taken
+                    if ch.nudged:
+                        ch.nudged = False
+                        return []
                 left = ends - loop.time()
                 if left <= 0 or gone.is_set() or self._stopping.is_set():
                     return []
@@ -971,14 +979,6 @@ class Remote:
         if ch is None:
             return 400, {"error": "no such machine"}
         return self._ask(ch, op, args, timeout)
-
-    def ask_mac(self, op: str, *args, timeout: float = ASK_TIMEOUT) -> tuple:
-        """One question for this Mac's operator, the same way (see ask), and
-        besides the folder questions it may be asked to start and to stop an
-        agent (MAC_OPS)."""
-        if op not in MAC_OPS:
-            return 400, {"error": "this Mac is never asked that"}
-        return self._ask(self.mac, op, args, timeout)
 
     def _ask(self, ch: Channel, op: str, args, timeout: float) -> tuple:
         with self._lock:
@@ -1158,7 +1158,8 @@ def _json(raw):
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
 
 
-async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None) -> None:
+async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
+                     found=None) -> None:
     """One operator's poll as the board answers it, the same for a paired
     server (through the agent door) and for this Mac's own (on the board's own
     port): the body's answers and version go to poll, a coroutine taking
@@ -1166,7 +1167,9 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
     For this Mac's operator, screen says, before the body is read, whether the
     poll may be one that proves itself, and proven takes the raw body and says
     whether it did; one that did not is refused with unknown and nothing in it
-    is read. extra gives more fields for the answer and the refusal."""
+    is read. extra gives more fields for the answer and the refusal; found, a
+    coroutine function, more fields for the answer alone, read once the poll
+    has ended."""
     if screen is not None and not screen():
         await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
         return
@@ -1194,7 +1197,7 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
     if asks is None:
         await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
         return
-    await _reply(send, 200, {"asks": asks, **(extra() if extra else {})})
+    await _reply(send, 200, {"asks": asks, **((await found()) if found else {}), **(extra() if extra else {})})
 
 
 class RemoteGate:

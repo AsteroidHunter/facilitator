@@ -72,7 +72,8 @@ the command line is given back.
 Which agent a project gets when none is named (choose): the first of CHOICE
 that can start here, Claude Code when it is signed in with a Claude plan (alone
 or beside Codex), else Codex when it is signed in with ChatGPT; when neither
-can, a refusal naming both reasons.
+can, a refusal naming both reasons, or one, when both need the Node that is
+missing.
 
 Node is the first of these whose major version is at least the entry's node:
 FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
@@ -114,7 +115,11 @@ API key too, so its words are read: only the line "Logged in using ChatGPT" (on
 standard error) lets the agent start. "API key configured", an access token and
 every other way are refused, as is any exit but 0.
 
-A refusal (AgentUnavailable) is a plain sentence that names what is missing.
+A refusal (AgentUnavailable) is a plain sentence that names what is missing
+and, where one command fixes it, that command. It also reaches the person: the
+operator answers the project's waiting card with it when the agent it starts by
+itself cannot start (lanes.py). Its kind says which step refused: "node",
+"install", "sign-in", or None.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -212,7 +217,13 @@ _signed_in_lock = threading.Lock()
 
 
 class AgentUnavailable(Exception):
-    """The agent cannot be started here; the message says why, in plain words."""
+    """The agent cannot be started here; the message says why, in plain words.
+    kind: "node" (no Node new enough), "install" (the package could not be
+    installed), "sign-in" (not signed in the one way allowed), or None."""
+
+    def __init__(self, message, kind=None):
+        super().__init__(message)
+        self.kind = kind
 
 
 # ---- Node ---------------------------------------------------------------------------
@@ -274,14 +285,21 @@ def find_node(floor, environ=None, root=None):
     return None, seen
 
 
-def _no_node(label, floor, seen):
+NODE_FIX = "Install Node %s: run brew install node@%s."     # Homebrew's node@N is among the places looked in
+
+
+def _no_node(label, floor, seen, several=False):
+    """The refusal for no Node new enough: what was found, and the command that
+    installs one where it is looked for. several: label names more than one agent."""
     majors = [m for _, m in seen if m is not None]
     if majors:
-        return "%s needs Node %s or newer, and this machine has Node %s." % (label, floor, max(majors))
-    if seen:
-        return "%s needs Node %s or newer, and the node at %s did not say its version." % (label, floor, seen[0][0])
-    return ("%s needs Node %s or newer, and there is no node on this machine "
-            "(set FACILITATOR_NODE to its path if it is somewhere else)." % (label, floor))
+        found = "this machine has Node %s" % max(majors)
+    elif seen:
+        found = "the node at %s did not say its version" % seen[0][0]
+    else:
+        found = "there is no node on this machine"
+    return "%s %s Node %s or newer, and %s. %s" % (label, "need" if several else "needs", floor, found,
+                                                   NODE_FIX % (floor, floor))
 
 
 def npm_cli(node):
@@ -359,7 +377,7 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
     wanted = lock_sha256(source)
     if wanted is None:
         raise AgentUnavailable("%s cannot be installed: its pinned package files are missing from %s."
-                               % (label, source))
+                               % (label, source), "install")
     room = Path(folder) / "agents"
     target = pin_folder(name, folder, wanted)
     try:
@@ -367,7 +385,7 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
         lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as problem:
         raise AgentUnavailable("%s cannot be installed: %s cannot be written (%s)."
-                               % (label, room, problem.strerror or type(problem).__name__))
+                               % (label, room, problem.strerror or type(problem).__name__), "install")
     try:
         ends = time.monotonic() + seconds + 60
         while True:
@@ -376,13 +394,15 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
                 break
             except OSError:
                 if time.monotonic() > ends:
-                    raise AgentUnavailable("%s cannot be installed now: another install is still running." % label)
+                    raise AgentUnavailable("%s cannot be installed now: another install is still running." % label,
+                                           "install")
                 time.sleep(0.2)
         if (target / entry["program"]).is_file() and _stamp(target) == wanted:
             return target       # installed by a start that held the lock first
         npm = npm_cli(node)
         if npm is None:
-            raise AgentUnavailable("%s cannot be installed: the Node at %s came without npm." % (label, node))
+            raise AgentUnavailable("%s cannot be installed: the Node at %s came without npm." % (label, node),
+                                   "install")
         try:
             # made under the lock, which tidy takes too, so the folder of a pin that stopped
             # being the current one while this waited is not removed from under the install
@@ -396,16 +416,17 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
                 shutil.copyfile(str(source / part), str(target / part))
         except OSError as problem:
             raise AgentUnavailable("%s cannot be installed: its package files could not be copied (%s)."
-                                   % (label, problem.strerror or type(problem).__name__))
+                                   % (label, problem.strerror or type(problem).__name__), "install")
         _run_npm(label, node, npm, target, room, environ, seconds)
         if not (target / entry["program"]).is_file():
-            raise AgentUnavailable("%s was installed, but %s is missing from it." % (label, entry["program"]))
+            raise AgentUnavailable("%s was installed, but %s is missing from it." % (label, entry["program"]),
+                                   "install")
         try:
             _private_write(target / STAMP, wanted + "\n")
         except OSError as problem:
             # no agent starts from a folder with no stamp, so the next start may install into it again
             raise AgentUnavailable("%s was installed, but the stamp saying so could not be written (%s)."
-                                   % (label, problem.strerror or type(problem).__name__))
+                                   % (label, problem.strerror or type(problem).__name__), "install")
         return target
     finally:
         os.close(lock)
@@ -459,7 +480,7 @@ def _run_npm(label, node, npm, target, room, environ, seconds):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as problem:
         raise AgentUnavailable("%s cannot be installed: npm did not start (%s)."
-                               % (label, problem.strerror or type(problem).__name__))
+                               % (label, problem.strerror or type(problem).__name__), "install")
     try:
         out, _ = proc.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
@@ -469,10 +490,10 @@ def _run_npm(label, node, npm, target, room, environ, seconds):
             pass
         out, _ = proc.communicate()
         raise AgentUnavailable("%s could not be installed: npm ci did not finish within %d seconds. It said: %s"
-                               % (label, seconds, _tail(out) or "nothing"))
+                               % (label, seconds, _tail(out) or "nothing"), "install")
     if proc.returncode != 0:
         raise AgentUnavailable("%s could not be installed: npm ci ended with code %s. It said: %s"
-                               % (label, proc.returncode, _tail(out) or "nothing"))
+                               % (label, proc.returncode, _tail(out) or "nothing"), "install")
 
 
 def _private_write(path, text):
@@ -619,7 +640,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     if entry.get("node"):
         node, seen = find_node(entry["node"], environ, root)
         if node is None:
-            raise AgentUnavailable(_no_node(label, entry["node"], seen))
+            raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
     if entry.get("package"):
         where = installed(name, entry, environ, base, folder)
@@ -635,14 +656,14 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
                                        % (label, " or ".join(platform_names())))
             why = read_sign_in(claude, environ)
             if why is not None:
-                raise AgentUnavailable(why)
+                raise AgentUnavailable(why, "sign-in")
         if entry.get("codex_cli"):
             codex = codex_cli(entry, where)
             if codex is None or node is None:
                 raise AgentUnavailable("%s is installed, but its own Codex command line is missing from it." % label)
             why = read_codex_sign_in(node, codex, environ)
             if why is not None:
-                raise AgentUnavailable(why)
+                raise AgentUnavailable(why, "sign-in")
     else:
         program = Path(entry["program"])
         if not program.is_absolute():
@@ -654,11 +675,17 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     return argv, dict(entry.get("env") or {}), where
 
 
+NEITHER = "Neither %s nor %s can start on this machine. One of them is enough:"
+NEITHER_REASON = "- %s"
+
+
 def choose(table=None, environ=None, base=None, folder=None, root=None):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
     installed yet and reads its sign-in). Raises AgentUnavailable naming each
-    one's reason when none can."""
+    one's reason, one to a line, when none can; when no Node new enough for
+    any of them is found, that one reason, naming them all. Its kind is the
+    reasons' when they are all of one kind."""
     known = KNOWN if table is None else table
     reasons = []
     for name in CHOICE:
@@ -668,12 +695,19 @@ def choose(table=None, environ=None, base=None, folder=None, root=None):
             launch_from(name, known, environ, base, folder, root)
             return name
         except AgentUnavailable as refused:
-            reasons.append((known[name].get("label") or name, str(refused)))
+            reasons.append((name, known[name].get("label") or name, refused))
     if not reasons:
         raise AgentUnavailable("this operator knows no agent it can choose")
     if len(reasons) == 1:
-        raise AgentUnavailable(reasons[0][1])
-    labels = [label for label, _ in reasons]
-    raise AgentUnavailable("Neither %s nor %s can start here. %s" % (", ".join(labels[:-1]), labels[-1], " ".join(
-        "%s: %s" % (label, why) for label, why in reasons)))
+        raise reasons[0][2]
+    labels = [label for _, label, _ in reasons]
+    kinds = {refused.kind for _, _, refused in reasons}
+    if kinds == {"node"}:
+        floor = max(known[name]["node"] for name, _, _ in reasons)
+        _, seen = find_node(floor, environ, root)
+        raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,
+                                        several=True), "node")
+    raise AgentUnavailable("\n".join([NEITHER % (", ".join(labels[:-1]), labels[-1])]
+                                     + [NEITHER_REASON % refused for _, _, refused in reasons]),
+                           kinds.pop() if len(kinds) == 1 else None)
 

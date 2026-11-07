@@ -81,6 +81,14 @@ one message with no card attached (late_text): it names the card and the work,
 and the operator posts nothing for it, so the agent posts on the card itself
 when the person needs to know.
 
+When the agent the operator starts by itself for a project cannot start, the
+operator answers the project's next card itself (start_failed_texts): the
+reason, as the refusal words it (agents.py's sentences for Node, the install
+and the sign-in each name the command that fixes them), and, for a failure the
+next try may get past, a line saying when that is. These are the only words of
+the operator's own that reach a card besides MANUAL_LINE, the request text and
+the blocked-step lines.
+
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
 `blocked` (steps, each {id, title, reason}) and `last_message()` (acp.Turn is
@@ -146,6 +154,14 @@ ENDED_NOTE = ("Your earlier request for permission on this card had ended before
               "restarted, or the request was withdrawn), so the step it asked about did not run. The message above "
               "was sent in answer to it: a number names one of the options in the order you offered them. Run the "
               "step again if the person allowed it.")
+
+# the reply a card gets when its project's agent cannot start (lanes.py): the
+# folder refused, the program that did not get as far as listening, and the line
+# for a failure the next try may get past. The other reasons are agents.py's
+START_FOLDER = "No agent can start in this project's folder, %s: %s."
+START_STOPPED = "%s did not start: %s"
+START_AGAIN = "The next message or reminder on this project tries again."
+START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
 
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
 OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
@@ -387,6 +403,26 @@ def ended_text(claim):
     """The prompt for a card whose message answers a request that ended first
     (the operator restarted, or the agent withdrew it)."""
     return prompt_text(claim) + "\n\n" + ENDED_NOTE
+
+
+def start_failed_texts(reason, again=False):
+    """The replies for a card whose project's agent could not start, the one to
+    post first: the reason, shown as it is, with START_AGAIN after it when the
+    next start may get past it (again); then the same with the reason cut to
+    START_SHORT characters, for a board that turned the first down (a reply to
+    the small card has at most 100 words)."""
+    texts = []
+    for words in (reason, _cut(reason, START_SHORT)):
+        text = plain(words) + ("\n\n" + START_AGAIN if again else "")
+        if text not in texts:
+            texts.append(text)
+    return texts
+
+
+def _cut(text, most):
+    """text cut to most characters, the cut marked."""
+    text = str(text)
+    return text if len(text) <= most else text[:most - 1].rstrip() + "\u2026"
 
 
 def blocked_line(step):

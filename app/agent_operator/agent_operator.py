@@ -41,12 +41,14 @@ but not while one of that operator's agents is in the middle of a turn: the
 replacement waits, in a process of its own (the word succeed), until no agent is,
 and stop ends that wait too.
 
-On the Mac it also starts and stops the agents of the board's projects when the
-board asks, from the board's own window or the signed-in phone only (lanes.py),
-keeps its record of them in agents.json in that folder, and ends them when it
-ends. When it starts again it brings back the agents the record says were
-running, with their conversations, and hands a card cut off mid-turn to its
-agent again (lanes.py). A server's operator starts none.
+On the Mac it also starts the agents of the board's projects by itself: each
+sealed answer to its poll names the projects where a card or a reminder waits
+with no agent on the lane (wanted), and it starts each one's agent, or picks
+its conversation up again (lanes.py). It keeps its record of them in agents.json
+in that folder, and ends them when it ends. When it starts again it brings back
+the agents the record says were running, with their conversations, and hands a
+card cut off mid-turn to its agent again (lanes.py). A server's operator starts
+none.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
@@ -76,13 +78,11 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "8"                  # sent in each poll; the board keeps it with the server
+VERSION = "9"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
-BUSY_HOLD = 1                  # seconds the board holds a poll while an agent is being started or stopped,
-#                                so its answer is carried back soon
 
 
 # ---- this account's files -------------------------------------------------------------
@@ -251,10 +251,6 @@ def poll_loop(rec, mac, lanes, stopping):
     note(rec, "started")
     connected, tries, answers = None, 0, []
     challenge, again = None, False     # on the Mac: what the next poll proves itself over
-    lane_ops = ()
-    if lanes is not None:
-        import lanes as lanes_module
-        lane_ops = lanes_module.OPS
 
     def trouble(words, refused=False):
         nonlocal connected, answers, tries, challenge, again
@@ -280,11 +276,7 @@ def poll_loop(rec, mac, lanes, stopping):
             if not key:
                 trouble("no agent key to read yet; trying again")
                 continue
-        if lanes is not None:
-            answers = answers + lanes.drain()
         target = "/operator/poll" if mac else "/remote/link"
-        if lanes is not None and lanes.working():
-            target += "?hold=%d" % BUSY_HOLD
         body = {"answers": answers, "version": VERSION}
         try:
             if mac:
@@ -326,12 +318,12 @@ def poll_loop(rec, mac, lanes, stopping):
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
         answers = []
         for ask in asks[:ASKS_MAX]:
-            if lanes is not None and isinstance(ask, dict) and ask.get("op") in lane_ops:
-                lanes.submit(ask)      # answered in the background, carried on a later poll
-                continue
             found = answer(ask)
             if found is not None:
                 answers.append(found)
+        if mac and lanes is not None:
+            # the projects whose agent is to start by itself: in an answer the board sealed alone
+            lanes.want(said.get("wanted"))
     return 0
 
 

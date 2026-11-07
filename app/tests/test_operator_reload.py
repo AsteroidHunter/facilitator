@@ -219,16 +219,17 @@ class Reload(unittest.TestCase):
                          ("running", "Haiku", "fake-session-1", "fake", name))
         self.assertEqual(entry["started"], started)
         # nothing was said to the agent yet
-        self.assertEqual(len(self.prompts_seen()), 2)       # its first message and the first card
+        self.assertEqual(len(self.prompts_seen()), 1)       # the first card, with what it is on top
 
         card2 = self.say(lane, "Second", "words of the second card")
         self.assertEqual(self.reply_of(card2), "ECHO: words of the second card")
         self.assertEqual(self.board.card(card2)["agent"], "haiku")
-        self.assertEqual(self.models_seen(), ["haiku", "haiku", "haiku"])      # never on the model it starts on
-        self.assertEqual(self.models_seen("mode"), ["auto", "auto", "auto"])   # nor in the mode it starts in
+        self.assertEqual(self.models_seen(), ["haiku", "haiku"])      # never on the model it starts on
+        self.assertEqual(self.models_seen("mode"), ["auto", "auto"])   # nor in the mode it starts in
         seen = self.prompts_seen()
-        self.assertEqual(len(seen), 3)
+        self.assertEqual(len(seen), 2)
         self.assertEqual(sum(INTRO_WORDS in p for p in seen), 1)         # told what it is once only
+        self.assertTrue(seen[0].startswith(INTRO_WORDS) and seen[1].startswith("Card %s:" % card2))
         self.assertEqual(self.entry(lane)["cards"], [card, card2])
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
 

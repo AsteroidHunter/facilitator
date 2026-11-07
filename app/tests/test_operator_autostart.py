@@ -1,0 +1,700 @@
+"""Agents start by themselves: the board names the lanes whose agent this Mac's
+operator is to start (server.py: _wanted_lanes, "agents started by
+themselves"), and the operator starts each one's agent, picks its conversation
+up again, or answers a card with why it could not (lanes.py: Lanes.want).
+
+The board's rule, driven through the board's own application in this process
+with the lane's clock in the test's hands:
+
+  wanted    a card waiting on a project of this Mac makes its lane wanted, with
+            its folder, its project's name and when the newest of what waits
+            came; so does a reminder that went off on a card with no messages
+  not       no lane is wanted with a claim held, a /wait open, only cards from
+            before autostart_since, only a card passed over for typing, or for
+            a project on a paired server
+  terminal  a /wait or a reply without the operator's mark is a listener in a
+            terminal, which keeps its lane from being wanted for 15 minutes;
+            one with the mark is not; a claim handed to a listener in a
+            terminal and taken back counts it on the lane until then; after a
+            restart, a lane whose last listener was in a terminal (or, before
+            the board saved that, any lane that ever had one) counts from the
+            board's start, and one whose last listener was the operator's does not
+  nudge     the operator's held poll goes home at once when nudged, and the
+            next one does when none was held
+  routes    /orchestrator/start and /orchestrator/stop answer 404
+  slots     more than eight listen calls are held at once
+
+The operator against a scratch copy of the board with its lock on, on a free
+pair of ports in a /tmp folder, never 8877, and a scripted agent that needs no
+model and no network (fixtures/fake_acp_agent.py), the operator in a thread of
+this test:
+
+  answer    a proven poll is answered with the wanted lanes, an unproven one
+            with none
+  card      a card on a project with no agent starts one at once (the poll is
+            woken), which is told what it is on top of that card and answers it
+  one       a slow first start is one start, however many cards and polls come
+  again     a stopped agent's next card picks the same conversation up, with
+            the same name, and it is not told what it is again; an agent that
+            no longer knows the conversation gets a new one with a new name
+  reminder  a reminder going off on a card of a project with no agent starts
+            it, and the reminder is answered
+  failed    a start that fails answers one card with the reason, credited to no
+            agent, and starts nothing more until a newer message, which tries
+            again; a folder outside the home folder is refused the same way
+  terminal  a card on a lane where an agent in a terminal listens goes to that
+            agent, and the operator starts none
+  nine      nine projects' agents listen at once, and each answers its card
+
+    python3 -B -m unittest tests/test_operator_autostart.py -v
+"""
+
+import asyncio
+import calendar
+import importlib.util
+import json
+import os
+import secrets
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "agent_operator"))
+
+import agent_operator  # noqa: E402
+import board as wire  # noqa: E402
+import cards  # noqa: E402
+import lanes  # noqa: E402
+import operator_link  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
+
+LOGS = Path(tempfile.mkdtemp(prefix="autostart-logs-"))
+FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+MINUTE = 60.0
+FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))
+
+
+def _load_server():
+    os.environ["FACILITATOR_LOG_DIR"] = str(LOGS)
+    spec = importlib.util.spec_from_file_location("facilitator_server_autostart", ROOT / "server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+S = _load_server()
+CURL = {"user-agent": "curl/8.7.1", "accept": "*/*"}
+OPERATOR = {**CURL, "x-facilitator-nonce": "0123456789abcdef0123456789abcdef"}
+PAGE_WRITE = {"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (Macintosh) Chrome/141", "origin": f"http://127.0.0.1:{S.PORT}"}
+
+
+def scope_of(method, path, query="", headers=None):
+    head = {"host": f"127.0.0.1:{S.PORT}", **(headers or {})}
+    return {"type": "http", "method": method, "path": path, "query_string": query.encode(),
+            "http_version": "1.1", "scheme": "http", "client": ("127.0.0.1", 50000),
+            "server": ("127.0.0.1", S.PORT), "root_path": "",
+            "headers": [(k.encode(), v.encode()) for k, v in head.items()]}
+
+
+async def ask(app, method, path, query="", body=b"", headers=None, until_set=None):
+    """One request through app: (status, answer). until_set, when given, holds the
+    connection open until it is set, as a listener's long poll is held."""
+    sent = []
+    given = [False]
+
+    async def receive():
+        if not given[0]:
+            given[0] = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        if until_set is not None:
+            await until_set.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope_of(method, path, query, headers), receive, send)
+    status = next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
+    data = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    try:
+        return status, json.loads(data) if data else None
+    except ValueError:
+        return status, data
+
+
+# ---- the board's rule ---------------------------------------------------------------------
+
+class Wanted(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="autostart-run-")).resolve()
+        (self.dir / "seed.json").write_text(json.dumps({"title": "autostart", "items": [
+            {"id": "m1", "bucket": "meta", "title": "A question", "owner": "demo"},
+            {"id": "m2", "bucket": "meta", "title": "Another", "owner": "other"},
+            {"id": "m3", "bucket": "meta", "title": "On the server", "owner": "lab"},
+            {"id": "m4", "bucket": "meta", "title": "No words yet", "owner": "demo"},
+        ]}))
+        self.paths = mock.patch.multiple(
+            S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
+            SEED_PATH=self.dir / "seed.json", MAGIC_DIR=self.dir / "magic-boxes",
+            UPLOADS=self.dir / "uploads", OLD_UPLOADS=self.dir / "uploads-old",
+            SETTINGS_PATH=self.dir / "settings.json", PROFILE_PATH=self.dir / "profile.json")
+        self.paths.start()
+        self.now = 1_000_000.0
+        self.clock = mock.patch.object(S, "_lane_now", lambda: self.now)
+        self.clock.start()
+        self.start = S._lane_start
+        S._lane_start = self.now - 60 * MINUTE      # the board started a while ago
+        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._terminal_heard, S._typed_at):
+            kept.clear()
+        S._load()
+        S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo"},
+                                {"id": "other", "name": "Other", "dir": "/home/you/other"},
+                                {"id": "lab", "name": "Lab", "dir": "/home/me/lab", "server": "lab"}]
+        for ow in ("demo", "other", "lab"):
+            S._register_owner(ow)
+            for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+                S._state[field].setdefault(ow, empty)
+        for ow in S.OWNERS:
+            S._waiters[ow] = 0
+            S._last_wait[ow] = 0.0
+        S._state["autostart_since"] = time.time() - 60
+        S._state["listeners"], S._state["ever_listened"] = {}, {}
+        S._save()
+        self.app = S.build_app()
+
+    def tearDown(self):
+        self.clock.stop()
+        self.paths.stop()
+        S._lane_start = self.start
+        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._terminal_heard, S._typed_at):
+            kept.clear()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    # -- helpers
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def say(self, box, words=b"what do you think"):
+        status, said = self.run_(ask(self.app, "POST", "/send", "box=" + box, words, PAGE_WRITE))
+        self.assertEqual(status, 200, said)
+        S._typed_at.clear()     # past the person's typing hold
+
+    def wanted(self):
+        with S._lock:
+            return S._wanted_lanes()
+
+    def lanes(self):
+        return [w["lane"] for w in self.wanted()]
+
+    def later(self, seconds):
+        self.now += seconds
+
+    def listen(self, lane, headers, keep_open=False):
+        """One listen call on the lane: (status, answer) of one that answers at
+        once, or with keep_open, a coroutine runner that holds it open."""
+        query = "owner=%s&timeout=0&agent=opus" % lane
+
+        async def listen():
+            stays = asyncio.Event()
+            return await ask(self.app, "GET", "/wait", query, headers=headers, until_set=stays)
+
+        return self.run_(listen())
+
+    # -- wanted
+    def test_a_waiting_card_makes_its_lane_wanted_with_its_folder_and_project(self):
+        self.assertEqual(self.wanted(), [])
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", b"what do you think", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.wanted(), [], "a card the person is still typing on was taken as waiting")
+        S._typed_at.clear()
+        came = S._box("m1")["pending"][-1]["ts"]
+        self.assertEqual(self.wanted(), [{"lane": "demo", "folder": "/home/you/demo", "project": "Demo", "since": came}])
+        # a built-in lane sits in the checkout, and is named for itself
+        S._state["boxes"].append({**S._box("m4"), "id": "m9", "owner": "facilitator", "pending": []})
+        self.say("m9")
+        found = {w["lane"]: w for w in self.wanted()}
+        self.assertEqual((found["facilitator"]["folder"], found["facilitator"]["project"]),
+                         (str(S.CLONE), "facilitator"))
+
+    def test_a_reminder_that_went_off_on_a_card_with_no_messages_makes_its_lane_wanted(self):
+        box = S._box("m4")
+        with S._lock:
+            box.setdefault("reminder_pending", []).append(
+                {"mid": 99, "id": "r1", "text": "Check the build", "line": "Reminder set by the agent, on time.",
+                 "ts": time.time(), "reminder": {"id": "r1"}})
+            S._state["inbox"].append("m4")
+        self.assertEqual(box["pending"], [])
+        self.assertEqual(self.lanes(), ["demo"])
+
+    # -- not
+    def test_no_lane_is_wanted_with_a_claim_held_or_a_listen_call_open(self):
+        self.say("m1")
+        self.assertEqual(self.lanes(), ["demo"])
+        S._state["busy"]["demo"] = "m4"
+        self.assertEqual(self.lanes(), [])
+        S._state["busy"]["demo"] = None
+        S._waiters["demo"] = 1
+        self.assertEqual(self.lanes(), [])
+        S._waiters["demo"] = 0
+        self.assertEqual(self.lanes(), ["demo"])
+
+    def test_cards_from_before_the_stamp_start_nothing_and_a_newer_message_does(self):
+        self.say("m1")
+        S._state["autostart_since"] = time.time() + 5
+        self.assertEqual(self.lanes(), [])
+        with mock.patch.object(S.time, "time", return_value=time.time() + 10):
+            self.say("m2")
+        self.assertEqual(self.lanes(), ["other"])
+        # the stamp is written once and kept: a board that has one keeps it, one with none gets now
+        kept = S._state["autostart_since"]
+        S._migrate()
+        self.assertEqual(S._state["autostart_since"], kept)
+        del S._state["autostart_since"]
+        S._migrate()
+        self.assertAlmostEqual(S._state["autostart_since"], time.time(), delta=5)
+
+    def test_a_project_on_a_paired_server_is_never_wanted(self):
+        self.say("m3")
+        self.assertEqual(self.lanes(), [])
+
+    # -- terminal
+    def test_a_listener_in_a_terminal_keeps_its_lane_for_15_minutes_and_the_operators_does_not(self):
+        self.assertEqual(self.listen("demo", CURL), (200, {"idle": True}))         # no mark: in a terminal
+        self.assertEqual(self.listen("other", OPERATOR), (200, {"idle": True}))    # the operator's mark
+        self.assertEqual(S._state["listeners"], {"demo": "terminal", "other": "operator"})
+        self.say("m1")
+        self.say("m2")
+        self.assertEqual(self.lanes(), ["other"])
+        self.later(S.TERMINAL_WINDOW - 1)
+        self.assertEqual(self.lanes(), ["other"])
+        self.later(1)
+        self.assertEqual(self.lanes(), ["demo", "other"])
+        # a reply without the mark counts the same; with it, it does not
+        S._state["ever_listened"]["demo"] = True
+        for headers, held in ((OPERATOR, False), (CURL, True)):
+            with self.subTest(marked=headers is OPERATOR):
+                S._terminal_heard.pop("other", None)
+                S._state["listeners"]["other"] = "operator"
+                self.say("m2")
+                status, _ = self.run_(ask(self.app, "POST", "/reply", "box=m2", b"an answer", headers))
+                self.assertEqual(status, 200)
+                self.say("m2", b"and one more")
+                self.assertEqual("other" not in self.lanes(), held)
+
+    def test_a_claim_taken_back_from_a_listener_in_a_terminal_counts_it_on_the_lane_until_then(self):
+        for headers, lane, box in ((CURL, "demo", "m1"), (OPERATOR, "other", "m2")):
+            with self.subTest(lane=lane):
+                self.say(box)
+                status, claim = self.listen(lane, headers)
+                self.assertEqual((status, claim.get("box")), (200, box), claim)
+                status, _ = self.run_(ask(self.app, "POST", "/ack", "owner=%s&token=%s" % (lane, claim["ack"]),
+                                          headers=headers))
+                self.assertEqual(status, 200)
+        self.later(S.TERMINAL_WINDOW + 1)       # both listeners went quiet long ago
+        S._state["busy_ts"]["demo"] = S._state["busy_ts"]["other"] = time.time() - 16 * MINUTE
+        with S._lock:
+            S._wait_poll("facilitator")         # the steal-back, as any listen call makes it
+        self.assertEqual((S._state["busy"]["demo"], S._state["busy"]["other"]), (None, None))
+        self.assertEqual(self.lanes(), ["other"])
+        self.later(S.TERMINAL_WINDOW)
+        self.assertEqual(self.lanes(), ["demo", "other"])
+
+    def test_after_a_restart_a_lane_whose_last_listener_was_in_a_terminal_counts_from_the_start(self):
+        self.say("m1")
+        self.say("m2")
+        S._state["boxes"].append({**S._box("m4"), "id": "m8", "owner": "facilitator", "pending": []})
+        self.say("m8")
+        S._lane_start = self.now        # the board has just started
+        S._state["listeners"] = {"demo": "terminal", "other": "operator"}
+        S._state["ever_listened"] = {"demo": True, "other": True, "facilitator": True}
+        # facilitator listened before the board kept the kind: taken as a terminal's
+        self.assertEqual(self.lanes(), ["other"])
+        self.later(S.TERMINAL_WINDOW)
+        self.assertEqual(self.lanes(), ["demo", "facilitator", "other"])
+        # the kind is saved as it changes, and read back as it was saved
+        S._wait_enter("other", "opus")
+        S._wait_leave("other")
+        saved = json.loads((self.dir / "state.json").read_text())
+        self.assertEqual(saved["listeners"]["other"], "terminal")
+        self.assertIsInstance(saved["autostart_since"], float)
+
+    def test_the_operators_listen_with_no_name_clears_the_lanes_name(self):
+        S._wait_enter("demo", "opus")
+        S._wait_leave("demo")
+        self.assertEqual(S._agent_names["demo"], "opus")
+        S._wait_enter("demo", None, None, True)
+        S._wait_leave("demo", None, True)
+        self.assertIsNone(S._agent_names["demo"])
+        # a listener in a terminal that gives no name leaves the one given before
+        S._wait_enter("demo", "haiku", None, True)
+        S._wait_enter("demo", None)
+        self.assertEqual(S._agent_names["demo"], "haiku")
+
+    # -- routes and slots
+    def test_the_routes_that_started_and_stopped_an_agent_are_gone(self):
+        for path in ("/orchestrator/start", "/orchestrator/stop"):
+            with self.subTest(path):
+                status, _ = self.run_(ask(self.app, "POST", path, "owner=demo",
+                                          json.dumps({"agent": "claude", "model": "opus"}).encode(), PAGE_WRITE))
+                self.assertEqual(status, 404)
+        self.assertFalse(hasattr(S, "ORCHESTRATOR_WHO"))
+        self.assertFalse(hasattr(operator_link, "MAC_OPS"))
+        self.assertFalse(hasattr(operator_link.Remote, "ask_mac"))
+
+    def test_more_than_eight_listen_calls_are_held_at_once(self):
+        self.assertEqual(S.WAIT_SLOTS, 32)
+        names = ["lane-%d" % i for i in range(12)]
+        S._state["projects"] += [{"id": n, "name": n, "dir": "/home/you/" + n} for n in names]
+        for n in names:
+            S._register_owner(n)
+            for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+                S._state[field].setdefault(n, empty)
+
+        async def all_at_once():
+            done = asyncio.Event()
+            calls = [asyncio.ensure_future(ask(self.app, "GET", "/wait", "owner=%s&timeout=30&agent=opus" % n,
+                                               headers=OPERATOR, until_set=done)) for n in names]
+            while sum(S._waiters.get(n, 0) for n in names) < len(names) and not any(c.done() for c in calls):
+                await asyncio.sleep(0.01)
+            held = sum(S._waiters.get(n, 0) for n in names)
+            done.set()
+            answers = await asyncio.gather(*calls)
+            return held, answers
+
+        held, answers = self.run_(all_at_once())
+        self.assertEqual(held, len(names))
+        self.assertNotIn(503, [status for status, _ in answers])
+
+
+class Nudge(unittest.TestCase):
+    """The board's side of the wake, without a board running."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="autostart-nudge-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.remote = operator_link.Remote(self.root / "data", self.root)
+
+    def test_a_nudge_sends_the_held_poll_home_and_the_next_one_when_none_is_held(self):
+        async def held_then_nudged():
+            gone = asyncio.Event()
+            began = time.monotonic()
+            poll = asyncio.ensure_future(self.remote.poll_mac([], gone, hold=10))
+            await asyncio.sleep(0.2)
+            self.assertFalse(poll.done())
+            self.remote.nudge_mac()
+            asks = await asyncio.wait_for(poll, 5)
+            took = time.monotonic() - began
+            # nudged with no poll held: the next one goes home at once, and the one after it is held
+            self.remote.nudge_mac()
+            began = time.monotonic()
+            await self.remote.poll_mac([], gone, hold=10)
+            soon = time.monotonic() - began
+            began = time.monotonic()
+            await self.remote.poll_mac([], gone, hold=0.5)
+            return asks, took, soon, time.monotonic() - began
+
+        asks, took, soon, held = asyncio.run(held_then_nudged())
+        self.assertEqual(asks, [])
+        self.assertLess(took, 2)
+        self.assertLess(soon, 1)
+        self.assertGreaterEqual(held, 0.4)
+
+
+# ---- the operator against a scratch board -------------------------------------------------
+
+class Autostart(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-autostart-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            (cls.board.home / "outside").mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            cls.table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE], "env": {}}}
+            cls.notes = []
+            cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=cls.table,
+                                    home=str(cls.allowed), note=cls.notes.append, agent="fake", model="haiku")
+            agent_operator.FOLDER = cls.folder
+            cls.stopping = threading.Event()
+            cls.thread = threading.Thread(target=agent_operator.run, args=(agent_operator.record(), cls.lanes,
+                                                                         cls.stopping), daemon=True)
+            cls.thread.start()
+            assert until(lambda: cls.this_mac()["operator"]["connected"], 30), "the operator did not connect"
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "stopping", None) is not None:
+            cls.stopping.set()
+            cls.thread.join(30)
+        agent_operator.FOLDER = None
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    @classmethod
+    def this_mac(cls):
+        status, said = cls.board.call("GET", "/machines")
+        return next(m for m in said["machines"] if m["id"] == "this") if status == 200 else {"operator": {}}
+
+    # -- helpers
+    def setUp(self):
+        self.table["fake"].update(program=sys.executable, args=[FAKE], env={})
+        self.prompts = self.root / ("prompts-%s.log" % secrets.token_hex(3))
+        self.log = self.root / ("agent-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log))
+
+    def use_env(self, **env):
+        self.table["fake"]["env"] = {**self.table["fake"]["env"], **env}
+
+    def lane(self, name, inside=True):
+        folder = (self.allowed if inside else self.board.home / "outside") / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        self.addCleanup(self.stop_quietly, made["id"])
+        return made["id"]
+
+    def stop_quietly(self, lane):
+        try:
+            self.lanes.stop(lane)
+        except lanes.Refusal:
+            pass
+
+    def say(self, lane, title, words):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, words)
+        return card
+
+    def reply_of(self, card, seconds=40, other_than=None):
+        return until(lambda: (lambda r: r if r and r != other_than else None)(self.board.card(card).get("reply")),
+                     seconds)
+
+    def prompts_seen(self):
+        if not self.prompts.exists():
+            return []
+        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+
+    def entry(self, lane):
+        try:
+            found = json.loads((self.folder / "agents.json").read_text())["agents"]
+        except (OSError, ValueError):
+            return None
+        return next((e for e in found if e["lane"] == lane), None)
+
+    def agent_rows(self, card):
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(status, 200)
+        return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
+
+    def picked_up(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line)["picked_up"] for line in self.log.read_text().splitlines() if "picked_up" in line]
+
+    # -- answer
+    def test_a_proven_poll_is_answered_with_the_wanted_lanes_and_an_unproven_one_with_none(self):
+        lane = self.lane("answered")
+        self.lanes._held_off[lane] = time.time() + 3600      # this operator leaves it be, for the look below
+        card = self.say(lane, "Waits", "nobody starts this one")
+        secret = (self.folder / wire.KEY_FILE).read_text().strip()
+        status, said, sealed = wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret, None, {"answers": []}, 30)
+        self.assertEqual((status, sealed), (401, True))
+        self.assertNotIn("wanted", said or {})
+        found = until(lambda: next((w for w in self.poll(secret) if w["lane"] == lane), None), 10)
+        self.assertEqual(found, {"lane": lane, "folder": str((self.allowed / "answered").resolve()),
+                                 "project": "answered", "since": found["since"]})
+        self.assertFalse(self.board.card(card).get("reply"))
+        del self.lanes._held_off[lane]
+        self.assertTrue(self.reply_of(card), "the card was not answered once the operator could start its agent")
+
+    def poll(self, secret):
+        status, said, _ = wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret, None, {"answers": []}, 30)
+        status, said, sealed = wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret, said["challenge"],
+                                                {"answers": [], "version": agent_operator.VERSION}, 30)
+        self.assertEqual((status, sealed), (200, True))
+        return said["wanted"]
+
+    # -- card
+    def test_a_card_starts_the_agent_at_once_which_is_told_what_it_is_on_top_of_it(self):
+        lane = self.lane("by-card")
+        began = time.monotonic()
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            card = self.say(lane, "First", "words of the first card")
+            self.assertTrue(until(lambda: self.prompts_seen(), 15), "the agent was not started")
+        took = time.monotonic() - began
+        # the board woke the operator's held poll (held 10 seconds otherwise), past the typing hold
+        self.assertLess(took, 8)
+        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+        told = self.prompts_seen()
+        self.assertEqual(len(told), 1, "what the agent is went in a turn of its own")
+        intro = lanes.INTRO.format(project="by-card", lane=lane)
+        self.assertEqual(told[0], intro + "\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
+                         % card)
+        self.assertIn("You never listen to the board", told[0])
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["mode"],
+                          entry["introduced"], entry["started"]),
+                         (lane + "-haiku-20261106_221351Z", "fake", "running", "Haiku", "auto", True, FIXED))
+        self.assertEqual(self.board.card(card)["agent"], "haiku")
+        # the next card goes to the same agent, with nothing on top
+        second = self.say(lane, "Second", "words of the second card")
+        self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        self.assertEqual(self.prompts_seen()[1], "Card %s: Second\n\nMessage from the person:\nwords of the second card"
+                         % second)
+        self.assertEqual(len([n for n in self.notes if "started an agent (fake, lane %s," % lane in n]), 1)
+
+    def test_a_slow_first_start_is_one_start_however_many_cards_and_polls_come(self):
+        lane = self.lane("slow")
+        self.use_env(FAKE_ACP_SLOW="6")
+        cards_made = [self.say(lane, "Card %d" % i, "words %d" % i) for i in range(3)]
+        for card in cards_made:
+            self.assertTrue(self.reply_of(card, 60), "a card was left unanswered after a slow start")
+        self.assertEqual(len([n for n in self.notes if "started an agent (fake, lane %s," % lane in n]), 1)
+        self.assertFalse([n for n in self.notes if "lane %s" % lane in n and "did not start" in n])
+
+    # -- again
+    def test_the_next_card_after_a_stop_picks_the_same_conversation_up_with_the_same_name(self):
+        lane = self.lane("again")
+        self.use_env(FAKE_ACP_WAY="resume")
+        first = self.say(lane, "First", "remember the word plum")
+        self.assertEqual(self.reply_of(first), "ECHO: remember the word plum")
+        name, session = self.entry(lane)["name"], self.entry(lane)["session"]
+        self.lanes.stop(lane)
+        self.assertEqual(self.entry(lane)["state"], "stopped")
+        second = self.say(lane, "Second", "what was the word")
+        self.assertEqual(self.reply_of(second), "ECHO: what was the word")
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["name"], entry["session"], entry["cards"]),
+                         ("running", name, session, [first, second]))
+        self.assertEqual([(p["how"], p["sessionId"]) for p in self.picked_up()], [("resume", session)])
+        self.assertEqual(self.prompts_seen()[-1], "Card %s: Second\n\nMessage from the person:\nwhat was the word"
+                         % second)
+
+    def test_an_agent_that_no_longer_knows_its_conversation_gets_a_new_one_with_a_new_name(self):
+        lane = self.lane("forgot")
+        self.use_env(FAKE_ACP_WAY="resume")
+        first = self.say(lane, "First", "hello there")
+        self.assertTrue(self.reply_of(first))
+        self.lanes.stop(lane)
+        # the record names a conversation the agent never had
+        self.lanes.record.update(lane, session="a-conversation-it-forgot")
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            second = self.say(lane, "Second", "are you there")
+            self.assertEqual(self.reply_of(second), "ECHO: are you there")
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["session"], entry["state"]),
+                         (lane + "-haiku-20261106_221351Z", "fake-session-1", "running"))
+        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.INTRO.format(project="forgot", lane=lane)))
+        self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
+
+    # -- reminder
+    def test_a_reminder_going_off_on_a_project_with_no_agent_starts_it_and_is_answered(self):
+        lane = self.lane("reminded")
+        card = self.board.new_card(lane, "Remind me")
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3))
+        status, said = self.board.call("POST", "/schedule?box=" + card, json.dumps({"text": "Check the build", "at": at}))
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.prompts_seen(), [])
+        # the board looks at its schedules every 30 seconds
+        reply = self.reply_of(card, 60)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        told = self.prompts_seen()
+        self.assertEqual(len(told), 1)
+        self.assertIn("Card %s: Remind me\n\nReminder from the board, not the person's words:" % card, told[0])
+        self.assertIn("\nCheck the build\n", told[0])
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+
+    # -- failed
+    def test_a_start_that_fails_answers_one_card_and_tries_again_on_a_newer_message(self):
+        lane = self.lane("broken")
+        self.table["fake"]["args"] = ["-c", "import sys; sys.stderr.write('no luck'); sys.exit(3)"]
+        card = self.say(lane, "Will not start", "anyone there")
+        reply = self.reply_of(card, 30)
+        self.assertTrue(reply and reply.startswith("The fake agent did not start: the agent's program ended"), reply)
+        self.assertTrue(reply.endswith("\n\n" + cards.START_AGAIN), reply)
+        self.assertFalse(self.board.card(card).get("agent"), "the reply was credited to an agent")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+
+        def tries():
+            return len([n for n in self.notes if "did not start an agent (lane %s)" % lane in n])
+
+        self.assertEqual(tries(), 1)
+        # a second card is newer than what waited at the failed start, so it is tried, and answered the same way
+        other = self.say(lane, "Still nothing", "hello")
+        self.assertTrue(self.reply_of(other, 30))
+        self.assertEqual(tries(), 2)
+        time.sleep(12)          # past the board's next answers: nothing newer came, so nothing more is tried
+        self.assertEqual(tries(), 2)
+        self.assertEqual(self.agent_rows(card), [reply])
+        self.assertIsNone(self.entry(lane))
+        # once it can start, the next message starts it
+        self.table["fake"]["args"] = [FAKE]
+        self.board.say(card, "and now")
+        self.assertEqual(self.reply_of(card, 30, other_than=reply), "ECHO: and now")
+
+    def test_a_folder_outside_the_home_folder_is_refused_on_the_card(self):
+        lane = self.lane("away", inside=False)
+        card = self.say(lane, "Outside", "start please")
+        reply = self.reply_of(card, 30)
+        folder = next(p["dir"] for p in self.board.state()["projects"] if p["id"] == lane)
+        self.assertEqual(reply, cards.plain(cards.START_FOLDER % (folder, "outside the home folder")))
+        self.assertEqual(self.prompts_seen(), [])
+
+    # -- terminal
+    def test_a_card_on_a_lane_where_an_agent_in_a_terminal_listens_goes_to_that_agent(self):
+        lane = self.lane("terminal")
+        got = []
+        listener = threading.Thread(target=lambda: got.append(self.board.call(
+            "GET", "/wait?owner=%s&timeout=30&agent=claude-code" % lane)), daemon=True)
+        listener.start()
+        self.assertTrue(until(lambda: self.board.state()["listening"].get(lane), 10))
+        card = self.say(lane, "For the terminal", "you take this one")
+        listener.join(40)
+        self.assertEqual(got[0][1].get("box"), card, got)
+        time.sleep(3)
+        self.assertEqual(self.prompts_seen(), [])
+        self.assertIsNone(self.entry(lane))
+        self.assertNotIn(lane, self.lanes.running())
+        # the claim stays with the terminal's agent, which answers it as before
+        status, _ = self.board.call("POST", "/ack?owner=%s&token=%s" % (lane, got[0][1]["ack"]))
+        self.assertEqual(status, 200)
+        status, _ = self.board.call("POST", "/reply?box=" + card, "Answered in the terminal.")
+        self.assertEqual(status, 200)
+        another = self.say(lane, "And another", "within the quarter hour")
+        time.sleep(3)
+        self.assertEqual(self.prompts_seen(), [])
+        self.assertFalse(self.board.card(another).get("reply"))
+
+    # -- nine
+    def test_nine_projects_agents_listen_at_once_and_each_answers_its_card(self):
+        made = [self.lane("many-%d" % i) for i in range(9)]
+        asked = {lane: self.say(lane, "Card", "hello from %s" % lane) for lane in made}
+        for lane, card in asked.items():
+            self.assertEqual(self.reply_of(card, 60), "ECHO: hello from %s" % lane)
+        self.assertTrue(until(lambda: all(self.board.state()["listening"].get(lane) for lane in made), 20),
+                        {lane: self.board.state()["listening"].get(lane) for lane in made})
+        self.assertEqual(sorted(set(made) & set(self.lanes.running())), sorted(made))
+
+
+if __name__ == "__main__":
+    unittest.main()

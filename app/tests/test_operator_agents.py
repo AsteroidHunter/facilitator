@@ -5,6 +5,7 @@ real Node, npm, network or Claude Code is used.
   node      Node is looked for in its fixed order, before PATH; a Node too old,
             or one that does not say its version, is passed over;
             FACILITATOR_NODE wins; none found is refused in a plain sentence
+            that names the command installing one
   install   the pinned package is installed with that Node's own npm, as `npm ci
             --ignore-scripts --no-audit --no-fund` in the operator folder's
             agents/<agent>/<pin>, with npm's cache and logs in the operator
@@ -29,9 +30,11 @@ real Node, npm, network or Claude Code is used.
             refused; it runs with the clean environment, CODEX_HOME passed on only
             when set; a start installs Codex's package and reads its sign-in
   choice    with no agent named, Claude Code when it can start (alone or beside
-            Codex), else Codex, else one refusal naming both reasons
-  operator  a start and a reload both install into the operator's folder, and a
-            refusal goes to the operator's log and to the start's answer
+            Codex), else Codex, else one refusal naming both reasons, one to a
+            line, or one reason naming both when neither finds Node
+  operator  a start the board wants and a reload both install into the
+            operator's folder, and a refusal goes to the operator's log; nothing
+            newer having come, the lane is not tried again
 
     python3 -B -m unittest tests/test_operator_agents.py -v
 """
@@ -271,14 +274,17 @@ class Node(Scratch):
         self.assertEqual(agents.find_node(22, self.env, self.root)[0],
                          str(self.root / "opt/homebrew/opt/node@22/bin/node"))
 
-    def test_no_node_new_enough_is_refused_in_plain_words(self):
-        with self.assertRaisesRegex(agents.AgentUnavailable,
-                                    r"^The fake agent needs Node 22 or newer, and there is no node on this machine"):
+    def test_no_node_new_enough_is_refused_in_plain_words_with_the_command_that_installs_one(self):
+        with self.assertRaises(agents.AgentUnavailable) as refused:
             self.launch()
+        self.assertEqual(str(refused.exception), "The fake agent needs Node 22 or newer, and there is no node on this "
+                                                 "machine. Install Node 22: run brew install node@22.")
+        self.assertEqual(refused.exception.kind, "node")
         self.node_at("/usr/local/bin/node", "v20.11.1")
         fake_node(self.path_dir / "node", "v18.0.0")
         with self.assertRaisesRegex(agents.AgentUnavailable,
-                                    r"^The fake agent needs Node 22 or newer, and this machine has Node 20\.$"):
+                                    r"^The fake agent needs Node 22 or newer, and this machine has Node 20\. "
+                                    r"Install Node 22: run brew install node@22\.$"):
             self.launch()
 
 
@@ -670,10 +676,21 @@ class Choice(Scratch):
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.choose()
         self.assertEqual(str(refused.exception),
-                         "Neither Claude Code nor Codex can start here. Claude Code: Claude Code is not signed in on "
-                         "this machine. Sign in with a Claude plan: run claude auth login. Codex: Codex is signed in "
-                         "with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in with ChatGPT: "
-                         "run codex login.")
+                         "Neither Claude Code nor Codex can start on this machine. One of them is enough:\n"
+                         "- Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth "
+                         "login.\n"
+                         "- Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in "
+                         "with ChatGPT: run codex login.")
+        self.assertEqual(refused.exception.kind, "sign-in")
+
+    def test_no_node_for_either_is_one_reason_naming_both(self):
+        shutil.rmtree(str(self.root / "opt"))       # no node anywhere it is looked for
+        agents._signed_in.clear()
+        with self.assertRaises(agents.AgentUnavailable) as refused:
+            self.choose()
+        self.assertEqual(str(refused.exception), "Claude Code and Codex need Node 22 or newer, and there is no node on "
+                                                 "this machine. Install Node 22: run brew install node@22.")
+        self.assertEqual(refused.exception.kind, "node")
 
     def test_a_start_that_names_no_agent_chooses(self):
         self.signed(SIGNED_OUT, CODEX_SIGNED_OUT)
@@ -685,8 +702,10 @@ class Choice(Scratch):
                            home=str(self.home), environ=self.env)
         with mock.patch.object(agents, "NODE_PLACES", tuple(
                 str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES)):
-            with self.assertRaisesRegex(lanes.Refusal, r"^Neither Claude Code nor Codex can start here\. "):
+            with self.assertRaisesRegex(lanes.Refusal, r"^Neither Claude Code nor Codex can start on this machine\. ") \
+                    as refused:
                 mine.start("work", "", "", "", str(project), "Work")
+        self.assertEqual(refused.exception.kind, "sign-in")
         self.assertIsNone(mine.record.get("work"))
 
 
@@ -820,21 +839,22 @@ class Operator(Scratch):
         sha = hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
         return self.operator / "agents" / "fake" / sha[:16]
 
-    def test_a_start_installs_into_the_operator_folder_and_its_refusal_is_logged_and_answered(self):
-        self.lanes.submit({"id": "q1", "op": "start",
-                           "args": ["work", "fake", "opus", "haiku", str(self.project), "Work"]})
-        answers = []
-        for _ in range(300):
-            answers = self.lanes.drain()
-            if answers:
-                break
-            threading.Event().wait(0.1)
-        self.assertEqual(answers, [{"id": "q1", "error": 'Claude Code is signed in with "api_key", not a Claude plan, '
-                                                         "and Facilitator never uses API keys. Sign in with a Claude "
-                                                         "plan: run claude auth login."}])
+    def test_a_wanted_start_installs_into_the_operator_folder_and_its_refusal_is_logged(self):
+        self.lanes.agent = "fake"
+        threads = self.lanes.want([{"lane": "work", "folder": str(self.project), "project": "Work", "since": 1.0}])
+        self.assertEqual(len(threads), 1)
+        for thread in threads:
+            thread.join(30)
         self.assertEqual(self.npm_calls(self.node)[0]["cwd"], str(self.pin_folder()))
-        self.assertIn('did not start an agent: Claude Code is signed in with "api_key"', "\n".join(self.notes))
+        notes = "\n".join(self.notes)
+        self.assertIn('did not start an agent (lane work): Claude Code is signed in with "api_key", not a Claude plan, '
+                      "and Facilitator never uses API keys. Sign in with a Claude plan: run claude auth login.", notes)
+        # the card it would answer is on a board that is not there here
+        self.assertIn("could not answer a card with why the agent did not start (lane work)", notes)
         self.assertIsNone(self.lanes.record.get("work"))
+        # nothing newer came, so the lane is not tried again
+        self.assertEqual(self.lanes.want([{"lane": "work", "folder": str(self.project), "project": "Work",
+                                           "since": 1.0}]), [])
 
     def test_a_reload_installs_into_the_operator_folder_and_records_the_refusal(self):
         self.lanes.record.put({"name": "opus", "agent": "fake", "session": "s-1", "lane": "work",

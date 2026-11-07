@@ -81,7 +81,7 @@ gives in the program's table entry:
 
 A prompt that holds the words "say nothing" ends its turn at once, with no message.
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
-                           the prompt names ("Card ID: title" on its first line), with the
+                           the prompt names (its first line "Card ID: title"), with the
                            board at FAKE_ACP_BOARD and its key in the file FAKE_ACP_KEY_FILE,
                            as an agent that answers a card itself
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
@@ -91,6 +91,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
                            and a usage report of 99999) and then answers
+  FAKE_ACP_SLOW            seconds it waits before it answers initialize, as a first start that
+                           takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
                            answered, as a turn the operator's end cuts off
   FAKE_ACP_HOLD            a prompt that holds the words "start a worker" streams "Dispatched.",
@@ -294,7 +296,8 @@ def picked_of(answer):
 
 def post_own_reply(text, words):
     """Post a reply to the card the prompt names, the way an agent answers a card itself."""
-    card = text.splitlines()[0].split(":")[0].split()[1] if text.startswith("Card ") else None
+    named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
+    card = named.split(":")[0].split()[1] if named else None
     if not card:
         return
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
@@ -323,6 +326,8 @@ def main():
         if method is None:
             continue        # an answer to a request that was withdrawn, such as "cancelled" after a cancel
         if method == "initialize":
+            if os.environ.get("FAKE_ACP_SLOW"):
+                time.sleep(float(os.environ["FAKE_ACP_SLOW"]))
             reply(ident, {"protocolVersion": 1, "agentCapabilities": way_back(),
                           "agentInfo": {"name": "fake-acp-agent", "version": "0"}})
         elif method in ("session/resume", "session/load") and os.environ.get("FAKE_ACP_WAY") in (

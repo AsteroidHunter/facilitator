@@ -270,7 +270,6 @@ class Gate(unittest.TestCase):
                              ("GET", "/magic/img"), ("POST", "/magic/body"),
                              ("GET", "/dirs"), ("GET", "/machines"), ("POST", "/mkdir"), ("POST", "/project"),
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
-                             ("POST", "/orchestrator/start"), ("POST", "/orchestrator/stop"),
                              ("POST", "/send"), ("POST", "/typing"), ("POST", "/done"), ("POST", "/close"),
                              ("GET", "/uploads/x.png"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
@@ -280,27 +279,6 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1")[0], 401)
         self.nothing_behind()
-
-    def test_only_the_window_and_the_phone_start_or_stop_an_agent(self):
-        """The check the two routes begin with, on requests as the board reads
-        them: the window (its own origin) and the signed-in phone pass; an agent,
-        the agent key, a server's key through the door and a page of another site
-        do not."""
-        def asks(**flags):
-            q = server.Query()
-            for name, value in flags.items():
-                setattr(q, name, value)
-            return server._orchestrator_who(q)
-
-        self.assertIsNone(asks(local=True, same_origin=True))                       # the board's window
-        self.assertIsNone(asks(gated=True))                                         # the signed-in phone
-        for words, flags in (("an agent", {"agent": True, "local": True, "same_origin": True}),
-                             ("a server through the door", {"agent": True, "remote_lane": "demo"}),
-                             ("a page with no origin", {"local": True}),
-                             ("no one", {})):
-            with self.subTest(words):
-                self.assertEqual(asks(**flags)[0], 403)
-        self.assertEqual(asks(agent=True, gated=True)[0], 403)
 
     # -- the door's own routes
     def test_the_setup_program_needs_no_key_and_is_the_skills_own(self):
