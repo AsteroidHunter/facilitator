@@ -64,6 +64,12 @@ An entry says:
                sent one message naming the card the turn was for and the work
                that ended (lanes.py); left out, nothing, as for the Claude
                agent, which starts a turn of its own for such work
+  group_check  True when the agent reports no end of a background shell it
+               started (the Claude agent), so the operator counts a process in
+               the agent's group that was not there when it was ready as work
+               still going, and does not take the agent off while one runs
+               (lanes.py, quiet); left out, only the calls the agent reports
+               are counted
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found, the installed package is found or installed, the sign-in is read, and
@@ -155,6 +161,7 @@ KNOWN = {
         "mode": "auto",
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
+        "group_check": True,    # it reports no end of a background shell: its group is looked at
     },
     "codex": {
         "label": "Codex",

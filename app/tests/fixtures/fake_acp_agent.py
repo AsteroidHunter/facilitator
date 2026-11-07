@@ -79,6 +79,14 @@ gives in the program's table entry:
   FAKE_ACP_REPLY           the final message of every turn, in place of "ECHO: " and the prompt's
                            last line
 
+  FAKE_ACP_CLOSE          "1": it offers session/close (sessionCapabilities.close), and writes
+                           {"closed": sessionId} to the log when asked
+  FAKE_ACP_BACKGROUND     "1": a prompt that holds the words "open a call" leaves a tool call
+                           in progress after its turn ends, and one that holds "end the call" ends
+                           it (a tool_call_update completed) with no prompt open; a prompt that
+                           holds "spawn a process" starts a long sleep in the program's group
+                           and writes {"spawned": pid} to the log
+
 A prompt that holds the words "say nothing" ends its turn at once, with no message.
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
                            the prompt names (its first line "Card ID: title"), with the
@@ -186,6 +194,8 @@ def way_back():
     caps = {"loadSession": way in ("resume", "load")}
     if way == "resume":
         caps["sessionCapabilities"] = {"resume": {}}
+    if os.environ.get("FAKE_ACP_CLOSE") == "1":
+        caps.setdefault("sessionCapabilities", {})["close"] = {}
     return caps
 
 
@@ -380,6 +390,9 @@ def main():
                         "content": {"type": "text", "text": "HISTORY agent words"}})
                 update({"sessionUpdate": "usage_update", "used": 99999, "size": 200000})
             reply(ident, session_answer(session))
+        elif method == "session/close":
+            log({"closed": params.get("sessionId")})
+            reply(ident, {})
         elif method == "session/new":
             reply(ident, session_answer(session, sessionId=SESSION))
         elif method == "session/set_config_option":
@@ -499,6 +512,14 @@ def main():
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "w1",
                         "content": {"type": "text", "text": "Worker result: done."}})
                 update({"sessionUpdate": "usage_update", "used": 2345, "size": 200000})
+            if os.environ.get("FAKE_ACP_BACKGROUND") == "1":
+                if "open a call" in text:
+                    update({"sessionUpdate": "tool_call", "toolCallId": "tbg", "title": "Run a build",
+                            "kind": "execute", "status": "in_progress"})
+                if "end the call" in text:
+                    update({"sessionUpdate": "tool_call_update", "toolCallId": "tbg", "status": "completed"})
+                if "spawn a process" in text:
+                    log({"spawned": subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL).pid})
             if os.environ.get("FAKE_ACP_BLOCKED_LATER") and "block later" in text:
                 blocked(9, "rm -rf build", "both")
             if os.environ.get("FAKE_ACP_PERMISSION_LATER") and "ask later" in text:

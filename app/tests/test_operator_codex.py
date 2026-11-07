@@ -177,6 +177,8 @@ class Codex(unittest.TestCase):
         lane, first = self.running("resumed")
         name = self.entry(lane)["name"]
         first.close_all()
+        # a reload brings back an agent whose turn the end cut off; one with nothing open is recorded off
+        first.record.update(lane, working=["m0"])
         again = self.generation()
         for thread in again.reload():
             thread.join(60)

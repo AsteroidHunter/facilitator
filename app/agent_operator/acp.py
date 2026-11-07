@@ -70,6 +70,14 @@ background command, or a subagent. The agent then reports a tool call ending
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
 
+The client also keeps what the operator needs to tell whether the agent is
+quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
+tool calls seen starting whose end has not come (open_calls, a subagent's and a
+background terminal's included), when the last session/update came (idle_seconds),
+and, for an agent whose background shells it is not told the end of, the
+processes in its group that were not there when it was ready (mark_ready,
+new_processes). close_session sends session/close when the agent offers it.
+
 Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
 wrong, and is never written anywhere whole."""
@@ -105,6 +113,7 @@ REVIEW_ACTION = "Action: "          # the lines of its text naming the step and 
 REVIEW_REASON = "Rationale: "
 REVIEW_SOURCES = ("shell ", "exec ")    # how Codex starts the action of a command, before the command
 ENDED = ("completed", "failed")     # the statuses a tool call ends with
+CLOSE_SECONDS = 5       # how long session/close may take
 # how the Claude agent's own line saying it put the session in Accept edits in place of
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
@@ -122,6 +131,29 @@ class AcpError(Exception):
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+def clock():
+    """Seconds on a clock that only goes forward; one function, so a test can move it."""
+    return time.monotonic()
+
+
+def group_pids(pgid):
+    """{pid: state} of the processes in the process group pgid, from ps; None when
+    ps could not be read."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    found = {}
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) == pgid:
+            found[int(parts[0])] = parts[2]
+    return found
 
 
 def clean_environment(extra=None, environ=None):
@@ -453,6 +485,9 @@ class Client:
         self._blocked = {}                  # tool call id -> its blocked step, the newest CALLS_KEPT
         self._tags = {}                     # tool call id, or "thread " and a subagent's thread id -> the tag of
                                             # the turn the call was started in, the newest CALLS_KEPT
+        self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
+        self._seen_at = clock()             # when the last session/update came
+        self._baseline = None               # the pids in the program's group when it was ready
 
     # -- the program
     def start(self):
@@ -563,6 +598,7 @@ class Client:
                 turn = self._turns[0] if self._turns else None
             step = late = None
             if params.get("sessionId") == self.session_id:
+                self._seen(update)
                 self._follow(update)
                 step = self._step(update)
                 late = self._late(update, turn)
@@ -615,6 +651,66 @@ class Client:
             step = self._blocked[ident] = {"id": ident, "title": self._titles.get(ident, ""), "reason": reason}
             _trim(self._blocked)
             return step
+
+    def _seen(self, update):
+        """An update of the session: the quiet's clock starts again, and a tool
+        call is open from its start to its end (completed or failed)."""
+        ident = update.get("toolCallId")
+        with self._lock:
+            self._seen_at = clock()
+            if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
+                    or not ident or ident.startswith(REVIEW):
+                return
+            status = update.get("status")
+            if status in ENDED:
+                self._open.pop(ident, None)
+            elif update.get("sessionUpdate") == "tool_call" or isinstance(status, str):
+                self._open[ident] = True
+                _trim(self._open)
+
+    def turns_open(self):
+        """How many prompts were sent and not ended."""
+        with self._lock:
+            return len(self._turns)
+
+    def open_calls(self):
+        """How many tool calls were seen starting and not ending."""
+        with self._lock:
+            return len(self._open)
+
+    def idle_seconds(self):
+        """Seconds since the agent's last session/update (or since it was ready)."""
+        with self._lock:
+            return clock() - self._seen_at
+
+    def mark_ready(self):
+        """The program is set up: its quiet clock starts, and the processes its
+        group holds now are the ones it needs."""
+        with self._lock:
+            self._seen_at = clock()
+        self._baseline = group_pids(self.pgid) if self.pgid else None
+
+    def new_processes(self):
+        """How many processes its group holds that were not there at mark_ready (a
+        zombie does not count); None when that cannot be told."""
+        if self._baseline is None or not self.pgid:
+            return None
+        now = group_pids(self.pgid)
+        if now is None:
+            return None
+        return sum(1 for pid, state in now.items() if pid not in self._baseline and not state.startswith("Z"))
+
+    def close_session(self):
+        """Ask the agent to close the session (session/close) when it offers that.
+        True when it answered; never raises."""
+        offered = self.capabilities.get("sessionCapabilities") if isinstance(self.capabilities, dict) else None
+        if not isinstance(offered, dict) or not isinstance(offered.get("close"), dict) or self.session_id is None:
+            return False
+        try:
+            self.request("session/close", {"sessionId": self.session_id}, timeout=CLOSE_SECONDS)
+        except AcpError:
+            return False
+        return True
 
     def _late(self, update, turn):
         """For a tool call update: while a turn is open, the call (and each
@@ -735,6 +831,7 @@ class Client:
             raise AcpError("there is no session to cancel")
         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
         with self._lock:
+            self._open = {}     # the work a cancel stops reports no end
             asked, self._asking = list(self._asking.values()), {}
         for request in asked:
             request.close("cancelled")

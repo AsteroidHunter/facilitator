@@ -144,6 +144,25 @@ The folders of other pins are removed when the operator starts and after each
 start, but never one an agent of this operator uses or is still starting from,
 nor one the record says a running agent was started from (tidy).
 
+Going off. An agent that is quiet for QUIET_SECONDS (33 minutes), checked every
+QUIET_EVERY seconds, is ended and the record says off, keeping its conversation,
+name, model and effort; nothing is posted on any card for it, and the lane's
+next card or reminder starts it again on the same conversation as any wanted
+lane does. Quiet means nothing is running: no turn open (the Claude agent holds
+one open while a background subagent runs), no card being handed over or
+answered, no request for the person's OK, no step the operator owes a card, no
+tool call the agent reported starting and not ending (a subagent's and a
+background terminal's included), no session/update for the whole time, and for
+an agent whose entry says group_check (Claude Code, which reports no end of a
+background shell) no process in the program's group that was not there when it
+was ready. Going off sends session/close when the agent offers it, then ends the
+program's whole process group and the listen call, and writes a line to the log.
+An agent standing down for an agent in a terminal does not go off here; it ends
+as that says. The record also keeps the ids of the conversations the lane had
+before (past_sessions, ids only), which the board reads to count their tokens as
+board use (tokens.py), since an agent the operator starts never runs the wait
+helper.
+
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
 starts it again on the same conversation. When the operator itself ends, the
@@ -151,7 +170,10 @@ programs are ended the same way and the record is left as it is, which says the
 agent was running and which cards it was in the middle of.
 
 When the operator starts again (reload), every agent the record says was running
-is brought back: its program is started, initialized, and given its conversation
+with a turn open or a request for the person's OK waiting is brought back (an
+agent the record says was running with nothing open is recorded off instead, and
+starts on its next card, which saves the memory of agents nobody is talking to
+after a restart of the Mac): its program is started, initialized, and given its conversation
 again, with session/resume when the agent offers that (no history comes back),
 else with session/load (the whole history comes back and is read and thrown
 away), else the agent is recorded as failed, with that reason. It is set up
@@ -278,6 +300,9 @@ PICK_UP_TRIES = 3               # programs started to pick a conversation up bef
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
+QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long goes off (a test shortens it)
+QUIET_EVERY = 60                # seconds between the checks
+PAST_KEPT = 500                 # past conversation ids a record keeps
 KEEP_EVERY = 20                 # seconds between the listen calls that keep a claim while its agent stands down
                                 # (the board keeps it for 60 seconds after each)
 
@@ -537,6 +562,8 @@ class Orchestrator:
         self._gathering = False
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
+        self._claiming = False          # a card was taken and is not handed over yet
+        self._off_now = False           # the agent is going off: no card is taken from here
 
     # -- starting
     def start(self, table):
@@ -563,9 +590,15 @@ class Orchestrator:
                 "asking": None, "introduced": False, "state": "running", "reason": None}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
-            failures = (self.owner.record.get(self.lane) or {}).get("failures")
+            before = self.owner.record.get(self.lane) or {}
+            failures = before.get("failures")
             if failures is not None:
                 fresh["failures"] = failures
+            past = [x for x in before.get("past_sessions") or [] if isinstance(x, str)]
+            if isinstance(before.get("session"), str) and before["session"] != self.client.session_id:
+                past.append(before["session"])
+            if past:
+                fresh["past_sessions"] = past[-PAST_KEPT:]
             self.owner.record.put(fresh)
         except acp.AcpError as problem:
             reason = _short(str(problem))
@@ -580,8 +613,10 @@ class Orchestrator:
                           on_blocked=self._stray_step, on_late=self._late)
 
     def _go(self):
-        """Listen for the lane's cards, and ask the agent's requests on cards."""
-        for target in (self._listen, self._asker):
+        """Listen for the lane's cards, ask the agent's requests on cards, and
+        watch for the agent to go quiet."""
+        self.client.mark_ready()
+        for target in (self._listen, self._asker, self._quiet_watch):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -845,17 +880,42 @@ class Orchestrator:
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
                 continue
-            if self.stopping.is_set():
-                continue
-            if self.standing_down.is_set():
-                # the board no longer finds an agent in a terminal on the lane
-                self.owner.note("no agent in a terminal is on lane %s any more, so the operator's agent there "
-                                "listens again" % self.lane)
-                self.standing_down.clear()
-            if claim is None:
-                continue
-            if not self._route(claim):
-                self._hand_over(claim)
+            if claim is not None and not self._claim_taken(claim):
+                return      # the agent is going off: the card was let go
+            try:
+                self._after_take(claim)
+            finally:
+                self._claiming = False
+
+    def _claim_taken(self, claim):
+        """A card was taken. False, with the claim let go for the board to hand
+        out again, when the agent is going off; else the card is marked as being
+        handed over, which keeps the agent from going off before it is."""
+        with self._handed_lock:
+            going = self._off_now
+            self._claiming = not going
+        if going:
+            api = cards.Board(self.owner.base, self.owner.key_file, self.owner.seal_file)
+            try:
+                cards.release(api, claim["box"], claim.get("ack"))
+            except (cards.Refused, cards.BoardError):
+                pass    # the board takes the claim back after its 15 minutes
+        return not going
+
+    def _after_take(self, claim):
+        """What the listen does with a call's answer: a standing down that is
+        over, then the card, if any, to the agent."""
+        if self.stopping.is_set():
+            return
+        if self.standing_down.is_set():
+            # the board no longer finds an agent in a terminal on the lane
+            self.owner.note("no agent in a terminal is on lane %s any more, so the operator's agent there "
+                            "listens again" % self.lane)
+            self.standing_down.clear()
+        if claim is None:
+            return
+        if not self._route(claim):
+            self._hand_over(claim)
 
     def _prompt(self, hand, text):
         """Send text to the agent for a hand-over, its turn tied to it, and return the turn."""
@@ -1481,6 +1541,49 @@ class Orchestrator:
             self._last_use = use
             self.owner.record.update(self.lane, usage=use)
 
+    # -- going off after a quiet time
+    def _quiet_watch(self):
+        """Every QUIET_EVERY seconds, until the agent ends: when nothing has run
+        for QUIET_SECONDS (quiet), the agent goes off (Lanes.went_off)."""
+        while not self.stopping.wait(QUIET_EVERY):
+            if self.quiet() and self.owner.went_off(self):
+                return
+
+    def quiet(self):
+        """Whether nothing is running, as the top of this file says, and so the
+        agent may go off. When it is, the agent takes no card from here on (a
+        card taken just now is let go): the caller goes on to end it, or calls
+        stay_on when it will not."""
+        client = self.client
+        if client is None or self.stopping.is_set() or self.standing_down.is_set():
+            return False
+        if client.turns_open() or client.open_calls() or client.asking() \
+                or client.idle_seconds() < QUIET_SECONDS:
+            return False
+        with self._ask_lock:
+            if self._asking is not None or self._requests or self._early or self._owed or self._stray \
+                    or self._gathering or self._late_gathering or self._late_work:
+                return False
+        if (self.table.get(self.agent) or {}).get("group_check"):
+            # no end of a background shell is reported, so a process that is new in the group is work
+            if client.new_processes() != 0:
+                return False
+        with self._handed_lock:
+            if self._open_hands or self._claiming or self._kept is not None or self._cut_off:
+                return False
+            self._off_now = True
+        return True
+
+    def stay_on(self):
+        """The agent will not go off after all: it takes cards again."""
+        with self._handed_lock:
+            self._off_now = False
+
+    def close_session(self):
+        """Ask the agent to close its session, when it offers that."""
+        if self.client is not None:
+            self.client.close_session()
+
     # -- the end
     def _fail(self, reason, hand=None):
         """The agent's program ended or broke on its own: recorded as failed,
@@ -1689,8 +1792,16 @@ class Lanes:
         here is left alone. Returns the threads, which a test can join."""
         self.tidy()
         with self._lock:
-            todo = [e for e in self.record.all() if e.get("state") == "running"
-                    and e["lane"] not in self._running and e["lane"] not in self._starting]
+            running = [e for e in self.record.all() if e.get("state") == "running"
+                       and e["lane"] not in self._running and e["lane"] not in self._starting]
+            # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
+            # it; one with nothing open is recorded off, and starts on its next card
+            todo = [e for e in running if e.get("working") or e.get("asking")]
+            for e in running:
+                if e not in todo:
+                    self.record.update(e["lane"], state="off", reason=None)
+                    self.note("an agent with nothing open is not brought back; it starts on its next card (lane %s)"
+                              % e["lane"])
             self._starting.update(e["lane"] for e in todo)
         threads = [threading.Thread(target=self._reload_one, args=(e,), daemon=True) for e in todo]
         for thread in threads:
@@ -1965,6 +2076,27 @@ class Lanes:
             self.record.update(mine.lane, state="stopped", reason=None, working=[])
         mine.end()
         self.note("ended an agent that stood down for an agent in a terminal (%s, lane %s)" % (mine.agent, mine.lane))
+        return True
+
+    # -- going off after a quiet time
+    def went_off(self, mine):
+        """mine has been quiet for QUIET_SECONDS (Orchestrator.quiet): its session
+        is closed when the agent offers that, its program ended and the record
+        says off, keeping the conversation, name, model and effort, so the lane's
+        next card or reminder starts it on the same conversation. Nothing is
+        posted. False, with the agent taking cards again, when it is no longer
+        this operator's agent on its lane."""
+        with self._lock:
+            if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
+                mine.stay_on()
+                return False
+        mine.close_session()
+        mine.end("off")
+        with self._lock:
+            if self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+        self.note("ended an agent that had nothing running for %d minutes (%s, lane %s)"
+                  % (QUIET_SECONDS // 60, mine.agent, mine.lane))
         return True
 
     # -- start and stop

@@ -858,7 +858,7 @@ class Operator(Scratch):
 
     def test_a_reload_installs_into_the_operator_folder_and_records_the_refusal(self):
         self.lanes.record.put({"name": "opus", "agent": "fake", "session": "s-1", "lane": "work",
-                               "folder": str(self.project), "cards": [], "working": [], "started": 1,
+                               "folder": str(self.project), "cards": [], "working": ["m0"], "started": 1,
                                "model": "haiku", "usage": None, "state": "running", "reason": None})
         for thread in self.lanes.reload():
             thread.join(30)

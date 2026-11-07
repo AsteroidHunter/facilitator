@@ -179,6 +179,14 @@ class Reload(unittest.TestCase):
         mine.close_all()
         with self.assertRaises(ProcessLookupError):
             os.killpg(pgid, 0)
+        # an agent recorded running with nothing open is recorded off when the operator starts (it
+        # starts on its next card), so the ways back are tried on one whose turn the end cut off
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            if item["lane"] == lane and item["state"] == "running" and not item["working"]:
+                item["working"] = ["m0"]
+        path.write_text(json.dumps(record))
 
     def bring_back(self, mine):
         for thread in mine.reload():
@@ -280,7 +288,7 @@ class Reload(unittest.TestCase):
     def test_a_record_an_earlier_operator_wrote_is_brought_back_with_its_name(self):
         lane, folder = self.lane("older-record")
         entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": lane,
-                 "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": [],
+                 "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": ["m0"],
                  "started": 1793800000, "model": "Haiku", "usage": None, "state": "running", "reason": None}
         (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
         second = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume")
@@ -344,6 +352,8 @@ class Reload(unittest.TestCase):
         shutil.rmtree(str(gone_folder))
         record = json.loads((self.folder / "agents.json").read_text())
         next(e for e in record["agents"] if e["lane"] == unknown)["agent"] = "rm"
+        for item in record["agents"]:
+            item["working"] = ["m0"]        # a turn the end cut off, which is what a reload brings back
         (self.folder / "agents.json").write_text(json.dumps(record))
         before = len(self.logged("picked_up"))
 
