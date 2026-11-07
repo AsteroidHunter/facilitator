@@ -8,7 +8,7 @@ the app guard's fixed PATH (desktop/shared/board_guard.py, FIXED_PATH), which
 holds no keg-only Homebrew Node: Node 22 is found by the operator's own lookup,
 the pinned ACP program is installed by the operator into a scratch operator
 folder (npm ci --ignore-scripts with that Node's own npm, nothing run by hand),
-the install is checked to hold the SDK's own Claude Code for this machine (an
+into the folder of its pin, the install is checked to hold the SDK's own Claude Code for this machine (an
 optional package with no install script), and the sign-in is read from that
 Claude Code before any prompt.
 
@@ -138,12 +138,12 @@ class ClaudeLive(unittest.TestCase):
             argv, env = agents.launch("claude", environ=self.environ, base=checkout, folder=operator_folder)
         except agents.AgentUnavailable as refused:
             self.fail("the operator did not start Claude Code: %s" % refused)
-        installed = operator_folder / "agents" / "claude"
+        pinned = hashlib.sha256((package / "package-lock.json").read_bytes()).hexdigest()
+        installed = operator_folder / "agents" / "claude" / pinned[:agents.PIN_CHARS]
         print("\nnode: %s (PATH was %s)" % (argv[0], self.environ["PATH"]))
         print("installed by the operator in %.1f s" % (time.monotonic() - installing))
         self.assertEqual(argv[1], str(installed / entry["program"]))
-        self.assertEqual((installed / agents.STAMP).read_text().strip(),
-                         hashlib.sha256((package / "package-lock.json").read_bytes()).hexdigest())
+        self.assertEqual((installed / agents.STAMP).read_text().strip(), pinned)
         claude = agents.claude_code(entry, installed)
         self.assertIsNotNone(claude, "the install holds no Claude Code for %s" % agents.platform_names())
         self.assertIn(str(claude), agents._signed_in, "the sign-in was not read before the start")

@@ -447,8 +447,9 @@ class Lanes(unittest.TestCase):
                        "ECHO"):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
-        self.assertEqual(sorted(entry), ["agent", "cards", "folder", "lane", "model", "name", "reason", "session",
-                                        "started", "state", "usage", "working"])
+        self.assertEqual(sorted(entry), ["agent", "cards", "folder", "lane", "model", "name", "program_folder",
+                                        "reason", "session", "started", "state", "usage", "working"])
+        self.assertIsNone(entry["program_folder"])      # the fake agent is not an installed package
         log = (self.folder / "operator.log").read_text()
         self.assertNotIn(self.board.key(), log)
         self.assertNotIn(self.board.base, log)

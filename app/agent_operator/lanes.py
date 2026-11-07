@@ -28,10 +28,17 @@ model) is recorded as failed, with the reason.
 
 The record is agents.json in the operator's folder, for this account alone,
 written whole each time: per agent its name (the person's), which agent, the ACP
-conversation id, the lane and folder, the cards it has been handed (ids only),
-the cards whose turns are open now (working, ids only), when it started, the
-model, the last token use, and its state (running, stopped, failed with the
-reason). It holds no key and no message text.
+conversation id, the lane and folder, the folder its program was started from
+(program_folder), the cards it has been handed (ids only), the cards whose
+turns are open now (working, ids only), when it started, the model, the last
+token use, and its state (running, stopped, failed with the reason). It holds
+no key and no message text.
+
+Each pin of an agent's package is installed in a folder of its own (agents.py),
+so an agent keeps running from its folder while a new pin installs beside it.
+The folders of other pins are removed when the operator starts and after each
+start, but never one an agent of this operator uses or is still starting from,
+nor one the record says a running agent was started from (tidy).
 
 Stopping one ends its program's whole process group, cuts its listen call and
 records it stopped. When the operator itself ends, the programs are ended the
@@ -213,6 +220,8 @@ class Orchestrator:
         self._handed = {}               # card -> the number of its newest hand-over whose turn is not finished
         self._handings = 0
         self._handed_lock = threading.Lock()
+        self.launched = False           # whether program_folder says yet where its program is started from
+        self.program_folder = None      # that folder, or None for a program that is not an installed package
 
     # -- starting
     def start(self, table):
@@ -230,8 +239,9 @@ class Orchestrator:
             model = self.client.model()
             self.owner.record.put({
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
-                "folder": self.folder, "cards": [], "working": [], "started": int(time.time()),
-                "model": model[1] if model else self.model, "usage": None, "state": "running", "reason": None})
+                "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
+                "started": int(time.time()), "model": model[1] if model else self.model, "usage": None,
+                "state": "running", "reason": None})
             recorded = True
             intro = self.client.prompt(INTRO.format(project=self.project, lane=self.lane), timeout=INTRO_SECONDS)
             if intro.stop_reason != "end_turn":
@@ -274,9 +284,10 @@ class Orchestrator:
             return "project folder unavailable: %s" % why
         self.folder = real
         try:
-            argv, env = agents.launch(self.agent, table, environ=self.owner.environ, folder=self.owner.folder)
-        except agents.AgentUnavailable as refused:
+            argv, env = self._launch(table)
+        except Refusal as refused:
             return _short(refused)
+        self.owner.record.update(self.lane, program_folder=self.program_folder)
         self.client = acp.Client(argv, self.folder, env, on_update=self._update, on_refused=self._refused)
         try:
             self.client.start()
@@ -299,10 +310,16 @@ class Orchestrator:
         return (entry or {}).get("label") or self.agent
 
     def _launch(self, table):
+        """(argv, extra environment), with program_folder set to the folder the
+        program is started from; Refusal with the reason when it cannot start."""
         try:
-            return agents.launch(self.agent, table, environ=self.owner.environ, folder=self.owner.folder)
+            argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
+                                                  folder=self.owner.folder)
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused))
+        self.program_folder = str(where) if where is not None else None
+        self.launched = True
+        return argv, env
 
     # -- the lane
     def _take_up_again(self):
@@ -537,6 +554,7 @@ class Lanes:
         last ended (see the top of this file), each on a thread of its own since
         starting a program takes seconds. An agent already running or starting
         here is left alone. Returns the threads, which a test can join."""
+        self.tidy()
         with self._lock:
             todo = [e for e in self.record.all() if e.get("state") == "running"
                     and e["lane"] not in self._running and e["lane"] not in self._starting]
@@ -583,6 +601,7 @@ class Lanes:
             with self._lock:
                 self._starting.discard(lane)
                 self._loading.pop(lane, None)
+            self.tidy()
 
     def _unusable(self, entry):
         """Why a record entry cannot be brought back, in plain words, or None."""
@@ -679,12 +698,14 @@ class Lanes:
             with self._lock:
                 self._starting.discard(lane)
                 self._loading.pop(lane, None)
+            self.tidy()
             raise
         with self._lock:
             self._starting.discard(lane)
             self._loading.pop(lane, None)
             self._running[lane] = mine
         self.note("started an agent (%s)" % agent)
+        self.tidy()
         return {"state": "running", "agent": agent, "name": name, "model": (self.record.get(lane) or {}).get("model")}
 
     def stop(self, lane):
@@ -697,6 +718,29 @@ class Lanes:
         mine.end("stopped")
         self.note("stopped an agent (%s)" % mine.agent)
         return {"state": "stopped"}
+
+    # -- the installs of other pins
+    def tidy(self):
+        """Remove the operator folder's installs of pins other than the one each
+        package is pinned to now (agents.tidy), keeping every folder one of this
+        operator's agents was started from and every folder the record says a
+        running agent was started from. Nothing is removed while one of this
+        operator's agents is starting and has not got its folder yet. A failure
+        is only logged: a folder left behind is removed at a later tidy."""
+        try:
+            with self._lock:
+                mine = list(self._running.values()) + list(self._loading.values())
+            if any(not o.launched for o in mine):
+                return
+            keep = {o.program_folder for o in mine if o.program_folder}
+            keep.update(e["program_folder"] for e in self.record.all()
+                        if e.get("state") == "running" and isinstance(e.get("program_folder"), str))
+            for name, entry in sorted(self.table.items()):
+                if isinstance(entry, dict) and entry.get("package"):
+                    for gone in agents.tidy(name, entry, self.folder, keep):
+                        self.note("removed an unused install of %s (pin %s)" % (name, gone.name))
+        except Exception as problem:
+            self.note("could not remove unused agent installs: %s" % type(problem).__name__)
 
     def close_all(self):
         """The operator is ending: every program ended, in parallel, and the

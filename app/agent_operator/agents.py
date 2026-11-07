@@ -38,15 +38,21 @@ was linked by hand.
 
 The installed package is the first of these folders that holds the program:
 FACILITATOR_AGENTS_DIR/<agent> (the app's own copy); the operator folder's
-agents/<agent>, when its stamp says it was installed from the pinned lockfile;
+agents/<agent>/<pin>, pin being the first PIN_CHARS hex digits of the pinned
+lockfile's SHA-256, when its stamp says it was installed from that lockfile;
 the package's own folder in this checkout, where npm ci was run by hand (for
 development, and for checkouts set up that way before the operator installed
 the package itself). When none does, the operator installs the package into
-its folder's agents/<agent>: it copies package.json, package-lock.json and
-.npmrc there and runs that Node's own npm, `npm ci --ignore-scripts --no-audit
---no-fund`, with the agents' clean environment (no keys), one install at a
-time (a lock file), for at most INSTALL_SECONDS. A stamp file then holds the
-lockfile's SHA-256, so a new pin installs again.
+its folder's agents/<agent>/<pin>: it copies package.json, package-lock.json
+and .npmrc there and runs that Node's own npm, `npm ci --ignore-scripts
+--no-audit --no-fund`, with the agents' clean environment (no keys), one
+install at a time (a lock file), for at most INSTALL_SECONDS. A stamp file then holds the lockfile's SHA-256; a folder with
+no stamp is never started from.
+
+Each pin has a folder of its own, so a new pin, which a pull or a merge brings
+while agents run, installs beside the folder those agents run from and never
+into it. tidy removes the folders of other pins once no agent uses them; the
+operator says which ones its agents use (lanes.py).
 
 The sign-in is read from Claude Code itself, `claude auth status --json`, in
 the clean environment, for at most SIGN_IN_SECONDS, and the answer is kept for
@@ -96,6 +102,8 @@ PACKAGE_FILES = ("package.json", "package-lock.json", ".npmrc")
 NPM_CLI = "lib/node_modules/npm/bin/npm-cli.js"     # inside the folder above a node's bin
 NPM_ARGS = ("ci", "--ignore-scripts", "--no-audit", "--no-fund")
 STAMP = "installed-lock.sha256"     # in an install folder: the SHA-256 of the lockfile it was installed from
+PIN_CHARS = 16                      # hex digits of that SHA-256 naming an install folder
+PIN_NAME = re.compile(r"[0-9a-f]{%d}" % PIN_CHARS)
 INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
 INSTALL_SECONDS = 600
 OUTPUT_KEPT = 400           # characters of npm's output a refusal carries, the end of it
@@ -217,6 +225,11 @@ def _stamp(folder):
         return None
 
 
+def pin_folder(name, folder, sha):
+    """The operator folder's install folder for the lockfile whose SHA-256 is sha."""
+    return Path(folder) / "agents" / name / sha[:PIN_CHARS]
+
+
 def installed(name, entry, environ=None, base=None, folder=None):
     """The folder the entry's package is installed in, or None (see the top of
     this file for the order)."""
@@ -226,10 +239,10 @@ def installed(name, entry, environ=None, base=None, folder=None):
     if given and (Path(given) / name / program).is_file():
         return Path(given) / name
     source = Path(base or HERE) / entry["package"]
-    if folder is not None:
-        mine = Path(folder) / "agents" / name
-        wanted = lock_sha256(source)
-        if (mine / program).is_file() and (wanted is None or _stamp(mine) == wanted):
+    wanted = lock_sha256(source)
+    if folder is not None and wanted is not None:
+        mine = pin_folder(name, folder, wanted)
+        if (mine / program).is_file() and _stamp(mine) == wanted:
             return mine
     if (source / program).is_file():
         return source
@@ -243,9 +256,9 @@ def _tail(raw):
 
 def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_SECONDS):
     """Install the entry's pinned package into the operator folder's
-    agents/<name>, with node's own npm, and return that folder. One install at
-    a time: a second waits for the first, then finds its work done. Raises
-    AgentUnavailable, with the reason, when it cannot."""
+    agents/<name>/<pin>, with node's own npm, and return that folder. One
+    install at a time: a second waits for the first, then finds its work done.
+    Raises AgentUnavailable, with the reason, when it cannot."""
     label = entry.get("label") or name
     source = Path(base or HERE) / entry["package"]
     wanted = lock_sha256(source)
@@ -253,10 +266,9 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
         raise AgentUnavailable("%s cannot be installed: its pinned package files are missing from %s."
                                % (label, source))
     room = Path(folder) / "agents"
-    target = room / name
+    target = pin_folder(name, folder, wanted)
     try:
         room.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target.mkdir(mode=0o700, exist_ok=True)
         lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as problem:
         raise AgentUnavailable("%s cannot be installed: %s cannot be written (%s)."
@@ -277,10 +289,14 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
         if npm is None:
             raise AgentUnavailable("%s cannot be installed: the Node at %s came without npm." % (label, node))
         try:
-            (target / STAMP).unlink()
-        except OSError:
-            pass
-        try:
+            # made under the lock, which tidy takes too, so the folder of a pin that stopped
+            # being the current one while this waited is not removed from under the install
+            target.parent.mkdir(mode=0o700, exist_ok=True)
+            target.mkdir(mode=0o700, exist_ok=True)
+            try:
+                (target / STAMP).unlink()
+            except FileNotFoundError:
+                pass
             for part in PACKAGE_FILES:
                 shutil.copyfile(str(source / part), str(target / part))
         except OSError as problem:
@@ -291,11 +307,48 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
             raise AgentUnavailable("%s was installed, but %s is missing from it." % (label, entry["program"]))
         try:
             _private_write(target / STAMP, wanted + "\n")
-        except OSError:
-            pass    # installed all the same; the next start installs it again
+        except OSError as problem:
+            # no agent starts from a folder with no stamp, so the next start may install into it again
+            raise AgentUnavailable("%s was installed, but the stamp saying so could not be written (%s)."
+                                   % (label, problem.strerror or type(problem).__name__))
         return target
     finally:
         os.close(lock)
+
+
+def tidy(name, entry, folder, keep=(), base=None):
+    """Remove the operator folder's installs of the entry's package
+    (agents/<name>/<pin>) that are not of the pinned lockfile now and are not
+    in keep, the folders the operator's agents use. Nothing is removed when the
+    lockfile cannot be read, and nothing while an install runs (it holds the
+    lock, which this takes too). Returns the folders removed."""
+    wanted = lock_sha256(Path(base or HERE) / entry["package"])
+    room = Path(folder) / "agents"
+    mine = room / name
+    if wanted is None or not mine.is_dir():
+        return []
+    used = {os.path.realpath(str(k)) for k in keep if k}
+    try:
+        lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return []
+    removed = []
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return []
+        for child in sorted(mine.iterdir()):
+            if not PIN_NAME.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
+                continue
+            if child.name == wanted[:PIN_CHARS] or os.path.realpath(str(child)) in used:
+                continue
+            shutil.rmtree(str(child), ignore_errors=True)
+            if not child.exists():
+                removed.append(child)
+    finally:
+        os.close(lock)
+    return removed
 
 
 def _run_npm(label, node, npm, target, environ, seconds):
@@ -396,13 +449,22 @@ def launch(name, table=None, environ=None, base=None, folder=None, root=None):
     words, when the name is not in the table, Node is missing or too old, the
     program is not installed and cannot be, or Claude Code is not signed in with
     a Claude plan."""
+    argv, env, _ = launch_from(name, table, environ, base, folder, root)
+    return argv, env
+
+
+def launch_from(name, table=None, environ=None, base=None, folder=None, root=None):
+    """launch's (argv, extra environment) and the folder the program is
+    started from: the folder its package is installed in, or None for a
+    program that is not an npm package. The operator keeps that folder while
+    the agent runs, so tidy leaves it alone."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
         raise AgentUnavailable("this operator does not know an agent called %r" % (name,))
     label = entry.get("label") or name
     argv = []
-    node = None
+    node = where = None
     if entry.get("node"):
         node, seen = find_node(entry["node"], environ, root)
         if node is None:
@@ -431,4 +493,4 @@ def launch(name, table=None, environ=None, base=None, folder=None, root=None):
             raise AgentUnavailable("%s is not installed here: %s is missing." % (label, program))
     argv.append(str(program))
     argv.extend(entry.get("args") or [])
-    return argv, dict(entry.get("env") or {})
+    return argv, dict(entry.get("env") or {}), where

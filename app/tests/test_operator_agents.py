@@ -7,11 +7,16 @@ real Node, npm, network or Claude Code is used.
             FACILITATOR_NODE wins; none found is refused in a plain sentence
   install   the pinned package is installed with that Node's own npm, as `npm ci
             --ignore-scripts --no-audit --no-fund` in the operator folder's
-            agents/<agent>, with the clean environment, and stamped with the
-            lockfile's SHA-256; a second start installs nothing, a new pin
-            installs again, two starts at once install once, two agents install
-            one after the other, and a failed or overlong install is refused
-            with the end of npm's output
+            agents/<agent>/<pin>, with the clean environment, and stamped with
+            the lockfile's SHA-256; a second start installs nothing, a new pin
+            installs again into a folder of its own and leaves the first as it
+            was, two starts at once install once, two agents install one after
+            the other, a failed or overlong install is refused with the end of
+            npm's output, and an install whose stamp cannot be written is refused
+  tidy      the folders of other pins are removed when no agent uses them: kept
+            while an agent of the operator runs from one, or the record says a
+            running agent was started from one, or an agent is still starting,
+            and removed when the operator starts again with none of those
   found     an app's copy (FACILITATOR_AGENTS_DIR), the operator's own install
             and a checkout's hand-made install are used in that order
   sign-in   Claude Code's `auth status --json`: a Claude plan's sign-in starts
@@ -23,6 +28,7 @@ real Node, npm, network or Claude Code is used.
     python3 -B -m unittest tests/test_operator_agents.py -v
 """
 
+import fcntl
 import hashlib
 import json
 import os
@@ -243,7 +249,11 @@ class Install(Scratch):
         super().setUp()
         self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
         self.npm_control(self.node)
-        self.target = self.operator / "agents" / "fake"
+
+    @property
+    def target(self):
+        """The install folder of the lockfile the package holds now."""
+        return self.operator / "agents" / "fake" / self.lock_sha()[:16]
 
     def stamp(self):
         return (self.target / agents.STAMP).read_text().strip()
@@ -259,6 +269,7 @@ class Install(Scratch):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["argv"], ["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
         self.assertEqual(calls[0]["cwd"], str(self.target))
+        self.assertEqual(self.target.parent.parent, self.operator / "agents")
         self.assertEqual(calls[0]["files"], [".npmrc", "package-lock.json", "package.json"])
         self.assertEqual(calls[0]["npmrc"], "ignore-scripts=true\n")
         # the clean environment: no key, no Claude Code session variable
@@ -279,6 +290,32 @@ class Install(Scratch):
         self.assertEqual(len(self.npm_calls(self.node)), 2)
         self.assertEqual(self.stamp(), self.lock_sha())
         self.assertEqual((self.target / "package-lock.json").read_text(), '{"lockfileVersion": 3, "pin": 2}\n')
+
+    def test_a_new_pin_installs_into_its_own_folder_and_leaves_the_first_alone(self):
+        first_argv, _ = self.launch()
+        first = self.target
+        program = first / PROGRAM
+        program.write_text("// the program an agent runs now\n")
+        before = sorted(str(p.relative_to(first)) for p in first.rglob("*"))
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 2}\n')
+        second_argv, _ = self.launch()
+        self.assertNotEqual(self.target, first)
+        self.assertEqual(second_argv[1], str(self.target / PROGRAM))
+        self.assertEqual([c["cwd"] for c in self.npm_calls(self.node)], [str(first), str(self.target)])
+        # the first pin's folder, which a running agent uses, is just as it was
+        self.assertEqual(first_argv[1], str(program))
+        self.assertEqual(program.read_text(), "// the program an agent runs now\n")
+        self.assertEqual(sorted(str(p.relative_to(first)) for p in first.rglob("*")), before)
+        self.assertEqual((first / "package-lock.json").read_text(), '{"lockfileVersion": 3, "pin": 1}\n')
+
+    def test_an_install_whose_stamp_cannot_be_written_is_refused(self):
+        with mock.patch.object(agents, "_private_write", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaisesRegex(agents.AgentUnavailable, r"^The fake agent was installed, but the stamp "
+                                                                 r"saying so could not be written \(Permission denied\)\.$"):
+                self.launch()
+        self.assertFalse((self.target / agents.STAMP).exists())
+        self.launch()
+        self.assertEqual(len(self.npm_calls(self.node)), 2)
 
     def test_two_starts_at_once_install_once(self):
         self.npm_control(self.node, sleep=1)
@@ -312,8 +349,9 @@ class Install(Scratch):
             thread.start()
         for thread in threads:
             thread.join(30)
+        pin = self.lock_sha()[:16]
         self.assertEqual(sorted(c["cwd"] for c in self.npm_calls(self.node)),
-                         [str(self.operator / "agents" / "fake"), str(self.operator / "agents" / "other")])
+                         [str(self.operator / "agents" / "fake" / pin), str(self.operator / "agents" / "other" / pin)])
         self.assertFalse((self.npm_dir(self.node) / "overlap").exists(), "two installs ran at once")
 
     def test_a_failed_install_is_refused_with_the_end_of_what_npm_said_and_tried_again(self):
@@ -368,15 +406,15 @@ class Found(Scratch):
 
     def test_the_apps_copy_then_the_operators_then_the_checkouts(self):
         app = self.dir / "app-agents"
-        mine = self.operator / "agents" / "fake"
         sha = hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
+        mine = self.operator / "agents" / "fake" / sha[:16]
         for folder, stamp in ((app / "fake", None), (mine, sha), (self.package, None)):
             self.install_into(folder, stamp)
         self.env["FACILITATOR_AGENTS_DIR"] = str(app)
         self.assertEqual(self.launch()[0][1], str(app / "fake" / PROGRAM))
         del self.env["FACILITATOR_AGENTS_DIR"]
         self.assertEqual(self.launch()[0][1], str(mine / PROGRAM))
-        (mine / agents.STAMP).write_text("0" * 64 + "\n")      # installed from an older pin: passed over
+        (mine / agents.STAMP).write_text("0" * 64 + "\n")      # not stamped with this lockfile: passed over
         self.assertEqual(self.launch()[0][1], str(self.package / PROGRAM))
         self.assertEqual(self.npm_calls(self.node), [])
 
@@ -460,6 +498,111 @@ class SignIn(Scratch):
             self.launch()
 
 
+class Tidy(Scratch):
+    """Two pins installed, the first by an agent that may still run from it."""
+
+    def setUp(self):
+        super().setUp()
+        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.npm_control(self.node)
+        self.table["fake"]["package"] = str(self.package)
+        self.first = Path(self.launch()[0][1][:-len(PROGRAM) - 1])
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 2}\n')
+        self.second = Path(self.launch()[0][1][:-len(PROGRAM) - 1])
+        self.assertEqual(self.first.parent, self.second.parent)
+        self.assertNotEqual(self.first, self.second)
+        self.notes = []
+        self.project = self.home / "work"
+        self.project.mkdir()
+        self.lanes = lanes.Lanes(self.operator, "http://127.0.0.1:1", self.dir / "agent.key", table=self.table,
+                                 home=str(self.home), environ=self.env, note=self.notes.append)
+
+    def running_from(self, folder, launched=True):
+        """An agent of this operator, as the lanes hold it, started from folder."""
+        mine = lanes.Orchestrator(self.lanes, "work", "fake", "opus", "haiku", str(self.project), "Work")
+        mine.program_folder, mine.launched = (str(folder) if folder else None), launched
+        return mine
+
+    def recorded(self, state):
+        self.lanes.record.put({"name": "opus", "agent": "fake", "session": "s-1", "lane": "work",
+                               "folder": str(self.project), "program_folder": str(self.first), "cards": [],
+                               "working": [], "started": 1, "model": "haiku", "usage": None, "state": state,
+                               "reason": None})
+
+    def test_a_folder_in_use_is_kept_and_an_unused_one_removed(self):
+        self.assertEqual(agents.tidy("fake", self.table["fake"], self.operator, keep=[str(self.first)]), [])
+        self.assertTrue((self.first / PROGRAM).is_file())
+        self.assertEqual(agents.tidy("fake", self.table["fake"], self.operator), [self.first])
+        self.assertFalse(self.first.exists())
+        self.assertTrue((self.second / PROGRAM).is_file(), "the pin of the lockfile now is never removed")
+
+    def test_only_pin_folders_go_and_nothing_while_an_install_runs(self):
+        other = self.second.parent / "notes"
+        other.mkdir()
+        lock = os.open(str(self.operator / "agents" / agents.INSTALL_LOCK), os.O_RDWR)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(agents.tidy("fake", self.table["fake"], self.operator), [])
+            self.assertTrue(self.first.exists())
+        finally:
+            os.close(lock)
+        self.assertEqual(agents.tidy("fake", self.table["fake"], self.operator), [self.first])
+        self.assertTrue(other.is_dir())
+        (self.package / "package-lock.json").unlink()        # no pin to go by: nothing is removed
+        self.assertEqual(agents.tidy("fake", self.table["fake"], self.operator), [])
+        self.assertTrue(self.second.exists())
+
+    def test_the_operator_keeps_the_folder_its_agent_runs_from(self):
+        self.lanes._running["work"] = self.running_from(self.first)
+        self.lanes.tidy()
+        self.assertTrue((self.first / PROGRAM).is_file())
+        del self.lanes._running["work"]
+        self.lanes.tidy()
+        self.assertFalse(self.first.exists())
+        self.assertIn("removed an unused install of fake (pin %s)" % self.first.name, self.notes)
+
+    def test_nothing_is_removed_while_an_agent_is_starting_without_its_folder(self):
+        self.lanes._loading["work"] = self.running_from(None, launched=False)
+        self.lanes.tidy()
+        self.assertTrue(self.first.exists())
+        self.lanes._loading["work"] = self.running_from(None)       # a program that is not a package
+        self.lanes.tidy()
+        self.assertFalse(self.first.exists())
+
+    def test_the_record_of_a_running_agent_keeps_its_folder(self):
+        self.recorded("running")
+        self.lanes.tidy()
+        self.assertTrue((self.first / PROGRAM).is_file())
+        self.lanes.record.update("work", state="stopped")
+        self.lanes.tidy()
+        self.assertFalse(self.first.exists())
+
+    def test_an_older_folder_not_in_use_is_removed_when_the_operator_starts(self):
+        self.recorded("stopped")
+        self.assertEqual(self.lanes.reload(), [])
+        self.assertFalse(self.first.exists())
+        self.assertTrue((self.second / PROGRAM).is_file())
+
+    def test_a_start_that_installs_a_new_pin_leaves_a_running_agents_folder_alone(self):
+        patch = mock.patch.object(agents, "NODE_PLACES", tuple(
+            str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.lanes._running["other"] = self.running_from(self.first)
+        self.npm_control(self.node, claude=self.claude_text(API_KEY))      # installed, then refused
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 3}\n')
+        with self.assertRaisesRegex(lanes.Refusal, r'^Claude Code is signed in with "api_key"'):
+            self.lanes.start("work", "fake", "opus", "haiku", str(self.project), "Work")
+        third = self.second.parent / hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()[:16]
+        self.assertEqual(self.npm_calls(self.node)[-1]["cwd"], str(third))
+        self.assertTrue((self.first / PROGRAM).is_file(), "the running agent's folder was removed")
+        self.assertFalse(self.second.exists(), "an install no agent uses was kept")
+        self.assertTrue((third / PROGRAM).is_file())
+        del self.lanes._running["other"]
+        self.lanes.tidy()
+        self.assertFalse(self.first.exists())
+
+
 class Operator(Scratch):
     """The operator's lanes start and bring back agents through the same steps,
     installing into their own folder."""
@@ -481,6 +624,10 @@ class Operator(Scratch):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def pin_folder(self):
+        sha = hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
+        return self.operator / "agents" / "fake" / sha[:16]
+
     def test_a_start_installs_into_the_operator_folder_and_its_refusal_is_logged_and_answered(self):
         self.lanes.submit({"id": "q1", "op": "start",
                            "args": ["work", "fake", "opus", "haiku", str(self.project), "Work"]})
@@ -493,7 +640,7 @@ class Operator(Scratch):
         self.assertEqual(answers, [{"id": "q1", "error": 'Claude Code is signed in with "api_key", not a Claude plan, '
                                                          "and Facilitator never uses API keys. Sign in with a Claude "
                                                          "plan: run claude auth login."}])
-        self.assertEqual(self.npm_calls(self.node)[0]["cwd"], str(self.operator / "agents" / "fake"))
+        self.assertEqual(self.npm_calls(self.node)[0]["cwd"], str(self.pin_folder()))
         self.assertIn('did not start an agent: Claude Code is signed in with "api_key"', "\n".join(self.notes))
         self.assertIsNone(self.lanes.record.get("work"))
 
@@ -506,7 +653,7 @@ class Operator(Scratch):
         entry = self.lanes.record.get("work")
         self.assertEqual(entry["state"], "failed")
         self.assertTrue(entry["reason"].startswith('Claude Code is signed in with "api_key"'), entry["reason"])
-        self.assertEqual(self.npm_calls(self.node)[0]["cwd"], str(self.operator / "agents" / "fake"))
+        self.assertEqual(self.npm_calls(self.node)[0]["cwd"], str(self.pin_folder()))
         self.assertIn("could not reload an agent (lane work): Claude Code is signed in", "\n".join(self.notes))
 
 
