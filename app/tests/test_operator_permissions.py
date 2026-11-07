@@ -25,6 +25,9 @@ this test's own on the board's operator folder.
             on, both cards are answered, and the answer's claim gets the reply;
             words read that way stop the turn, the card queued behind it is sent
             again, and the words reach the agent as the card again
+  refused   a request the board turns down is answered with the agent's
+            first option that rejects once, never one that rejects always, and
+            the turn is stopped when it offers none
   withdrawn a request the agent withdraws leaves its turn's reply posted all the
             same, and the next message on the card goes to the agent with a line
             saying the request had ended
@@ -58,6 +61,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -464,6 +468,29 @@ class Client(unittest.TestCase):
                                 "params": {"sessionId": "s", "options": [], "toolCall": {"title": "x"}}})
         self.assertEqual(sent, [{"jsonrpc": "2.0", "id": 4, "result": {"outcome": {"outcome": "cancelled"}}}])
         self.assertEqual(client.asking(), [])
+
+
+class TurnedDown(unittest.TestCase):
+    def test_a_request_the_board_turns_down_is_answered_reject_once_and_never_always(self):
+        kinds = {"allow": "allow_once", "allow_always": "allow_always", "reject_always": "reject_always",
+                 "reject": "reject_once", "decline": "reject_once", "cancel": "reject_once"}
+        for offered, picked in ((["allow", "reject_always", "reject"], "reject"),
+                                (["allow", "allow_always", "decline", "cancel"], "decline"),
+                                (["allow", "allow_always", "reject_always"], None)):
+            with self.subTest(offered):
+                notes, answered, cancelled = [], [], []
+                owner = SimpleNamespace(base="http://127.0.0.1:9", key_file="/nowhere", seal_file=None,
+                                        note=notes.append)
+                mine = lanes.Orchestrator(owner, "lane", "fake", None, "", "/tmp", "p")
+                mine.table = {"fake": {"label": "The fake agent"}}
+                mine.client = SimpleNamespace(answer_permission=lambda ident, option: answered.append(option) or True,
+                                              cancel=lambda: cancelled.append(True))
+                request = acp.Request(7, {"options": [{"optionId": o, "name": o, "kind": kinds[o]} for o in offered],
+                                          "toolCall": {"title": "rm -rf build " + "x" * 400}}, None)
+                with mock.patch.object(cards, "post_ask", side_effect=cards.Refused("too long")) as post:
+                    self.assertFalse(mine._post_ask("m1", request))
+                self.assertEqual(post.call_count, 2)        # the full text, then the short one
+                self.assertEqual((answered, cancelled), ([picked], []) if picked else ([], [True]))
 
 
 class Picked(unittest.TestCase):

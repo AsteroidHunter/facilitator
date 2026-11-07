@@ -938,8 +938,9 @@ class Orchestrator:
     def _post_ask(self, card, request):
         """Post the request on the card; True once it is there. A board that turns
         it down gets a shorter one; one that turns that down too leaves the agent
-        answered with its first reject option (or its turn stopped, when it offers
-        none), since nobody can be asked."""
+        answered with its first option that rejects once (or its turn stopped,
+        when it offers none), since nobody can be asked: never with an option
+        that rejects or allows always."""
         label = self._label(self.table)
         texts = [cards.ask_text(label, request)]
         short = cards.ask_text(label, request, short=True)
@@ -956,7 +957,7 @@ class Orchestrator:
                     continue
                 self.owner.note("the board turned down a request for an OK (%s), so it was answered No (lane %s)"
                                 % (problem, self.lane))
-                reject = next((o for o in request.options if o.get("kind") in ("reject_once", "reject_always")), None)
+                reject = next((o for o in request.options if o.get("kind") == "reject_once"), None)
                 if reject is None:
                     hand = request.turn.tag if request.turn is not None else None
                     self._stop(hand if isinstance(hand, _Hand) else None)
