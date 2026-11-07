@@ -3089,9 +3089,12 @@ def _lane_in_touch(ow: str) -> bool:
 # operator starts each with FACILITATOR_OPERATOR_AGENT=1, which has the
 # facilitator skill's inspect name data/operator-agent.curl for its key file
 # (the agent key and a mark of its own, written beside agent.curl), and the
-# facilitator command and onboard.py add a mark themselves. So the reply or
-# widget answer of an agent the board started never counts it as one in a
-# terminal.
+# facilitator command reads the mark from that file. So the reply or widget
+# answer of an agent the board started never counts it as one in a terminal.
+# A listen or its confirmation from onboard.py or the facilitator command never
+# carries the mark, whatever the environment says, so an agent in a terminal
+# that the variable reached (through a tmux server such an agent launched, say)
+# still counts as one.
 #
 # A lane's cards go to one agent at a time, and an agent in a terminal keeps
 # its lane: the operator's /wait on a lane where a listener in a terminal was

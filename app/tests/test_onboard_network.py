@@ -107,7 +107,7 @@ class LocalNetworkErrors(unittest.TestCase):
         self.assertEqual(said["base"], "http://127.0.0.1:8877")
         self.assertEqual(list(said), ["status", "owner", "port", "runbook", "curl", "base"])
 
-    def test_an_agent_the_operator_started_is_named_the_key_file_with_its_mark_and_its_calls_carry_it(self):
+    def test_an_agent_the_operator_started_is_named_the_key_file_with_its_mark_and_no_call_here_carries_it(self):
         sent = []
 
         class Answer(io.BytesIO):
@@ -139,6 +139,8 @@ class LocalNetworkErrors(unittest.TestCase):
                                 onboard.os.environ.pop("FACILITATOR_OPERATOR_AGENT", None)
                             said, _ = self.invoke(onboard.inspect, [self.state])
                         self.assertEqual(said["curl"], f"-K {named}")
+            # the variable can reach an agent in a terminal (through a tmux server an agent the
+            # operator started launched): its listen and confirmation must still count it as one
             with patch.object(onboard, "port", return_value=8877), \
                     patch.object(onboard.OPENER, "open", side_effect=opened):
                 for value in (None, "1"):
@@ -146,9 +148,13 @@ class LocalNetworkErrors(unittest.TestCase):
                         onboard.os.environ.pop("FACILITATOR_OPERATOR_AGENT", None)
                         if value:
                             onboard.os.environ["FACILITATOR_OPERATOR_AGENT"] = value
+                        onboard.request("GET", "/wait?owner=demo&timeout=1&agent=opus")
+                        onboard.request("POST", "/ack?owner=demo&token=abc")
                         onboard.request("POST", "/reply?box=m1", data=b"words")
-        self.assertIsNone(sent[0].get_header("X-facilitator-nonce"))
-        self.assertRegex(sent[1].get_header("X-facilitator-nonce"), r"\A[0-9a-f]{32}\Z")
+        self.assertEqual(len(sent), 6)
+        for asked in sent:
+            with self.subTest(route=asked.selector):
+                self.assertIsNone(asked.get_header("X-facilitator-nonce"))
 
     def test_every_local_call_carries_the_key_and_no_proxy(self):
         sent = []

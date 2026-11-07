@@ -51,9 +51,14 @@ The agents the operator starts carry the operator's mark on their own calls to
 the board, as its listen calls do: each program is started with MARK_ENV
 (FACILITATOR_OPERATOR_AGENT=1), which the facilitator skill's inspect reads to
 name the key file that carries the mark (the board's data/operator-agent.curl),
-and the facilitator command and onboard.py to add it themselves. So a reply or
-a widget answer the agent posts itself never counts it as an agent in a
-terminal, which would keep the lane from starting it again for 15 minutes.
+and the facilitator command to read the mark from that file. So a reply or a
+widget answer the agent posts itself never counts it as an agent in a
+terminal, which would keep the lane from starting it again for 15 minutes. A
+listen call or its confirmation never carries the mark from onboard.py or the
+facilitator command, whatever the environment says: only this operator's own
+process listens with it, so an agent in a terminal that the variable reached
+(through a tmux server an agent the operator started launched, say) still
+counts as one.
 
 Starting one:
 

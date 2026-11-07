@@ -6,8 +6,12 @@ data/agent.key with a curl config beside it, data/agent.curl, and inspect
 names that file for the runbook's curl lines once the board has made it. An
 agent the operator started (FACILITATOR_OPERATOR_AGENT=1 in its environment)
 is named data/operator-agent.curl instead, which carries the operator's mark
-as well, and this helper's own calls carry the mark too, so the board never
-counts that agent as one in a terminal.
+as well, so the board never counts that agent's replies as an agent's in a
+terminal. This helper's own calls never carry the mark, whatever the
+environment says: its listen (/wait) and confirmation (/ack) are an agent's in
+a terminal, and only the operator's own process listens with the mark, so a
+variable that reaches an agent in a terminal (through a tmux server an agent
+the operator started launched, say) never hides that agent from the board.
 
 On one of the person's servers, where the setup program (app/agent_operator/pair.py) put
 this skill in ~/.facilitator/skill with remote.json beside it, the board is
@@ -30,7 +34,6 @@ import http.client
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -48,7 +51,6 @@ AGENT_KEY = REPO / "data" / "agent.key"
 AGENT_CURL = REPO / "data" / "agent.curl"
 OPERATOR_CURL = REPO / "data" / "operator-agent.curl"
 OPERATOR_AGENT = "FACILITATOR_OPERATOR_AGENT"   # set to 1 for the agents the operator starts
-NONCE_HEADER = "X-Facilitator-Nonce"            # the operator's mark
 REMOTE_FILE = REPO / "remote.json"
 LISTEN_SECONDS = 420
 CLIENT_SLACK = 10
@@ -139,12 +141,11 @@ def operator_agent():
 
 def request(method, route, *, timeout=3, data=None):
     """One call to the board's own port with its agent key, never through a
-    proxy, which would be handed the key. data is the body, as bytes."""
+    proxy, which would be handed the key, and never with the operator's mark
+    (see the top of this file). data is the body, as bytes."""
     url = f"http://127.0.0.1:{port()}{route}"
     key = agent_key()
     headers = {"Authorization": "Bearer " + key} if key else {}
-    if operator_agent():
-        headers[NONCE_HEADER] = secrets.token_hex(16)
     with OPENER.open(urllib.request.Request(url, data=data, method=method, headers=headers),
                      timeout=timeout) as response:
         return json.load(response)

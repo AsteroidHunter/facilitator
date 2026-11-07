@@ -59,7 +59,9 @@ this test:
             fails the start and keeps the name and conversation for the next
   mark      the board keeps a key file with the operator's mark, the agent's
             program is started with the variable that names it, and a reply
-            posted with it leaves the lane free to start at once
+            posted with it leaves the lane free to start at once; the
+            facilitator command takes the mark from that file, and puts it on
+            no listen call or confirmation
   nine      nine projects' agents listen at once, and each answers its card
 
     python3 -B -m unittest tests/test_operator_autostart.py -v
@@ -71,6 +73,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -922,16 +925,21 @@ class Autostart(unittest.TestCase):
                                                       str(self.board.outer / "app" / "facilitator"))
         cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(cli)
-        for value, carried in ((None, False), ("1", True)):
-            with mock.patch.dict(os.environ, {}, clear=False):
-                os.environ.pop(lanes.MARK_ENV, None)
-                if value:
-                    os.environ[lanes.MARK_ENV] = value
-                asked = cli.local_request(self.board.port, "/magic/answer?box=%s&about=x" % first, b"words", "POST")
-            with self.subTest(marked=carried):
-                self.assertEqual(asked.get_header("Authorization"), "Bearer " + self.board.key())
-                mark = asked.get_header("X-facilitator-nonce")
-                self.assertEqual(bool(mark and len(mark) == 32), carried, mark)
+        file_mark = re.search(r'X-Facilitator-Nonce: ([0-9a-f]{32})', head).group(1)
+        routes = ("/magic/answer?box=%s&about=x" % first, "/reply?box=%s" % first,
+                  "/wait?owner=%s&timeout=1" % lane, "/ack?owner=%s&token=abc" % lane)
+        for value in (None, "1"):
+            for route in routes:
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop(lanes.MARK_ENV, None)
+                    if value:
+                        os.environ[lanes.MARK_ENV] = value
+                    asked = cli.local_request(self.board.port, route, b"words", "POST")
+                with self.subTest(marked=value, route=route.split("?")[0]):
+                    self.assertEqual(asked.get_header("Authorization"), "Bearer " + self.board.key())
+                    # the mark comes from the key file, for an agent the operator started, on no listen or confirmation
+                    carried = value == "1" and route.split("?")[0] not in ("/wait", "/ack")
+                    self.assertEqual(asked.get_header("X-facilitator-nonce"), file_mark if carried else None)
 
     # -- nine
     def test_nine_projects_agents_listen_at_once_and_each_answers_its_card(self):
