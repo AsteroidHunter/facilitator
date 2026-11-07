@@ -103,3 +103,35 @@ test("an answer that runs on past the bar keeps its fade on the bar's line at ev
     assert.equal(view.style.marginTop, spent.toFixed(2) + "px", `the remainder is not spent at the head of the scroller on a ${line}px line`);
   }
 });
+
+test("a message waiting at the foot ends the fade as far above it as the white under the panel, and nothing waiting adds nothing", () => {
+  // the face's boxes and its ink, as the canvas reports them for the answer's type
+  const UP = 20.5, DOWN = 5.2, INK = 16.4, MARK = 17, STEP = 8.55;
+  const air = (line: number, waiting: boolean) => {
+    const reply = {}, view = {}, answ = {}, answwrap = {}, sent = {};
+    const el: Record<string, unknown> = { reply, replyview: view, answ, answwrap,
+      sentwrap: { firstElementChild: waiting ? sent : null } };
+    const computed = new Map<object, Record<string, string>>([
+      [reply, { font: `${line / 1.55}px sans-serif`, lineHeight: line + "px" }],
+      [view, { marginBottom: CLEAR + "px" }],
+      [answ, { marginBottom: MARK + "px" }],
+      [answwrap, { paddingBottom: STEP + "px" }],
+    ]);
+    const context: Record<string, unknown> = {
+      getComputedStyle: (node: object) => computed.get(node),
+      document: { createElement: () => ({ getContext: () => ({ font: "", measureText: () => ({
+        fontBoundingBoxAscent: UP, fontBoundingBoxDescent: DOWN, actualBoundingBoxAscent: INK }) }) }) },
+    };
+    vm.createContext(context);
+    vm.runInContext(fnSource("function waitAir(el){"), context);
+    return (context.waitAir as (el: unknown) => number)(el);
+  };
+  // the white under the grey panel: the mark's room, the seat's step, and the
+  // answer's first line box down to its ink, less the clear air the band has
+  const white = (line: number) => MARK + STEP + (line - UP - DOWN) / 2 + (UP - INK);
+  for (const line of [LINE, LINE_LARGE]) {
+    assert.equal(air(line, false), 0, `a card with nothing waiting got white over its foot on a ${line}px line`);
+    assert.equal(air(line, true), Math.round(white(line) - CLEAR), `the white over the waiting message is not the panel's on a ${line}px line`);
+  }
+  assert.ok(air(LINE_LARGE, true) > air(LINE, true), "the white is a fixed number and not the panel's own");
+});

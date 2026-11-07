@@ -2058,8 +2058,9 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
     assert.match(text, /const waits = turn === TURN_WAIT;/, `${where} does not let a new answer wait for a merge`);
     assert.match(text, /if \(!waits && !\(hist && hist\.id === b\.id\)\) syncAnswered\(el, liveAnswered\(b\)\);/);
     assert.match(text, /turnAgain = /, `${where} cannot show an answer that waited for a merge`);
-    // (the Mac board reads the band in its stage's pixels, which the phone does not scale)
-    assert.match(text, /sentBand\(el, boxBand\(el\.replyview, el\.pendwrap(, 0, stageScale \|\| 1)?\)\)/, `${where} does not hold the band for a run`);
+    // (the Mac board reads the band in its stage's pixels, which the phone does not
+    // scale, and adds the white it leaves over a waiting message)
+    assert.match(text, /sentBand\(el, boxBand\(el\.replyview, el\.pendwrap(, 0, stageScale \|\| 1)?\)( \+ waitAir\(el\))?\)/, `${where} does not hold the band for a run`);
   }
   // the sends: both pages draw the message faded as an arrival when it is sent,
   // and the desktop saves it as sent once the board has answered

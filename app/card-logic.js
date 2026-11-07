@@ -7338,8 +7338,11 @@ function turnPicture(el, node, turn, shift){
   copy.style.width = r.width + "px";
   copy.style.height = r.height + "px";
   copy.style.margin = "0";
+  // with the white the Mac board leaves over a waiting message (waitAir), so
+  // the picture's fade ends where the reader saw it end
   if (node === el.replyview)
-    copy.style.setProperty("--boxband", (typeof boxBand === "function" ? boxBand(node, el.pendwrap) : 0) + "px");
+    copy.style.setProperty("--boxband", (typeof boxBand === "function" ? boxBand(node, el.pendwrap) +
+      (typeof waitAir === "function" ? waitAir(el) : 0) : 0) + "px");
   for (const one of [copy, ...copy.querySelectorAll(".arrive, .printing, .markin, .markout")])
     one.classList.remove("arrive", "printing", "markin", "markout");
   return copy;
