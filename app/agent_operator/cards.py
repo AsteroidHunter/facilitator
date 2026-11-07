@@ -384,11 +384,13 @@ def picked(claim, count):
     return int(said)
 
 
-def answered_text(claim, title, number, name):
-    """The prompt for a card whose message picked an option of a request that no
-    open turn waits on: the card as prompt_text gives it, and a line saying
-    which option of which request was passed on."""
-    return prompt_text(claim) + "\n\n" + ANSWERED_NOTE % (title or NO_TITLE, number, name)
+def answered_text(claim, picks):
+    """The prompt for a card whose messages picked options of requests that no
+    open turn waits on: the card as prompt_text gives it, and for each pick
+    (the request's title, the option's number and its name), in order, a line
+    saying which option of which request was passed on."""
+    return prompt_text(claim) + "".join("\n\n" + ANSWERED_NOTE % (title or NO_TITLE, number, name)
+                                        for title, number, name in picks)
 
 
 def ended_text(claim):

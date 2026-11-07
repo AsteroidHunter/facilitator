@@ -121,11 +121,13 @@ before it has ended, and they go on.
 While the lane holds a claim on another card (a card handed over while the
 request waited, which the agent works only after the waiting turn), the
 person's answer cannot be handed over, so the operator reads it off the
-board's state (GET /state) every WATCH_SECONDS and answers the same way; the
-claim of that answer, when the board hands it over later, becomes the turn's
-claim. A request the agent withdraws, or one lost to a restart (the record's
-asking survives it), leaves its card showing it: the next message there is
-handed to the agent with a line saying the request had ended, and what came.
+board's state (GET /state) every WATCH_SECONDS and answers the same way. An
+answer read so for an earlier request on the card still waits there, first in
+line, so a later request is answered by the message after it. The claim of
+those answers, when the board hands it over later, becomes the turn's claim.
+A request the agent withdraws, or one lost to a restart (the record's asking
+survives it), leaves its card showing it: the next message there is handed to
+the agent with a line saying the request had ended, and what came.
 
 Each step auto mode blocked adds one line to the reply posted on its turn's
 card (cards.blocked_lines). Steps from a turn that posts nothing go out on
@@ -394,9 +396,10 @@ class _Asking:
 
 
 class _Early:
-    """An answer read off the board's state for a request on card: the message
+    """An answer read off the board's state for a request on a card: the message
     that answered it and the option it picked, and the hand-over owed the claim
-    of that message (None when no turn waits on it)."""
+    of that message (None when no turn waits on it). A card keeps one for each
+    of its requests answered so, in order."""
 
     def __init__(self, hand, text, title, number, name):
         self.hand, self.text, self.title, self.number, self.name = hand, text, title, number, name
@@ -431,7 +434,7 @@ class Orchestrator:
         self._requests = []             # permission requests waiting to be asked, oldest first
         self._asking = None             # the request asked on a card now (_Asking)
         self._ended = set()             # cards showing a request that ended unanswered (withdrawn, or lost to a restart)
-        self._early = {}                # card -> _Early: an answer read off the board's state, owed its claim
+        self._early = {}                # card -> [_Early]: the answers read off the board's state, owed their claim
         self._owed = {}                 # card -> blocked steps no post carried yet, for its next reply
         self._stray = []                # blocked steps with no turn open, being gathered
         self._gathering = False
@@ -977,7 +980,9 @@ class Orchestrator:
     def _watch(self, asking):
         """While the lane holds another card's claim, the person's answer on the
         request's card is not handed over (the lane holds one claim, and that
-        card's turn waits behind the request): it is read off the board's state."""
+        card's turn waits behind the request): it is read off the board's state.
+        The answers to the card's earlier requests read that way wait first in
+        line, so what comes after them answers this one."""
         with self._handed_lock:
             kept = self._kept
         if kept is None or (asking.hand is not None and kept[0] == asking.hand.mine):
@@ -994,9 +999,9 @@ class Orchestrator:
         box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == asking.card), None)
         texts, bys = list((box or {}).get("pendingTexts") or []), list((box or {}).get("pendingBy") or [])
         with self._ask_lock:
-            used = self._early.get(asking.card)
-        if used is not None and texts[:1] == [used.text]:
-            texts, bys = texts[1:], bys[1:]     # the answer to the request before, still waiting for its claim
+            used = [early.text for early in self._early.get(asking.card) or []]
+        if used and texts[:len(used)] == used:
+            texts, bys = texts[len(used):], bys[len(used):]     # the answers before, still waiting for their claim
         if texts:
             self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True)
 
@@ -1045,16 +1050,20 @@ class Orchestrator:
             if live:
                 hand.bound.clear()
             with self._ask_lock:
-                self._early[card] = early_answer = _Early(hand if live else None, claim["messages"][0],
-                                                          request.title, number, name)
-            thread = threading.Thread(target=self._wait_early, args=(card, early_answer), daemon=True)
-            thread.start()
-            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+                answers = self._early.get(card)
+                first = answers is None
+                if first:
+                    answers = self._early[card] = []
+                answers.append(_Early(hand if live else None, claim["messages"][0], request.title, number, name))
+            if first:
+                thread = threading.Thread(target=self._wait_early, args=(card, answers), daemon=True)
+                thread.start()
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
             return True
         if live:
             self._bind(hand, claim)
         else:
-            self._hand_over(claim, cards.answered_text(claim, request.title, number, name))
+            self._hand_over(claim, cards.answered_text(claim, [(request.title, number, name)]))
         return True
 
     def _words(self, asking):
@@ -1118,30 +1127,49 @@ class Orchestrator:
 
     def _route(self, claim):
         """A claim the listen call got that belongs to a request: the answer to the
-        one asked on its card, the claim owed to an answer read off the board's
+        one asked on its card, the claim owed to the answers read off the board's
         state, or the next message on a card whose request ended unanswered. True
-        when it was dealt with here; False for a card to hand over as it is."""
+        when it was dealt with here; False for a card to hand over as it is.
+
+        A claim owed to answers read off the board's state starts with their
+        messages, one per request, in order. With nothing after them it becomes
+        the claim of the turn that waited; a message after them answers the
+        request asked since, or goes to the agent as the card. One that does not
+        start so goes over as the card, and the turns that waited post nothing."""
         card = claim["box"]
         with self._ask_lock:
-            early = self._early.pop(card, None)
+            early = self._early.pop(card, None) or []
             asking = self._asking if self._asking is not None and self._asking.card == card else None
-            ended = early is None and asking is None and card in self._ended
+            was_ended = card in self._ended
+            ended = not early and asking is None and was_ended
             self._ended.discard(card)
-        if early is not None:
+        if early:
             if asking is None:
                 self.owner.record.update(self.lane, asking=None)
-            same = (claim.get("messages") == [early.text] and (claim.get("message_by") or [None])[0] != "agent"
-                    and not claim.get("widget_messages") and not claim.get("reminder_messages"))
-            if same and early.hand is not None and not early.hand.finished:
-                self._bind(early.hand, claim)
-                early.hand.bound.set()
+            count = len(early)
+            texts, bys = claim.get("messages") or [], claim.get("message_by") or []
+            head = texts[:count] == [answer.text for answer in early] and "agent" not in bys[:count]
+            rest = _after(claim, count) if head else claim
+            more = rest.get("messages") or claim.get("widget_messages") or claim.get("reminder_messages")
+            hands = [answer.hand for answer in early if answer.hand is not None]
+            if head and not more:
+                live = [hand for hand in hands if not hand.finished]
+                keep = live[-1] if live else None
+                if keep is not None:
+                    self._bind(keep, claim)
+                else:
+                    self._hand_over(claim, cards.answered_text(claim, [(answer.title, answer.number, answer.name)
+                                                                       for answer in early]))
+                _go_on(hands, keep)
                 return True
-            if same:
-                self._hand_over(claim, cards.answered_text(claim, early.title, early.number, early.name))
+            if head and asking is not None:
+                done = self._answer(asking, rest)       # the message after them answers the request asked since
+                _go_on(hands, asking.hand)
+                return done
+            _go_on(hands, None)     # more came with the answers: the card goes over again, and that answers it
+            if head:
+                self._hand_over(rest, cards.ended_text(rest) if was_ended else None)
                 return True
-            if early.hand is not None:
-                early.hand.superseded = True    # more came with the answer: the card goes over again, and that answers it
-                early.hand.bound.set()
         if asking is not None:
             return self._answer(asking, claim)
         if ended:
@@ -1151,9 +1179,10 @@ class Orchestrator:
         return False
 
     def _wait_early(self, card, early):
-        """An answer read off the board's state waits for its claim. When the card
-        no longer has it waiting and the lane does not hold it (the message was
-        taken off the card), the turn that waited posts nothing on the card."""
+        """The answers read off the board's state for a card's requests (early,
+        the card's list of them) wait for their claim. When the card no longer
+        has them waiting and the lane does not hold it (the messages were taken
+        off the card), the turns that waited post nothing on the card."""
         while not self.stopping.wait(WATCH_SECONDS):
             with self._ask_lock:
                 if self._early.get(card) is not early:
@@ -1175,9 +1204,7 @@ class Orchestrator:
                 cleared = self._asking is None or self._asking.card != card
             if cleared:
                 self.owner.record.update(self.lane, asking=None)
-            if early.hand is not None:
-                early.hand.superseded = True
-                early.hand.bound.set()
+            _go_on([answer.hand for answer in early if answer.hand is not None], None)
             return
 
     # -- steps auto mode blocked
@@ -1326,6 +1353,25 @@ class Orchestrator:
 
 def _short(words):
     return " ".join(str(words).split())[:200]
+
+
+def _after(claim, count):
+    """The claim without its first count messages (answers to requests read off
+    the board's state), its widget messages and reminders kept."""
+    rest = dict(claim)
+    for name in ("messages", "message_via", "message_by", "message_agent"):
+        rest[name] = list(claim.get(name) or [])[count:]
+    return rest
+
+
+def _go_on(hands, keep):
+    """The turns that waited for the claim of answers read off the board's
+    state go on to their end. Each but keep, whose course the claim already
+    set, posts nothing."""
+    for hand in hands:
+        if hand is not keep:
+            hand.superseded = True
+        hand.bound.set()
 
 
 # ---- all of them ----------------------------------------------------------------------

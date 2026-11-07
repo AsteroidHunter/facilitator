@@ -24,7 +24,9 @@ this test's own on the board's operator folder.
             claim: the person's number is read off the board's state and passed
             on, both cards are answered, and the answer's claim gets the reply;
             words read that way stop the turn, the card queued behind it is sent
-            again, and the words reach the agent as the card again
+            again, and the words reach the agent as the card again; two requests
+            on the card answered that way each take their own number, in order,
+            and the turn's reply is posted on the claim of both
   refused   a request the board turns down is answered with the agent's
             first option that rejects once, never one that rejects always, and
             the turn is stopped when it offers none
@@ -304,6 +306,29 @@ class Permissions(unittest.TestCase):
         self.assertEqual(len(self.rows(asking)), 2)
         meanwhile = [p for p in self.prompts_seen() if p.startswith("Card %s:" % other)]
         self.assertEqual(len(meanwhile), 2)         # sent again after the cancel ended it unstarted
+
+    def test_two_requests_read_off_the_board_each_take_their_own_number(self):
+        with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
+            lane, _ = self.running("other-twice", FAKE_ACP_PERMISSION="both", FAKE_ACP_PERMISSION_TWICE="1")
+            asking = self.say(lane, "Two steps", "run something please")
+            self.assertTrue(self.asked(asking).startswith("The fake agent asks before going on: Step one"))
+            other = self.say(lane, "Meanwhile", "a plain question")
+            self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
+            self.board.say(asking, "1")
+            self.assertTrue(until(lambda: self.board.card(asking).get("reply", "").startswith(
+                "The fake agent asks before going on: Step two"), 40), self.board.card(asking).get("reply"))
+            self.board.say(asking, "2")
+            self.reply_is(asking, "Picked allow and reject. ECHO: run something please", 40)
+            self.reply_is(other, "ECHO: a plain question")
+            self.assertTrue(self.free(lane))
+        self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "allow"},
+                                         {"outcome": "selected", "optionId": "reject"}])
+        self.assertEqual(len(self.rows(asking)), 3)
+        # neither number reached the agent as words
+        self.assertEqual([p.split(":")[0] for p in self.prompts_seen() if p.startswith("Card ")],
+                         ["Card " + asking, "Card " + other])
+        self.assertIsNone(self.entry(lane)["asking"])
+        self.assertEqual(self.entry(lane)["working"], [])
 
     # -- withdrawn by the agent
     def test_a_withdrawn_request_leaves_the_reply_posted_and_the_next_message_marked(self):
