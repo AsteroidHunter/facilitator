@@ -24,9 +24,10 @@ fence set to the scratch home; everything else is the code that runs.
             board shows for the lane and on the cards it answers
   order     cards are answered one after another, oldest first, each reply
             credited to the model's class
-  lines     a turn that stopped before its end, one that wrote no message and
-            a reply the board kept turning down each put one plain line on the
-            card in place of a reply, which lets the lane's claim go; after five
+  short     a turn that stopped before its end has what it wrote posted as it
+            is; a turn that wrote no message and a reply the board kept turning
+            down post nothing, and the lane's claim is let go all the same, so
+            the card is not handed out again for what it held; after five
             rounds of new words the reply is posted with no check for more, and
             the words that came after it are handed over as the card again
   manual    an agent that will not take auto mode is in Manual mode, and its
@@ -407,32 +408,48 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.entry(lane)["cards"], [card, card])
         self.assertFalse(self.board.holds_claim(lane))
 
-    # -- a line in place of a reply
-    def test_a_turn_that_stops_early_or_writes_nothing_puts_one_line_on_the_card(self):
+    def settled(self, lane, card, seconds=30):
+        """The card was handed to the agent, its turn is over and the lane holds no claim."""
+        return until(lambda: card in self.entry(lane)["cards"] and self.entry(lane)["working"] == []
+                     and not self.board.holds_claim(lane), seconds)
+
+    def left_alone(self, card):
+        """No reply on the card, nothing of it waiting for the agent, and no colour of the agent's."""
+        shown = self.board.card(card)
+        self.assertFalse(shown.get("reply"))
+        self.assertEqual(shown["pendingTexts"], [])
+        self.assertEqual(shown["state"], "new")
+
+    # -- a turn cut short, or with nothing to post
+    def test_a_turn_cut_short_posts_what_it_wrote_and_one_that_wrote_nothing_posts_nothing(self):
         lane = self.lane("lines")
         self.use_env(FAKE_ACP_STOP="max_tokens")
         self.running(lane)
         stopped = self.say(lane, "Long answer", "please stop early")
-        self.assertEqual(self.reply_of(stopped), "The agent stopped before it finished: it reached the most it can "
-                                                 "write in one answer. Write on this card again to have it carry on.")
+        self.assertEqual(self.reply_of(stopped), "ECHO: please stop early")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         silent = self.say(lane, "Quiet", "please say nothing")
-        self.assertEqual(self.reply_of(silent), cards.NO_MESSAGE_LINE)
-        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertTrue(self.settled(lane, silent), "the claim on the card with nothing to post was kept")
+        self.left_alone(silent)
+        time.sleep(1)
+        self.assertEqual(len([p for p in self.prompts_seen() if p.startswith("Card %s:" % silent)]), 1)
+        self.assertFalse(self.board.holds_claim(lane))
+        self.assertTrue(any("its claim on the card was let go" in note for note in self.notes))
         # and the lane goes on
         card = self.say(lane, "Next", "a plain question")
         self.assertEqual(self.reply_of(card), "ECHO: a plain question")
 
-    def test_a_reply_the_board_keeps_turning_down_gives_way_to_one_line(self):
+    def test_a_reply_the_board_keeps_turning_down_posts_nothing_and_lets_the_claim_go(self):
         lane = self.lane("turned-down")
         self.board.new_card(lane, "Quarterly budget review")
         self.use_env(FAKE_ACP_REPLY="See [[Quarterly budget reviw]] for this.")
         self.running(lane)
         card = self.say(lane, "Asks about the budget", "where is it")
-        self.assertEqual(self.reply_of(card), cards.REFUSED_LINE)
-        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertTrue(self.settled(lane, card, 60), "the claim on the card whose reply was turned down was kept")
+        self.left_alone(card)
         asked = [p for p in self.prompts_seen() if p.startswith("The board refused your reply:")]
         self.assertEqual(len(asked), cards.MORE_ROUNDS)
+        self.assertEqual(len([p for p in self.prompts_seen() if p.startswith("Card %s:" % card)]), 1)
 
     def test_an_agent_not_in_auto_mode_says_so_on_its_first_reply_only(self):
         lane = self.lane("manual")
@@ -542,8 +559,9 @@ class Lanes(unittest.TestCase):
 
 
 class Turn:
-    def __init__(self, text, stop="end_turn"):
-        self.stop_reason, self.text, self.blocked = stop, text, []
+    def __init__(self, text, stop="end_turn", blocked=()):
+        self.stop_reason, self.text = stop, text
+        self.blocked = [{"id": title, "title": title, "reason": None} for title in blocked]
 
     def last_message(self):
         return self.text
@@ -551,11 +569,13 @@ class Turn:
 
 class Scripted:
     """A board answering finish_card from a script: the card the lane holds, what
-    each /fresh hands over, and whether a reply is taken."""
+    each /fresh hands over, and whether a reply is taken. take is True, False
+    (none is), or the posts to turn down. A release lets the claim go while the
+    lane holds the card, as on the board."""
 
     def __init__(self, held="m1", fresh=(), take=True, down=0):
         self.held, self.fresh, self.take, self.down = held, list(fresh), take, down
-        self.asked, self.posted = [], []
+        self.asked, self.posted, self.released = [], [], []
 
     def call(self, method, route, query=None, body=None, timeout=30):
         self.asked.append(route)
@@ -567,9 +587,15 @@ class Scripted:
         if route == "/fresh":
             return 200, {"box": self.held, "messages": self.fresh.pop(0) if self.fresh else []}
         if route == "/reply":
-            if not self.take:
+            if not self.take or (self.take is not True and body.decode() in self.take):
                 return 400, {"error": "small card reply over 100 words: 140 words"}
             self.posted.append(body.decode())
+            self.held = None
+            return 200, {"ok": True}
+        if route == "/release":
+            if self.held != query["box"]:
+                return 409, {"error": "the lane holds no such claim on this card", "held": False}
+            self.released.append(query["box"])
             self.held = None
             return 200, {"ok": True}
         raise AssertionError(route)
@@ -597,14 +623,17 @@ class Claimed:
             return 200, {"box": self.held, "messages": []}
         if route == "/state":
             return 200, {"busy": {"lane": self.held}, "boxes": []}
-        if route != "/reply":
+        if route not in ("/reply", "/release"):
             raise AssertionError(route)
         if self.down:
             self.down -= 1
-            raise cards.BoardError("the board did not answer /reply")
+            raise cards.BoardError("the board did not answer %s" % route)
         claim = query.get("claim")
         if claim and (self.held != query["box"] or self.receipt != claim):
             return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        if route == "/release":
+            self.held = None
+            return 200, {"ok": True}
         self.posted.append(body.decode())
         self.held = None
         if self.drop:
@@ -622,21 +651,60 @@ class Lines(unittest.TestCase):
         return cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: next(given),
                                  lambda text: next(given), newest, notice)
 
-    def test_a_turn_stopped_early_puts_its_line_on_a_card_the_lane_still_holds_read_off_the_state(self):
+    def test_a_turn_cut_short_posts_what_it_wrote_on_a_card_the_lane_still_holds_read_off_the_state(self):
+        for stop in ("max_tokens", "max_turn_requests", "refusal", "cancelled"):
+            with self.subTest(stop):
+                board = Scripted()
+                done = self.finish(board, [Turn("half an ans", stop)])
+                self.assertEqual(board.posted, ["half an ans"])
+                self.assertEqual(board.asked, ["/state", "/reply"])      # no /fresh, which would hand words over
+                self.assertEqual((done["reply"], done["released"], done["why"]),
+                                 ("half an ans", False, "the turn stopped with %r, not at its end" % stop))
+        # with the lines for its blocked steps after it, or alone when the board turns those down
         board = Scripted()
-        done = self.finish(board, [Turn("half an answer", "max_turn_requests")])
-        self.assertEqual(board.posted, ["The agent stopped before it finished: it reached the most steps it can take "
-                                        "in one turn. Write on this card again to have it carry on."])
-        self.assertEqual(board.asked, ["/state", "/reply"])      # no /fresh, which would hand words over
-        self.assertEqual((done["reply"], done["why"]), (board.posted[0], "the turn stopped with 'max_turn_requests', "
-                                                                          "not at its end"))
-        self.assertEqual(cards.stopped_line("something_new"), "The agent stopped before it finished: its turn ended "
-                         "with \"something_new\". Write on this card again to have it carry on.")
+        done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
+        self.assertEqual(board.posted, ["half an ans\n\nAuto mode blocked a step: rm -rf build."])
+        self.assertEqual(done["unposted"], [])
+        board = Scripted(take=["half an ans\n\nAuto mode blocked a step: rm -rf build."])
+        done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
+        self.assertEqual((board.posted, [s["title"] for s in done["unposted"]]), (["half an ans"], ["rm -rf build"]))
+
+    def test_a_turn_with_nothing_to_post_posts_nothing_and_lets_the_claim_go(self):
+        # cut short before it wrote anything: no /state, the release itself checks the claim
+        board = Scripted()
+        done = self.finish(board, [Turn("", "max_tokens")])
+        self.assertEqual((board.posted, board.released, board.asked), ([], ["m1"], ["/release"]))
+        self.assertEqual((done["reply"], done["released"]), (None, True))
+        # ended with no message: checked for new words first
+        board = Scripted()
+        done = self.finish(board, [Turn("   ")])
+        self.assertEqual((board.posted, board.released, board.asked), ([], ["m1"], ["/fresh", "/release"]))
+        self.assertEqual((done["reply"], done["released"], done["why"]), (None, True, "the agent wrote no message to post"))
+        # the release names the claim's receipt when there is one
+        board = Claimed()
+        done = cards.finish_card(board, "lane", {"box": "m1", "title": "A card", "ack": "t1"},
+                                 lambda: Turn("", "cancelled"), None)
+        self.assertEqual((board.asked, board.posted, done["released"]), ([("/release", "t1")], [], True))
+        # a turn whose blocked steps are all it gave posts their lines alone
+        for turn in (Turn("", "cancelled", blocked=["Step 1", "Step 2"]), Turn("", blocked=["Step 1", "Step 2"])):
+            with self.subTest(turn.stop_reason):
+                board = Scripted()
+                done = self.finish(board, [turn])
+                lines = "Auto mode blocked a step: Step 1.\nAuto mode blocked a step: Step 2."
+                self.assertEqual((board.posted, board.released, done["reply"]), ([lines], [], lines))
+        # a request on the card let the claim go already: nothing is posted, and nothing let go
+        board = Scripted(held=None)
+        done = cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: Turn("", "max_tokens"),
+                                 None, released=lambda: True)
+        self.assertEqual((board.asked, done["released"]), ([], False))
 
     def test_nothing_is_posted_for_a_card_answered_or_handed_over_again(self):
         board = Scripted(held=None)
         done = self.finish(board, [Turn("", "refusal")])
-        self.assertEqual((board.posted, done["reply"]), ([], None))
+        self.assertEqual((board.posted, board.released, done["reply"], done["released"]), ([], [], None, False))
+        board = Scripted(held=None)
+        done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["Step 1"])])
+        self.assertEqual((board.posted, done["reply"], [s["title"] for s in done["unposted"]]), ([], None, ["Step 1"]))
         board = Scripted()
         done = self.finish(board, [Turn("an answer"), Turn("", "cancelled")], newest=lambda: False)
         self.assertEqual((board.asked, done["reply"]), ([], None))
@@ -649,19 +717,26 @@ class Lines(unittest.TestCase):
         self.assertEqual(board.posted, ["answer %d" % cards.MORE_ROUNDS])
         self.assertEqual((done["reply"], done["why"]), (board.posted[0], None))
 
-    def test_a_reply_turned_down_round_after_round_gives_way_to_the_line(self):
+    def test_a_reply_turned_down_round_after_round_posts_nothing_more_and_lets_the_claim_go(self):
         board = Scripted(take=False)
-        turns = [Turn("a long answer")] * (cards.MORE_ROUNDS + 1)
-        with self.assertRaises(cards.Refused):      # and the line too, here: the lane's operator tries it later
-            self.finish(board, turns)
-        self.assertEqual(board.asked.count("/reply"), cards.MORE_ROUNDS + 2)
+        turns = [Turn("a long answer", blocked=["Step 1"])] + [Turn("a long answer")] * cards.MORE_ROUNDS
+        done = self.finish(board, turns)
+        # each round tries the reply with its blocked steps' line, then alone; then the claim goes, steps and all
+        self.assertEqual(board.asked.count("/reply"), 2 * (cards.MORE_ROUNDS + 1))
+        self.assertEqual(board.asked[-1], "/release")
+        self.assertEqual((board.posted, board.released), ([], ["m1"]))
+        self.assertEqual((done["reply"], done["released"], done["unposted"]), (None, True, []))
+        self.assertEqual(done["why"], "the board refused the reply: small card reply over 100 words: 140 words")
 
     def test_the_notice_rides_on_the_first_reply_posted_only(self):
         notice = cards.Notice(cards.MANUAL_LINE)
         board = Scripted()
-        self.assertEqual(self.finish(board, [Turn("", "max_tokens")], notice=notice)["reply"],
-                         cards.stopped_line("max_tokens"))
-        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # a line in place of a reply does not carry it
+        self.assertIsNone(self.finish(board, [Turn("", "max_tokens")], notice=notice)["reply"])
+        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # nothing was posted to carry it
+        board = Scripted()
+        self.finish(board, [Turn("", blocked=["Step 1"])], notice=notice)
+        self.assertEqual(board.posted, ["Auto mode blocked a step: Step 1."])
+        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # nor by the lines of blocked steps alone
         board = Scripted()
         self.finish(board, [Turn("the answer")], notice=notice)
         self.assertEqual(board.posted, ["the answer\n\n" + cards.MANUAL_LINE])
@@ -679,7 +754,7 @@ class Lines(unittest.TestCase):
 
         mine = lanes.Orchestrator(Owner(), "lane", "fake", "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
         for down, turn, posted in ((2, Turn("the answer"), ["the answer"]),
-                                   (1, Turn("", "max_tokens"), [cards.stopped_line("max_tokens")])):
+                                   (1, Turn("half an ans", "max_tokens"), ["half an ans"])):
             with self.subTest(posted[0]):
                 board = Scripted(down=down)
                 mine.api = board
@@ -687,6 +762,15 @@ class Lines(unittest.TestCase):
                     mine._post_later({"box": "m1"}, 7, [turn])
                 self.assertEqual(board.posted, posted)
                 self.assertEqual(board.asked, ["/state"] * (down + 1) + ["/reply"])
+        # a turn with nothing to post, and a reply turned down again: nothing is posted, and the claim goes
+        for turn, take, asked in ((Turn("", "max_tokens"), True, ["/release"] * 2),
+                                  (Turn("the answer"), False, ["/state", "/reply", "/release"])):
+            with self.subTest(turn.text or "nothing"):
+                board = Scripted(down=1 if turn.text == "" else 0, take=take)
+                mine.api = board
+                with mock.patch.object(lanes, "BACKOFF", (0.01,)):
+                    mine._post_later({"box": "m1"}, 7, [turn])
+                self.assertEqual((board.posted, board.released, board.asked), ([], ["m1"], asked))
         # handed over again meanwhile: nothing is posted
         board = Scripted()
         mine.api = board
@@ -762,11 +846,11 @@ class Lines(unittest.TestCase):
         self.assertNotIn("posted on a card once the board answered again", mine.owner.notes)
         self.assertEqual(lanes.mid_turn(mine.owner.record.path.parent), [])
         self.assertIsNone(mine._kept)
-        # a line put in place of a reply is not posted on a newer claim either
+        # nor is a newer claim let go by a release naming the old one
         board = Claimed()
         board.receipt = "t2"
-        self.assertFalse(cards.let_go(board, "lane", "m1", cards.NO_MESSAGE_LINE, "t1"))
-        self.assertEqual(board.posted, [])
+        self.assertFalse(cards.release(board, "m1", "t1"))
+        self.assertEqual((board.held, board.posted), ("m1", []))
 
     def test_the_listen_call_names_the_receipt_of_the_claim_kept(self):
         class Listened:

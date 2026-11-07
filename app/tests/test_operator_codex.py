@@ -16,9 +16,8 @@ Codex entry, with the scripted agent as its program.
             and the words arrive next as the card; a second card handed over while
             a request waits is worked after it and never sent twice
   blocked   each step Auto review blocked gets one line, its step and reason from
-            the review's own text; a turn the denial limit ended gets the line
-            saying Auto review stopped the agent, with the blocked steps, and the
-            claim is let go; a turn the operator stopped does not
+            the review's own text; a turn the denial limit ended with no message
+            gets the lines for its blocked steps alone, and the claim is let go
   late      a background command or a subagent that ends after its turn closed
             wakes Codex with one message naming the card the turn was for and
             the work that ended; the operator posts nothing for it
@@ -249,26 +248,15 @@ class Codex(unittest.TestCase):
         self.reply_is(card, "ECHO: blocked please\n\n" + BLOCKED + "\n" + BLOCKED)
         self.assertTrue(self.free(lane))
 
-    def test_the_denial_limit_gets_its_line_with_the_blocked_steps_and_lets_the_claim_go(self):
+    def test_the_denial_limit_posts_the_blocked_steps_alone_and_lets_the_claim_go(self):
         lane, mine = self.running("limit", FAKE_CODEX_BLOCKED="3", FAKE_CODEX_LIMIT="1")
         card = self.say(lane, "Limit", "blocked please")
-        self.reply_is(card, cards.LIMIT_LINE + "\n\n" + "\n".join([BLOCKED] * 3))
+        self.reply_is(card, "\n".join([BLOCKED] * 3))
         self.assertTrue(self.free(lane))
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         # the person writes again, and the agent carries on
         self.board.say(card, "go on")
         self.reply_is(card, "ECHO: go on")
-
-    def test_a_stop_the_operator_asked_for_is_not_taken_for_the_denial_limit(self):
-        turn = SimpleNamespace(stop_reason="cancelled", cancel_asked=False,
-                               blocked=[{"id": "guardian_assessment:1", "title": "x", "reason": None, "review": True}])
-        self.assertEqual(cards.end_line(turn), cards.LIMIT_LINE)
-        turn.cancel_asked = True
-        self.assertEqual(cards.end_line(turn), cards.stopped_line("cancelled"))
-        turn.cancel_asked, turn.blocked = False, [{"id": "t1", "title": "x", "reason": None}]
-        self.assertEqual(cards.end_line(turn), cards.stopped_line("cancelled"))      # Claude's blocked steps
-        turn.blocked, turn.stop_reason = [{"id": "g", "title": "x", "reason": None, "review": True}], "max_tokens"
-        self.assertEqual(cards.end_line(turn), cards.stopped_line("max_tokens"))
 
     def test_a_review_names_its_step_and_reason(self):
         text = ("Status: Denied\nAction: exec rm -rf build\nRisk: high\nAuthorization: none\n"

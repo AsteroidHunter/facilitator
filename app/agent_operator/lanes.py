@@ -133,12 +133,12 @@ its card showing it: the next message there is handed to the agent with a
 line saying the request had ended, and what came.
 
 Each step auto mode blocked adds one line to the reply posted on its turn's
-card (cards.blocked_lines). Steps from a turn that posts nothing go out on
-their own on the same card when the turn ends, or with the card's next reply
-when the card was handed over again. Steps that come with no turn open are
-gathered for GATHER_SECONDS and posted on the agent's most recent card. A
-Codex turn that Auto review's denial limit ended gets its own line in place of
-the line for a stopped turn (cards.end_line).
+card (cards.blocked_lines). A turn that wrote nothing posts those lines alone,
+and a reply the board kept refusing takes them with it. Steps from a turn whose
+card got no post from it (the agent answered the card itself) go out on their
+own on the same card when the turn ends, or with the card's next reply when
+the card was handed over again. Steps that come with no turn open are gathered
+for GATHER_SECONDS and posted on the agent's most recent card.
 
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
@@ -150,14 +150,16 @@ each piece of work that ended, telling it to post on that card itself if the
 person needs to know (cards.late_text). The operator posts nothing for that
 message, as for a worker's result the Claude agent reports in a turn of its own.
 
-A card whose turn ends with no reply to post gets one plain line in its place
-(cards.finish_card), so the lane's claim on it is let go: the board keeps a claim
-for as long as the operator's listen call names it (by the receipt the claim was
-handed over with, while its turn is open), so a claim nothing answered would be
-held for good. A reply the board could not be reached for is posted once it can
-be, or that line when there is none, while the lane still holds the card under
-the same claim: the post names the claim, so a reply that reached the board
-with its answer lost is not posted a second time. Until then the turn stays
+A turn cut short has what it wrote posted (cards.finish_card). A turn that
+leaves nothing to post (it wrote nothing, or the board kept refusing its reply)
+posts nothing, and the lane's claim on its card is let go (cards.release): the
+board keeps a claim for as long as the operator's listen call names it (by the
+receipt the claim was handed over with, while its turn is open), so a claim
+nothing answered would be held for good. A reply the board could not be reached
+for is posted once it can be, or the claim let go when there is nothing to post,
+while the lane still holds the card under the same claim: the post and the
+release name the claim, so a reply that reached the board with its answer lost
+is not posted a second time. Until then the turn stays
 open in the record, so an operator of a later version waits for it, and one
 that comes back after this one ended hands the card to the agent again. A
 listen call names only a claim this operator was handed, so a claim the
@@ -806,7 +808,9 @@ class Orchestrator:
                 self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
             else:
                 if done["why"] and done["reply"] is not None:
-                    self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place"
+                    self.owner.note("an agent's turn gave no full reply (%s); what it gave was posted" % done["why"])
+                elif done["released"]:
+                    self.owner.note("nothing was posted for an agent's turn (%s); its claim on the card was let go"
                                     % done["why"])
                 elif done["why"]:
                     self.owner.note("an agent's card was left unposted: %s" % done["why"])
@@ -824,42 +828,42 @@ class Orchestrator:
                 self.owner.record.end_turn(self.lane, card)
 
     def _post_later(self, claim, mine, turns, steps=()):
-        """The board could not be reached, or refused a line, while a card was
+        """The board could not be reached, or refused a post, while a card was
         finished: once it answers, and while the lane still holds the card
-        under the same claim and it was not handed over again, the last turn's
-        reply is posted with the lines for steps auto mode blocked (alone when
-        the board turns those down), or the line for a turn with none
-        (cards.finish_card), or the line saying the board turned the reply down
-        when it does so again. The post names the claim's receipt, so a reply or
-        line that reached the board with its answer lost (which let the claim
-        go) is not posted a second time, even when new words have since put the
-        card back with the lane. Tries until then or until the agent is
-        stopped."""
+        under the same claim and it was not handed over again, what the last
+        turn wrote, cut short or not, is posted with the lines for steps auto
+        mode blocked (alone when the board turns those down), or those lines
+        alone for a turn that wrote nothing (cards.finish_card). With nothing to
+        post, or when the board turns what the turn wrote down again, nothing is
+        posted and the claim is let go. The post and the release name the
+        claim's receipt, so a reply that reached the board with its answer lost
+        (which let the claim go) is not posted a second time, and no newer
+        claim is let go, even when new words have since put the card back with
+        the lane. Tries until then or until the agent is stopped."""
         card, receipt = claim["box"], claim.get("ack")
-        last = turns[-1]
-        reply = last.last_message() if last.stop_reason == "end_turn" else ""
+        reply = turns[-1].last_message()
         lines = cards.blocked_lines(steps)
-        if last.stop_reason != "end_turn":
-            line = cards.end_line(last)
-            texts = [line + "\n\n" + lines, line] if lines else [line]
-        elif not reply.strip():
-            texts = [lines or cards.NO_MESSAGE_LINE]
+        if reply.strip():
+            texts = ([reply + "\n\n" + lines] if lines else []) + [reply]
         else:
-            texts = ([reply + "\n\n" + lines] if lines else []) + [reply, cards.REFUSED_LINE]
+            texts = [lines] if lines else []
         fails = 0
         while not self.stopping.is_set():
             with self._handed_lock:
                 if self._handed.get(card) not in (None, mine):
                     return          # handed over again: the newer turn answers it
             try:
-                if cards.let_go(self.api, self.lane, card, texts[0], receipt):
-                    self.owner.note("posted on a card once the board answered again")
+                if texts:
+                    if cards.let_go(self.api, self.lane, card, texts[0], receipt):
+                        self.owner.note("posted on a card once the board answered again")
+                elif cards.release(self.api, card, receipt):
+                    self.owner.note("let a card's claim go with nothing posted once the board answered again")
                 return
             except cards.Refused as problem:
-                texts.pop(0)
                 if not texts:
-                    self.owner.note("the board turned down the line put on a card in place of a reply (%s)" % problem)
+                    self.owner.note("the board did not let a card's claim go (%s)" % problem)
                     return
+                texts.pop(0)
                 continue
             except cards.BoardError:
                 pass
@@ -1100,11 +1104,9 @@ class Orchestrator:
             return False
         with self._ask_ready:
             self._requests = []
-        if request.turn is not None:
-            request.turn.cancel_asked = True
-            if isinstance(request.turn.tag, _Hand):
-                # the words answer the card, as the card again: the turn they end posts nothing
-                request.turn.tag.superseded = True
+        if request.turn is not None and isinstance(request.turn.tag, _Hand):
+            # the words answer the card, as the card again: the turn they end posts nothing
+            request.turn.tag.superseded = True
         try:
             return self.client.answer_permission(request.id, option_id)
         except acp.AcpError as problem:

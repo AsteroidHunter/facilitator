@@ -26,12 +26,17 @@ with no check for new words: the check hands them over (they become part of
 what the reply answers), so words that come after it wait on the card, and the
 board hands the card out again for them.
 
-A claim is never left held. A turn that ends with no reply to post (it stopped
-before its end, it wrote no message, or the board kept refusing its reply)
-gets one plain line on the card in its place, which lets the claim go. Whether
-the lane still holds the card is read from the board's state (GET /state) when
-/fresh was not just asked, since /fresh would hand over words that came
-meanwhile and the line would answer them unseen.
+A turn that stopped before its end (a length or step limit, a refusal, a
+cancel, Codex's Auto review ending it) has what it wrote posted as it is, cut
+short or not, with no check for new words: whether the lane still holds the
+card is read from the board's state (GET /state), since /fresh would hand over
+words that came meanwhile and the reply would answer them unseen. Words that
+came wait on the card, and the board hands the card out again for them.
+
+A claim is never left held. Nothing is posted for a turn that wrote nothing,
+nor for a reply the board kept refusing: the lane's claim on the card is let go
+with nothing posted (release, POST /release, naming the claim's receipt), so
+the card does not stay with the agent.
 
 The card's reply is never posted when the lane no longer holds this card
 after the turn. A reply posted by the agent itself (the reply command, before
@@ -65,15 +70,10 @@ first BLOCKED_SHOWN of them, then one line counting the rest. A turn whose card
 gets no post from it (handed over again, or answered by the agent itself)
 leaves its lines in the result's unposted, for the operator to post on their
 own or with the card's next reply. A turn that wrote no message posts its lines
-alone, in place of the line saying it wrote none. A Notice given to finish_card
-adds its line after the reply too, once: the line saying the agent runs in
-Manual mode, since auto mode is not available to it.
-
-A Codex turn that ends "cancelled" with no cancel from the operator, after
-Codex's Auto review blocked a step in it, was ended by Auto review's denial
-limit (three blocks in a row, or ten of the last fifty): its card gets the line
-saying so (end_line), with the blocked steps, in place of the line for a turn
-that stopped before its end.
+alone, since they are all it gave; a reply the board kept refusing takes its
+lines with it, and nothing is posted. A Notice given to finish_card adds its
+line after the reply too, once: the line saying the agent runs in Manual mode,
+since auto mode is not available to it.
 
 Work an agent started in a turn that ends after the turn closed (a background
 command, a subagent) is told to an agent that never starts a turn by itself in
@@ -118,18 +118,8 @@ WORKER_ENDED = ("The operator restarted, so any worker you started for card %s w
                 "Nothing you write in answer to this message is posted for you, so post what the person needs "
                 "on that card yourself, with the two calls the runbook gives for a reply.")
 
-# the lines a card gets in place of a reply, which let the lane's claim go
-STOPPED_LINE = "The agent stopped before it finished: %s. Write on this card again to have it carry on."
-STOPPED_WHY = {"max_tokens": "it reached the most it can write in one answer",
-               "max_turn_requests": "it reached the most steps it can take in one turn",
-               "refusal": "it declined to go on",
-               "cancelled": "its turn was cancelled"}
-NO_MESSAGE_LINE = "The agent finished without writing a reply. Write on this card again if you still need one."
-REFUSED_LINE = ("The board turned down the agent's reply each time it was written, so it was not posted. "
-                "Write on this card again to have it try once more.")
+# the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
-LIMIT_LINE = ("Auto review stopped the agent after it blocked too many steps. "
-              "Write on this card again to have it carry on.")
 
 # what an agent that never starts a turn by itself is told when work it started ends after its turn
 LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nNothing you write in "
@@ -497,22 +487,6 @@ def new_omni(board, lane, op):
     return made["id"]
 
 
-def stopped_line(stop_reason):
-    """The line for a turn that stopped before its end, for a reason the operator did not cause."""
-    why = STOPPED_WHY.get(stop_reason) or "its turn ended with %s" % json.dumps(str(stop_reason)[:40])
-    return STOPPED_LINE % why
-
-
-def end_line(turn):
-    """The line for a turn that stopped before its end: LIMIT_LINE for one that
-    Codex's Auto review ended (cancelled, not by the operator, after a step it
-    blocked in the turn), else stopped_line."""
-    if turn.stop_reason == "cancelled" and not getattr(turn, "cancel_asked", False) and any(
-            step.get("review") for step in getattr(turn, "blocked", None) or []):
-        return LIMIT_LINE
-    return stopped_line(turn.stop_reason)
-
-
 def late_text(card, works):
     """The message, with no card attached, telling an agent that work it started
     while answering card ended after that turn closed. works: (title, status)
@@ -641,6 +615,23 @@ def let_go(board, lane, card, text, claim=None):
     return True
 
 
+def release(board, card, claim=None):
+    """Let the lane's claim on the card go with nothing posted (POST /release),
+    for a turn that left nothing to post. claim, when given, is the claim's
+    receipt (ack): the board then lets go only that claim, never a newer one
+    made by words that came since. True when it was let go, False when the lane
+    holds no claim on the card, or not that one. Raises Refused when the board
+    turns it down, and BoardError when it cannot be reached."""
+    query = {"box": card, "claim": claim} if claim else {"box": card}
+    status, said = board.call("POST", "/release", query)
+    if status == 409 and isinstance(said, dict) and said.get("held") is False:
+        return False
+    if status != 200 or not _ok(said):
+        problem = said.get("error") if isinstance(said, dict) else None
+        raise Refused("the board did not let the claim go: %s" % (problem or status))
+    return True
+
+
 def _line(board, card, text):
     _refused_unless_ok(*_post(board, card, text))
 
@@ -664,14 +655,16 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     the card, and no answer took the claim's place): a card the lane no longer
     holds then was not answered by the agent, and the reply is posted on it all
     the same. A dict: card, title, turns (every turn
-    asked), reply (the text posted: the agent's reply, or the line posted in its
-    place, or None), why, a plain sentence, when the agent's reply was not
-    posted, again (the card was handed over again), and unposted, the blocked
-    steps no post carried. Raises BoardError when the board cannot be reached or
-    refuses a call or a line, and whatever `first` and `ask` raise."""
+    asked), reply (the text posted: what the agent wrote, cut short or not, with
+    the lines after it, or the lines for its blocked steps alone, or None),
+    released (nothing was posted and the lane's claim on the card was let go),
+    why, a plain sentence, when the agent's whole reply was not posted, again
+    (the card was handed over again), and unposted, the blocked steps no post
+    carried. Raises BoardError when the board cannot be reached or refuses a
+    call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
-    done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None, "again": False,
-            "unposted": []}
+    done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
+            "again": False, "unposted": []}
     taken = []
 
     def steps():
@@ -679,6 +672,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             done["owed"] = True
             taken.extend(owed() or [])
         return taken + steps_of(done["turns"])
+
+    def let_claim_go():
+        """Nothing is posted: the lane's claim on the card goes, unless a request let it go already."""
+        if not (released is not None and released()):
+            done["released"] = release(board, card, claim.get("ack"))
+        return done
 
     rounds, turn = 0, first()
     while True:
@@ -690,29 +689,37 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             done["unposted"] = steps()
             return done
         if turn.stop_reason != "end_turn":
+            # cut short: what it wrote is posted as it is, read against the board's state (see the top)
             done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
-            line, found = end_line(turn), steps()
-            lines = blocked_lines(found)
-            text = line + ("\n\n" + lines if lines else "")
             unheld = released is not None and released()
+            reply, found = turn.last_message(), steps()
+            told = notice.line() if notice is not None and reply.strip() else ""
+            lines = "\n\n".join(part for part in (told, blocked_lines(found)) if part)
+            if reply.strip():
+                texts = [reply + "\n\n" + lines, reply] if lines else [reply]
+            else:
+                texts = [lines] if lines else []        # the blocked steps are all the turn gave
 
             def put(words):
                 if unheld:
                     _line(board, card, words)
                     return True
                 return let_go(board, lane, card, words)
-            try:
-                posted = put(text)
-            except Refused:
-                if not lines:
-                    raise
-                posted, text = put(line), line
-                done["unposted"] = found        # the line went alone: the steps are still to be posted
-            if posted:
+            for text in texts:
+                try:
+                    posted = put(text)
+                except Refused:
+                    continue
+                if not posted:
+                    done["unposted"] = found        # the card was answered, or taken back
+                    return done
                 done["reply"] = text
-            else:
-                done["unposted"] = found
-            return done
+                if text == reply and lines:
+                    done["unposted"] = found        # the reply went alone: the steps are still to be posted
+                elif told:
+                    notice.posted(told)
+                return done
+            return let_claim_go()       # nothing to post, or the board turned it down: its steps go with it
         if rounds >= MORE_ROUNDS or (released is not None and released()):
             # no more checks for new words: what comes now waits for the next hand-over. A card
             # whose claim a request let go is not the lane's, and /fresh would hand over the
@@ -737,8 +744,10 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             if not reply.strip():
                 done["why"] = "the agent wrote no message to post"
                 lines = blocked_lines(steps())
-                _line(board, card, lines or NO_MESSAGE_LINE)    # the blocked steps say what the turn met
-                done["reply"] = lines or NO_MESSAGE_LINE
+                if not lines:
+                    return let_claim_go()
+                _line(board, card, lines)       # the blocked steps are all the turn gave
+                done["reply"] = lines
                 return done
             told = notice.line() if notice is not None else ""
             found = steps()
@@ -757,16 +766,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             problem = (posted or {}).get("error") if isinstance(posted, dict) else None
             if not problem or rounds >= MORE_ROUNDS:
                 done["why"] = "the board refused the reply: %s" % (problem or status)
-                lines = blocked_lines(found)
-                if lines:
-                    status, posted = _post(board, card, REFUSED_LINE + "\n\n" + lines)
-                    if status == 200 and _ok(posted):
-                        done["reply"] = REFUSED_LINE + "\n\n" + lines
-                        return done
-                    done["unposted"] = found
-                _line(board, card, REFUSED_LINE)
-                done["reply"] = REFUSED_LINE
-                return done
+                return let_claim_go()       # nothing more is posted: its blocked steps go with it
             text = "The board refused your reply: %s\n\nWrite the whole reply again." % problem
         rounds += 1
         turn = ask(text)

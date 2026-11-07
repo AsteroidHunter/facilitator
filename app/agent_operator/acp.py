@@ -57,19 +57,16 @@ counted once per tool call, since two updates come for each and the first can
 go missing: its title is the one the call's own tool_call gave, its reason the
 words after "Permission denied: ". A step Codex's Auto review blocked is its
 review's own tool call (an id starting "guardian_assessment:") ending failed:
-its title is the review's "Action:" line, its reason the "Rationale:" line, and
-it is marked review, since too many of them end Codex's turn "cancelled" with
-nothing else said. Either goes to the oldest open turn's blocked list, or to
-on_blocked when no turn is open (the Claude agent can start work of its own
-after a background task ends).
+its title is the review's "Action:" line, its reason the "Rationale:" line.
+Either goes to the oldest open turn's blocked list, or to on_blocked when no
+turn is open (the Claude agent can start work of its own after a background
+task ends).
 
 A step the agent started in a turn can end after that turn closed: a
 background command, or a subagent. The agent then reports a tool call ending
 (completed or failed) with no prompt open, which goes to on_late with the tag
 of the turn the step was started in (a subagent's end names its thread, which
-the call that started it named), or None when that turn is not known. A turn
-the client stopped (cancel) is marked cancel_asked, so a "cancelled" it ends
-with is not taken for one the agent chose.
+the call that started it named), or None when that turn is not known.
 
 Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
@@ -323,7 +320,6 @@ class Turn:
         self.usage = None       # the last usage_update
         self.blocked = []       # each step auto mode blocked while this turn was the oldest open: {id, title, reason}
         self.tag = tag
-        self.cancel_asked = False   # the client stopped it (cancel), or answered a request with an option that ends it
         self.done = threading.Event()
         self.error = None
         self._last_chunk = False
@@ -573,9 +569,9 @@ class Client:
                     pass
 
     def _step(self, update):
-        """A new blocked step this update reports ({id, title, reason}, and
-        review for Codex's), or None. Every tool call's title is remembered on
-        the way, and a step seen before only gets the reason it lacked."""
+        """A new blocked step this update reports ({id, title, reason}), or None.
+        Every tool call's title is remembered on the way, and a step seen before
+        only gets the reason it lacked."""
         ident = update.get("toolCallId")
         if not isinstance(ident, str) or not ident:
             return None
@@ -587,7 +583,7 @@ class Client:
                 if ident in self._blocked:
                     return None
                 title, reason = review_parts(update)
-                step = self._blocked[ident] = {"id": ident, "title": title or "", "reason": reason, "review": True}
+                step = self._blocked[ident] = {"id": ident, "title": title or "", "reason": reason}
                 _trim(self._blocked)
                 return step
             if not auto_blocked(update):
@@ -719,9 +715,6 @@ class Client:
         that is running included. AcpError when the program has ended."""
         if self.session_id is None:
             raise AcpError("there is no session to cancel")
-        with self._lock:
-            for turn in self._turns:
-                turn.cancel_asked = True
         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
         with self._lock:
             asked, self._asking = list(self._asking.values()), {}
