@@ -1229,7 +1229,10 @@ Endpoints:
                                reminder_messages, as /wait has it, holding the
                                reminders the claim handed over already, which
                                the operator gives an agent again after a
-                               restart cut its turn off. A mini
+                               restart cut its turn off, and ack, the receipt
+                               the claim was handed over with, which the
+                               operator names on its listen calls (keep=) once
+                               it hands the card to its agent again. A mini
                                message handed over here
                                becomes the newest message the claim covers, so
                                it is the one that decides /reply's 100 word cap,
@@ -1247,19 +1250,24 @@ Endpoints:
                                when anything was typed in the card's widget
                                since, on the same hold. Agents only, as /wait:
                                a page asking it is a 403
-  GET  /wait?owner=O&timeout=S[&agent=NAME][&keep=1] -> agent long-poll; claims the oldest
+  GET  /wait?owner=O&timeout=S[&agent=NAME][&keep=ACK] -> agent long-poll; claims the oldest
                                queued box owned by O (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name; the card
                                rows' little tag shows the lane's live name or
-                               offline, never a stored guess. keep=1 says the
-                               listener keeps listening through the agent's turn
-                               (the operator does): the lane's claim is then never
-                               taken back while such a /wait is open on the lane
-                               or ended within LISTENER_TOUCH seconds. A claim
-                               with no such listener is taken back after 15
-                               minutes with no reply, as for an agent in a
-                               terminal, which holds no /wait while it works. A claim answers
+                               offline, never a stored guess. keep= names a
+                               claim by the receipt (ack) it was handed over
+                               with, and says the listener keeps listening
+                               through that claim's turn (the operator does):
+                               the claim is then never taken back while a /wait
+                               naming it is open on the lane or ended within
+                               LISTENER_TOUCH seconds. Only a listener that was
+                               handed the claim knows its receipt, so a later
+                               listener on the lane keeps no claim it never
+                               received. A claim no /wait names is taken back
+                               after 15 minutes with no reply, as for an agent
+                               in a terminal, which holds no /wait while it
+                               works. A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, queued_after, ack}: messages stays
                                a list of plain strings and
@@ -1332,10 +1340,16 @@ Endpoints:
                                only, it claims nothing and releases nothing; for
                                a Stop hook checking whether anything is waiting
                                before the agent goes idle, and for humans
-  POST /reply?box=ID[&ctx=S][&short=S] -> body = the agent's full final reply
+  POST /reply?box=ID[&ctx=S][&short=S][&claim=ACK] -> body = the agent's full final reply
                                text (plain text). short is an OPTIONAL,
                                separately stored small-card version. When it
                                is absent, the full text is used in both places.
+                               claim is an OPTIONAL receipt (ack) of the claim
+                               the reply answers: the reply is then refused
+                               (409, held false, nothing stored) unless the
+                               lane holds the card under that same claim, so a
+                               reply sent again after its answer was lost
+                               never lands twice or on a newer claim.
                                Authored punctuation, including a line containing
                                only ---, always remains part of the reply.
                                ctx is an OPTIONAL urlencoded summary
@@ -2970,13 +2984,15 @@ _waiters = {ow: 0 for ow in OWNERS}
 _last_wait = {ow: 0.0 for ow in OWNERS}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {ow: None for ow in OWNERS}
-# the listeners that keep listening through their agent's turn (/wait keep=1, the
-# operator's): how many are open on each lane, and when the last one ended, on
-# _lane_now's clock; a lane not heard since the board started counts from the
-# start. While one is in touch the lane's claim is never taken back (_wait_poll)
+# the listeners that keep listening through their agent's turn (/wait keep=ACK, the
+# operator's), per lane and per claim they name by its receipt: how many such
+# /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
+# _lane_now's clock); a claim not named since the board started counts from the
+# start. While its listener is in touch the claim is never taken back (_wait_poll)
 _keepers: dict = {}
 _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
+KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -3018,12 +3034,19 @@ def _lane_now() -> float:
 
 
 def _listener_in_touch(ow: str) -> bool:
-    """A listener that keeps listening through its agent's turn (/wait keep=1)
-    has a /wait open on the lane, or had one end within LISTENER_TOUCH. Callers
-    hold _lock."""
-    if _keepers.get(ow, 0) > 0:
+    """The listener that was handed the lane's claim keeps listening through its
+    agent's turn: a /wait naming the claim by its receipt (keep=ACK) is open on
+    the lane, or one ended within LISTENER_TOUCH. A listener that never received
+    the claim cannot name it, so it keeps nothing: an operator that replaced the
+    one holding the claim leaves it to the 15 minute steal-back unless it handed
+    the card to its agent again. Callers hold _lock."""
+    rec = (_state.get("ack") or {}).get(ow) or {}
+    token = rec.get("token")
+    if not token or rec.get("box") != _state["busy"].get(ow):
+        return False
+    if (_keepers.get(ow) or {}).get(token, 0) > 0:
         return True
-    return _lane_now() - _keep_ended.get(ow, _lane_start) < LISTENER_TOUCH
+    return _lane_now() - (_keep_ended.get(ow) or {}).get(token, _lane_start) < LISTENER_TOUCH
 
 
 def _lane_in_touch(ow: str) -> bool:
@@ -7374,12 +7397,17 @@ def _get_fresh(q: Query, _):
         # handed over already, so nothing new is
         mids = set(fbox.get("reminder_held") or []) if q.one("held") == "1" else set()
         again = [_reminder_entry(m) for m in fbox.get("reminder_pending") or [] if m.get("mid") in mids]
+        # and, with held=1, the claim's receipt, which the operator names on its
+        # listen calls once it hands the card to its agent again (_listener_in_touch)
+        rec = (_state.get("ack") or {}).get(owner) or {}
+        receipt = rec.get("token") if q.one("held") == "1" and rec.get("box") == fbid else None
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
                                 **({"widget_messages": [_widget_entry(m) for m in typed]} if typed else {}),
-                                **({"reminder_messages": again} if again else {})})
+                                **({"reminder_messages": again} if again else {}),
+                                **({"ack": receipt} if receipt else {})})
 
 
 def _get_thread(q: Query, _):
@@ -8452,7 +8480,7 @@ def _post_typing(q: Query, _):
 # agents waiting would cost a hundred coroutines and no threads at all. What
 # needs the lock is short: entering, one attempt to claim, and leaving.
 
-def _wait_enter(owner: str, agent: str | None, keep: bool = False) -> None:
+def _wait_enter(owner: str, agent: str | None, keep: str | None = None) -> None:
     """Count one more listener on this lane. The first ever listen for an owner
     records ever_listened and saves it, and the count is bumped only once that
     save has gone through: a save that fails raises before the bump and rolls
@@ -8460,8 +8488,8 @@ def _wait_enter(owner: str, agent: str | None, keep: bool = False) -> None:
     first wait never really had. Callers reach _wait_leave only when this
     returned, so the bump and the later decrement stay balanced. The wait is
     the lane's agent heard (_heard), and it stays in touch for as long as
-    the count is up. keep counts it among the listeners that keep the lane's
-    claim (_listener_in_touch)."""
+    the count is up. keep, the receipt of a claim, counts it among the
+    listeners that keep that claim (_listener_in_touch)."""
     with _lock:
         if agent:
             _agent_names[owner] = agent[:24]
@@ -8472,18 +8500,28 @@ def _wait_enter(owner: str, agent: str | None, keep: bool = False) -> None:
         _heard(owner)
         _waiters[owner] += 1
         if keep:
-            _keepers[owner] = _keepers.get(owner, 0) + 1
+            open_ = _keepers.setdefault(owner, {})
+            open_[keep] = open_.get(keep, 0) + 1
 
 
-def _wait_leave(owner: str, keep: bool = False) -> None:
+def _wait_leave(owner: str, keep: str | None = None) -> None:
     with _lock:
         _waiters[owner] -= 1
         _last_wait[owner] = time.time()
         # a wait is in touch until its very end, so the lane's quiet starts here
         _lane_heard[owner] = _lane_now()
         if keep:
-            _keepers[owner] = _keepers.get(owner, 0) - 1
-            _keep_ended[owner] = _lane_now()
+            now = _lane_now()
+            open_ = _keepers.setdefault(owner, {})
+            if open_.get(keep, 0) > 1:
+                open_[keep] -= 1
+            else:
+                open_.pop(keep, None)
+            ended = _keep_ended.setdefault(owner, {})
+            # a receipt last named LISTENER_TOUCH ago or more keeps nothing any more
+            for gone in [t for t, at in ended.items() if now - at >= LISTENER_TOUCH]:
+                del ended[gone]
+            ended[keep] = now
 
 
 def _wait_poll(owner: str):
@@ -8499,9 +8537,9 @@ def _wait_poll(owner: str):
         # green, handing over a turn deferred under it
         _sweep()
         # a claim older than 15 min with no reply is a dead listener: steal it
-        # back. Not while the lane's listener keeps listening through its
-        # agent's turn (the operator's /wait, keep=1), which can run for hours:
-        # that claim is answered when the turn ends
+        # back. Not while the listener it was handed to keeps listening through
+        # its agent's turn (the operator's /wait, keep= naming the claim), which
+        # can run for hours: that claim is answered when the turn ends
         for ow in OWNERS:
             stale = _state["busy"].get(ow)
             if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
@@ -12392,6 +12430,15 @@ def _post_reply(q: Query, text: str):
             # refused outright, never silently chopped
             return 400, {"error": "context strip over 50 words"}
         ow = box.get("owner", "facilitator")
+        # a reply naming its claim by the receipt lands only while the lane holds
+        # the card under that same claim: one sent again after its answer was
+        # lost finds the claim gone (its first copy let it go), or a newer claim
+        # in its place, and is refused before anything is stored
+        claim = q.one("claim")
+        if claim:
+            rec = (_state.get("ack") or {}).get(ow) or {}
+            if _state["busy"].get(ow) != bid or rec.get("box") != bid or rec.get("token") != claim:
+                return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
         # The compact version is data, not punctuation inside the full
         # prose. keep_blank_values distinguishes an intentionally empty
         # small card from an omitted version, which mirrors the full one.
@@ -15555,7 +15602,8 @@ class WaitRoute:
         # ack=1 riding along in the query is accepted and ignored, never
         # refused, so a loop that carries the flag keeps working
         agent = q.one("agent") or None
-        keep = q.one("keep") == "1"
+        # the receipt of the claim this listener keeps listening through, if any
+        keep = q.one("keep")[:KEEP_MAX] or None
         if _waits_open >= WAIT_SLOTS:
             # the listeners' seats are all taken: a loop that has lost its way
             # and opened many is told to come back, and the seats the real

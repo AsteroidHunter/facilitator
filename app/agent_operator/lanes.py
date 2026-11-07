@@ -89,10 +89,17 @@ each recorded as failed, with the reason.
 
 A card whose turn ends with no reply to post gets one plain line in its place
 (cards.finish_card), so the lane's claim on it is let go: the board keeps a claim
-for as long as the operator's listen call is in touch, so a claim nothing
-answered would be held for good. A reply the board could not be reached for is
-posted once it can be, or that line when there is none, while the lane still
-holds the card.
+for as long as the operator's listen call names it (by the receipt the claim was
+handed over with, while its turn is open), so a claim nothing answered would be
+held for good. A reply the board could not be reached for is posted once it can
+be, or that line when there is none, while the lane still holds the card under
+the same claim: the post names the claim, so a reply that reached the board
+with its answer lost is not posted a second time. Until then the turn stays
+open in the record, so an operator of a later version waits for it, and one
+that comes back after this one ended hands the card to the agent again. A
+listen call names only a claim this operator was handed, so a claim the
+operator before it held and nobody handed over again is left to the board's
+15 minute steal-back.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -296,6 +303,7 @@ class Orchestrator:
         self._handed = {}               # card -> the number of its newest hand-over whose turn is not finished
         self._handings = 0
         self._handed_lock = threading.Lock()
+        self._kept = None               # (hand-over number, receipt) of the newest claim whose turn is open
         self.launched = False           # whether program_folder says yet where its program is started from
         self.program_folder = None      # that folder, or None for a program that is not an installed package
 
@@ -515,8 +523,10 @@ class Orchestrator:
         if self._cut_off:
             self._take_up_again()
         while not self.stopping.is_set():
+            with self._handed_lock:
+                keep = self._kept[1] if self._kept is not None else None
             try:
-                claim = cards.take_card(self.api, self.lane, self.word, WAIT_SECONDS)
+                claim = cards.take_card(self.api, self.lane, self.word, WAIT_SECONDS, keep=keep)
                 fails = 0
             except cards.BoardError as problem:
                 if self.stopping.is_set():
@@ -534,12 +544,16 @@ class Orchestrator:
         """Send the card to the agent now, whatever the agent is still doing, and
         have a thread of its own wait for the turn's end and post the answer.
         The card is marked as handed over anew before the prompt goes, so an
-        earlier turn on the same card that this prompt ends posts nothing. text
-        is what to send when it is not the card as it was claimed."""
+        earlier turn on the same card that this prompt ends posts nothing. The
+        listen calls name this claim's receipt until its turn is finished, so
+        the board keeps the claim through it. text is what to send when it is
+        not the card as it was claimed."""
         card = claim["box"]
         with self._handed_lock:
             self._handings += 1
             mine = self._handed[card] = self._handings
+            if claim.get("ack"):
+                self._kept = (mine, claim["ack"])
         self.owner.record.add_card(self.lane, card)
         self.owner.record.start_turn(self.lane, card)
         try:
@@ -568,38 +582,51 @@ class Orchestrator:
 
         unreached = None
         try:
-            done = cards.finish_card(self.api, self.lane, claim, lambda: ended(first.wait()), ask, newest,
-                                     self.notice)
-        except acp.AcpError as problem:
-            if not self.stopping.is_set():
-                self._fail(str(problem))
-            return
-        except cards.BoardError as problem:
-            unreached = problem
+            try:
+                done = cards.finish_card(self.api, self.lane, claim, lambda: ended(first.wait()), ask, newest,
+                                         self.notice)
+            except acp.AcpError as problem:
+                if not self.stopping.is_set():
+                    self._fail(str(problem))
+                return
+            except cards.BoardError as problem:
+                unreached = problem
+            finally:
+                with self._handed_lock:
+                    if self._handed.get(card) == mine:
+                        del self._handed[card]
+            if self.stopping.is_set():
+                return
+            if unreached is not None:
+                self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
+                self._post_later(claim, mine, turns)
+            elif done["why"] and done["reply"] is not None:
+                self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place"
+                                % done["why"])
+            elif done["why"]:
+                self.owner.note("an agent's card was left unposted: %s" % done["why"])
         finally:
+            # the turn is over once its answer is posted or given up on, a later post included: until
+            # then the listen calls keep naming its claim and the record keeps it open, so an operator
+            # of a later version waits for it. A turn cut off by the operator's own end, a later post
+            # still waiting included, stays in the record: it is handed over again
             with self._handed_lock:
-                if self._handed.get(card) == mine:
-                    del self._handed[card]
+                if self._kept is not None and self._kept[0] == mine:
+                    self._kept = None
             if not self.stopping.is_set():
-                # a turn cut off by the operator's own end stays in the record: it is handed over again
                 self.owner.record.end_turn(self.lane, card)
-        if self.stopping.is_set():
-            return
-        if unreached is not None:
-            self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
-            self._post_later(card, mine, turns)
-        elif done["why"] and done["reply"] is not None:
-            self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place" % done["why"])
-        elif done["why"]:
-            self.owner.note("an agent's card was left unposted: %s" % done["why"])
 
-    def _post_later(self, card, mine, turns):
+    def _post_later(self, claim, mine, turns):
         """The board could not be reached, or refused a line, while a card was
-        finished: once it answers, and while the lane still holds the card and
-        it was not handed over again, the last turn's reply is posted, or the
-        line for a turn with none (cards.finish_card), or the line saying the
-        board turned the reply down when it does so again. Tries until then or
-        until the agent is stopped."""
+        finished: once it answers, and while the lane still holds the card
+        under the same claim and it was not handed over again, the last turn's
+        reply is posted, or the line for a turn with none (cards.finish_card),
+        or the line saying the board turned the reply down when it does so
+        again. The post names the claim's receipt, so a reply or line that
+        reached the board with its answer lost (which let the claim go) is not
+        posted a second time, even when new words have since put the card back
+        with the lane. Tries until then or until the agent is stopped."""
+        card, receipt = claim["box"], claim.get("ack")
         last = turns[-1]
         reply = last.last_message() if last.stop_reason == "end_turn" else ""
         if last.stop_reason != "end_turn":
@@ -614,7 +641,7 @@ class Orchestrator:
                 if self._handed.get(card) not in (None, mine):
                     return          # handed over again: the newer turn answers it
             try:
-                if cards.let_go(self.api, self.lane, card, texts[0]):
+                if cards.let_go(self.api, self.lane, card, texts[0], receipt):
                     self.owner.note("posted on a card once the board answered again")
                 return
             except cards.Refused as problem:

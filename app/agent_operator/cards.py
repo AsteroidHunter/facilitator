@@ -8,10 +8,13 @@ is made of two steps the lane loop (lanes.py) also uses on their own:
     claim = cards.take_card(board, lane, agent_name)      # listen (GET /wait), confirm (POST /ack)
     cards.finish_card(board, lane, claim, first, ask)     # the turn's end, the check, the reply
 
-take_card listens for the lane's next card and confirms it. Its listen call
-says keep=1: the board then keeps the lane's claim for as long as this listener
-is in touch, however long the agent's turn takes, where the claim of a listener
-in a terminal is taken back after 15 minutes. finish_card is
+take_card listens for the lane's next card and confirms it. Given the receipt
+(ack) of a claim whose turn is still open, its listen call names it (keep=):
+the board then keeps that claim for as long as this listener is in touch,
+however long the agent's turn takes, where the claim of a listener in a
+terminal is taken back after 15 minutes. Only a listener that was handed the
+claim knows its receipt, so an operator that never received a claim cannot keep
+it. finish_card is
 given the agent's first turn (a function that returns it once it has ended),
 asks the board whether anything new came meanwhile (GET /fresh), and, when
 nothing did and the agent has not answered the card itself, posts the turn's
@@ -42,8 +45,9 @@ A card whose turn was cut off by the operator's own end is dealt with when the
 operator comes back (cut_off_cards, again_text, worker_ended_text). The lane may
 still hold the card's claim, since nothing answered it, and then the card's title
 and the words still waiting on it are read from the board (GET /state), with the
-reminders the claim handed over (GET /fresh with held=1), and given to the agent
-anew, with a line saying its earlier turn was lost. A card the lane
+reminders the claim handed over and the claim's receipt (GET /fresh with
+held=1), and given to the agent anew, with a line saying its earlier turn was
+lost. A card the lane
 no longer holds was answered by the agent itself, which is what an agent does
 before its turn is held open for a worker: its note is on the card, the worker
 died with the agent's program, and nothing would hand the card back. The agent
@@ -332,13 +336,16 @@ class Notice:
                 self._line = ""
 
 
-def take_card(board, lane, agent_name, wait_seconds=30):
-    """Listen for the lane's next card and confirm it. The claim the board
-    handed over, or None when no card came within wait_seconds. Raises
-    BoardError when the board cannot be reached or refuses a call."""
-    status, claim = board.call("GET", "/wait", {"owner": lane, "timeout": wait_seconds, "agent": agent_name,
-                                                "keep": "1"},
-                               timeout=wait_seconds + 15)
+def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
+    """Listen for the lane's next card and confirm it. keep, when given, is the
+    receipt (ack) of the claim whose turn is still open, which the board keeps
+    while this listener is in touch. The claim the board handed over, or None
+    when no card came within wait_seconds. Raises BoardError when the board
+    cannot be reached or refuses a call."""
+    query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
+    if keep:
+        query["keep"] = keep
+    status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
     if claim.get("idle") or not claim.get("box"):
@@ -360,7 +367,9 @@ def cut_off_cards(board, lane, cut_off):
     (the small card, voice) is not there, and what the person typed in the card's
     widget since comes from the check for new words, which hands it over once.
     The reminders and follow-ups the claim handed over are never in the board's
-    state: the same check, asked with held=1, gives them again.
+    state: the same check, asked with held=1, gives them again, with the claim's
+    receipt (ack), which the operator names on its listen calls once it hands
+    the card over again, so the board keeps the claim through the new turn.
 
     The ids are the cards of cut_off the lane does not hold that the board shows
     with no words waiting: the agent answered each itself and held its turn open
@@ -386,6 +395,8 @@ def cut_off_cards(board, lane, cut_off):
             claim = {"box": held, "title": found.get("title"), "messages": texts, "message_via": [],
                      "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget,
                      "reminder_messages": reminders}
+            if isinstance(fresh.get("ack"), str) and fresh["ack"]:
+                claim["ack"] = fresh["ack"]
     told = []
     for card in cut_off:
         found = boxes.get(card)
@@ -406,19 +417,32 @@ def holding(board, lane):
     return held if isinstance(held, str) else None
 
 
-def let_go(board, lane, card, text):
+def let_go(board, lane, card, text, claim=None):
     """Post text on the card when the lane still holds it, which lets the claim
-    go. True when it was posted, False when the lane holds no claim on the card
-    (it was answered, or taken back). Raises Refused when the board turns the
-    text down, and BoardError when it cannot be reached."""
-    if holding(board, lane) != card:
+    go. claim, when given, is the claim's receipt (ack): the post then names it,
+    and the board takes it only while the lane holds the card under that same
+    claim, so text sent again after its answer was lost never lands twice, nor
+    on a newer claim made by words that came since. True when it was posted,
+    False when the lane holds no claim on the card, or not that one (it was
+    answered, or taken back). Raises Refused when the board turns the text
+    down, and BoardError when it cannot be reached."""
+    if not claim:
+        if holding(board, lane) != card:
+            return False
+        _line(board, card, text)
+        return True
+    status, posted = _post(board, card, text, claim)
+    if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
         return False
-    _line(board, card, text)
+    _refused_unless_ok(status, posted)
     return True
 
 
 def _line(board, card, text):
-    status, posted = _post(board, card, text)
+    _refused_unless_ok(*_post(board, card, text))
+
+
+def _refused_unless_ok(status, posted):
     if status != 200 or not _ok(posted):
         problem = (posted or {}).get("error") if isinstance(posted, dict) else None
         raise Refused("the board refused a line on the card: %s" % (problem or status))
@@ -495,8 +519,9 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None):
         turn = ask(text)
 
 
-def _post(board, card, reply):
-    return board.call("POST", "/reply", {"box": card}, body=reply.encode("utf-8"))
+def _post(board, card, reply, claim=None):
+    query = {"box": card, "claim": claim} if claim else {"box": card}
+    return board.call("POST", "/reply", query, body=reply.encode("utf-8"))
 
 
 def _ok(posted):

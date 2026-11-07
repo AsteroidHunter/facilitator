@@ -28,6 +28,11 @@ real process runs); its start again is a new Lanes on the same record.
             handed to the reloaded agent again with all the words waiting on it,
             the reminders its claim handed over, and a line saying its earlier turn
             was lost, and answered once
+  later     an operator that ends while its agent's reply waits for the board (as
+            when one of a later version replaces it) has kept the turn open in the
+            record, so the operator that comes back hands the card to the agent
+            again, naming the claim's receipt so the board keeps it, and the card
+            is answered once
   worker    a card the agent answered itself and then held its turn open on for a
             worker, which the restart ended: the agent is told so in a message with
             no card attached, the operator posts nothing for it, and the turn stays
@@ -55,6 +60,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -393,6 +399,49 @@ class Reload(unittest.TestCase):
         status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
         self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"], [reply])
 
+    def test_an_operator_ended_while_a_reply_waits_for_the_board_leaves_the_card_to_the_next(self):
+        lane, folder = self.lane("post-later")
+        first = self.generation(FAKE_ACP_WAY="resume")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Later")
+        mine = first._running[lane]
+        mine.api = NoReply(mine.api)
+        card = self.say(lane, "A question", "what is the answer")
+        # finish_card's reply and the later post's first found no board
+        self.assertTrue(until(lambda: mine.api.tried >= 2, 40), first.notes)
+        self.assertTrue(any("posting once the board answers" in n for n in first.notes), first.notes)
+        # the reply waits for the board: the turn is open in the record, so an operator of a later
+        # version waits for it (agent_operator.in_a_turn), and the lane still holds the card
+        self.assertEqual(self.entry(lane)["working"], [card])
+        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder)}), [lane])
+        self.assertTrue(self.board.holds_claim(lane))
+        # it ends anyway, with the reply still waiting, as a stop or a crash ends it
+        self.ended(first, lane)
+        self.assertEqual(self.entry(lane)["working"], [card])
+        self.assertTrue(self.board.holds_claim(lane))
+        self.assertFalse(self.board.card(card).get("reply"))
+        status, fresh = self.board.call("GET", "/fresh?owner=%s&held=1" % lane)
+        self.assertEqual((status, fresh.get("box")), (200, card))
+        receipt = fresh["ack"]
+
+        handed = []
+        real = lanes.Orchestrator._hand_over
+
+        def hand_over(orchestrator, claim, text=None):
+            handed.append((claim["box"], claim.get("ack")))
+            return real(orchestrator, claim, text)
+
+        second = self.generation(FAKE_ACP_WAY="resume")
+        with mock.patch.object(lanes.Orchestrator, "_hand_over", hand_over):
+            self.bring_back(second)
+            reply = self.reply_of(card)
+        self.assertEqual(reply, "ECHO: " + cards.AGAIN_NOTE, second.notes)
+        # handed to the agent again with the claim's receipt, which its listen calls name
+        self.assertEqual(handed, [(card, receipt)])
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"], [reply])
+
     def test_a_card_the_board_hands_out_on_its_own_is_not_sent_again_by_the_operator(self):
         lane, folder = self.lane("board-hands-out")
         first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
@@ -476,6 +525,22 @@ class Reload(unittest.TestCase):
         self.assertEqual(lanes.mid_turn(self.folder), [])
 
 
+class NoReply:
+    """The board's calls for one agent, with every reply finding no board."""
+
+    def __init__(self, api):
+        self.api, self.tried = api, 0
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        if route == "/reply":
+            self.tried += 1
+            raise cards.BoardError("the board did not answer /reply")
+        return self.api.call(method, route, query, body, timeout)
+
+    def abort(self):
+        self.api.abort()
+
+
 class Words(unittest.TestCase):
     def test_which_way_back_an_agent_offers(self):
         import acp
@@ -527,9 +592,11 @@ class Cut(unittest.TestCase):
             self.asked.append(route)
             if route == "/fresh":
                 # the reminders the claim handed over come back only when held=1 asks for them
-                again = self.reminders if (query or {}).get("held") == "1" else None
+                held = (query or {}).get("held") == "1"
+                again = self.reminders if held else None
                 return 200, {"box": self.held, "widget_messages": self.widget or [],
-                             **({"reminder_messages": again} if again else {})}
+                             **({"reminder_messages": again} if again else {}),
+                             **({"ack": "receipt-1"} if held and self.held else {})}
             return 200, {"boxes": self.boxes}
 
     def test_the_held_card_is_handed_again_and_a_card_with_nothing_waiting_is_told_about(self):
@@ -539,8 +606,8 @@ class Cut(unittest.TestCase):
                  {"id": "m5", "title": "Another", "pendingTexts": []}]
         board = self.Board("m1", boxes)
         claim, told = cards.cut_off_cards(board, "lane", ["m1", "m2", "m3", "m4", "m2", "m5"])
-        self.assertEqual((claim["box"], claim["title"], claim["messages"], claim["message_by"]),
-                         ("m1", "Held", ["first", "second"], [None, "agent"]))
+        self.assertEqual((claim["box"], claim["title"], claim["messages"], claim["message_by"], claim["ack"]),
+                         ("m1", "Held", ["first", "second"], [None, "agent"], "receipt-1"))
         self.assertEqual(told, ["m2", "m5"])        # m3 is handed out by the board, m4 is not on it, m2 once
 
     def test_a_lane_holding_nothing_or_another_card_hands_nothing_again(self):

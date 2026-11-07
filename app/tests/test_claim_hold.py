@@ -1,20 +1,29 @@
 """A lane's claim on a card is taken back after 15 minutes with no reply, except
-while the lane's listener keeps listening through its agent's turn (server.py:
-_wait_poll, _listener_in_touch, LISTENER_TOUCH), driven through the board's own
-application with the lane's clock in the test's hands and the claim's age set
-back by the test.
+while the listener it was handed to keeps listening through its agent's turn
+(server.py: _wait_poll, _listener_in_touch, LISTENER_TOUCH), driven through the
+board's own application with the lane's clock in the test's hands and the
+claim's age set back by the test.
 
-  held      a claim whose listener keeps listening (/wait keep=1, as the
-            operator's does) is kept past 15 minutes while that /wait is open,
-            and for LISTENER_TOUCH after it ends; then it is taken back
+  held      a claim whose listener keeps listening (/wait keep= naming the
+            claim's receipt, as the operator's does) is kept past 15 minutes
+            while that /wait is open, and for LISTENER_TOUCH after it ends; then
+            it is taken back
   none      a claim with no listener is taken back after 15 minutes, its card
             first in the lane's queue again, and not before
   terminal  a listener in a terminal holds no /wait while it works, so its
             claim is taken back after 15 minutes as before, even when a /wait of
             its own (no keep) is open on the lane again
+  successor a listener that was never handed the claim (an operator that
+            replaced the one holding it) keeps nothing, whatever it names
+  again     /fresh with held=1 gives the claim's receipt, and a listener that
+            names it (an operator handing the card to its agent again) keeps it
   restart   after the board starts, a lane counts as in touch for
             LISTENER_TOUCH, so a long turn's claim is not taken back before the
             operator's listener comes back
+  reply     a reply naming its claim lands only while the lane holds the card
+            under that claim: sent again after its answer was lost, when new
+            words have put the card back with the lane, it is refused and the
+            newer claim stands
 
     python3 -m unittest tests/test_claim_hold.py
 """
@@ -136,23 +145,31 @@ class ClaimHold(unittest.TestCase):
     def later(self, seconds):
         self.now += seconds
 
-    def claimed(self, keep):
+    def claimed(self, keep, words=b"please do the long job"):
         """The person writes on m1 and the lane's listener claims it and confirms
-        the claim, with keep=1 or without; the listen call has ended."""
-        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", b"please do the long job", PAGE_WRITE))
+        the claim; with keep, its next listen call names the claim's receipt, as
+        the operator's does, and has ended. The receipt."""
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", words, PAGE_WRITE))
         self.assertEqual(status, 200)
         S._typed_at.clear()     # past the person's typing hold
-        query = "owner=facilitator&timeout=0&agent=opus" + ("&keep=1" if keep else "")
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
+        status, said = self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])
+        self.assertEqual((status, said.get("ok")), (200, True), said)
+        self.assertEqual(S._state["busy"]["facilitator"], "m1")
+        if keep:
+            self.assertEqual(self.listen(keep=claim["ack"]), (200, {"idle": True}))
+        return claim["ack"]
+
+    def listen(self, keep=None):
+        """One listen call on the lane that answers at once: (status, answer)."""
+        query = "owner=facilitator&timeout=0&agent=opus" + ("&keep=" + keep if keep else "")
 
         async def listen():
             stays = asyncio.Event()     # the listener stays on the line until it is answered
             return await ask(self.app, "GET", "/wait", query, headers=CURL, until=stays)
 
-        status, claim = self.run_(listen())
-        self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
-        status, said = self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])
-        self.assertEqual((status, said.get("ok")), (200, True), said)
-        self.assertEqual(S._state["busy"]["facilitator"], "m1")
+        return self.run_(listen())
 
     def aged(self, minutes):
         """The claim is this many minutes old."""
@@ -168,13 +185,14 @@ class ClaimHold(unittest.TestCase):
 
     # -- held
     def test_a_claim_whose_listener_keeps_listening_is_kept_past_15_minutes(self):
-        self.claimed(keep=True)
+        receipt = self.claimed(keep=True)
 
         async def listening():
             done = asyncio.Event()
-            listen = asyncio.ensure_future(ask(self.app, "GET", "/wait", "owner=facilitator&timeout=60&agent=opus&keep=1",
+            listen = asyncio.ensure_future(ask(self.app, "GET", "/wait",
+                                               "owner=facilitator&timeout=60&agent=opus&keep=" + receipt,
                                                headers=CURL, until=done))
-            while S._keepers.get("facilitator", 0) == 0:
+            while not S._keepers.get("facilitator", {}).get(receipt):
                 await asyncio.sleep(0.01)
             seen = []
             for minutes in (16, 60, 180):
@@ -187,7 +205,7 @@ class ClaimHold(unittest.TestCase):
             return seen
 
         self.assertEqual(self.run_(listening()), [True, True, True])
-        self.assertEqual(S._keepers["facilitator"], 0)
+        self.assertEqual(S._keepers["facilitator"], {})
         # its listener counts as in touch for LISTENER_TOUCH after its /wait ended
         self.later(S.LISTENER_TOUCH - 1)
         self.sweep()
@@ -222,7 +240,49 @@ class ClaimHold(unittest.TestCase):
             self.assertFalse(self.held())
         finally:
             S._wait_leave("facilitator")
-        self.assertEqual(S._keepers.get("facilitator", 0), 0)
+        self.assertFalse(S._keepers.get("facilitator"))
+
+    # -- successor
+    def test_a_listener_that_was_never_handed_the_claim_keeps_nothing(self):
+        receipt = self.claimed(keep=True)
+        self.later(2 * MINUTE)      # the operator holding it ended, with its turn's answer unposted
+        self.aged(16)
+        # the operator that replaced it listens on the lane, naming a claim of its own or none
+        for named in ("0123456789ab", "1", None):
+            S._wait_enter("facilitator", "opus", named)
+        try:
+            self.assertNotIn(receipt, S._keepers["facilitator"])
+            self.sweep()
+            self.assertFalse(self.held())
+        finally:
+            for named in ("0123456789ab", "1", None):
+                S._wait_leave("facilitator", named)
+        self.assertEqual(S._state["inbox"][0], "m1")
+
+    # -- again
+    def test_held_1_gives_the_claims_receipt_and_a_listener_naming_it_keeps_the_claim(self):
+        receipt = self.claimed(keep=True)
+        self.later(2 * MINUTE)      # the operator holding it ended
+        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
+        self.assertEqual((status, fresh.get("box")), (200, "m1"))
+        self.assertNotIn("ack", fresh)
+        status, fresh = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        self.assertEqual((status, fresh.get("box"), fresh.get("ack")), (200, "m1", receipt))
+        # the operator that came back hands the card to its agent again and names the claim
+        S._wait_enter("facilitator", "opus", receipt)
+        try:
+            self.aged(40)
+            self.later(30 * MINUTE)
+            self.sweep()
+            self.assertTrue(self.held())
+        finally:
+            S._wait_leave("facilitator", receipt)
+        self.later(S.LISTENER_TOUCH)
+        self.sweep()
+        self.assertFalse(self.held())
+        # a lane holding nothing gives no receipt
+        status, fresh = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        self.assertEqual((status, fresh.get("box"), "ack" in fresh), (200, None, False))
 
     def test_a_terminal_listeners_claim_is_kept_for_15_minutes_as_before(self):
         self.claimed(keep=False)
@@ -242,6 +302,31 @@ class ClaimHold(unittest.TestCase):
         self.later(1)
         self.sweep()
         self.assertFalse(self.held())
+
+    # -- reply
+    def test_a_reply_naming_its_claim_lands_only_while_the_lane_holds_the_card_under_it(self):
+        first = self.claimed(keep=True)
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        self.assertEqual((status, said), (200, {"ok": True}))
+        self.assertFalse(self.held())
+        # its answer was lost on the way back, and new words put the card back with the lane
+        second = self.claimed(keep=True, words=b"and one more thing")
+        self.assertNotEqual(second, first)
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        self.assertEqual((status, said.get("held")), (409, False), said)
+        self.assertTrue(self.held())
+        self.assertEqual(S._state["ack"]["facilitator"]["token"], second)
+        self.assertEqual(S._box("m1")["reply_full"], "the first answer")
+        self.assertEqual(S._box("m1")["full_replies"], 1)
+        # the newer claim's own reply lands, and once it has, its receipt lands nothing more
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + second, b"the second answer")
+        self.assertEqual((status, said), (200, {"ok": True}))
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + second, b"the second answer")
+        self.assertEqual((status, said.get("held")), (409, False), said)
+        self.assertEqual((S._box("m1")["reply_full"], S._box("m1")["full_replies"]), ("the second answer", 2))
+        # a card of the lane that it does not hold is refused the same way
+        status, said = self.agent("POST", "/reply", "box=m2&claim=" + second, b"not this card")
+        self.assertEqual((status, said.get("held")), (409, False), said)
 
 
 if __name__ == "__main__":

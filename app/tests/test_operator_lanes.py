@@ -32,7 +32,10 @@ fence set to the scratch home; everything else is the code that runs.
   manual    an agent that will not take auto mode is in Manual mode, and its
             first reply, and no other, says so in one line
   later     a reply the board could not be reached for is posted once it can be,
-            while the lane still holds the card
+            while the lane still holds the card; until then its turn stays open
+            in the record (an operator of a later version waits for it) and the
+            listen calls name its claim; a reply that reached the board with its
+            answer lost is not posted again, even on a newer claim
   itself    an agent that answered the card itself is not answered for: one reply
   refusals  a request that needed the person's OK is refused and the card's reply
             says so in one plain line; past five, the rest are counted in one line
@@ -576,6 +579,45 @@ class Scripted:
         raise AssertionError(route)
 
 
+class Claimed:
+    """A board on which the lane holds m1 under the claim with the receipt t1,
+    answering finish_card and a later post. A reply naming a claim lands only
+    while the lane holds the card under it, as on the board. down: replies that
+    find no board, before one lands. drop: the first reply lands, then new words
+    put the card back with the lane under a newer claim (t2), and the reply's
+    answer is lost. seen is called at each call."""
+
+    def __init__(self, down=0, drop=False, seen=None):
+        self.held, self.receipt = "m1", "t1"
+        self.down, self.drop, self.seen = down, drop, seen
+        self.asked, self.posted = [], []
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        query = query or {}
+        self.asked.append((route, query.get("claim")))
+        if self.seen is not None:
+            self.seen()
+        if route == "/fresh":
+            return 200, {"box": self.held, "messages": []}
+        if route == "/state":
+            return 200, {"busy": {"lane": self.held}, "boxes": []}
+        if route != "/reply":
+            raise AssertionError(route)
+        if self.down:
+            self.down -= 1
+            raise cards.BoardError("the board did not answer /reply")
+        claim = query.get("claim")
+        if claim and (self.held != query["box"] or self.receipt != claim):
+            return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        self.posted.append(body.decode())
+        self.held = None
+        if self.drop:
+            self.drop = False
+            self.held, self.receipt = "m1", "t2"
+            raise cards.BoardError("the board did not answer /reply")
+        return 200, {"ok": True}
+
+
 class Lines(unittest.TestCase):
     """cards.finish_card's outcomes against a scripted board."""
 
@@ -646,15 +688,104 @@ class Lines(unittest.TestCase):
                 board = Scripted(down=down)
                 mine.api = board
                 with mock.patch.object(lanes, "BACKOFF", (0.01,)):
-                    mine._post_later("m1", 7, [turn])
+                    mine._post_later({"box": "m1"}, 7, [turn])
                 self.assertEqual(board.posted, posted)
                 self.assertEqual(board.asked, ["/state"] * (down + 1) + ["/reply"])
         # handed over again meanwhile: nothing is posted
         board = Scripted()
         mine.api = board
         mine._handed["m1"] = 8
-        mine._post_later("m1", 7, [Turn("the answer")])
+        mine._post_later({"box": "m1"}, 7, [Turn("the answer")])
         self.assertEqual(board.asked, [])
+
+    def orchestrator(self):
+        """An orchestrator with a record of its own, in a folder of its own, whose
+        agent ends each turn with "the answer"."""
+        folder = Path(tempfile.mkdtemp(prefix="operator-later-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, str(folder), True)
+
+        class Owner:
+            base, key_file, seal_file = "http://127.0.0.1:9", "/nowhere", None
+
+            def __init__(self):
+                self.notes, self.record = [], lanes.Record(folder)
+
+            def note(self, words):
+                self.notes.append(words)
+
+        class Ended:
+            def wait(self):
+                return Turn("the answer")
+
+        class Client:
+            def start_prompt(self, text):
+                return Ended()
+
+        owner = Owner()
+        owner.record.put({"name": "lane-haiku-20261106_221351Z", "agent": "fake", "lane": "lane", "cards": [],
+                          "working": [], "state": "running"})
+        mine = lanes.Orchestrator(owner, "lane", "fake", "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
+        mine.client = Client()
+        return mine
+
+    def hand(self, mine, board):
+        """mine hands m1, claimed with the receipt t1, to its agent and finishes
+        the card against board."""
+        mine.api = board
+        with mock.patch.object(lanes, "BACKOFF", (0.01,)):
+            mine._hand_over({"box": "m1", "title": "A card", "messages": ["the question"], "ack": "t1"})
+            for thread in mine._threads:
+                thread.join(20)
+
+    def test_a_later_post_keeps_the_turn_open_and_its_claim_named_until_it_is_done(self):
+        mine = self.orchestrator()
+        folder = mine.owner.record.path.parent
+        seen = []
+        board = Claimed(down=3, seen=lambda: seen.append((lanes.mid_turn(folder), mine._kept)))
+        self.hand(mine, board)
+        self.assertEqual(board.posted, ["the answer"])
+        # finish_card's reply and the later post's first two found no board; the third named the claim
+        self.assertEqual(board.asked, [("/fresh", None), ("/reply", None), ("/reply", "t1"), ("/reply", "t1"),
+                                       ("/reply", "t1")])
+        # while the reply waited for the board, the record said the turn was open, so an operator of a later
+        # version would not have replaced this one, and the listen calls named the claim
+        self.assertEqual(seen, [(["lane"], (1, "t1"))] * 5)
+        self.assertEqual(lanes.mid_turn(folder), [])
+        self.assertIsNone(mine._kept)
+        self.assertIn("posted on a card once the board answered again", mine.owner.notes)
+
+    def test_a_reply_whose_answer_was_lost_is_not_posted_again_on_a_newer_claim(self):
+        mine = self.orchestrator()
+        board = Claimed(drop=True)
+        self.hand(mine, board)
+        # the reply landed, its answer was lost, and new words put the card back with the lane under a
+        # newer claim before the later post: the board turned the post naming the old claim down
+        self.assertEqual(board.posted, ["the answer"])
+        self.assertEqual(board.asked, [("/fresh", None), ("/reply", None), ("/reply", "t1")])
+        self.assertEqual((board.held, board.receipt), ("m1", "t2"))
+        self.assertNotIn("posted on a card once the board answered again", mine.owner.notes)
+        self.assertEqual(lanes.mid_turn(mine.owner.record.path.parent), [])
+        self.assertIsNone(mine._kept)
+        # a line put in place of a reply is not posted on a newer claim either
+        board = Claimed()
+        board.receipt = "t2"
+        self.assertFalse(cards.let_go(board, "lane", "m1", cards.NO_MESSAGE_LINE, "t1"))
+        self.assertEqual(board.posted, [])
+
+    def test_the_listen_call_names_the_receipt_of_the_claim_kept(self):
+        class Listened:
+            def __init__(self):
+                self.query = None
+
+            def call(self, method, route, query=None, body=None, timeout=30):
+                self.query = query
+                return 200, {"idle": True}
+
+        board = Listened()
+        self.assertIsNone(cards.take_card(board, "lane", "opus", 5))
+        self.assertEqual(board.query, {"owner": "lane", "timeout": 5, "agent": "opus"})
+        self.assertIsNone(cards.take_card(board, "lane", "opus", 5, keep="t1"))
+        self.assertEqual(board.query, {"owner": "lane", "timeout": 5, "agent": "opus", "keep": "t1"})
 
 
 LAUNCH = """
