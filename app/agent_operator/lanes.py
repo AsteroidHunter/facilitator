@@ -36,7 +36,8 @@ failed FAILS_PER_CARD times on the same card it is not handed it again: the
 operator posts what the agent last wrote on it, or lets the claim go with
 nothing posted (POST /release) when it wrote nothing, and starts the lane again
 only once something newer than that comes, as after a failed start. A turn on
-the card that ends without a failure clears the count.
+the card that ends without a failure clears the count, and a new conversation
+started for the lane (the agent no longer knew the old one) keeps it.
 
 A lane's cards go to one agent at a time, and an agent in a terminal keeps its
 lane: the board hands the operator's listen call no card on a lane where a
@@ -542,11 +543,17 @@ class Orchestrator:
             model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None)
             started = int(now())
             self.name = agent_name(self.lane, self.word, started)
-            self.owner.record.put({
+            fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
                 "started": started, "model": model, "effort": effort, "mode": mode, "usage": None,
-                "asking": None, "introduced": False, "state": "running", "reason": None})
+                "asking": None, "introduced": False, "state": "running", "reason": None}
+            # the failures counted on a card go on into the new conversation, so a card the agent keeps
+            # failing on is let go after FAILS_PER_CARD however often its conversation was lost
+            failures = (self.owner.record.get(self.lane) or {}).get("failures")
+            if failures is not None:
+                fresh["failures"] = failures
+            self.owner.record.put(fresh)
         except acp.AcpError as problem:
             reason = _short(str(problem))
         if reason is not None:

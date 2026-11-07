@@ -53,7 +53,8 @@ this test:
             card from a lane an agent in a terminal joined while it started
   failing   an agent that fails on a card is counted on it and its claim stays;
             the second failure on the same card answers it with what the agent
-            wrote, lets the claim go, and nothing starts until a newer message
+            wrote, lets the claim go, and nothing starts until a newer message;
+            the count goes on into a new conversation
   pick-up   a pick-up that fails with anything but the agent's Resource not
             found is tried again with a new program; one that never answers
             fails the start and keeps the name and conversation for the next
@@ -863,6 +864,22 @@ class Autostart(unittest.TestCase):
         self.board.say(fine, "are you back")
         self.assertEqual(self.reply_of(fine, 30, other_than="ECHO: hello"), "ECHO: are you back")
         self.assertEqual(starts(), 2)
+
+    def test_a_new_conversation_keeps_the_failures_counted_on_a_card(self):
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1")
+        lane = self.lane("crashing-forgot")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        self.lanes.stop(lane)
+        card = self.board.new_card(lane, "Breaks it")
+        # the agent failed on the card once, and no longer knows its conversation
+        self.lanes.record.update(lane, session="a-conversation-it-forgot", failures={"card": card, "count": 1})
+        self.board.say(card, "please crash here")
+        self.assertEqual(self.reply_of(card, 30), "Partial words.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["failures"]), ("failed", {"card": card, "count": 2}))
 
     # -- picking a conversation up again
     def test_a_pick_up_that_fails_for_a_moment_is_tried_again_on_the_same_conversation(self):
