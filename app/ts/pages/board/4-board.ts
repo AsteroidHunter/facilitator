@@ -214,6 +214,9 @@ function validateActiveOwner(state: BoardReading){
   ownerReady = true;
   clearOwnerRefusal();
   if (first){
+    // a board that opens on a project, as the last visit left it, asks the same
+    // question; on no it goes to the home page
+    if (!LOCKED && activeOwner && !localStorage.getItem(HOME_KEY)) trustHold(state, activeOwner, () => {}, () => setHome(true), { kind: "panel", back: projPill });
     migrateLegacyVisibility();
     migratePlayerVisibility();
     applySavedLayout();
@@ -533,6 +536,9 @@ function boardFadeStop(){
 
 function setTab(owner: string){
   if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
+  // a project whose folder the board does not trust yet asks Claude Code's question
+  // first; on no the board stays where it was, home included
+  if (trustHold(lastState, owner, () => setTab(owner), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
   const fade = owner !== activeOwner ? boardFadeTake() : null;
   if (LOCKED && owner !== LOCKED) return;
@@ -1219,6 +1225,7 @@ async function pickFolder(slot: { picking: boolean } | null){
     // folder here says which one is wanted back
     const open = folderProject(lastState, r);
     if (open){
+      trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
       if (tabClosed(open)) reopenTab(open);
       else projNote("that folder is already open as " + labelOf(lastState!, open));
       return;
@@ -1237,6 +1244,7 @@ async function pickFolder(slot: { picking: boolean } | null){
       projLeft = activeOwner;   // the project left leads the suggestions, as in setTab
       try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
     }
+    trustedOwners.add(pr.id);
     activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
     boardFadeLand(fade);

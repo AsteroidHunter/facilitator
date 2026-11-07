@@ -727,9 +727,10 @@
   // anchor and span (the drop's capsule and the two buttons at the ends of its
   // row) and back (where the focus goes if the element that had it is no longer
   // shown). answers the chosen folder {machine, path, name, short}, or null
-  function open(opts: FolderPickerOptions = {}){
+  function open(opts: FolderPickerOptions = {}, asking?: PickerTrust){
     if (live) return live.promise;
     const picker = new Picker(opts);
+    if (asking) picker.trust = asking;
     let resolve!: (folder: ChosenFolder | null) => void;
     const promise = new Promise<ChosenFolder | null>(r => { resolve = r; });
     const veil = doc.createElement("div");
@@ -747,8 +748,25 @@
     picker.onchange = () => { if (live === L) render(L); };
     render(L);
     panel.focus({ preventScroll: true });
-    picker.start();
+    if (!asking) picker.start();
     return promise;
+  }
+
+  // a board of a project opened whose folder the board does not trust yet: the
+  // same question, in the same frame, with that project's folder and no
+  // folders to choose from. answers true when the board may go on (the folder
+  // is trusted, "Yes, I trust this folder" recorded it, or the board could not
+  // be asked) and false for "No, exit", the cross or Escape
+  // waits for a picker that is open to close
+  async function shut(){
+    for (let L = live as FolderPickerLive<Picker> | null; L; L = live as FolderPickerLive<Picker> | null) await L.promise;
+  }
+  async function ask(folder: ChosenFolder, opts: FolderPickerOptions = {}){
+    await shut();
+    const known = await new Picker(opts).trusted(folder);
+    if (!known || typeof known === "string" || known.trusted) return true;
+    await shut();
+    return !!await open(opts, { folder, path: known.path, sending: false, focused: false });
   }
 
   // the drop stands over the capsule it came from, as the phone's project list
@@ -1016,5 +1034,5 @@
     all[at < 0 ? (e.shiftKey ? all.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus({ preventScroll: true });
   }
 
-  return { open, key, isOpen: () => !!live, close: () => close(null), Picker, when, whenShort, itemsText, readView, writeView, VIEW_KEY };
+  return { open, ask, key, isOpen: () => !!live, close: () => close(null), Picker, when, whenShort, itemsText, readView, writeView, VIEW_KEY };
 });

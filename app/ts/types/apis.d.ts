@@ -630,7 +630,8 @@ interface PickerDeps {
   now?: () => number;
 }
 interface FolderPickerApi {
-  open(opts?: FolderPickerOptions): Promise<ChosenFolder | null>;
+  open(opts?: FolderPickerOptions, asking?: PickerTrust): Promise<ChosenFolder | null>;
+  ask(folder: ChosenFolder, opts?: FolderPickerOptions): Promise<boolean>;
   key(e: KeyboardEvent): void;
   isOpen(): boolean;
   close(): void;

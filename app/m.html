@@ -3943,6 +3943,7 @@ let paneFadeGiven;
 function setTab(owner){
   if (macHost && parent.macPhoneProject && owner !== parent.macPhoneProject) return;
   if (!validOwners.has(owner)) return;
+  if (trustHold(lastState, owner, () => setTab(owner), null, trustPlace())) return;
   const fade = paneFadeGiven !== undefined ? paneFadeGiven : owner !== activeOwner ? paneFadeTake() : null;
   paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
@@ -4067,6 +4068,8 @@ function chooseRow(row){
   closeProjects();
   const ow = row.dataset.owner;
   if (!ow) return;
+  // the question first when the project's folder is not trusted yet; the list shuts as it asks
+  if (trustHold(lastState, ow, () => chooseRow(row), null, trustPlace())) return;
   // the card being left, for the crossfade, taken before home goes
   paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
   if (ow === activeOwner && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
@@ -4117,6 +4120,7 @@ async function addFolderProject(folder){
   // the same folder on the same machine: a server's or this Mac's
   const open = folderProject(st, folder);
   if (open){
+    trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
     if (!tabShut(st, open)) return "that folder is already open as " + labelOf(st, open);
     const rec = tabRecord(st);
     await writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st), closed: rec.closed.filter(ow => ow !== open) });
@@ -4128,11 +4132,13 @@ async function addFolderProject(folder){
   const pr = px ? await px.json().catch(() => null) : null;
   if (!px) return "could not reach the board";
   if (!px.ok || !pr?.id) return folderRefusal(pr, st, folder);
+  trustedOwners.add(pr.id);
   await poll();   // the new lane arrives with its tab label and folder
   landOnProject(pr.id);
   return null;
 }
 function landOnProject(ow){
+  if (trustHold(lastState, ow, () => landOnProject(ow), null, trustPlace())) return;
   paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(ow);
@@ -6007,12 +6013,24 @@ function apply(state){
 function appNameFor(title){
   return title === "facilitator" ? "Facilitator" : title;
 }
+// where the trust question stands: the folder picker's drop over the capsule
+function trustPlace() {
+  return { kind: "drop", anchor: projBtn, back: projBtn, span: [document.getElementById("tikbtn"), document.getElementById("setbtn")] };
+}
+let trustOnLoad = true;
 function validateOwners(state){
   // the onboarding's sample project is never opened (sampleLane in card-logic.js)
   validOwners = new Set(Object.keys(state.pwds || {}).filter(ow => ow !== "qchat" && !sampleLane(state, ow)));
   if (!validOwners.has(activeOwner)){
     localStorage.removeItem("activeproj");
     activeOwner = validOwners.has("facilitator") ? "facilitator" : ([...validOwners][0] || "facilitator");
+  }
+  // a page that opens on a project, as the last visit left it, asks the trust question
+  // first; on no it goes to the home page
+  if (trustOnLoad && !wantBox){
+    trustOnLoad = false;
+    if (!localStorage.getItem(HOME_KEY) && !(macHost && parent.macPhoneProject && activeOwner !== parent.macPhoneProject))
+      trustHold(state, activeOwner, () => {}, () => setHome(true), trustPlace());
   }
 }
 // a card asked for by a notification: its tab first, then the card itself

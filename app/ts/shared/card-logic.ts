@@ -10804,6 +10804,37 @@ function folderProject(state: HostState | null, folder: ChosenFolder | null){
   const sid = folder.machine && folder.machine !== "this" ? folder.machine : "";
   return allRowsOf(state).find(ow => (state.pwds || {})[ow] === folder.path && remoteServerOf(state, ow) === sid) || null;
 }
+// the folder a project's board stands on, named as the picker names a chosen one,
+// or null for a lane with no folder (the draft tab, the sandbox)
+function ownerFolder(state: HostState | null, ow: string): ChosenFolder | null {
+  const path = state && (state.pwds || {})[ow];
+  if (!path) return null;
+  const sid = remoteServerOf(state, ow);
+  return { machine: sid || "this", path, name: labelOf(state, ow), short: path };
+}
+// the projects whose folder the board trusts, as far as this page has been told,
+// and the ones being asked about now. a project can reach the board without the
+// picker's question (a page that opened the old picker before a restart, an agent
+// through /project), so opening its board asks it, in the picker's own box
+const trustedOwners = new Set<string>();
+const trustAsking = new Set<string>();
+// holds the opening of a project's board until its folder is trusted. answers
+// true when the opening waits: go runs once the question is said yes to, and no,
+// if given, runs when it is said no to, the cross or Escape. answers false when
+// the board may open at once
+function trustHold(state: HostState | null, ow: string, go: () => void, no?: (() => void) | null, opts?: FolderPickerOptions){
+  if (trustedOwners.has(ow)) return false;
+  const folder = ownerFolder(state, ow);
+  if (!folder) return false;
+  if (trustAsking.has(ow)) return true;
+  trustAsking.add(ow);
+  folderPickerBundle().then(loaded => loaded ? FolderPicker!.ask(folder, opts || {}) : true).catch(() => true).then(yes => {
+    trustAsking.delete(ow);
+    if (yes){ trustedOwners.add(ow); go(); }
+    else if (no) no();
+  });
+  return true;
+}
 // the route that makes a project of a folder the picker chose: a server's
 // folder names its machine, and the board reads the folder there before it
 // keeps the project. a folder on this Mac asks exactly as it always did
