@@ -8,7 +8,8 @@ the app guard's fixed PATH (desktop/shared/board_guard.py, FIXED_PATH), which
 holds no keg-only Homebrew Node: Node 22 is found by the operator's own lookup,
 the pinned ACP program is installed by the operator into a scratch operator
 folder (npm ci --ignore-scripts with that Node's own npm, nothing run by hand),
-into the folder of its pin, the install is checked to hold the SDK's own Claude Code for this machine (an
+into the folder of its pin, with npm's cache and logs in that operator folder,
+the install is checked to hold the SDK's own Claude Code for this machine (an
 optional package with no install script), and the sign-in is read from that
 Claude Code before any prompt.
 
@@ -31,9 +32,10 @@ Haiku before the prompt is sent. The turn's token use is printed.
 Whatever happens, it ends the agent's process group, stops the board, deletes
 the scratch folder, and deletes Claude Code's transcript folder for the
 scratch project (named from the scratch folder, checked to hold its unique
-part). Nothing else under ~/.claude is touched; npm keeps what it downloaded in
-its own cache, as any install does. The whole test has 180 seconds after the
-install, which has its own limit (agents.INSTALL_SECONDS).
+part). Nothing else under ~/.claude is touched. npm's cache and logs are in the
+scratch operator folder, so they go with it and nothing is written under
+~/.npm. The whole test has 180 seconds after the install, which has its own
+limit (agents.INSTALL_SECONDS).
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
 """
@@ -144,6 +146,8 @@ class ClaudeLive(unittest.TestCase):
         print("installed by the operator in %.1f s" % (time.monotonic() - installing))
         self.assertEqual(argv[1], str(installed / entry["program"]))
         self.assertEqual((installed / agents.STAMP).read_text().strip(), pinned)
+        for kept in (agents.NPM_CACHE, agents.NPM_LOGS):
+            self.assertTrue((operator_folder / "agents" / kept).is_dir(), "npm's %s is not in the operator folder" % kept)
         claude = agents.claude_code(entry, installed)
         self.assertIsNotNone(claude, "the install holds no Claude Code for %s" % agents.platform_names())
         self.assertIn(str(claude), agents._signed_in, "the sign-in was not read before the start")

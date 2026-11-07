@@ -7,8 +7,9 @@ real Node, npm, network or Claude Code is used.
             FACILITATOR_NODE wins; none found is refused in a plain sentence
   install   the pinned package is installed with that Node's own npm, as `npm ci
             --ignore-scripts --no-audit --no-fund` in the operator folder's
-            agents/<agent>/<pin>, with the clean environment, and stamped with
-            the lockfile's SHA-256; a second start installs nothing, a new pin
+            agents/<agent>/<pin>, with npm's cache and logs in the operator
+            folder's agents/ and the clean environment, and stamped with the
+            lockfile's SHA-256; a second start installs nothing, a new pin
             installs again into a folder of its own and leaves the first as it
             was, two starts at once install once, two agents install one after
             the other, a failed or overlong install is refused with the end of
@@ -267,7 +268,7 @@ class Install(Scratch):
         self.assertEqual(extra, {"FAKE": "1"})
         calls = self.npm_calls(self.node)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["argv"], ["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+        self.assertEqual(calls[0]["argv"][:4], ["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
         self.assertEqual(calls[0]["cwd"], str(self.target))
         self.assertEqual(self.target.parent.parent, self.operator / "agents")
         self.assertEqual(calls[0]["files"], [".npmrc", "package-lock.json", "package.json"])
@@ -280,6 +281,15 @@ class Install(Scratch):
         self.assertEqual(self.stamp(), self.lock_sha())
         self.assertEqual(stat.S_IMODE((self.operator / "agents").stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((self.target / agents.STAMP).stat().st_mode), 0o600)
+
+    def test_npm_keeps_its_cache_and_logs_in_the_operator_folder(self):
+        self.launch()
+        argv = self.npm_calls(self.node)[0]["argv"]
+        room = self.operator / "agents"
+        self.assertEqual(argv[4:], ["--cache=%s" % (room / "npm-cache"), "--logs-dir=%s" % (room / "npm-logs")])
+        # given on npm's command line, which comes before any npmrc and any npm_config_ variable
+        self.assertFalse(any(name.lower().startswith("npm_config_") for name in self.npm_calls(self.node)[0]["env"]))
+        self.assertFalse(any(str(self.home) in word for word in argv))
 
     def test_a_second_start_installs_nothing_and_a_new_pin_installs_again(self):
         self.launch()

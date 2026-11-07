@@ -45,8 +45,10 @@ development, and for checkouts set up that way before the operator installed
 the package itself). When none does, the operator installs the package into
 its folder's agents/<agent>/<pin>: it copies package.json, package-lock.json
 and .npmrc there and runs that Node's own npm, `npm ci --ignore-scripts
---no-audit --no-fund`, with the agents' clean environment (no keys), one
-install at a time (a lock file), for at most INSTALL_SECONDS. A stamp file then holds the lockfile's SHA-256; a folder with
+--no-audit --no-fund`, with npm's cache and logs in the operator folder's
+agents/ (so nothing is written under ~/.npm), with the agents' clean
+environment (no keys), one install at a time (a lock file), for at most
+INSTALL_SECONDS. A stamp file then holds the lockfile's SHA-256; a folder with
 no stamp is never started from.
 
 Each pin has a folder of its own, so a new pin, which a pull or a merge brings
@@ -105,6 +107,8 @@ STAMP = "installed-lock.sha256"     # in an install folder: the SHA-256 of the l
 PIN_CHARS = 16                      # hex digits of that SHA-256 naming an install folder
 PIN_NAME = re.compile(r"[0-9a-f]{%d}" % PIN_CHARS)
 INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
+NPM_CACHE = "npm-cache"             # in the operator folder's agents/: npm's cache (npm's own default is ~/.npm)
+NPM_LOGS = "npm-logs"               # and npm's logs (npm's own default is the cache's _logs)
 INSTALL_SECONDS = 600
 OUTPUT_KEPT = 400           # characters of npm's output a refusal carries, the end of it
 SIGN_IN_SECONDS = 20
@@ -302,7 +306,7 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
         except OSError as problem:
             raise AgentUnavailable("%s cannot be installed: its package files could not be copied (%s)."
                                    % (label, problem.strerror or type(problem).__name__))
-        _run_npm(label, node, npm, target, environ, seconds)
+        _run_npm(label, node, npm, target, room, environ, seconds)
         if not (target / entry["program"]).is_file():
             raise AgentUnavailable("%s was installed, but %s is missing from it." % (label, entry["program"]))
         try:
@@ -314,6 +318,12 @@ def install(name, entry, node, folder, base=None, environ=None, seconds=INSTALL_
         return target
     finally:
         os.close(lock)
+
+
+def npm_args(room):
+    """What npm-cli.js is given: npm ci, with npm's cache and logs in room, the
+    operator folder's agents/, instead of ~/.npm."""
+    return list(NPM_ARGS) + ["--cache=%s" % (Path(room) / NPM_CACHE), "--logs-dir=%s" % (Path(room) / NPM_LOGS)]
 
 
 def tidy(name, entry, folder, keep=(), base=None):
@@ -351,9 +361,9 @@ def tidy(name, entry, folder, keep=(), base=None):
     return removed
 
 
-def _run_npm(label, node, npm, target, environ, seconds):
+def _run_npm(label, node, npm, target, room, environ, seconds):
     try:
-        proc = subprocess.Popen([node, str(npm)] + list(NPM_ARGS), cwd=str(target),
+        proc = subprocess.Popen([node, str(npm)] + npm_args(room), cwd=str(target),
                                 env=acp.clean_environment(None, environ), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as problem:
