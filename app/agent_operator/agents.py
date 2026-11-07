@@ -23,6 +23,18 @@ An entry says:
   claude_code  Claude Code inside the installed package, whose sign-in is read
                before every start; {platform} is this system and chip, such as
                darwin-arm64
+  model        the model an agent is started on when none is asked for, as its
+               family and version ("Opus 5.5"): the agent's model whose id is
+               model_alias, when its name or description names it, else the
+               first whose id or name does (acp.model_named); when the agent
+               offers none, it stays on its own default model (optional)
+  model_alias  the agent's short id for that model ("opus"), tried first
+  effort       the effort it is set to (its thought_level option), when the
+               model offers it; otherwise the model's own default (optional)
+  mode         the mode every session is put in (MODE when left out)
+  manual_mode  the mode a session is put in when the agent will not take mode,
+               one that asks before every step that needs an OK (MANUAL_MODE
+               when left out); never one that accepts edits or skips the asking
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found, the installed package is found or installed, the sign-in is read, and
@@ -91,8 +103,16 @@ KNOWN = {
         "program": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
         "claude_code": "node_modules/@anthropic-ai/claude-agent-sdk-{platform}/claude",
         "env": {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"},
+        "model": "Opus 5.5",
+        "model_alias": "opus",
+        "effort": "xhigh",
+        "mode": "auto",
+        "manual_mode": "default",
     },
 }
+
+MODE = "auto"               # the mode a session is put in when the entry names none
+MANUAL_MODE = "default"     # and the one when that mode is refused: the Claude agent's Manual
 
 # where Node is looked for after FACILITATOR_NODE and before PATH, in order; NVM_NODE is
 # inside the home folder and stands for the newest of its matches

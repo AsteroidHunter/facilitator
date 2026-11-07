@@ -17,8 +17,22 @@ fence set to the scratch home; everything else is the code that runs.
             a stop with nothing running are each refused in plain words, and
             nothing is left running or recorded for the ones that never started
   told      the agent is first told what it is, in the project's words
+  name      the operator names the agent lane-class-yyyymmdd_hhmmssZ, the
+            time in UTC, whatever name the start was given; the record keeps
+            when it started, the model, the effort and the mode
+  word      the listen call names the agent by its model's class, which the
+            board shows for the lane and on the cards it answers
   order     cards are answered one after another, oldest first, each reply
-            credited to the name given at the start
+            credited to the model's class
+  lines     a turn that stopped before its end, one that wrote no message and
+            a reply the board kept turning down each put one plain line on the
+            card in place of a reply, which lets the lane's claim go; after five
+            rounds of new words the reply is posted with no check for more, and
+            the words that came after it are handed over as the card again
+  manual    an agent that will not take auto mode is in Manual mode, and its
+            first reply, and no other, says so in one line
+  later     a reply the board could not be reached for is posted once it can be,
+            while the lane still holds the card
   itself    an agent that answered the card itself is not answered for: one reply
   refusals  a request that needed the person's OK is refused and the card's reply
             says so in one plain line; past five, the rest are counted in one line
@@ -38,6 +52,7 @@ fence set to the scratch home; everything else is the code that runs.
     python3 -B -m unittest tests/test_operator_lanes.py -v
 """
 
+import calendar
 import json
 import os
 import secrets
@@ -51,6 +66,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -62,6 +78,7 @@ import lanes  # noqa: E402
 from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))        # the clock at a start, in the tests that fix it
 
 
 class Lanes(unittest.TestCase):
@@ -163,15 +180,17 @@ class Lanes(unittest.TestCase):
     # -- who may ask
     def test_the_window_starts_and_stops_an_agent_and_the_agent_is_told_what_it_is(self):
         lane = self.lane("window-start")
-        status, said = self.start(lane, name="Orchestrator")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            status, said = self.start(lane, name="Orchestrator")
+        name = lane + "-haiku-20261106_221351Z"
         self.assertEqual((status, said), (200, {"ok": True, "state": "running", "agent": "fake",
-                                               "name": "Orchestrator", "model": "Haiku"}))
+                                               "name": name, "model": "Haiku"}))
         entry = self.entry(lane)
-        self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"]),
-                         ("Orchestrator", "fake", "running", "Haiku"))
+        self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["effort"],
+                          entry["mode"]), (name, "fake", "running", "Haiku", None, "auto"))
         self.assertEqual(entry["session"], "fake-session-1")
         self.assertEqual(entry["folder"], str((self.allowed / "window-start").resolve()))
-        self.assertIsInstance(entry["started"], int)
+        self.assertEqual(entry["started"], FIXED)
         self.assertIsNone(entry["reason"])
         told = self.prompts_seen()
         self.assertEqual(len(told), 1)
@@ -219,10 +238,10 @@ class Lanes(unittest.TestCase):
         self.assertEqual((status, said), (400, {"error": "unknown project"}))
         status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane, "not json", page=True)
         self.assertEqual(status, 400)
-        status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane,
-                                       json.dumps({"agent": "fake", "name": "x" * 25, "model": "haiku"}), page=True)
-        self.assertEqual(status, 400)
-        self.assertIn("1 to 24 characters", said["error"])
+        for body in ({"agent": "fake", "name": "helper"}, {"agent": "fake", "model": "haiku", "colour": "red"},
+                     {"agent": "fake", "model": 3}):
+            status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane, json.dumps(body), page=True)
+            self.assertEqual((status, said), (400, {"error": "a start names the agent and the model"}), body)
         status, said = self.stop(lane)
         self.assertEqual((status, said), (400, {"error": "no agent is running for this project"}))
         self.assertIsNone(self.entry(lane))
@@ -247,16 +266,43 @@ class Lanes(unittest.TestCase):
         self.assertEqual((status, said), (400, {"error": "this project already has an agent. Stop it first."}))
         self.assertEqual(len(self.prompts_seen()), 1)
 
+    def test_the_name_is_made_by_the_operator_and_any_name_given_is_not_used(self):
+        lane = self.lane("named")
+        body = json.dumps({"agent": "fake", "model": "opus"})       # no name at all
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            status, said = self.board.call("POST", "/orchestrator/start?owner=" + lane, body, page=True)
+        self.addCleanup(self.stop_quietly, lane)
+        self.assertEqual((status, said["name"], said["model"]), (200, lane + "-opus-20261106_221351Z", "Opus"))
+        self.assertEqual(self.entry(lane)["name"], said["name"])
+        # the longest lane fits, with the longest class
+        longest = "a" * 100
+        self.assertEqual(len(lanes.agent_name(longest, "x" * lanes.CLASS_MAX, FIXED)), lanes.NAME_MAX)
+        self.assertRegex(lanes.agent_name("facilitator", "opus", FIXED), r"^facilitator-opus-\d{8}_\d{6}Z$")
+        self.assertIsNone(self.lanes._unusable({"lane": longest, "agent": "fake", "name": lanes.agent_name(
+            longest, "x" * lanes.CLASS_MAX, FIXED), "model": "Opus", "folder": "/tmp", "session": "s"}))
+
+    def test_a_models_class_comes_from_its_name_its_id_or_its_description(self):
+        self.assertEqual(lanes.model_class({"value": "opus", "name": "Opus 5.5"}), "opus")
+        self.assertEqual(lanes.model_class({"value": "default", "name": "Default (recommended)",
+                                            "description": "Opus 5.5 for complex work"}), "opus")
+        self.assertEqual(lanes.model_class({"value": "claude-sonnet-5-5", "name": "Custom"}), "sonnet")
+        self.assertEqual(lanes.model_class({"value": "gpt-5.5-astra", "name": "Astra"}), "astra")
+        self.assertEqual(lanes.model_class({"value": "Some Model/9 with a very long id", "name": "Mine"}),
+                         "somemodel9withav")
+        self.assertEqual(lanes.model_class({}), "agent")
+
     # -- the cards
-    def test_cards_are_answered_in_order_credited_to_the_name_given(self):
+    def test_cards_are_answered_in_order_credited_to_the_models_class(self):
         lane = self.lane("order")
         self.running(lane, name="helper")
+        # the listen call names the agent by its model's class, which the board shows for the lane
+        self.assertTrue(until(lambda: self.board.state()["agents"][lane]["name"] == "haiku", 10))
         first = self.say(lane, "First", "words of the first card")
         second = self.say(lane, "Second", "words of the second card")
         self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
         self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
-        self.assertEqual(self.board.card(first)["agent"], "helper")
-        self.assertEqual(self.board.card(second)["agent"], "helper")
+        self.assertEqual(self.board.card(first)["agent"], "haiku")
+        self.assertEqual(self.board.card(second)["agent"], "haiku")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         cards_seen = [p for p in self.prompts_seen() if p.startswith("Card ")]
         self.assertEqual([p.split(":")[0] for p in cards_seen], ["Card " + first, "Card " + second])
@@ -362,6 +408,46 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.entry(lane)["cards"], [card, card])
         self.assertFalse(self.board.holds_claim(lane))
 
+    # -- a line in place of a reply
+    def test_a_turn_that_stops_early_or_writes_nothing_puts_one_line_on_the_card(self):
+        lane = self.lane("lines")
+        self.use_env(FAKE_ACP_STOP="max_tokens")
+        self.running(lane)
+        stopped = self.say(lane, "Long answer", "please stop early")
+        self.assertEqual(self.reply_of(stopped), "The agent stopped before it finished: it reached the most it can "
+                                                 "write in one answer. Write on this card again to have it carry on.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        silent = self.say(lane, "Quiet", "please say nothing")
+        self.assertEqual(self.reply_of(silent), cards.NO_MESSAGE_LINE)
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        # and the lane goes on
+        card = self.say(lane, "Next", "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+
+    def test_a_reply_the_board_keeps_turning_down_gives_way_to_one_line(self):
+        lane = self.lane("turned-down")
+        self.board.new_card(lane, "Quarterly budget review")
+        self.use_env(FAKE_ACP_REPLY="See [[Quarterly budget reviw]] for this.")
+        self.running(lane)
+        card = self.say(lane, "Asks about the budget", "where is it")
+        self.assertEqual(self.reply_of(card), cards.REFUSED_LINE)
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        asked = [p for p in self.prompts_seen() if p.startswith("The board refused your reply:")]
+        self.assertEqual(len(asked), cards.MORE_ROUNDS)
+
+    def test_an_agent_not_in_auto_mode_says_so_on_its_first_reply_only(self):
+        lane = self.lane("manual")
+        self.use_env(FAKE_ACP_MODES="accept-edits")
+        self.running(lane)
+        self.assertEqual(self.entry(lane)["mode"], "default")
+        first = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(first), "ECHO: words of the first card\n\n" + cards.MANUAL_LINE)
+        second = self.say(lane, "Second", "words of the second card")
+        self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        self.assertNotIn("Auto mode unavailable", self.board.card(first)["reply"])
+        self.assertIn("the agent is in acceptEdits mode, not auto, so it is put in default mode (lane %s)" % lane,
+                      self.notes)
+
     # -- the end
     def test_stop_ends_the_program_and_the_listening(self):
         lane = self.lane("stopping")
@@ -447,12 +533,128 @@ class Lanes(unittest.TestCase):
                        "ECHO"):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
-        self.assertEqual(sorted(entry), ["agent", "cards", "folder", "lane", "model", "name", "program_folder",
-                                        "reason", "session", "started", "state", "usage", "working"])
+        self.assertEqual(sorted(entry), ["agent", "cards", "effort", "folder", "lane", "mode", "model", "name",
+                                        "program_folder", "reason", "session", "started", "state", "usage",
+                                        "working"])
         self.assertIsNone(entry["program_folder"])      # the fake agent is not an installed package
         log = (self.folder / "operator.log").read_text()
         self.assertNotIn(self.board.key(), log)
         self.assertNotIn(self.board.base, log)
+
+
+class Turn:
+    def __init__(self, text, stop="end_turn"):
+        self.stop_reason, self.text, self.refused = stop, text, []
+
+    def last_message(self):
+        return self.text
+
+
+class Scripted:
+    """A board answering finish_card from a script: the card the lane holds, what
+    each /fresh hands over, and whether a reply is taken."""
+
+    def __init__(self, held="m1", fresh=(), take=True, down=0):
+        self.held, self.fresh, self.take, self.down = held, list(fresh), take, down
+        self.asked, self.posted = [], []
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        self.asked.append(route)
+        if self.down:
+            self.down -= 1
+            raise cards.BoardError("the board did not answer %s" % route)
+        if route == "/state":
+            return 200, {"busy": {"lane": self.held}, "boxes": []}
+        if route == "/fresh":
+            return 200, {"box": self.held, "messages": self.fresh.pop(0) if self.fresh else []}
+        if route == "/reply":
+            if not self.take:
+                return 400, {"error": "small card reply over 100 words: 140 words"}
+            self.posted.append(body.decode())
+            self.held = None
+            return 200, {"ok": True}
+        raise AssertionError(route)
+
+
+class Lines(unittest.TestCase):
+    """cards.finish_card's outcomes against a scripted board."""
+
+    def finish(self, board, turns, newest=None, notice=None):
+        given = iter(turns)
+        return cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: next(given),
+                                 lambda text: next(given), newest, notice)
+
+    def test_a_turn_stopped_early_puts_its_line_on_a_card_the_lane_still_holds_read_off_the_state(self):
+        board = Scripted()
+        done = self.finish(board, [Turn("half an answer", "max_turn_requests")])
+        self.assertEqual(board.posted, ["The agent stopped before it finished: it reached the most steps it can take "
+                                        "in one turn. Write on this card again to have it carry on."])
+        self.assertEqual(board.asked, ["/state", "/reply"])      # no /fresh, which would hand words over
+        self.assertEqual((done["reply"], done["why"]), (board.posted[0], "the turn stopped with 'max_turn_requests', "
+                                                                          "not at its end"))
+        self.assertEqual(cards.stopped_line("something_new"), "The agent stopped before it finished: its turn ended "
+                         "with \"something_new\". Write on this card again to have it carry on.")
+
+    def test_nothing_is_posted_for_a_card_answered_or_handed_over_again(self):
+        board = Scripted(held=None)
+        done = self.finish(board, [Turn("", "refusal")])
+        self.assertEqual((board.posted, done["reply"]), ([], None))
+        board = Scripted()
+        done = self.finish(board, [Turn("an answer"), Turn("", "cancelled")], newest=lambda: False)
+        self.assertEqual((board.asked, done["reply"]), ([], None))
+
+    def test_after_five_rounds_of_new_words_the_reply_is_posted_with_no_check_for_more(self):
+        board = Scripted(fresh=[["more"]] * 10)
+        turns = [Turn("answer %d" % i) for i in range(cards.MORE_ROUNDS + 1)]
+        done = self.finish(board, turns)
+        self.assertEqual(board.asked, ["/fresh"] * cards.MORE_ROUNDS + ["/state", "/reply"])
+        self.assertEqual(board.posted, ["answer %d" % cards.MORE_ROUNDS])
+        self.assertEqual((done["reply"], done["why"]), (board.posted[0], None))
+
+    def test_a_reply_turned_down_round_after_round_gives_way_to_the_line(self):
+        board = Scripted(take=False)
+        turns = [Turn("a long answer")] * (cards.MORE_ROUNDS + 1)
+        with self.assertRaises(cards.Refused):      # and the line too, here: the lane's operator tries it later
+            self.finish(board, turns)
+        self.assertEqual(board.asked.count("/reply"), cards.MORE_ROUNDS + 2)
+
+    def test_the_notice_rides_on_the_first_reply_posted_only(self):
+        notice = cards.Notice(cards.MANUAL_LINE)
+        board = Scripted()
+        self.assertEqual(self.finish(board, [Turn("", "max_tokens")], notice=notice)["reply"],
+                         cards.stopped_line("max_tokens"))
+        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # a line in place of a reply does not carry it
+        board = Scripted()
+        self.finish(board, [Turn("the answer")], notice=notice)
+        self.assertEqual(board.posted, ["the answer\n\n" + cards.MANUAL_LINE])
+        board = Scripted()
+        self.finish(board, [Turn("the next answer")], notice=notice)
+        self.assertEqual(board.posted, ["the next answer"])
+
+    def test_a_reply_the_board_could_not_be_reached_for_is_posted_once_it_answers(self):
+        class Owner:
+            base, key_file, seal_file = "http://127.0.0.1:9", "/nowhere", None
+            record = None
+
+            def note(self, words):
+                pass
+
+        mine = lanes.Orchestrator(Owner(), "lane", "fake", "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
+        for down, turn, posted in ((2, Turn("the answer"), ["the answer"]),
+                                   (1, Turn("", "max_tokens"), [cards.stopped_line("max_tokens")])):
+            with self.subTest(posted[0]):
+                board = Scripted(down=down)
+                mine.api = board
+                with mock.patch.object(lanes, "BACKOFF", (0.01,)):
+                    mine._post_later("m1", 7, [turn])
+                self.assertEqual(board.posted, posted)
+                self.assertEqual(board.asked, ["/state"] * (down + 1) + ["/reply"])
+        # handed over again meanwhile: nothing is posted
+        board = Scripted()
+        mine.api = board
+        mine._handed["m1"] = 8
+        mine._post_later("m1", 7, [Turn("the answer")])
+        self.assertEqual(board.asked, [])
 
 
 LAUNCH = """

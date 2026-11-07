@@ -1175,12 +1175,13 @@ Endpoints:
                                /machines marks this Mac's operator connected
                                while a poll is held (operator: {connected,
                                version})
-  POST /orchestrator/start?owner=LANE -> body {agent, name, model}: this Mac's
+  POST /orchestrator/start?owner=LANE -> body {agent, model[, name]}: this Mac's
                                operator starts the project's agent (agent: a
-                               name from the operator's table; name: the
-                               person's name for it; model: a word in the
-                               model's id or name) and answers {ok, state:
-                               "running", agent, name, model} once it runs, or
+                               name from the operator's table; model: a word in
+                               the model's id or name; name: accepted and not
+                               used, as the operator names the agent itself) and
+                               answers {ok, state: "running", agent, name,
+                               model} once it runs, or
                                400 with the plain reason it was not started. One
                                agent per project. The board's own window or the
                                signed-in phone only: the agent key, a server's
@@ -1246,12 +1247,19 @@ Endpoints:
                                when anything was typed in the card's widget
                                since, on the same hold. Agents only, as /wait:
                                a page asking it is a 403
-  GET  /wait?owner=O&timeout=S[&agent=NAME] -> agent long-poll; claims the oldest
+  GET  /wait?owner=O&timeout=S[&agent=NAME][&keep=1] -> agent long-poll; claims the oldest
                                queued box owned by O (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name; the card
                                rows' little tag shows the lane's live name or
-                               offline, never a stored guess. A claim answers
+                               offline, never a stored guess. keep=1 says the
+                               listener keeps listening through the agent's turn
+                               (the operator does): the lane's claim is then never
+                               taken back while such a /wait is open on the lane
+                               or ended within LISTENER_TOUCH seconds. A claim
+                               with no such listener is taken back after 15
+                               minutes with no reply, as for an agent in a
+                               terminal, which holds no /wait while it works. A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, queued_after, ack}: messages stays
                                a list of plain strings and
@@ -2962,6 +2970,13 @@ _waiters = {ow: 0 for ow in OWNERS}
 _last_wait = {ow: 0.0 for ow in OWNERS}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {ow: None for ow in OWNERS}
+# the listeners that keep listening through their agent's turn (/wait keep=1, the
+# operator's): how many are open on each lane, and when the last one ended, on
+# _lane_now's clock; a lane not heard since the board started counts from the
+# start. While one is in touch the lane's claim is never taken back (_wait_poll)
+_keepers: dict = {}
+_keep_ended: dict = {}
+LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -3000,6 +3015,15 @@ def _lane_now() -> float:
     stands still while it sleeps, so a Mac asleep is never an agent gone
     quiet; one function, so the tests can move it."""
     return time.monotonic()
+
+
+def _listener_in_touch(ow: str) -> bool:
+    """A listener that keeps listening through its agent's turn (/wait keep=1)
+    has a /wait open on the lane, or had one end within LISTENER_TOUCH. Callers
+    hold _lock."""
+    if _keepers.get(ow, 0) > 0:
+        return True
+    return _lane_now() - _keep_ended.get(ow, _lane_start) < LISTENER_TOUCH
 
 
 def _lane_in_touch(ow: str) -> bool:
@@ -3365,7 +3389,7 @@ def _sync_owner_registries() -> None:
         if ow and ow not in kept:
             kept.append(ow)
     OWNERS = tuple(kept)
-    for registry in (_waiters, _last_wait, _agent_names, _lane_heard):
+    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended):
         for ow in [ow for ow in registry if ow not in OWNERS]:
             del registry[ow]
     for ow in OWNERS:
@@ -8428,7 +8452,7 @@ def _post_typing(q: Query, _):
 # agents waiting would cost a hundred coroutines and no threads at all. What
 # needs the lock is short: entering, one attempt to claim, and leaving.
 
-def _wait_enter(owner: str, agent: str | None) -> None:
+def _wait_enter(owner: str, agent: str | None, keep: bool = False) -> None:
     """Count one more listener on this lane. The first ever listen for an owner
     records ever_listened and saves it, and the count is bumped only once that
     save has gone through: a save that fails raises before the bump and rolls
@@ -8436,7 +8460,8 @@ def _wait_enter(owner: str, agent: str | None) -> None:
     first wait never really had. Callers reach _wait_leave only when this
     returned, so the bump and the later decrement stay balanced. The wait is
     the lane's agent heard (_heard), and it stays in touch for as long as
-    the count is up."""
+    the count is up. keep counts it among the listeners that keep the lane's
+    claim (_listener_in_touch)."""
     with _lock:
         if agent:
             _agent_names[owner] = agent[:24]
@@ -8446,14 +8471,19 @@ def _wait_enter(owner: str, agent: str | None) -> None:
             _save()   # raises SaveFailed on failure, before the count is touched
         _heard(owner)
         _waiters[owner] += 1
+        if keep:
+            _keepers[owner] = _keepers.get(owner, 0) + 1
 
 
-def _wait_leave(owner: str) -> None:
+def _wait_leave(owner: str, keep: bool = False) -> None:
     with _lock:
         _waiters[owner] -= 1
         _last_wait[owner] = time.time()
         # a wait is in touch until its very end, so the lane's quiet starts here
         _lane_heard[owner] = _lane_now()
+        if keep:
+            _keepers[owner] = _keepers.get(owner, 0) - 1
+            _keep_ended[owner] = _lane_now()
 
 
 def _wait_poll(owner: str):
@@ -8468,10 +8498,14 @@ def _wait_poll(owner: str):
         # and a working flag whose lane went quiet drops its card out of
         # green, handing over a turn deferred under it
         _sweep()
-        # a claim older than 15 min with no reply is a dead listener: steal it back
+        # a claim older than 15 min with no reply is a dead listener: steal it
+        # back. Not while the lane's listener keeps listening through its
+        # agent's turn (the operator's /wait, keep=1), which can run for hours:
+        # that claim is answered when the turn ends
         for ow in OWNERS:
             stale = _state["busy"].get(ow)
-            if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900:
+            if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
+                    and not _listener_in_touch(ow):
                 _state["busy"][ow] = None
                 _state["claimed"][ow] = []
                 if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
@@ -13335,9 +13369,10 @@ def _orchestrator_who(q: Query):
 
 def _post_orchestrator_start(q: Query, text: str):
     """POST /orchestrator/start?owner=LANE, body {"agent": a name from the
-    operator's table, "name": the person's name for it, "model": a word in the
-    model's id or name}. The operator on this Mac starts the project's agent
-    and answers when it is running, or with the plain reason it was not."""
+    operator's table, "model": a word in the model's id or name}, and "name",
+    which is accepted and not used: the operator names the agent itself. The
+    operator on this Mac starts the project's agent and answers when it is
+    running, or with the plain reason it was not."""
     refused = _orchestrator_who(q)
     if refused:
         return refused
@@ -13345,16 +13380,16 @@ def _post_orchestrator_start(q: Query, text: str):
         asked = json.loads(text) if text else None
     except ValueError:
         asked = None
-    if not isinstance(asked, dict) or set(asked) != {"agent", "name", "model"} \
+    if not isinstance(asked, dict) or not {"agent", "model"} <= set(asked) <= {"agent", "name", "model"} \
             or not all(isinstance(v, str) for v in asked.values()):
-        return 400, {"error": "a start names the agent, the name for it and the model"}
+        return 400, {"error": "a start names the agent and the model"}
     found, refusal = _orchestrator_lane(q)
     if refusal:
         return refusal
     lane, folder, project = found
     if not _remote.mac_operator()["connected"]:
         return 400, {"error": ORCHESTRATOR_NO_OPERATOR}
-    status, answer = _remote.ask_mac("start", lane, asked["agent"], asked["name"], asked["model"], folder, project,
+    status, answer = _remote.ask_mac("start", lane, asked["agent"], "", asked["model"], folder, project,
                                      timeout=operator_link.START_TIMEOUT)
     _info("orchestrator", action="start", outcome="started" if status == 200 else "refused",
           by="phone" if q.gated else "mac")
@@ -15520,6 +15555,7 @@ class WaitRoute:
         # ack=1 riding along in the query is accepted and ignored, never
         # refused, so a loop that carries the flag keeps working
         agent = q.one("agent") or None
+        keep = q.one("keep") == "1"
         if _waits_open >= WAIT_SLOTS:
             # the listeners' seats are all taken: a loop that has lost its way
             # and opened many is told to come back, and the seats the real
@@ -15532,7 +15568,7 @@ class WaitRoute:
         watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
         try:
             try:
-                await run_in_threadpool(_run_state_request, _wait_enter, owner, agent)
+                await run_in_threadpool(_run_state_request, _wait_enter, owner, agent, keep)
             except SaveFailed:
                 # the first-ever listen for this owner could not record itself.
                 # _wait_enter raised before it counted the listener, so nothing
@@ -15586,7 +15622,7 @@ class WaitRoute:
                     # runs out, which no change to the board announces
                     await _changed(seen, min(remaining, 5, held or remaining), gone)
             finally:
-                await run_in_threadpool(_wait_leave, owner)
+                await run_in_threadpool(_wait_leave, owner, keep)
         finally:
             watcher.cancel()
             _waits_open -= 1

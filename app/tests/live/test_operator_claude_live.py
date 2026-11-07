@@ -13,6 +13,15 @@ the install is checked to hold the SDK's own Claude Code for this machine (an
 optional package with no install script), and the sign-in is read from that
 Claude Code before any prompt.
 
+The session is set up the way the operator sets up every agent it starts
+(lanes.Orchestrator._set_up): model, then mode, then effort. The model is Haiku,
+the effort the lowest the model offers (or none, when it offers no effort), and
+the mode must read auto before the prompt is sent. The agent's name is made
+from the live model's class and checked for its shape. A second session in the
+same program is then set up with the operator's defaults (Opus 5.5 at xhigh, in
+auto mode) and its name read back, with no prompt, so the default model is
+proven at no token cost.
+
 This starts a real agent on the person's own Claude login and spends a few
 tokens of their plan, so it never runs by itself:
 
@@ -60,11 +69,26 @@ sys.path.insert(0, str(TESTS.parent / "agent_operator"))
 import acp  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
+import lanes  # noqa: E402
 from scratch_board import ScratchBoard  # noqa: E402
 
 TIME_LIMIT = 180
 WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": []}}}
 GUARD = TESTS.parent.parent / "desktop" / "shared" / "board_guard.py"
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")     # lowest first
+NAME_SHAPE = r"^%s-%s-\d{8}_\d{6}Z$"
+
+
+class Owner:
+    """What an Orchestrator asks of the Lanes holding it while a session is set up."""
+
+    def __init__(self):
+        self.base, self.key_file, self.seal_file = "http://127.0.0.1:9", "/nowhere", None
+        self.notes = []
+
+    def note(self, words):
+        self.notes.append(words)
+        print("operator log: %s" % words)
 
 
 def guard_environment():
@@ -169,11 +193,26 @@ class ClaudeLive(unittest.TestCase):
         word = "tangerine-%d" % (1000 + secrets.randbelow(9000))
         board.say(card, "Reply with only this word and nothing else: " + word)
 
-        # -- the agent, its session with no user settings, and Haiku chosen
+        # -- the agent, its session with no user settings, set up as the operator sets one
+        # up: Haiku, then auto mode, then the lowest effort it offers
         client.start()
         client.initialize()
         client.new_session(str(real_folder), meta=WITHOUT_USER_SETTINGS)
+        owner = Owner()
+        mine = lanes.Orchestrator(owner, lane, "claude", None, "haiku", str(real_folder), "proof")
+        mine.client = client
         client.set_model("haiku")
+        lowest = next((e for e in EFFORTS if e in client.offers("thought_level")), None)
+        print("\nefforts offered on %s: %s; using %s" % (client.model()[1], client.offers("thought_level"), lowest))
+        model_name, effort, mode = mine._set_up(dict(entry, effort=None), "haiku", lowest, None)
+        name = lanes.agent_name(lane, mine.word, int(lanes.now()))
+        print("set up: model %s, effort %s, mode %s; name %s" % (model_name, effort, mode, name))
+        self.assertEqual((mode, client.mode()), ("auto", "auto"), "Haiku 5.5 was not put in auto mode")
+        self.assertEqual(effort, lowest)
+        self.assertEqual(client.option("thought_level"), lowest)
+        self.assertEqual(mine.word, "haiku")
+        self.assertRegex(name, NAME_SHAPE % (lane, "haiku"))
+        self.assertEqual(mine.notice.line(), "")
 
         timing = {}
 
@@ -183,6 +222,7 @@ class ClaudeLive(unittest.TestCase):
             self.assertIn("haiku", (model[0] + " " + model[1]).lower(),
                           "the model is not Haiku, so no prompt is sent")
             self.assertIn("5.5", model[1], "the model is not Haiku 5.5, so no prompt is sent")
+            self.assertEqual(client.mode(), "auto", "the session is not in auto mode, so no prompt is sent")
             timing["from"] = time.monotonic()
             try:
                 return client.prompt(text, timeout=150)
@@ -210,8 +250,28 @@ class ClaudeLive(unittest.TestCase):
         self.assertEqual(turn.stop_reason, "end_turn")
         landed = board.card(card)
         self.assertIn(word, landed["reply"])
+        self.assertNotIn("Auto mode unavailable", landed["reply"])
         self.assertEqual(landed["agent"], "haiku")
         self.assertFalse(board.holds_claim(lane))
+
+        # -- a second session, set up with the operator's defaults, and no prompt
+        client.new_session(str(real_folder), meta=WITHOUT_USER_SETTINGS)
+        print("models offered: %s" % json.dumps([
+            {k: o.get(k) for k in ("value", "name", "description")}
+            for option in acp.model_options(client.config_options) for o in acp._items(option)]))
+        mine.notice = cards.Notice()
+        model_name, effort, mode = mine._set_up(entry, "", entry["effort"], None)
+        name = lanes.agent_name(lane, mine.word, int(lanes.now()))
+        print("default set up: model %s (%s), effort %s, mode %s; name %s"
+              % (model_name, client.model()[0], effort, mode, name))
+        self.assertTrue(acp.names(model_name, "Opus 5.5") or acp.names(
+            (acp.current_item(client.config_options, "model") or {}).get("description"), "Opus 5.5"),
+            "the default model is not Opus 5.5")
+        self.assertEqual((effort, client.option("thought_level")), ("xhigh", "xhigh"))
+        self.assertEqual((mode, client.mode()), ("auto", "auto"))
+        self.assertEqual(mine.word, "opus")
+        self.assertRegex(name, NAME_SHAPE % (lane, "opus"))
+        self.assertEqual(owner.notes, [])
 
     # -- cleanup
     def end_agent(self, client):

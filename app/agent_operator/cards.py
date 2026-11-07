@@ -8,14 +8,27 @@ is made of two steps the lane loop (lanes.py) also uses on their own:
     claim = cards.take_card(board, lane, agent_name)      # listen (GET /wait), confirm (POST /ack)
     cards.finish_card(board, lane, claim, first, ask)     # the turn's end, the check, the reply
 
-take_card listens for the lane's next card and confirms it. finish_card is
+take_card listens for the lane's next card and confirms it. Its listen call
+says keep=1: the board then keeps the lane's claim for as long as this listener
+is in touch, however long the agent's turn takes, where the claim of a listener
+in a terminal is taken back after 15 minutes. finish_card is
 given the agent's first turn (a function that returns it once it has ended),
 asks the board whether anything new came meanwhile (GET /fresh), and, when
 nothing did and the agent has not answered the card itself, posts the turn's
 last message as the reply (POST /reply). When something did come, the agent is
 handed what came, in one more prompt, and the same check is made again. A
 reply the board refuses is handed back to the agent, with the board's words,
-to be written again.
+to be written again. After MORE_ROUNDS of either, the next reply is posted
+with no check for new words: the check hands them over (they become part of
+what the reply answers), so words that come after it wait on the card, and the
+board hands the card out again for them.
+
+A claim is never left held. A turn that ends with no reply to post (it stopped
+before its end, it wrote no message, or the board kept refusing its reply)
+gets one plain line on the card in its place, which lets the claim go. Whether
+the lane still holds the card is read from the board's state (GET /state) when
+/fresh was not just asked, since /fresh would hand over words that came
+meanwhile and the line would answer them unseen.
 
 The card's reply is never posted when the lane no longer holds this card
 after the turn. A reply posted by the agent itself (the reply command, before
@@ -38,9 +51,11 @@ is told so in a message with no card attached, and finishes the card itself.
 When words wait on such a card the board hands it out on its own, and nothing is
 done.
 
-A request the agent made that needed the person's OK was refused (phase 7
-brings approvals on cards); each refusal puts one plain line at the end of
-the reply that is posted.
+A request the agent made that needed the person's OK was refused (asking the
+person on the card is not built yet); each refusal puts one plain line at the
+end of the reply that is posted. A Notice given to finish_card adds its line
+there too, once: the line saying the agent runs in Manual mode, since auto mode
+is not available to it.
 
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
@@ -76,9 +91,24 @@ WORKER_ENDED = ("The operator restarted, so any worker you started for card %s w
                 "Nothing you write in answer to this message is posted for you, so post what the person needs "
                 "on that card yourself, with the two calls the runbook gives for a reply.")
 
+# the lines a card gets in place of a reply, which let the lane's claim go
+STOPPED_LINE = "The agent stopped before it finished: %s. Write on this card again to have it carry on."
+STOPPED_WHY = {"max_tokens": "it reached the most it can write in one answer",
+               "max_turn_requests": "it reached the most steps it can take in one turn",
+               "refusal": "it declined to go on",
+               "cancelled": "its turn was cancelled"}
+NO_MESSAGE_LINE = "The agent finished without writing a reply. Write on this card again if you still need one."
+REFUSED_LINE = ("The board turned down the agent's reply each time it was written, so it was not posted. "
+                "Write on this card again to have it try once more.")
+MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
+
 
 class BoardError(Exception):
     """The board did not answer, or answered something the operator cannot go on from."""
+
+
+class Refused(BoardError):
+    """The board answered, and turned down what was posted."""
 
 
 class Board:
@@ -278,11 +308,36 @@ def refusal_lines(turns):
             "\n\n%s" % (len(titles), "\n".join(items)))
 
 
+def stopped_line(stop_reason):
+    """The line for a turn that stopped before its end, for a reason the operator did not cause."""
+    why = STOPPED_WHY.get(stop_reason) or "its turn ended with %s" % json.dumps(str(stop_reason)[:40])
+    return STOPPED_LINE % why
+
+
+class Notice:
+    """One line the next reply posted carries at its end, once (MANUAL_LINE, say)."""
+
+    def __init__(self, line=""):
+        self._line = line
+        self._lock = threading.Lock()
+
+    def line(self):
+        with self._lock:
+            return self._line
+
+    def posted(self, line):
+        """A reply carrying line was posted: it is not added again."""
+        with self._lock:
+            if self._line == line:
+                self._line = ""
+
+
 def take_card(board, lane, agent_name, wait_seconds=30):
     """Listen for the lane's next card and confirm it. The claim the board
     handed over, or None when no card came within wait_seconds. Raises
     BoardError when the board cannot be reached or refuses a call."""
-    status, claim = board.call("GET", "/wait", {"owner": lane, "timeout": wait_seconds, "agent": agent_name},
+    status, claim = board.call("GET", "/wait", {"owner": lane, "timeout": wait_seconds, "agent": agent_name,
+                                                "keep": "1"},
                                timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
@@ -339,30 +394,69 @@ def cut_off_cards(board, lane, cut_off):
     return claim, told
 
 
-def finish_card(board, lane, claim, first, ask, newest=None):
+def holding(board, lane):
+    """The card the lane holds now, or None, read off the board's state (GET
+    /state), which hands nothing over. Raises BoardError when the board cannot
+    be reached or refuses."""
+    status, state = board.call("GET", "/state", timeout=60)
+    if status != 200 or not isinstance(state, dict):
+        raise BoardError("the board answered %s to the request for its state" % status)
+    busy = state.get("busy")
+    held = busy.get(lane) if isinstance(busy, dict) else None
+    return held if isinstance(held, str) else None
+
+
+def let_go(board, lane, card, text):
+    """Post text on the card when the lane still holds it, which lets the claim
+    go. True when it was posted, False when the lane holds no claim on the card
+    (it was answered, or taken back). Raises Refused when the board turns the
+    text down, and BoardError when it cannot be reached."""
+    if holding(board, lane) != card:
+        return False
+    _line(board, card, text)
+    return True
+
+
+def _line(board, card, text):
+    status, posted = _post(board, card, text)
+    if status != 200 or not _ok(posted):
+        problem = (posted or {}).get("error") if isinstance(posted, dict) else None
+        raise Refused("the board refused a line on the card: %s" % (problem or status))
+
+
+def finish_card(board, lane, claim, first, ask, newest=None, notice=None):
     """Have the agent's turn for a claim end well and post its answer. `first`
     is a function that returns the first turn once it has ended (the prompt for
     the claim, prompt_text, was sent already); `ask(text)` sends more and returns
     that turn ended. `newest`, when given, says whether this claim is still the
-    newest hand-over of its card; one that is not posts nothing. A dict: card,
-    title, turns (every turn asked), reply (the text posted, or None), and why,
-    a plain sentence, when nothing was posted. Raises BoardError when the board
-    cannot be reached or refuses a call, and whatever `first` and `ask` raise."""
+    newest hand-over of its card; one that is not posts nothing. `notice`, when
+    given, is a Notice whose line the reply posted carries. A dict: card, title,
+    turns (every turn asked), reply (the text posted: the agent's reply, or the
+    line posted in its place, or None), and why, a plain sentence, when the
+    agent's reply was not posted. Raises BoardError when the board cannot be
+    reached or refuses a call or a line, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None}
     rounds, turn = 0, first()
     while True:
         done["turns"].append(turn)
-        if turn.stop_reason != "end_turn":
-            done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
-            return done
         if newest is not None and not newest():
             # checked before /fresh, which would hand the newer claim's words to this turn
             done["why"] = "the card was handed over again, so the newer turn answers it"
             return done
-        status, fresh = board.call("GET", "/fresh", {"owner": lane})
-        if status != 200 or not isinstance(fresh, dict):
-            raise BoardError("the board answered %s to the check for new words" % status)
+        if turn.stop_reason != "end_turn":
+            done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
+            line = stopped_line(turn.stop_reason)
+            if let_go(board, lane, card, line):
+                done["reply"] = line
+            return done
+        if rounds >= MORE_ROUNDS:
+            # no more checks for new words: what comes now waits for the next hand-over
+            fresh = {"box": holding(board, lane)}
+        else:
+            status, fresh = board.call("GET", "/fresh", {"owner": lane})
+            if status != 200 or not isinstance(fresh, dict):
+                raise BoardError("the board answered %s to the check for new words" % status)
         held = fresh.get("box")
         if held != card:
             # the claim is gone or moved on: the agent answered the card itself
@@ -376,24 +470,28 @@ def finish_card(board, lane, claim, first, ask, newest=None):
             reply = turn.last_message()
             if not reply.strip():
                 done["why"] = "the agent wrote no message to post"
+                _line(board, card, NO_MESSAGE_LINE)
+                done["reply"] = NO_MESSAGE_LINE
                 return done
-            lines = refusal_lines(done["turns"])
+            told = notice.line() if notice is not None else ""
+            lines = "\n\n".join(part for part in (told, refusal_lines(done["turns"])) if part)
             status, posted = _post(board, card, reply + ("\n\n" + lines if lines else ""))
             if (status != 200 or not _ok(posted)) and lines:
                 status, posted = _post(board, card, reply)      # the lines were not worth losing the answer for
-                lines = ""
+                lines = told = ""
             if status == 200 and _ok(posted):
                 done["reply"] = reply + ("\n\n" + lines if lines else "")
+                if told:
+                    notice.posted(told)
                 return done
             problem = (posted or {}).get("error") if isinstance(posted, dict) else None
             if not problem or rounds >= MORE_ROUNDS:
                 done["why"] = "the board refused the reply: %s" % (problem or status)
+                _line(board, card, REFUSED_LINE)
+                done["reply"] = REFUSED_LINE
                 return done
             text = "The board refused your reply: %s\n\nWrite the whole reply again." % problem
         rounds += 1
-        if rounds > MORE_ROUNDS:
-            done["why"] = "new words kept coming, so nothing was posted"
-            return done
         turn = ask(text)
 
 

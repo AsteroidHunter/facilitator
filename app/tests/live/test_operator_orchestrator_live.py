@@ -65,6 +65,8 @@ from scratch_board import WindowBoard, until  # noqa: E402
 
 TIME_LIMIT = 300
 WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": []}}}
+# the Claude entry as the operator has it, at the lowest effort, so a proof on Haiku stays cheap
+CHEAP = {"claude": dict(agents.KNOWN["claude"], effort="low")}
 PROBE_A = ("Start one background subagent with the Agent tool, with run_in_background set to true and model set to "
            "haiku. Its whole job is to read the file probe.txt in the current folder and report the first word in it. "
            "Once it is started, tell me in one short sentence that it is running, and end your turn.")
@@ -130,7 +132,7 @@ class OrchestratorLive(unittest.TestCase):
         operator_folder.mkdir(mode=0o700)
         (operator_folder / "mac.json").write_text(json.dumps({"board": board.base, "key": str(board.key_file)}))
         notes = []
-        mine = lanes.Lanes(operator_folder, board.base, board.key_file, home=str(board.home),
+        mine = lanes.Lanes(operator_folder, board.base, board.key_file, table=CHEAP, home=str(board.home),
                            session_meta=WITHOUT_USER_SETTINGS, note=notes.append)
         agent_operator.FOLDER = operator_folder
         stopping = threading.Event()
@@ -147,7 +149,8 @@ class OrchestratorLive(unittest.TestCase):
                                   json.dumps({"agent": "claude", "name": "haiku", "model": "haiku"}), page=True)
         self.assertEqual(status, 200, "%s\nthe operator's log: %s" % (said, notes))
         print("\nstarted through the route in %.1f s: %s" % (time.monotonic() - began, json.dumps(said)))
-        self.assertEqual((said["state"], said["agent"], said["name"]), ("running", "claude", "haiku"))
+        self.assertEqual((said["state"], said["agent"]), ("running", "claude"))
+        self.assertRegex(said["name"], r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
         self.assertIn("haiku", said["model"].lower(), "the model is not Haiku")
         orchestrator = mine._running[lane]
         pgid = orchestrator.client.pgid
@@ -173,8 +176,8 @@ class OrchestratorLive(unittest.TestCase):
         record = json.loads((operator_folder / "agents.json").read_text())["agents"]
         entry = next(e for e in record if e["lane"] == lane)
         print("record: state %s, cards %d, token use %s" % (entry["state"], len(entry["cards"]), json.dumps(entry["usage"])))
-        self.assertEqual((entry["state"], entry["cards"], entry["agent"], entry["name"]),
-                         ("running", [card], "claude", "haiku"))
+        self.assertEqual((entry["state"], entry["cards"], entry["agent"], entry["name"], entry["mode"]),
+                         ("running", [card], "claude", said["name"], "auto"))
         self.assertIsNotNone(entry["usage"])
 
         # -- what a turn that starts a worker does when the next prompt ends it (printed, never asserted)

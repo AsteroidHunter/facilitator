@@ -6,7 +6,21 @@ of the board on a free port in a /tmp folder, never 8877.
   table     an agent the table does not hold, Node missing or too old, and a
             program not installed are each refused in a plain sentence
   model     the model is chosen by a word in its id or name; no such model
-            stops the session before any prompt
+            stops the session before any prompt; the default model is found
+            in the live list by its family and version (Opus 5.5), the alias
+            first
+  mode      session/set_mode puts the session in a mode, which the client reads
+            from the agent's updates: auto when it is offered, an error when it
+            is not, acceptEdits when the agent swaps it in; the agent's own line
+            saying auto mode is unavailable is kept out of every turn
+  effort    the effort (thought_level) is set by its exact value, and one the
+            model does not offer is refused before anything is sent
+  set up    a session is set up model, then mode, then effort, after
+            session/new and again after a resume and after a load; the default
+            model is Opus 5.5 at xhigh, or the agent's own model and effort when
+            it offers neither, each said in the log; a session the agent will
+            not put in auto mode is put in Manual mode, never Accept edits, and
+            one that takes neither is not started
   turn      a prompt returns the stop reason and the messages in order, the
             last one picked, every update passed on, the last usage kept
   asks      a permission request is refused with the agent's reject_once
@@ -144,7 +158,182 @@ class Model(unittest.TestCase):
             acp.choose_model([self.OPTIONS[0]], "haiku")
 
 
+class Named(unittest.TestCase):
+    OPTIONS = [{"id": "model", "category": "model", "type": "select", "currentValue": "default", "options": [
+        {"value": "default", "name": "Default (recommended)", "description": "Opus 5.5"},
+        {"value": "claude-opus-5", "name": "Opus 5"},
+        {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)"},
+        {"value": "opus", "name": "Opus", "description": "Opus 5.5 for complex work"},
+        {"value": "haiku", "name": "Haiku 5.5"}]}]
+
+    def test_a_model_is_named_by_its_words_side_by_side(self):
+        self.assertTrue(acp.names("Opus 5.5 (1M context)", "Opus 5.5"))
+        self.assertTrue(acp.names("claude-opus-5-5", "Opus 5.5"))
+        self.assertFalse(acp.names("Opus 5", "Opus 5.5"))
+        self.assertFalse(acp.names("Opus 15.5", "Opus 5.5"))
+        self.assertFalse(acp.names(None, "Opus 5.5"))
+
+    def test_the_alias_comes_first_when_it_names_the_model_else_the_first_that_does(self):
+        self.assertEqual(acp.model_named(self.OPTIONS, "Opus 5.5", "opus"), ("model", "opus", "Opus"))
+        # an alias that does not name it, or none: the first whose id or name does
+        other = [dict(self.OPTIONS[0], options=[o for o in self.OPTIONS[0]["options"] if o["value"] != "opus"]
+                      + [{"value": "opus", "name": "Opus", "description": "Opus 6"}])]
+        self.assertEqual(acp.model_named(other, "Opus 5.5", "opus")[1], "claude-opus-5-5[1m]")
+        self.assertEqual(acp.model_named(self.OPTIONS, "Opus 5.5")[1], "claude-opus-5-5[1m]")
+        self.assertIsNone(acp.model_named(self.OPTIONS, "Sonnet 5.5", "sonnet"))
+        self.assertIsNone(acp.model_named([], "Opus 5.5", "opus"))
+
+
+class Owner:
+    """What an Orchestrator asks of the Lanes holding it while a session is set up."""
+
+    def __init__(self, folder):
+        self.base, self.key_file, self.seal_file, self.folder = "http://127.0.0.1:9", folder / "key", None, folder
+        self.session_meta = self.environ = None
+        self.notes = []
+
+    def note(self, words):
+        self.notes.append(words)
+
+
+CLAUDE_LIKE = {"model": "Opus 5.5", "model_alias": "opus", "effort": "xhigh", "mode": "auto",
+               "manual_mode": "default"}
+
+
 class Client(FakeAgent):
+    def settings(self):
+        path = self.dir / "settings"
+        return [tuple(json.loads(line)["set"]) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def orchestrator(self, **env):
+        import lanes
+        owner = Owner(self.dir)
+        mine = lanes.Orchestrator(owner, "demo-lane", "fake", None, "", str(self.dir), "Demo")
+        mine.client = self.client(FAKE_ACP_SETTINGS=str(self.dir / "settings"), **env)
+        return mine, owner
+
+    def test_set_mode_reads_the_mode_back_from_the_agents_updates(self):
+        client = self.client()
+        self.assertEqual(client.mode(), "default")
+        self.assertEqual(client.set_mode("auto"), "auto")
+        self.assertEqual(client.mode(), "auto")
+        self.assertEqual(client.option("mode"), "auto")
+
+    def test_auto_not_offered_is_an_error_and_a_swapped_mode_is_read_back(self):
+        client = self.client(FAKE_ACP_MODES="no-auto")
+        with self.assertRaisesRegex(acp.AcpError, "Mode auto is not available"):
+            client.set_mode("auto")
+        self.assertEqual(client.mode(), "default")
+        client.close()
+        client = self.client(FAKE_ACP_MODES="accept-edits")
+        self.assertEqual(client.set_mode("auto"), "acceptEdits")
+        self.assertEqual(client.mode(), "acceptEdits")
+
+    def test_the_agents_line_saying_auto_mode_is_unavailable_is_kept_out_of_the_turn(self):
+        client = self.client(FAKE_ACP_MODES="accept-edits")
+        client.set_mode("auto")
+        turn = client.prompt("Card c1: a title\n\nMessage from the person:\nhello there")
+        self.assertEqual([m["text"] for m in turn.messages], ["Let me look.", "ECHO: hello there"])
+        self.assertNotIn("Auto mode unavailable", json.dumps(turn.messages))
+        # and a chunk with no id after it starts a message of its own, never joined to the line
+        turn = acp.Turn()
+        for text in (acp.AUTO_UNAVAILABLE + " the selected model does not support Auto mode.", "The answer"):
+            turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+        self.assertEqual([m["text"] for m in turn.messages], ["The answer"])
+
+    def test_an_update_for_another_session_changes_nothing(self):
+        client = self.client()
+        client._on_update({"sessionId": "child-session", "update": {"sessionUpdate": "current_mode_update",
+                                                                     "currentModeId": "plan"}})
+        self.assertEqual(client.mode(), "default")
+        client._on_update({"sessionId": client.session_id, "update": {"sessionUpdate": "current_mode_update",
+                                                                       "currentModeId": "plan"}})
+        self.assertEqual(client.mode(), "plan")
+
+    def test_the_effort_is_set_by_its_exact_value_and_one_not_offered_is_refused(self):
+        client = self.client(FAKE_ACP_SETTINGS=str(self.dir / "settings"))
+        self.assertEqual(client.option("thought_level"), "default")
+        self.assertIn("xhigh", client.offers("thought_level"))
+        self.assertEqual(client.set_option("thought_level", "xhigh"), "xhigh")
+        self.assertEqual(client.option("thought_level"), "xhigh")
+        client.set_model("haiku")       # haiku offers no xhigh: the agent goes back to its default
+        self.assertEqual(client.option("thought_level"), "default")
+        with self.assertRaisesRegex(acp.AcpError, "offers no thought_level 'xhigh'"):
+            client.set_option("thought_level", "xhigh")
+        with self.assertRaisesRegex(acp.AcpError, "offers no colour option"):
+            client.set_option("colour", "red")
+        self.assertEqual(self.settings(), [("effort", "xhigh"), ("model", "haiku")])
+
+    def test_a_session_is_set_up_model_then_mode_then_effort_on_opus_5_5_at_xhigh(self):
+        mine, owner = self.orchestrator(FAKE_ACP_MODELS="named")
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "", "xhigh", None), ("Opus 5.5", "xhigh", "auto"))
+        self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("effort", "xhigh")])
+        self.assertEqual((mine.word, mine.notice.line(), owner.notes), ("opus", "", []))
+        # a model asked for by name is set as before, then the mode and effort again
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "haiku", None, "auto"), ("Haiku 5.5", None, "auto"))
+        self.assertEqual(mine.word, "haiku")
+
+    def test_with_no_opus_5_5_and_no_xhigh_the_agents_own_stay_and_the_log_says_so(self):
+        mine, owner = self.orchestrator(FAKE_ACP_MODELS="no-opus")
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "", "xhigh", None), ("Sonnet 5.5", None, "auto"))
+        self.assertEqual(self.settings(), [("mode", "auto")])
+        self.assertEqual(mine.word, "sonnet")
+        self.assertEqual(owner.notes, ["the agent offers no Opus 5.5 model, so it stays on its own default (lane demo-lane)",
+                                       "the model offers no xhigh effort, so its own default stays (lane demo-lane)"])
+
+    def test_a_session_not_put_in_auto_is_put_in_manual_and_the_first_reply_says_so(self):
+        for how in ("accept-edits", "no-auto"):
+            with self.subTest(how):
+                if (self.dir / "settings").exists():
+                    (self.dir / "settings").unlink()
+                mine, owner = self.orchestrator(FAKE_ACP_MODES=how)
+                self.assertEqual(mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None), ("Opus", "xhigh", "default"))
+                self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("mode", "default"),
+                                                   ("effort", "xhigh")])
+                self.assertEqual(mine.client.mode(), "default")
+                self.assertEqual(mine.notice.line(), cards.MANUAL_LINE)
+                self.assertTrue(owner.notes[0].startswith("the agent is in "), owner.notes)
+                self.assertTrue(owner.notes[0].endswith(", not auto, so it is put in default mode (lane demo-lane)"))
+                # brought back in Manual mode, as the record says: the line is not said again
+                mine.notice = cards.Notice()
+                mine._set_up(CLAUDE_LIKE, "opus", "xhigh", "default")
+                self.assertEqual(mine.notice.line(), "")
+                mine.client.close()
+
+    def test_an_agent_that_takes_neither_mode_is_not_started(self):
+        for how in ("refuse", "none"):
+            with self.subTest(how):
+                mine, _ = self.orchestrator(FAKE_ACP_MODES=how)
+                with self.assertRaisesRegex(acp.AcpError, "could not be put in auto mode or default mode"):
+                    mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None)
+                mine.client.close()
+
+    def test_mode_and_effort_are_set_again_after_a_resume_and_after_a_load(self):
+        for way in ("resume", "load"):
+            with self.subTest(way):
+                for left in ("settings", "prompts"):
+                    if (self.dir / left).exists():
+                        (self.dir / left).unlink()
+                mine, _ = self.orchestrator(FAKE_ACP_WAY=way, FAKE_ACP_PROMPTS=str(self.dir / "prompts"))
+                mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None)
+                mine.client.close()
+                # a new program: it starts in default mode at the default effort
+                argv, extra = agents.launch("fake", fake_table(FAKE_ACP_WAY=way, FAKE_ACP_PROMPTS=str(self.dir / "prompts"),
+                                                               FAKE_ACP_SETTINGS=str(self.dir / "settings")))
+                again = acp.Client(argv, self.dir, extra)
+                self.clients.append(again)
+                again.start()
+                again.initialize()
+                again.resume_session("fake-session-1", str(self.dir), way)
+                self.assertEqual((again.mode(), again.option("thought_level")), ("default", "default"))
+                mine.client = again
+                mine._set_up(CLAUDE_LIKE, "Opus", "xhigh", "auto")
+                self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("effort", "xhigh")] * 2)
+                again.prompt("hello")
+                seen = json.loads((self.dir / "prompts").read_text().splitlines()[-1])
+                self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("opus", "auto", "xhigh"))
+                again.close()
+
     def test_the_model_is_chosen_and_an_unknown_one_stops_before_any_prompt(self):
         client = self.client()
         self.assertEqual(client.model(), ("opus", "Opus"))

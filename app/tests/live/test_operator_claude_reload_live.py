@@ -64,6 +64,8 @@ from scratch_board import WindowBoard, until  # noqa: E402
 
 TIME_LIMIT = 300
 WITHOUT_USER_SETTINGS = {"claudeCode": {"options": {"settingSources": []}}}
+# the Claude entry as the operator has it, at the lowest effort, so a proof on Haiku stays cheap
+CHEAP = {"claude": dict(agents.KNOWN["claude"], effort="low")}
 
 
 class TookTooLong(Exception):
@@ -140,6 +142,7 @@ class ReloadLive(unittest.TestCase):
         self.assertEqual(status, 200, "%s\nthe operator's log: %s" % (said, notes))
         print("\nstarted through the route in %.1f s: %s" % (time.monotonic() - began, json.dumps(said)))
         self.assertIn("haiku", said["model"].lower(), "the model is not Haiku")
+        self.assertRegex(said["name"], r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
         before = first[0]._running[lane]
         pgids.append(before.client.pgid)
         session = before.client.session_id
@@ -179,7 +182,8 @@ class ReloadLive(unittest.TestCase):
         self.assertIsNotNone(model)
         self.assertIn("haiku", model[1].lower(), "the model after the restart is not Haiku")
         entry = self.entry(operator_folder, lane)
-        self.assertEqual((entry["state"], entry["session"], entry["name"]), ("running", session, "haiku"))
+        self.assertEqual((entry["state"], entry["session"], entry["name"]), ("running", session, said["name"]))
+        self.assertEqual((entry["mode"], after.client.mode()), ("auto", "auto"))
 
         # -- asked for the word on another card
         card2 = board.new_card(lane, "The word")
@@ -211,7 +215,7 @@ class ReloadLive(unittest.TestCase):
         """An operator run in a thread of this test, as agent_operator.run does in the
         program: a Lanes on the record in folder, which run brings the agents back on.
         (lanes, stopping, thread), kept in runs."""
-        mine = lanes.Lanes(folder, board.base, board.key_file, home=str(board.home),
+        mine = lanes.Lanes(folder, board.base, board.key_file, table=CHEAP, home=str(board.home),
                            session_meta=WITHOUT_USER_SETTINGS, note=notes.append)
         stopping = threading.Event()
         thread = threading.Thread(target=agent_operator.run, args=(agent_operator.record(), mine, stopping), daemon=True)

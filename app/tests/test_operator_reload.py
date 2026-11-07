@@ -8,7 +8,14 @@ real process runs); its start again is a new Lanes on the same record.
   resume    an agent that offers session/resume is picked up with it, in the
             project's folder, asked for the model recorded again (it starts on
             another model, as a new program does) before any message, and not
-            told what it is a second time; the operator's own run brings it back
+            told what it is a second time; the operator's own run brings it back,
+            and the agent keeps the name it was given at its start
+  set up    a reloaded agent is set up again, model, then mode, then effort (a
+            new program starts in default mode at its default effort), and the
+            record says so; a record an earlier operator wrote, with the person's
+            name for the agent and no effort or mode, is brought back with that
+            name, at the default effort, in auto mode, and listens by its model's
+            class
   load      an agent that offers only session/load is picked up with that, and the
             history it sends back is read and thrown away: no turn and no token
             use in the record takes any of it
@@ -111,11 +118,12 @@ class Reload(unittest.TestCase):
         self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log)}
         self.made = []
 
-    def generation(self, **env):
+    def generation(self, entry=None, **env):
         """A Lanes on the shared record, with the scripted agent started with env
-        besides the test's own: the operator of one run of the program."""
+        besides the test's own, and entry's fields in its table entry: the
+        operator of one run of the program."""
         table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
-                          "env": {**self.env, **env}}}
+                          "env": {**self.env, **env}, **(entry or {})}}
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"})
@@ -148,11 +156,11 @@ class Reload(unittest.TestCase):
             return []
         return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
 
-    def models_seen(self):
-        """The model the agent was set to at each message, in order."""
+    def models_seen(self, what="model"):
+        """The model (or mode, or effort) the agent was set to at each message, in order."""
         if not self.prompts.exists():
             return []
-        return [json.loads(line)["model"] for line in self.prompts.read_text().splitlines()]
+        return [json.loads(line)[what] for line in self.prompts.read_text().splitlines()]
 
     def logged(self, key):
         if not self.log.exists():
@@ -178,7 +186,8 @@ class Reload(unittest.TestCase):
         card = self.say(lane, "First", "words of the first card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        started = self.entry(lane)["started"]
+        started, name = self.entry(lane)["started"], self.entry(lane)["name"]
+        self.assertRegex(name, r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
         self.ended(first, lane)
         self.assertEqual(self.entry(lane)["state"], "running")
 
@@ -201,15 +210,16 @@ class Reload(unittest.TestCase):
         self.assertEqual(second._running[lane].reloaded_by, "resume")
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["model"], entry["session"], entry["agent"], entry["name"]),
-                         ("running", "Haiku", "fake-session-1", "fake", "helper"))
+                         ("running", "Haiku", "fake-session-1", "fake", name))
         self.assertEqual(entry["started"], started)
         # nothing was said to the agent yet
         self.assertEqual(len(self.prompts_seen()), 2)       # its first message and the first card
 
         card2 = self.say(lane, "Second", "words of the second card")
         self.assertEqual(self.reply_of(card2), "ECHO: words of the second card")
-        self.assertEqual(self.board.card(card2)["agent"], "helper")
+        self.assertEqual(self.board.card(card2)["agent"], "haiku")
         self.assertEqual(self.models_seen(), ["haiku", "haiku", "haiku"])      # never on the model it starts on
+        self.assertEqual(self.models_seen("mode"), ["auto", "auto", "auto"])   # nor in the mode it starts in
         seen = self.prompts_seen()
         self.assertEqual(len(seen), 3)
         self.assertEqual(sum(INTRO_WORDS in p for p in seen), 1)         # told what it is once only
@@ -237,6 +247,44 @@ class Reload(unittest.TestCase):
         self.assertEqual(self.reply_of(card2), "ECHO: words of the second card")
         self.assertEqual(self.entry(lane)["usage"], {"used": 1234, "size": 200000})
         self.assertEqual(self.models_seen()[-1], "haiku")
+
+    def test_a_reloaded_agent_is_set_up_again_and_keeps_its_name(self):
+        lane, folder = self.lane("set-up-again")
+        settings = self.root / ("settings-%d.log" % self.n)
+        first = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume", FAKE_ACP_SETTINGS=str(settings))
+        first.start(lane, "fake", "", "haiku", str(folder), "Set up")
+        before = self.entry(lane)
+        self.assertEqual((before["effort"], before["mode"]), ("high", "auto"))
+        self.ended(first, lane)
+
+        second = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume", FAKE_ACP_SETTINGS=str(settings))
+        self.bring_back(second)
+        self.assertEqual(second.running(), [lane], second.notes)
+        sets = [tuple(json.loads(line)["set"]) for line in settings.read_text().splitlines()]
+        self.assertEqual(sets, [("model", "haiku"), ("mode", "auto"), ("effort", "high")] * 2)
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["started"], entry["effort"], entry["mode"]),
+                         (before["name"], before["started"], "high", "auto"))
+        card = self.say(lane, "After", "words after the reload")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the reload")
+        self.assertEqual((self.models_seen()[-1], self.models_seen("mode")[-1], self.models_seen("effort")[-1]),
+                         ("haiku", "auto", "high"))
+
+    def test_a_record_an_earlier_operator_wrote_is_brought_back_with_its_name(self):
+        lane, folder = self.lane("older-record")
+        entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": lane,
+                 "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": [],
+                 "started": 1793800000, "model": "Haiku", "usage": None, "state": "running", "reason": None}
+        (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
+        second = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume")
+        self.bring_back(second)
+        self.assertEqual(second.running(), [lane], second.notes)
+        kept = self.entry(lane)
+        self.assertEqual((kept["name"], kept["started"], kept["model"], kept["effort"], kept["mode"]),
+                         ("helper", 1793800000, "Haiku", "high", "auto"))
+        card = self.say(lane, "Older", "words for the older agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the older agent")
+        self.assertEqual(self.board.card(card)["agent"], "haiku")
 
     def test_an_agent_offering_neither_is_recorded_as_failed_with_the_reason(self):
         lane, folder = self.lane("neither")
@@ -535,8 +583,11 @@ class Plainly(unittest.TestCase):
         whole = {"lane": "demo", "agent": "fake", "name": "helper", "model": "Haiku", "folder": "/tmp/demo",
                  "session": "s1"}
         self.assertIsNone(mine._unusable(whole))
+        self.assertIsNone(mine._unusable({**whole, "effort": None, "mode": "auto"}))
         for key in ("lane", "name", "model", "folder", "session"):
             self.assertEqual(mine._unusable({**whole, key: None}), "agent record field missing or invalid: " + key)
+        for effort in ("", 3, "x\ny"):
+            self.assertEqual(mine._unusable({**whole, "effort": effort}), "agent record field missing or invalid: effort")
 
 
 LAUNCH_OLD = """

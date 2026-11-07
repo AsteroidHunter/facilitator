@@ -13,26 +13,51 @@ phone). Starting one:
     plain sentence, which goes to the operator's log as well;
   - fences the project's folder as the folder picker does (folders.py): its real
     path inside the home folder, no hidden folder, no link out of it;
-  - starts the agent's program (acp.py), opens a session in the folder, picks the
-    model, writes the record, and sends the agent a first message saying what it
-    is (INTRO);
+  - starts the agent's program (acp.py), opens a session in the folder, sets it
+    up (below), writes the record, and sends the agent a first message saying
+    what it is (INTRO);
   - then listens for the project's cards on its lane, one listen call for the
     project, and hands each card to the agent as it comes (cards.py): the next
     card is handed over as soon as the board gives it, even while the agent's
     last turn is still open, since the Claude agent queues a prompt and ends a
-    turn that is only held open for a worker.
+    turn that is only held open for a worker. The listen call names the agent
+    by its model's class (opus, sonnet, haiku, astra, ...; agent_names.py
+    beside this folder, the board's own rule), which the board shows on the
+    cards the agent answers.
+
+Setting a session up, after session/new and after every resume or load, goes
+model, then mode, then effort: a model switch can change the mode the agent
+allows, and the efforts it offers are the model's. The model is the one asked
+for, or the one recorded, or else the entry's default (agents.py: Opus 5.5 for
+Claude), found in the agent's live list; when the agent offers no such model it
+stays on its own default, with a line in the log. The mode is auto (the entry's
+mode). An agent that will not take it, or puts the session in another mode
+(the Claude agent uses Accept edits when the model has no auto mode), is put in
+Manual mode (the entry's manual_mode), never one that accepts edits or skips the
+asking, and the first reply it posts says so in one line of the operator's own
+(cards.MANUAL_LINE); an agent that takes neither is not started. The effort is
+the one recorded, or the entry's default (xhigh), when the model offers it; when
+it does not, the model's own default stays, with a line in the log.
+
+The agent's name is the lane, its model's class and the UTC time its
+conversation first started, as facilitator-opus-20261106_221351Z. It is made at
+the start, which opens a new conversation, and kept for as long as that
+conversation goes on: a reload keeps it.
 
 A refusal comes back to the board as the plain reason; nothing is recorded for
 one. A start that got as far as the program and then failed (the login, the
 model) is recorded as failed, with the reason.
 
 The record is agents.json in the operator's folder, for this account alone,
-written whole each time: per agent its name (the person's), which agent, the ACP
+written whole each time: per agent its name, which agent, the ACP
 conversation id, the lane and folder, the folder its program was started from
 (program_folder), the cards it has been handed (ids only), the cards whose
-turns are open now (working, ids only), when it started, the model, the last
-token use, and its state (running, stopped, failed with the reason). It holds
-no key and no message text.
+turns are open now (working, ids only), when it started (epoch seconds), the
+model (by its name), the effort (None when the model's own default stays), the
+mode, the last token use, and its state (running, stopped, failed with the
+reason). It holds no key and no message text. A record written by an earlier
+operator, with the person's name for an agent and no effort or mode, is brought
+back with that name, and set to the default effort.
 
 Each pin of an agent's package is installed in a folder of its own (agents.py),
 so an agent keeps running from its folder while a new pin installs beside it.
@@ -49,8 +74,9 @@ When the operator starts again (reload), every agent the record says was running
 is brought back: its program is started, initialized, and given its conversation
 again, with session/resume when the agent offers that (no history comes back),
 else with session/load (the whole history comes back and is read and thrown
-away), else the agent is recorded as failed, with that reason. The model is set
-again to the one recorded, and the agent is not told what it is a second time.
+away), else the agent is recorded as failed, with that reason. It is set up
+again with the model and effort recorded, and the agent is not told what it is
+a second time.
 The lane's claim on a card that was cut off still stands, since nothing answered
 it, so that card is handed to the agent again, with a line saying its earlier
 turn was lost. A card the lane no longer holds, with no words waiting on it, was
@@ -61,8 +87,16 @@ board, which hands it out on its own. A program that cannot come back, a folder
 that cannot be used any more and a conversation the agent no longer knows are
 each recorded as failed, with the reason.
 
+A card whose turn ends with no reply to post gets one plain line in its place
+(cards.finish_card), so the lane's claim on it is let go: the board keeps a claim
+for as long as the operator's listen call is in touch, so a claim nothing
+answered would be held for good. A reply the board could not be reached for is
+posted once it can be, or that line when there is none, while the lane still
+holds the card.
+
 Runs on python3 3.7 and newer, standard library only."""
 
+import importlib.util
 import json
 import os
 import re
@@ -76,10 +110,13 @@ import cards
 import folders
 from board import BACKOFF, KEY_FILE
 
+HERE = Path(__file__).resolve().parent
 RECORD_FILE = "agents.json"
 OPS = ("start", "stop")         # what the board may ask of this
 LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
-NAME_MAX = 24                   # characters in the person's name for an agent (the board keeps 24)
+CLASS_MAX = 16                  # characters of a model's class in an agent's name
+STAMP = "%Y%m%d_%H%M%S"         # the UTC time in an agent's name, which ends with Z
+NAME_MAX = 100 + 1 + CLASS_MAX + 1 + 15 + 1     # an agent's name for a lane of 100 characters
 MODEL_MAX = 64
 PROJECT_MAX = 80
 WAIT_SECONDS = 120              # one listen call
@@ -97,6 +134,43 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 
 Answer this first message with the single word: ready."""
+
+
+def _load_agent_names():
+    """The board's own rule for a model's class (agent_names.py, beside this
+    folder), read from its file, so this folder needs nothing on the import path."""
+    spec = importlib.util.spec_from_file_location("facilitator_agent_names", str(HERE.parent / "agent_names.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+agent_names = _load_agent_names()
+CLASSES = tuple(word for word, _ in agent_names.CLASSES)
+
+
+def now():
+    """Epoch seconds; one function, so a test can fix the clock."""
+    return time.time()
+
+
+def model_class(item):
+    """The class of a model the agent offers (item: its value, name and maybe
+    description): the first of opus, sonnet, astra, haiku and codex that its
+    name, id or description says (agent_names.agent_class), else its id cut to
+    letters and digits."""
+    item = item if isinstance(item, dict) else {}
+    for text in (item.get("name"), item.get("value"), item.get("description")):
+        found = agent_names.agent_class(text)
+        if found in CLASSES:
+            return found
+    plain = re.sub(r"[^a-z0-9]+", "", str(item.get("value") or item.get("name") or "").lower())
+    return plain[:CLASS_MAX] or "agent"
+
+
+def agent_name(lane, klass, started):
+    """lane-class-yyyymmdd_hhmmssZ, the time in UTC (facilitator-opus-20261106_221351Z)."""
+    return "%s-%s-%sZ" % (lane, klass, time.strftime(STAMP, time.gmtime(started)))
 
 
 class Refusal(Exception):
@@ -209,6 +283,8 @@ class Orchestrator:
         self.owner = owner              # the Lanes that holds it
         self.lane, self.agent, self.name, self.model = lane, agent, name, model
         self.folder, self.project = folder, project
+        self.word = None                # what the listen call names it by: its model's class
+        self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.api = cards.Board(owner.base, owner.key_file, owner.seal_file)
         self.stopping = threading.Event()
@@ -225,9 +301,9 @@ class Orchestrator:
 
     # -- starting
     def start(self, table):
-        """Start the program, open the session, pick the model, record it and
-        send the first message. Raises Refusal, with the program ended, when
-        it did not get as far as listening."""
+        """Start the program, open the session, set it up, name the agent,
+        record it and send the first message. Raises Refusal, with the program
+        ended, when it did not get as far as listening."""
         argv, env = self._launch(table)
         self.client = acp.Client(argv, self.folder, env, on_update=self._update, on_refused=self._refused)
         reason, recorded = None, False
@@ -235,12 +311,14 @@ class Orchestrator:
             self.client.start()
             self.client.initialize()
             self.client.new_session(self.folder, meta=self.owner.session_meta)
-            self.client.set_model(self.model)
-            model = self.client.model()
+            entry = table.get(self.agent) or {}
+            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None)
+            started = int(now())
+            self.name = agent_name(self.lane, self.word, started)
             self.owner.record.put({
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
-                "started": int(time.time()), "model": model[1] if model else self.model, "usage": None,
+                "started": started, "model": model, "effort": effort, "mode": mode, "usage": None,
                 "state": "running", "reason": None})
             recorded = True
             intro = self.client.prompt(INTRO.format(project=self.project, lane=self.lane), timeout=INTRO_SECONDS)
@@ -299,11 +377,65 @@ class Orchestrator:
                 self.client.resume_session(entry.get("session"), self.folder, how, meta=self.owner.session_meta)
             except acp.AcpError as problem:
                 return "session/%s failed: %s" % (how, _short(problem))
-            self.client.set_model(self.model)
+            known = table.get(self.agent) or {}
+            effort = entry["effort"] if "effort" in entry else known.get("effort")
+            model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
+            self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
             self.reloaded_by = how
         except acp.AcpError as problem:
             return _short(problem)
         return None
+
+    def _set_up(self, entry, model, effort, was):
+        """Set the session up: the model (the one asked for, else the entry's
+        default), then the mode, then the effort, as the top of this file says.
+        was is the mode recorded before a reload (None at a start). Returns the
+        model's name, the effort set (None when the model's own stays) and the
+        mode. Raises AcpError when the model asked for is not offered or the
+        agent takes neither mode."""
+        if model:
+            self.client.set_model(model)
+        elif entry.get("model"):
+            found = acp.model_named(self.client.config_options, entry["model"], entry.get("model_alias"))
+            if found is None:
+                self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
+                                % (entry["model"], self.lane))
+            else:
+                self.client.set_model(found[1])
+        item = acp.current_item(self.client.config_options, "model") or {}
+        self.word = model_class(item)
+        mode = self._mode(entry, was)
+        if effort is not None and effort not in self.client.offers("thought_level"):
+            self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
+            effort = None
+        if effort is not None:
+            self.client.set_option("thought_level", effort)
+        name = str(item.get("name") or item.get("value") or model or "")
+        return name[:MODEL_MAX] or "default", effort, mode
+
+    def _mode(self, entry, was):
+        """Put the session in the entry's mode (auto), else in its Manual mode,
+        which puts MANUAL_LINE on the first reply unless the record already said
+        so. The mode it is in; AcpError when it takes neither."""
+        wanted = entry.get("mode") or agents.MODE
+        manual = entry.get("manual_mode") or agents.MANUAL_MODE
+        try:
+            got = self.client.set_mode(wanted)
+        except acp.AcpError as problem:
+            got = "none (%s)" % _short(problem)
+        if got == wanted:
+            return wanted
+        self.owner.note("the agent is in %s mode, not %s, so it is put in %s mode (lane %s)"
+                        % (got, wanted, manual, self.lane))
+        try:
+            got = self.client.set_mode(manual)
+        except acp.AcpError as problem:
+            raise acp.AcpError("it could not be put in %s mode or %s mode: %s" % (wanted, manual, problem))
+        if got != manual:
+            raise acp.AcpError("it could not be put in %s mode or %s mode (it is in %s mode)" % (wanted, manual, got))
+        if was != manual:
+            self.notice = cards.Notice(cards.MANUAL_LINE)
+        return manual
 
     def _label(self, table):
         entry = table.get(self.agent)
@@ -384,7 +516,7 @@ class Orchestrator:
             self._take_up_again()
         while not self.stopping.is_set():
             try:
-                claim = cards.take_card(self.api, self.lane, self.name, WAIT_SECONDS)
+                claim = cards.take_card(self.api, self.lane, self.word, WAIT_SECONDS)
                 fails = 0
             except cards.BoardError as problem:
                 if self.stopping.is_set():
@@ -421,24 +553,29 @@ class Orchestrator:
 
     def _finish(self, claim, first, mine):
         card = claim["box"]
+        turns = []
+
+        def ended(turn):
+            turns.append(turn)
+            return turn
 
         def ask(text):
-            return self.client.prompt(text, timeout=None)
+            return ended(self.client.prompt(text, timeout=None))
 
         def newest():
             with self._handed_lock:
                 return self._handed.get(card) == mine
 
+        unreached = None
         try:
-            done = cards.finish_card(self.api, self.lane, claim, first.wait, ask, newest)
+            done = cards.finish_card(self.api, self.lane, claim, lambda: ended(first.wait()), ask, newest,
+                                     self.notice)
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
             return
         except cards.BoardError as problem:
-            if not self.stopping.is_set():
-                self.owner.note("an agent could not finish a card (%s)" % problem)
-            return
+            unreached = problem
         finally:
             with self._handed_lock:
                 if self._handed.get(card) == mine:
@@ -446,8 +583,50 @@ class Orchestrator:
             if not self.stopping.is_set():
                 # a turn cut off by the operator's own end stays in the record: it is handed over again
                 self.owner.record.end_turn(self.lane, card)
-        if done["why"] and not self.stopping.is_set():
+        if self.stopping.is_set():
+            return
+        if unreached is not None:
+            self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
+            self._post_later(card, mine, turns)
+        elif done["why"] and done["reply"] is not None:
+            self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place" % done["why"])
+        elif done["why"]:
             self.owner.note("an agent's card was left unposted: %s" % done["why"])
+
+    def _post_later(self, card, mine, turns):
+        """The board could not be reached, or refused a line, while a card was
+        finished: once it answers, and while the lane still holds the card and
+        it was not handed over again, the last turn's reply is posted, or the
+        line for a turn with none (cards.finish_card), or the line saying the
+        board turned the reply down when it does so again. Tries until then or
+        until the agent is stopped."""
+        last = turns[-1]
+        reply = last.last_message() if last.stop_reason == "end_turn" else ""
+        if last.stop_reason != "end_turn":
+            texts = [cards.stopped_line(last.stop_reason)]
+        elif not reply.strip():
+            texts = [cards.NO_MESSAGE_LINE]
+        else:
+            texts = [reply, cards.REFUSED_LINE]
+        fails = 0
+        while not self.stopping.is_set():
+            with self._handed_lock:
+                if self._handed.get(card) not in (None, mine):
+                    return          # handed over again: the newer turn answers it
+            try:
+                if cards.let_go(self.api, self.lane, card, texts[0]):
+                    self.owner.note("posted on a card once the board answered again")
+                return
+            except cards.Refused as problem:
+                texts.pop(0)
+                if not texts:
+                    self.owner.note("the board turned down the line put on a card in place of a reply (%s)" % problem)
+                    return
+                continue
+            except cards.BoardError:
+                pass
+            self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+            fails += 1
 
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
@@ -615,6 +794,9 @@ class Lanes:
             return bad % "name"
         if not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or _control(model):
             return bad % "model"
+        if "effort" in entry and entry["effort"] is not None and (
+                not isinstance(entry["effort"], str) or not entry["effort"] or _control(entry["effort"])):
+            return bad % "effort"
         if not isinstance(entry.get("folder"), str) or not os.path.isabs(entry["folder"]):
             return bad % "folder"
         if not isinstance(entry.get("session"), str) or not entry["session"]:
@@ -667,15 +849,16 @@ class Lanes:
 
     # -- start and stop
     def start(self, lane, agent, name, model, folder, project):
-        name, model, project = name.strip(), model.strip(), project.strip()
+        """Start the project's agent on the model asked for, or on the entry's
+        default when model is empty. name is not used: the operator names the
+        agent itself (agent_name)."""
+        model, project = model.strip(), project.strip()
         if not LANE.fullmatch(lane):
             raise Refusal("that is not a project")
         if agent not in self.table:
             raise Refusal("this operator does not know an agent called %s" % json.dumps(agent[:40]))
-        if not name or len(name) > NAME_MAX or _control(name):
-            raise Refusal("the agent's name must be 1 to %d characters" % NAME_MAX)
-        if not model or len(model) > MODEL_MAX or _control(model):
-            raise Refusal("the model must be named in 1 to %d characters" % MODEL_MAX)
+        if len(model) > MODEL_MAX or _control(model):
+            raise Refusal("the model must be named in at most %d characters" % MODEL_MAX)
         project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
         top = self.home if self.home is not None else folders.top()
         real, why = folders.named(folder, "", top)
@@ -689,7 +872,7 @@ class Lanes:
             self._starting.add(lane)
         if old is not None:
             old.end()       # one that failed on its own is cleared away
-        mine = Orchestrator(self, lane, agent, name, model, real, project)
+        mine = Orchestrator(self, lane, agent, None, model, real, project)
         with self._lock:
             self._loading[lane] = mine
         try:
@@ -704,9 +887,9 @@ class Lanes:
             self._starting.discard(lane)
             self._loading.pop(lane, None)
             self._running[lane] = mine
-        self.note("started an agent (%s)" % agent)
+        self.note("started an agent (%s, lane %s, as %s)" % (agent, lane, mine.name))
         self.tidy()
-        return {"state": "running", "agent": agent, "name": name, "model": (self.record.get(lane) or {}).get("model")}
+        return {"state": "running", "agent": agent, "name": mine.name, "model": (self.record.get(lane) or {}).get("model")}
 
     def stop(self, lane):
         with self._lock:

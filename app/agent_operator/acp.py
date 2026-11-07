@@ -11,8 +11,18 @@ the few steps the operator needs:
     client.initialize()
     client.new_session("/an/absolute/folder")
     client.set_model("haiku")
+    client.set_mode("auto")                 # the mode the agent is in after, which may differ
+    client.set_option("thought_level", "xhigh")
     turn = client.prompt("a message")      # turn.stop_reason, turn.messages
     client.close()
+
+The session's mode is tracked from the agent's answers and its updates
+(current_mode_update, and config_option_update for the mode option), since
+session/set_mode answers nothing and the agent may put the session in another
+mode than the one asked for: the Claude agent puts a session asked for "auto"
+in "acceptEdits" when the model does not support auto mode, says so with
+current_mode_update, and writes a line of its own beginning AUTO_UNAVAILABLE
+into the conversation, which no Turn keeps.
 
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
@@ -38,6 +48,7 @@ never written anywhere whole."""
 
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -55,6 +66,10 @@ STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
 TITLE_SHOWN = 120       # characters of a refused request's title that are kept
 METHOD_NOT_FOUND = -32601
+# how the Claude agent's own line saying it put the session in Accept edits in place of
+# auto mode begins (its session-mode.js, written as an agent message when the client
+# does not take notices)
+AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 
 
 class AcpError(Exception):
@@ -77,19 +92,30 @@ def clean_environment(extra=None, environ=None):
 
 def model_options(config_options):
     """The select options whose category is model, in the order given."""
-    return [o for o in config_options or [] if isinstance(o, dict) and o.get("category") == "model"
-            and isinstance(o.get("options"), list)]
+    return options_of(config_options, "model")
+
+
+def _items(option):
+    """The choices of a select option, grouped ones flattened: dicts with a
+    string value."""
+    found = []
+    for item in option.get("options") or []:
+        if isinstance(item, dict) and isinstance(item.get("options"), list):
+            found.extend(_items(item))
+        elif isinstance(item, dict) and isinstance(item.get("value"), str):
+            found.append(item)
+    return found
 
 
 def _values(option):
     """The (value, name) pairs of a select option, grouped ones flattened."""
-    found = []
-    for item in option.get("options") or []:
-        if isinstance(item, dict) and isinstance(item.get("options"), list):
-            found.extend(_values(item))
-        elif isinstance(item, dict) and isinstance(item.get("value"), str):
-            found.append((item["value"], str(item.get("name") or "")))
-    return found
+    return [(item["value"], str(item.get("name") or "")) for item in _items(option)]
+
+
+def options_of(config_options, category):
+    """The select options of a category (model, mode, thought_level, ...), in the order given."""
+    return [o for o in config_options or [] if isinstance(o, dict) and o.get("category") == category
+            and isinstance(o.get("options"), list)]
 
 
 def choose_model(config_options, wanted):
@@ -120,10 +146,49 @@ def choose_model(config_options, wanted):
 
 def current_model(config_options):
     """(value, name) of the model the agent is set to, or None."""
-    for option in model_options(config_options):
-        for value, name in _values(option):
-            if value == option.get("currentValue"):
-                return value, name
+    item = current_item(config_options, "model")
+    return (item["value"], str(item.get("name") or "")) if item is not None else None
+
+
+def current_item(config_options, category):
+    """The choice the agent is set to in the first option of a category (a dict
+    with value, name and maybe description), or None."""
+    for option in options_of(config_options, category):
+        for item in _items(option):
+            if item["value"] == option.get("currentValue"):
+                return item
+        return None
+    return None
+
+
+def _words(text):
+    return re.findall(r"[a-z]+|[0-9]+", str(text or "").lower())
+
+
+def names(text, wanted):
+    """Whether text names wanted: wanted's words and numbers, side by side and in
+    order, are among text's ("Opus 5.5" is named by "Opus 5.5 (1M context)" and
+    by "claude-opus-5-5", not by "Opus 5" or "Opus 15.5")."""
+    have, want = _words(text), _words(wanted)
+    return bool(want) and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
+
+
+def model_named(config_options, wanted, alias=None):
+    """(option id, value, name) of the model the agent offers that is wanted
+    (such as "Opus 5.5"): the one whose id is alias, when its name or
+    description names wanted; else the first whose id or name names it; else
+    None."""
+    for how in ("alias", "named"):
+        for option in model_options(config_options):
+            for item in _items(option):
+                value, name = item["value"], str(item.get("name") or "")
+                if how == "alias":
+                    found = alias is not None and value == alias and (
+                        names(name, wanted) or names(item.get("description"), wanted))
+                else:
+                    found = names(value, wanted) or names(name, wanted)
+                if found:
+                    return option.get("id"), value, name
     return None
 
 
@@ -176,6 +241,11 @@ class Turn:
         text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
         if not isinstance(text, str):
             return
+        if text.lstrip().startswith(AUTO_UNAVAILABLE):
+            # the agent's own line about the mode, not words of its reply: the
+            # operator says so on the card in its own words
+            self._last_chunk = False
+            return
         mid = update.get("messageId")
         mid = mid if isinstance(mid, str) and mid else None
         target = None
@@ -214,6 +284,7 @@ class Client:
         self.on_refused = on_refused        # called with the request's title when a permission request is refused
         self.session_id = None
         self.config_options = []
+        self.mode_id = None                 # the session's mode, from the agent's answers and updates
         self.capabilities = {}
         self.pgid = None
         self._proc = None
@@ -323,6 +394,8 @@ class Client:
                 if self._replaying:
                     return      # the history of a conversation being loaded: read, and thrown away
                 turn = self._turns[0] if self._turns else None
+            if params.get("sessionId") == self.session_id:
+                self._follow(update)
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
             if self.on_update is not None:
@@ -330,6 +403,26 @@ class Client:
                     self.on_update(params)
                 except Exception:
                     pass
+
+    def _follow(self, update):
+        """The session's options and mode, as the agent changes them."""
+        kind = update.get("sessionUpdate")
+        if kind == "config_option_update" and isinstance(update.get("configOptions"), list):
+            self._options(update["configOptions"])
+        elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
+            self.mode_id = update["currentModeId"]
+
+    def _options(self, config_options, modes=None):
+        """The session's options as the agent gave them, and its mode: the one in
+        modes (an answer's modes field) when given, else the mode option's."""
+        self.config_options = config_options or []
+        current = modes.get("currentModeId") if isinstance(modes, dict) else None
+        if not isinstance(current, str):
+            for option in options_of(self.config_options, "mode"):
+                current = option.get("currentValue")
+                break
+        if isinstance(current, str):
+            self.mode_id = current
 
     def _answer_request(self, message):
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
@@ -418,7 +511,8 @@ class Client:
         if not isinstance(result.get("sessionId"), str):
             raise AcpError("the agent gave no session id")
         self.session_id = result["sessionId"]
-        self.config_options = result.get("configOptions") or []
+        self.mode_id = None
+        self._options(result.get("configOptions"), result.get("modes"))
         return result
 
     def resume_session(self, session_id, folder, how, meta=None):
@@ -444,7 +538,8 @@ class Client:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
                 self._replaying = False
-        self.config_options = result.get("configOptions") or []
+        self.mode_id = None
+        self._options(result.get("configOptions"), result.get("modes"))
         return result
 
     def model(self):
@@ -456,14 +551,54 @@ class Client:
         Raises AcpError, and nothing is set, when there is none; and when the
         agent's answer does not show the choice as the current one."""
         option_id, value, _ = choose_model(self.config_options, wanted)
-        result = self.request("session/set_config_option",
-                              {"sessionId": self.session_id, "configId": option_id, "value": value})
-        if isinstance(result.get("configOptions"), list):
-            self.config_options = result["configOptions"]
+        self._set_config(option_id, value)
         now = self.model()
         if now is None or now[0] != value:
             raise AcpError("the agent did not switch to the %s model" % wanted)
         return now
+
+    def _set_config(self, option_id, value):
+        result = self.request("session/set_config_option",
+                              {"sessionId": self.session_id, "configId": option_id, "value": value})
+        if isinstance(result.get("configOptions"), list):
+            self._options(result["configOptions"])
+
+    def mode(self):
+        """The id of the mode the session is in, or None when the agent never said."""
+        return self.mode_id
+
+    def set_mode(self, mode_id):
+        """Ask the agent to put the session in mode_id (session/set_mode) and
+        return the mode it is in after, which may be another: the agent's
+        updates sent before its answer are read by then. Raises AcpError when
+        the agent refuses."""
+        self.request("session/set_mode", {"sessionId": self.session_id, "modeId": mode_id})
+        return self.mode_id
+
+    def option(self, category):
+        """The value the session is set to in the option of a category, or None."""
+        item = current_item(self.config_options, category)
+        return item["value"] if item is not None else None
+
+    def offers(self, category):
+        """The values the agent offers in the option of a category, in order."""
+        return [item["value"] for option in options_of(self.config_options, category) for item in _items(option)]
+
+    def set_option(self, category, value):
+        """Set the session's option of a category (thought_level for the effort,
+        say) to value, exactly as the agent names it. Raises AcpError, and nothing
+        is set, when the agent offers no such option or no such value; and when
+        its answer does not show the value as the current one."""
+        options = options_of(self.config_options, category)
+        if not options:
+            raise AcpError("the agent offers no %s option" % category)
+        if value not in [item["value"] for item in _items(options[0])]:
+            raise AcpError("the agent offers no %s %r (it offers: %s)"
+                           % (category, value, ", ".join(item["value"] for item in _items(options[0]))))
+        self._set_config(options[0].get("id"), value)
+        if self.option(category) != value:
+            raise AcpError("the agent did not set its %s to %s" % (category, value))
+        return value
 
     def start_prompt(self, text):
         """Send one prompt and return its Turn at once, not waiting for the
