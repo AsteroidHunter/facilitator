@@ -26,7 +26,8 @@ this test's own on the board's operator folder.
             words read that way stop the turn, the card queued behind it is sent
             again, and the words reach the agent as the card again; two requests
             on the card answered that way each take their own number, in order,
-            and the turn's reply is posted on the claim of both
+            and the turn's reply is posted on the claim of both; a number beside a
+            reminder the state does not show counts as No (cards.beside)
   refused   a request the board turns down is answered with the agent's
             first option that rejects once, never one that rejects always, and
             the turn is stopped when it offers none
@@ -330,6 +331,30 @@ class Permissions(unittest.TestCase):
         self.assertIsNone(self.entry(lane)["asking"])
         self.assertEqual(self.entry(lane)["working"], [])
 
+    def test_a_number_read_off_the_board_beside_a_reminder_counts_as_no(self):
+        with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
+            lane, _ = self.running("other-beside", FAKE_ACP_PERMISSION="both")
+            asking = self.say(lane, "Needs an OK", "run something please")
+            self.asked(asking)
+            other = self.say(lane, "Meanwhile", "a plain question")
+            self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
+            # a follow-up goes off on the card, which the board's state does not show
+            work = self.board.new_card(lane, "The work")
+            latest = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 30 * 86400))
+            status, made = self.board.call("POST", "/schedule?box=%s&agent=opus" % asking,
+                                           json.dumps({"text": "Check the logs again", "after": work, "latest": latest}))
+            self.assertEqual(status, 200, made)
+            status, marked = self.board.call("POST", "/work-done?box=%s&agent=opus" % work, "")
+            self.assertEqual((status, marked.get("posted")), (200, [made["id"]]), marked)
+            self.board.say(asking, "1")
+            self.reply_is(other, "ECHO: a plain question", 40)
+            self.assertTrue(until(lambda: len(self.rows(asking)) == 2, 40), self.rows(asking))
+            self.assertTrue(self.free(lane))
+        self.assertEqual(self.logged(), ["withdrawn"])
+        prompt = [p for p in self.prompts_seen() if p.startswith("Card %s:" % asking)][-1]
+        self.assertTrue(prompt.startswith("Card %s: Needs an OK\n\nMessage from the person:\n1\n\nFollow-up from "
+                                          "the board" % asking), prompt)
+
     # -- withdrawn by the agent
     def test_a_withdrawn_request_leaves_the_reply_posted_and_the_next_message_marked(self):
         lane, _ = self.running("withdrawn", FAKE_ACP_PERMISSION="both", FAKE_ACP_WITHDRAW="1")
@@ -516,6 +541,27 @@ class TurnedDown(unittest.TestCase):
                     self.assertFalse(mine._post_ask("m1", request))
                 self.assertEqual(post.call_count, 2)        # the full text, then the short one
                 self.assertEqual((answered, cancelled), ([picked], []) if picked else ([], [True]))
+
+
+class Beside(unittest.TestCase):
+    def test_a_widget_message_or_reminder_no_other_card_accounts_for_may_be_beside(self):
+        asking = {"id": "m1", "pendingTexts": ["1"], "queuePos": 1}
+        held = {"id": "m2", "pendingTexts": ["a question"], "pendingStates": ["delivered"]}
+        quiet = {"id": "m3", "pendingTexts": [], "queuePos": 0}
+        reminded = {"id": "m4", "pendingTexts": [], "queuePos": 2}
+        later = dict(held, pendingTexts=["a question", "and more"], pendingStates=["delivered", "sent"])
+        elsewhere = {"id": "m9", "owner": "another", "pendingTexts": ["x"], "queuePos": 1}
+        for boxes, queued, expected, case in (
+                ((asking, held, quiet, elsewhere), 1, False, "nothing else waits"),
+                ((asking, later, quiet), 2, False, "a message on the held card after its claim"),
+                ((asking, held, quiet), 2, True, "one that no other card accounts for"),
+                ((asking, held, reminded), 2, False, "one on a card with no message waiting"),
+                ((asking, held, reminded), 3, True, "more than the cards with no message account for"),
+                ((asking, held), None, True, "no count")):
+            with self.subTest(case):
+                state = {"busy": {"lane": "m2"}, "boxes": [dict({"owner": "lane"}, **box) for box in boxes]}
+                unread = {"queued": queued, "claimed": 1} if queued is not None else {}
+                self.assertEqual(cards.beside(state, unread, "lane", "m1"), expected)
 
 
 class Picked(unittest.TestCase):

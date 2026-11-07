@@ -460,6 +460,34 @@ def free_omni(board, lane):
     return best[1] if best is not None else None
 
 
+def beside(state, unread, lane, card):
+    """Whether a widget message or a reminder may wait on the card, which the
+    board's state (GET /state, read as state) does not show. unread is the
+    lane's GET /unread, which hands nothing over: its queued counts all that
+    waits in the lane outside its claim, so the messages the state shows
+    waiting outside the claim leave the widget messages and reminders. Each
+    card of the lane but this one and the one held that waits in the lane's
+    queue (queuePos) with no message holds one at least. True when those cards
+    do not account for them all, or when the count is not there."""
+    queued = unread.get("queued") if isinstance(unread, dict) else None
+    if not isinstance(queued, int):
+        return True
+    busy = state.get("busy") if isinstance(state.get("busy"), dict) else {}
+    messages = placed = 0
+    for box in state.get("boxes") or []:
+        if not isinstance(box, dict) or box.get("owner") != lane:
+            continue
+        texts = box.get("pendingTexts") or []
+        if box.get("id") == busy.get(lane):
+            # the messages the claim handed over are not waiting
+            messages += len(texts) - sum(1 for how in box.get("pendingStates") or [] if how == "delivered")
+            continue
+        messages += len(texts)
+        if not texts and box.get("queuePos") and box.get("id") != card:
+            placed += 1
+    return queued - messages > placed
+
+
 def new_omni(board, lane, op):
     """A new Omni ticket in the lane (POST /create), made once for the operation
     id op however often it is sent. Its id; BoardError when it was not made."""

@@ -123,11 +123,14 @@ request waited, which the agent works only after the waiting turn), the
 person's answer cannot be handed over, so the operator reads it off the
 board's state (GET /state) every WATCH_SECONDS and answers the same way. An
 answer read so for an earlier request on the card still waits there, first in
-line, so a later request is answered by the message after it. The claim of
-those answers, when the board hands it over later, becomes the turn's claim.
-A request the agent withdraws, or one lost to a restart (the record's asking
-survives it), leaves its card showing it: the next message there is handed to
-the agent with a line saying the request had ended, and what came.
+line, so a later request is answered by the message after it. The state shows
+no widget message and no reminder, so the lane's count of what waits (GET
+/unread, which hands nothing over) is read with it, and a number one may wait
+beside counts as No (cards.beside). The claim of those answers, when the
+board hands it over later, becomes the turn's claim. A request the agent
+withdraws, or one lost to a restart (the record's asking survives it), leaves
+its card showing it: the next message there is handed to the agent with a
+line saying the request had ended, and what came.
 
 Each step auto mode blocked adds one line to the reply posted on its turn's
 card (cards.blocked_lines). Steps from a turn that posts nothing go out on
@@ -982,7 +985,9 @@ class Orchestrator:
         request's card is not handed over (the lane holds one claim, and that
         card's turn waits behind the request): it is read off the board's state.
         The answers to the card's earlier requests read that way wait first in
-        line, so what comes after them answers this one."""
+        line, so what comes after them answers this one. A widget message or a
+        reminder the state cannot show may wait beside it (cards.beside): then
+        it counts as No, as it would if it were handed over."""
         with self._handed_lock:
             kept = self._kept
         if kept is None or (asking.hand is not None and kept[0] == asking.hand.mine):
@@ -1003,18 +1008,24 @@ class Orchestrator:
         if used and texts[:len(used)] == used:
             texts, bys = texts[len(used):], bys[len(used):]     # the answers before, still waiting for their claim
         if texts:
-            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True)
+            try:
+                status, unread = self.api.call("GET", "/unread", {"owner": self.lane}, timeout=60)
+            except cards.BoardError:
+                status = unread = None      # not read, or not sealed by an older board: unsure, so No
+            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True,
+                         beside=cards.beside(state, unread if status == 200 else None, self.lane, asking.card))
 
-    def _answer(self, asking, claim, early=False):
+    def _answer(self, asking, claim, early=False, beside=False):
         """The person answered the request asked on a card: claim is the claim the
         lane got on that card, or what waits on it, read off the board's state
-        (early). True when the claim was dealt with here."""
+        (early), where beside says a widget message or a reminder may wait with
+        it, which counts as No. True when the claim was dealt with here."""
         request, card, hand = asking.request, asking.card, asking.hand
         with self._ask_lock:
             if self._asking is not asking:
                 return False
             self._asking = None
-        number = cards.picked(claim, len(request.options))
+        number = None if beside else cards.picked(claim, len(request.options))
         if not (early and number is not None):
             # an answer read off the board's state is kept in the record until its claim comes, so
             # one cut off by a restart in between still reaches the agent with the line saying so
