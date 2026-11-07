@@ -1,9 +1,12 @@
-// The white between the answered panel and the answer's first line is the same
-// on every Mac card. The snap (snapCard in index.html) may only spend its line
-// remainder over the answer, pushing it down off the panel, when the answer runs
-// on past the bar. An answer that ends a line or two above the bar used to be
-// pushed down by up to a line, which made that card's gap visibly taller than
-// every other card's.
+// The answer on every Mac card runs on down to the fade over the bar's line, and
+// the white between the answered panel and the answer's first line is the same
+// on every card. The snap (snapCard in index.html) spends its line remainder at
+// the head of the answer's scroller, where the answered panel rides with the
+// answer, and never at its foot: a scroller lifted off the bar lifted the fade
+// with it, and on a card with the answered panel the answer dissolved up to a
+// line above the bar's line, over an empty band. An answer that ends a line or
+// two above the bar used to be pushed down off the panel by up to a line, which
+// made that card's gap visibly taller than every other card's.
 // snapCard runs out of index.html over a small fake card whose answer lines are
 // rectangles at fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
@@ -27,6 +30,7 @@ function fnSource(signature: string) {
 }
 
 const LINE = 27.9;          // the answer's 18px type on a 1.55 line
+const LINE_LARGE = 33.48;   // the same at the Text size stop of 1.2
 const HALF_LEADING = 2.25;  // the text box sits this far inside its line box
 const ASCENT = 18, INK_ASCENT = 13.3, INK_DESCENT = 4;
 const VIEW = { top: 230, bottom: 860 };
@@ -35,15 +39,15 @@ const CLEAR = 3.5;          // the answer's own clear air over the bar
 const PANEL_BOTTOM = 344, MARK_ROOM = 17, SEAT_STEP = 8.55;
 const SEAT_BOTTOM = PANEL_BOTTOM + MARK_ROOM + SEAT_STEP;
 
-function card(lineCount: number) {
+function card(lineCount: number, line = LINE) {
   const style = (): Record<string, string> => ({});
   const rect: (r: { top: number; bottom: number }) => () => { top: number; bottom: number; height: number } = r => () => ({ ...r, height: r.bottom - r.top });
   const lines = Array.from({ length: lineCount }, (_, i) => {
-    const top = SEAT_BOTTOM + i * LINE + HALF_LEADING;
+    const top = SEAT_BOTTOM + i * line + HALF_LEADING;
     return { top, bottom: top + 23.4, height: 23.4 };
   });
   const text = { rects: lines };
-  const first = { getBoundingClientRect: () => ({ height: lineCount * LINE }), rects: lines };
+  const first = { getBoundingClientRect: () => ({ height: lineCount * line }), rects: lines };
   const reply = { style: style(), children: [first], textContent: "Invented answer", text };
   const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect(VIEW) };
   const answ = { classList: { contains: () => false }, getBoundingClientRect: rect({ top: 230, bottom: PANEL_BOTTOM }) };
@@ -53,7 +57,7 @@ function card(lineCount: number) {
   const box: { classList: { contains: (c: string) => boolean }; querySelector: () => typeof head } = { classList: { contains: c => c === "sel" }, querySelector: () => head };
   const el = { box, reply, replyview: view, answ, answwrap, pendwrap, sentwrap: null, titleEl: { style: style() } };
   const computed = new Map<object, Record<string, string>>([
-    [reply, { lineHeight: LINE + "px", font: "18px sans-serif" }],
+    [reply, { lineHeight: line + "px", font: "18px sans-serif" }],
     [view, { marginBottom: CLEAR + "px", paddingTop: "0px" }],
     [answ, { marginBottom: MARK_ROOM + "px" }],
   ]);
@@ -74,23 +78,28 @@ function card(lineCount: number) {
   vm.runInContext(fnSource("function snapCard(){"), context);
   context.snapCard();
   const room = (VIEW.bottom - VIEW.top) - context.boxBand() - (SEAT_BOTTOM - 230);
-  return { reply, view, remainder: room % LINE };
+  const remainder = room % line;
+  // the nearer whole line, as the snap spends it
+  return { reply, view, spent: remainder > line / 2 ? remainder - line : remainder };
 }
 
 test("an answer that ends a line or two above the bar is not pushed down off the panel", () => {
   // fifteen lines: the last one's ink ends 55.6px over the bar, under two lines,
-  // where the old two-line rule still counted the white as a boundary to even out
-  const { reply, view, remainder } = card(15);
-  assert.equal(parseFloat(reply.style.marginTop) || 0, 0, "the answer was pushed down off the panel");
-  assert.equal(view.style.marginBottom, (CLEAR + remainder).toFixed(2) + "px",
-    "the whole remainder does not go under the answer");
+  // where an older two-line rule still counted the white as a boundary to even out
+  const { reply, view, spent } = card(15);
+  assert.equal(reply.style.marginTop, "", "the answer was pushed down off the panel");
+  assert.equal(view.style.marginBottom, "", "the answer's scroller was lifted off the bar");
+  assert.equal(view.style.marginTop, spent.toFixed(2) + "px", "the remainder is not spent at the head of the scroller");
 });
 
-test("an answer that runs on past the bar still shares the remainder with the white under the panel", () => {
-  // twenty-five lines run past the bar, so the white over its last visible line
-  // is a boundary and the snap evens the two out as before
-  const { reply, view, remainder } = card(25);
-  const upper = parseFloat(reply.style.marginTop);
-  assert.ok(upper > 0.5 && upper < remainder, `upper share ${upper} of ${remainder}`);
-  assert.equal(parseFloat(view.style.marginBottom).toFixed(2), (CLEAR + remainder - upper).toFixed(2));
+test("an answer that runs on past the bar keeps its fade on the bar's line at every text size", () => {
+  // twenty-five lines run past the bar. the remainder used to be shared between
+  // the white under the panel and a lift of the scroller's foot, and the lift
+  // raised the fade off the bar's line by as much as it took
+  for (const line of [LINE, LINE_LARGE]) {
+    const { reply, view, spent } = card(25, line);
+    assert.equal(reply.style.marginTop, "", `the answer was pushed down off the panel on a ${line}px line`);
+    assert.equal(view.style.marginBottom, "", `the answer's scroller was lifted off the bar on a ${line}px line`);
+    assert.equal(view.style.marginTop, spent.toFixed(2) + "px", `the remainder is not spent at the head of the scroller on a ${line}px line`);
+  }
 });

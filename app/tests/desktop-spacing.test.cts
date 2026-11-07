@@ -171,7 +171,7 @@ async function geometry(page: DesktopSpacingPage, label: string){
       top:visibleFirstInkTop - visibleAnswerBottom,
       bottom:pendingTop - visibleLastInkBottom,
       upperShare:parseFloat(el.reply.style.marginTop) || 0,
-      lowerShare:(parseFloat(el.replyview.style.marginBottom) || 0) -
+      lowerShare:(parseFloat(getComputedStyle(el.replyview).marginBottom) || 0) -
         parseFloat(getComputedStyle(el.replyview).getPropertyValue("--replyair")),
       visibleAnswerBottom, markRoom, firstLine:{top:firstInk.top,bottom:firstInk.bottom},
       lastLine:lastLine && {top:lastLine.top,bottom:lastLine.bottom},
@@ -203,51 +203,28 @@ async function geometry(page: DesktopSpacingPage, label: string){
   return result;
 }
 
-async function showFormerSpacing(page: import("puppeteer-core").Page){
-  await page.evaluate(id => {
-    // the snap now spends its upper share on the prose block's top margin and its
-    // lower share on the scroller's own bottom margin. put the whole remainder
-    // back above the answer to recover the former, unbalanced spacing.
-    const el = els[id];
-    const view = el.replyview || el.reply;
-    const base = parseFloat(getComputedStyle(view).getPropertyValue("--replyair"));
-    const upper = parseFloat(getComputedStyle(el.reply).marginTop) || 0;
-    const lower = (parseFloat(getComputedStyle(view).marginBottom) || 0) - base;
-    el.reply.style.marginTop = (upper + Math.max(0, lower)).toFixed(2) + "px";
-    view.style.marginBottom = base.toFixed(2) + "px";
-  }, cardId);
-}
-
 for (const [label, width, height] of [["desktop-1440",1440,900], ["desktop-1728",1728,1117], ["desktop-1200",1200,800]] as const) {
-  test(`${label}: upper and lower response gaps share the line-grid remainder`, async () => {
+  test(`${label}: the snap neither lifts the answer off the waiting box nor pushes it off the panel`, async () => {
     const page = await open(width, height);
     const measured = await geometry(page, label);
     const gaps = measured.visibleInkGaps;
-    // the snap may only give the answer room under the panel, never pull it up
-    // under it, so the gaps are level whenever it spent any on the upper side;
-    // when it spent none, the white above is already the larger of the two
-    if (gaps.upperShare > 0.5)
-      assert.ok(Math.abs(gaps.top - gaps.bottom) <= 1.1, JSON.stringify(gaps));
-    else
-      assert.ok(gaps.bottom <= gaps.top + 1.1, JSON.stringify(gaps));
+    // the line-grid remainder is spent at the head of the scroller, which the
+    // answered panel rides in, so neither share is written any more: a lifted
+    // foot lifted the fade off the waiting box and left an empty band over it
+    assert.equal(gaps.upperShare, 0, JSON.stringify(gaps));
+    assert.ok(Math.abs(gaps.lowerShare) < 0.01, JSON.stringify(gaps));
     assert.ok(gaps.top < measured.lineHeight, JSON.stringify(gaps));
     if (SHOTS) { await mkdir(SHOTS, {recursive:true}); await page.screenshot({path:path.join(SHOTS, `${label}-after.png`)}); }
-    await showFormerSpacing(page);
-    const before = await geometry(page, label + "-before");
-    assert.ok(before.topGap >= measured.topGap, JSON.stringify({before, measured}));
-    if (SHOTS) await page.screenshot({path:path.join(SHOTS, `${label}-before.png`)});
     await page.close();
   });
 }
 
-test("wherever the line grid leaves the upper side room, the gaps around the response are level", async () => {
+test("wherever the line grid leaves the remainder, the answer's foot stays on the waiting box", async () => {
   const page = await open(1440, 900);
-  let roomy = 0;
+  const tops: number[] = [];
   // each step of extra air under the panel moves the answer's lines to another
-  // place on the grid, so the sweep reaches places where the white below is the
-  // larger and the remainder holds enough to level the two. the upper share is
-  // put back into the white below before asking, since a snap that has already
-  // levelled the gaps would otherwise never count as having had room to do it
+  // place on the grid, so the sweep reaches every size of remainder, the size
+  // that once lifted the answer's foot by up to a line among them
   for (let extra = 0; extra < 28; extra += 2) {
     await page.evaluate((id, extra) => {
       els[id].answwrap.style.paddingBottom = `calc(var(--sp-s) + ${extra}px)`;
@@ -255,17 +232,16 @@ test("wherever the line grid leaves the upper side room, the gaps around the res
     }, cardId, extra);
     await wait(100);
     const gaps = (await geometry(page, `desktop-1440-grid-${extra}`)).visibleInkGaps;
-    const wanted = (gaps.bottom - gaps.top) / 2 + gaps.upperShare;
-    if (wanted > 1.1 && gaps.upperShare + gaps.lowerShare >= wanted) {
-      roomy++;
-      assert.ok(Math.abs(gaps.top - gaps.bottom) <= 1.1, JSON.stringify({ extra, gaps }));
-    }
+    assert.equal(gaps.upperShare, 0, JSON.stringify({ extra, gaps }));
+    assert.ok(Math.abs(gaps.lowerShare) < 0.01, JSON.stringify({ extra, gaps }));
+    tops.push(gaps.top - extra);
   }
-  assert.ok(roomy > 0, "the sweep never reached a place where the snap had room to level the gaps");
+  // and the white under the panel is the panel's own at every remainder
+  assert.ok(Math.max(...tops) - Math.min(...tops) <= 1.1, JSON.stringify(tops));
   await page.close();
 });
 
-test("short invented response keeps the same balanced boundary spacing", async () => {
+test("short invented response keeps the white under the panel under a line", async () => {
   const page = await open(1440, 900);
   await page.evaluate(id => {
     const reply = els[id].reply;
