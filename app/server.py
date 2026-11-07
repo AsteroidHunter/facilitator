@@ -1085,6 +1085,21 @@ Endpoints:
                                answers unreadable: true. At most 8 listings and
                                new folders are under way at once; past that,
                                after 2 seconds, the board answers 503
+  GET  /trust?path=P[&machine=M] -> whether the board trusts agents it starts
+                               to work in folder P (see "folder trust"), which
+                               the folder picker asks before a chosen folder
+                               becomes a project, and asks the person Claude
+                               Code's own question when it does not: {path,
+                               trusted}. A folder of this Mac is trusted when
+                               the board's record or Claude Code's own record
+                               (read only) says so; a folder on server M when
+                               the board's record does. P is read as /project
+                               reads its body, and refused (400) the same way
+  POST /trust[?machine=M]   -> body = a folder, as /project's: the person said
+                               yes to that question, so the board records the
+                               folder as trusted (data/state.json,
+                               trusted_folders). {ok, path}. Only the board's
+                               own pages ask this; an agent is refused (403)
   GET  /tokens/daily?days=N -> the tokens the local coding agents spent per
                                day, what the home page's charts draw: the last
                                N days (1 to 3660, 365 when absent) ending today,
@@ -3166,12 +3181,15 @@ def _terminal_on_lane(ow: str) -> bool:
 # itself with the reason and starts nothing more there until something newer
 # comes. A server's project is never wanted. The operator's held poll is woken
 # when a lane becomes wanted (_wanted_watch), so a start begins at once.
+# Each also says whether the board trusts the lane's folder (trusted, see
+# "folder trust"): its own record, or Claude Code's, which is read outside the
+# lock (_wanted_now). The operator starts no agent in a folder that is not.
 WANTED_LOOK = 1.0   # seconds between looks for a lane that became wanted with no change to the board
 
 
 def _wanted_lanes() -> list:
-    """[{lane, folder, project, since}] for each lane wanted now, in lane
-    order. Callers hold _lock."""
+    """[{lane, folder, project, since, trusted}] for each lane wanted now, in
+    lane order, trusted as the board's own record says. Callers hold _lock."""
     since = _state.get("autostart_since")
     if not isinstance(since, (int, float)) or not _state["inbox"]:
         return []
@@ -3196,13 +3214,19 @@ def _wanted_lanes() -> list:
         if _state["busy"].get(ow) is not None or _waiters.get(ow, 0) > 0 or _terminal_on_lane(ow):
             continue
         out.append({"lane": ow, "folder": str(folders[ow]), "project": str(names.get(ow) or ow),
-                    "since": newest[ow]})
+                    "since": newest[ow], "trusted": _trusted_by_board("", str(folders[ow]))})
     return out
 
 
 def _wanted_now() -> list:
+    """The wanted lanes, a folder the board's record does not trust looked up
+    in Claude Code's own record, outside the lock."""
     with _lock:
-        return _wanted_lanes()
+        wanted = _wanted_lanes()
+    for w in wanted:
+        if not w["trusted"]:
+            w["trusted"] = _claude_trusts(w["folder"])
+    return wanted
 
 
 # ---- who may ask the board's own port ------------------------------------------
@@ -4261,6 +4285,17 @@ def _migrate() -> None:
                            if isinstance(ow, str) and kind in ("operator", "terminal")}
     if not isinstance(_state.get("autostart_since"), (int, float)):
         _state["autostart_since"] = time.time()
+    # folder trust (2026-11-07): the folders agents the board starts may work in
+    # (see "folder trust"). A board that never saved the record trusts every
+    # lane's folder it has now, so no project from before is asked again; an
+    # entry that is not one is dropped
+    kept = _state.get("trusted_folders")
+    if not isinstance(kept, list):
+        _state["trusted_folders"] = _trust_existing()
+    else:
+        _state["trusted_folders"] = [e for e in kept if isinstance(e, dict) and isinstance(e.get("dir"), str)
+                                     and e["dir"] and e.get("source") in TRUST_SOURCES
+                                     and isinstance(e.get("server", ""), str)]
     # the last push that actually worked (2026-09-03): null, like an absent
     # field, means none ever has, which is the truthful reading of older state
     _state.setdefault("push_last_ok", None)
@@ -13461,6 +13496,220 @@ def _post_create(q: Query, text: str):
         return 200, {**result, "rev": _state["rev"], "card": _phone_box(made)}
 
 
+# ---- folder trust ------------------------------------------------------------------
+# A project can carry settings that run as the person: hooks and an env block in
+# its .claude/settings.json, tool servers in its .mcp.json. Claude Code asks
+# whether the person trusts a folder the first time it opens there, but an agent
+# the board starts through ACP is never asked, and codex-acp marks its session
+# folder trusted by itself. So the board asks instead, in its folder picker,
+# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# a new project and before that project's board opens, and keeps the answer.
+# This Mac's operator starts an agent only in a folder the board trusts
+# (_wanted_lanes, and lanes.py).
+#
+# The board's record is _state["trusted_folders"], beside its projects: one
+# entry per folder, {dir, server (only for a folder on one of the owner's
+# servers), source, at}. source is "existing" for a lane's folder the board
+# already had when it first ran with this (so nothing from before is asked
+# again), "accepted" for a folder the person trusted in the picker, and
+# "sample" for the sample project's folder the board made itself. A folder on
+# this Mac is kept by its real path; a server's by the real path its link named.
+# A folder on this Mac is also trusted when Claude Code's own record says so
+# (_claude_trusts); that record is only ever read.
+TRUST_SOURCES = ("existing", "accepted", "sample")
+TRUSTED_KEPT = 5000                  # entries the record holds; past that the oldest accepted go
+CLAUDE_TRUST_FLAG = "hasTrustDialogAccepted"
+CLAUDE_CONFIG_MAX = 64 * 1024 * 1024     # bytes of Claude Code's record read at most
+_claude_read: dict = {"key": None, "trusted": frozenset()}
+
+
+def _trust_dir(server: str, folder: str) -> str:
+    """How the record keeps a folder: a server's as its link named it, one on
+    this Mac by its real path."""
+    if server:
+        return folder
+    try:
+        return os.path.realpath(folder)
+    except (OSError, ValueError):
+        return folder
+
+
+def _trusted_by_board(server: str, folder: str) -> bool:
+    """Whether the board's own record trusts the folder. Callers hold _lock."""
+    want = _trust_dir(server, folder)
+    return any(isinstance(e, dict) and e.get("dir") == want and (e.get("server") or "") == (server or "")
+               for e in _state.get("trusted_folders") or ())
+
+
+def _trust(server: str, folder: str, source: str) -> bool:
+    """Record the folder as trusted; False when it already was. Callers hold
+    _lock and save."""
+    if _trusted_by_board(server, folder):
+        return False
+    kept = _state.setdefault("trusted_folders", [])
+    entry = {"dir": _trust_dir(server, folder), "source": source, "at": round(time.time(), 3)}
+    if server:
+        entry["server"] = server
+    kept.append(entry)
+    while len(kept) > TRUSTED_KEPT:
+        oldest = next((i for i, e in enumerate(kept) if e.get("source") == "accepted"), 0)
+        del kept[oldest]
+    return True
+
+
+def _trust_existing() -> list:
+    """The record a board starts with the first time it runs with folder trust:
+    every lane's folder it has now, this Mac's and the servers', as existing."""
+    out, seen, now = [], set(), round(time.time(), 3)
+    servers = {p.get("id"): p.get("server") for p in _state.get("projects", []) if isinstance(p, dict)}
+    for lane, folder in _lane_pwds().items():
+        if not isinstance(folder, str) or not folder:
+            continue
+        server = servers.get(lane) or ""
+        key = (server, _trust_dir(server, folder))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"dir": key[1], "source": "existing", "at": now, **({"server": server} if server else {})})
+    return out
+
+
+def _claude_config_file() -> Path:
+    """Claude Code's own record of the folders a person trusts, the file Claude
+    Code itself keeps it in (read from its 2.1.316 build): .config.json in its
+    folder (CLAUDE_CONFIG_DIR, else ~/.claude) when that is a file with
+    something in it, else .claude.json in CLAUDE_CONFIG_DIR, else
+    ~/.claude.json."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = Path(root).expanduser() if root else None
+    legacy = (base or Path.home() / ".claude") / ".config.json"
+    try:
+        if legacy.is_file() and legacy.stat().st_size > 0:
+            return legacy
+    except OSError:
+        pass
+    return (base or Path.home()) / ".claude.json"
+
+
+def _claude_trusted_set() -> frozenset:
+    """The folders Claude Code's record marks trusted (projects, each entry's
+    hasTrustDialogAccepted true), read again only when the file changed. Read
+    only: the board never writes there."""
+    p = _claude_config_file()
+    try:
+        st = p.stat()
+    except OSError:
+        return frozenset()
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    if _claude_read["key"] == key:
+        return _claude_read["trusted"]
+    data = None
+    if st.st_size <= CLAUDE_CONFIG_MAX:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            data = None
+    projects = data.get("projects") if isinstance(data, dict) else None
+    trusted = frozenset(k for k, v in (projects.items() if isinstance(projects, dict) else ())
+                        if isinstance(k, str) and isinstance(v, dict) and v.get(CLAUDE_TRUST_FLAG) is True)
+    _claude_read.update(key=key, trusted=trusted)
+    return trusted
+
+
+def _repo_top(at: Path) -> Path | None:
+    """The top folder of the git repository at is in, or None."""
+    for d in (at, *at.parents):
+        try:
+            if (d / ".git").exists():
+                return d
+        except OSError:
+            return None
+    return None
+
+
+def _claude_trusts(folder: str) -> bool:
+    """Whether Claude Code's own record says the person trusts this folder of
+    this Mac: its entry says so, or the entry of a folder above it does, up to
+    the top of the git repository it is in (to the top of the disk when it is in
+    none), the way Claude Code looks a folder up."""
+    trusted = _claude_trusted_set()
+    if not trusted:
+        return False
+    try:
+        at = Path(os.path.realpath(folder))
+    except (OSError, ValueError):
+        return False
+    top = _repo_top(at)
+    while True:
+        if str(at) in trusted:
+            return True
+        if at == top or at.parent == at:
+            return False
+        at = at.parent
+
+
+def _folder_here(text: str) -> Path | None:
+    """A folder of this Mac named for a project or for trust, as /project reads
+    one: its real path, a folder inside home, at most FOLDER_PATH_MAX bytes."""
+    if not text or len(text.encode("utf-8", "surrogatepass")) > FOLDER_PATH_MAX:
+        return None
+    try:
+        d = Path(text).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return d if d.is_dir() and _inside(d, _home()) else None
+
+
+def _trust_folder_of(q: Query, text: str):
+    """(status, server id, real path) for the folder a trust request names: one
+    of this Mac's, or with machine= one on the owner's server, read there by its
+    link as /project reads it. A refusal is (status, None, answer)."""
+    machine = q.one("machine")
+    if not machine or machine == "this":
+        d = _folder_here(text)
+        if d is None:
+            return 400, None, {"error": "body must be a folder under home"}
+        return 200, "", str(d)
+    if _remote is None:
+        return 400, None, {"error": "no such machine"}
+    if len(text.encode("utf-8", "surrogatepass")) > FOLDER_PATH_MAX:
+        return 400, None, {"error": "that path is too long"}
+    status, found = _remote.describe(machine, text)
+    if status != 200 or not isinstance(found, dict):
+        return status, None, found
+    return 200, machine, found["path"]
+
+
+def _get_trust(q: Query, _):
+    """GET /trust?path=P[&machine=M]: whether the board trusts agents it starts
+    to work in that folder, which the folder picker asks before it lets a folder
+    become a project. {path, trusted}."""
+    status, server, found = _trust_folder_of(q, q.one("path"))
+    if server is None:
+        return status, found
+    with _lock:
+        trusted = _trusted_by_board(server, found)
+    if not trusted and not server:
+        trusted = _claude_trusts(found)
+    return 200, {"path": found, "trusted": trusted}
+
+
+def _post_trust(q: Query, text: str):
+    """POST /trust[?machine=M], body the folder: the person said yes to Claude
+    Code's question in the folder picker, so the board keeps the folder as
+    trusted. Only a page of the board's own asks this: an agent is refused."""
+    if q.agent:
+        return 403, {"error": "only the board's own page records that a folder is trusted"}
+    status, server, found = _trust_folder_of(q, text)
+    if server is None:
+        return status, found
+    with _lock:
+        if _trust(server, found, "accepted"):
+            _info("trust", place="server" if server else "this")
+            _save()
+    return 200, {"ok": True, "path": found}
+
+
 def _post_project_route(q: Query, text: str):
     """/project for a folder on this Mac, or with machine= for a folder on
     one of the owner's servers. The server is asked about its folder before
@@ -14743,13 +14992,17 @@ def _sample_folder() -> str:
         return str(root)
 
 
-def _sample_lane(path: str):
+def _sample_lane(path: str, made: bool = False):
     """The sample's lane, marked sample: the one already marked, or a new one
     on its folder. Looked for and made in one hold of the lock, so two runs
-    at once make one. Answers as _post_project does."""
+    at once make one. A folder the board made just now, holding only its own
+    files, is trusted (see "folder trust"). Answers as _post_project does."""
     with _lock:
+        trusted = made and _trust("", path, "sample")
         for p in _state.get("projects", []):
             if isinstance(p, dict) and p.get("sample"):
+                if trusted:
+                    _save()
                 return 200, {"ok": True, "id": p["id"]}
         return _post_project(Query({"name": [SAMPLE_NAME]}), path, sample=True)
 
@@ -14769,7 +15022,7 @@ def _post_onboarding_sample(q: Query, _):
     _info("sample", made=made)
     # resolved, the way POST /project keeps a lane's folder
     path = str(root.resolve())
-    status, lane = _run_state_request(_sample_lane, path)
+    status, lane = _run_state_request(_sample_lane, path, made)
     if status != 200:
         return status, lane
     return 200, {"ok": True, "path": path, "made": made, "id": lane["id"]}
@@ -16063,7 +16316,7 @@ _last_overload: dict = {}
 # answers that a command loop or a waking phone depends on, and the two that
 # stay open, which hold seats of their own (WAIT_SLOTS, STREAM_SLOTS)
 UNCOUNTED_GETS = frozenset({"/unread", "/op", "/fresh", "/wait", "/events", "/push/key", "/worktrees",
-                            "/dirs", "/machines", "/upload",
+                            "/dirs", "/machines", "/trust", "/upload",
                             "/remote/servers"})
 
 
@@ -16253,6 +16506,8 @@ ROUTES = [
     Route("/machines", _endpoint(_get_machines), methods=["GET"]),
     Route("/dirs", _endpoint(_get_dirs), methods=["GET"]),
     Route("/mkdir", _endpoint(_post_mkdir, "text"), methods=["POST"]),
+    Route("/trust", _endpoint(_get_trust), methods=["GET"]),
+    Route("/trust", _endpoint(_post_trust, "text"), methods=["POST"]),
     Route("/uploads/{rest:path}", _endpoint(_get_upload), methods=["GET"]),
     Route("/laneimg/{rest:path}", _endpoint(_get_laneimg), methods=["GET"]),
     # the vendored editor, one prebuilt file beside index.html. The page

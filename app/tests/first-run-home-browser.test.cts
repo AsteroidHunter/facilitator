@@ -212,7 +212,8 @@ test("a folder added on the home page becomes the one project tab and leaves hom
   const { page, context } = await openBoard(boards.fresh);
   try {
     // the board's folder picker: the copy's own home folder, the chosen
-    // folder's path typed in its field, then Choose
+    // folder's path typed in its field, then Choose, and Yes on Claude Code's
+    // trust question, which a folder the copy has never trusted is asked
     await page.click("#npstart");
     await page.waitForFunction(() => globalThis.FolderPicker?.isOpen() && document.querySelector(".fp-panel [data-f=path]"), { timeout: 15000 });
     await page.evaluate(p => { const f = document.querySelector<HTMLInputElement>(".fp-panel [data-f=path]"); f!.focus(); f!.value = p; }, boards.fresh.chosen);
@@ -220,6 +221,8 @@ test("a folder added on the home page becomes the one project tab and leaves hom
     await page.waitForFunction(() => document.querySelector(".fp-panel .fp-loc .fp-nm")?.textContent === "chosen-folder" &&
       !document.querySelector<HTMLButtonElement>(".fp-panel .fp-go")!.disabled, { timeout: 15000 });
     await page.click(".fp-panel .fp-go");
+    await page.waitForSelector(".fp-panel [data-a=trust]:not(:disabled)", { timeout: 15000 });
+    await page.click(".fp-panel [data-a=trust]");
     await page.waitForFunction(() => document.querySelectorAll("#tabbar .ptab").length === 1, { timeout: 15000 });
     await new Promise(resolve => setTimeout(resolve, 800));
     const got = await facts(page);

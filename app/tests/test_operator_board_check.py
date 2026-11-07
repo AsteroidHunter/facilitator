@@ -154,7 +154,8 @@ class SquatterIgnored(unittest.TestCase):
             {"id": "2-bbbb", "op": "dirs", "args": [str(self.home), ""]},
             {"id": "3-cccc", "op": "mkdir", "args": [str(self.allowed), "made-by-squatter"]},
         ]
-        self.wanted = [{"lane": "squat", "folder": str(self.allowed), "project": "Squat", "since": time.time()}]
+        self.wanted = [{"lane": "squat", "folder": str(self.allowed), "project": "Squat", "since": time.time(),
+                        "trusted": True}]
 
     def run_operator_against(self, fake):
         (self.folder / "mac.json").write_text(json.dumps({"board": fake.base, "key": str(self.root / "agent.key")}))

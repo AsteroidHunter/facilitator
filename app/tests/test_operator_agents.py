@@ -841,7 +841,8 @@ class Operator(Scratch):
 
     def test_a_wanted_start_installs_into_the_operator_folder_and_its_refusal_is_logged(self):
         self.lanes.agent = "fake"
-        threads = self.lanes.want([{"lane": "work", "folder": str(self.project), "project": "Work", "since": 1.0}])
+        threads = self.lanes.want([{"lane": "work", "folder": str(self.project), "project": "Work", "since": 1.0,
+                                    "trusted": True}])
         self.assertEqual(len(threads), 1)
         for thread in threads:
             thread.join(30)
@@ -854,7 +855,7 @@ class Operator(Scratch):
         self.assertIsNone(self.lanes.record.get("work"))
         # nothing newer came, so the lane is not tried again
         self.assertEqual(self.lanes.want([{"lane": "work", "folder": str(self.project), "project": "Work",
-                                           "since": 1.0}]), [])
+                                           "since": 1.0, "trusted": True}]), [])
 
     def test_a_reload_installs_into_the_operator_folder_and_records_the_refusal(self):
         self.lanes.record.put({"name": "opus", "agent": "fake", "session": "s-1", "lane": "work",

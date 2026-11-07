@@ -568,13 +568,22 @@ interface PickerListing {
 interface PickerAnswer {
   ok: boolean;
   status: number;
-  json: (Partial<PickerListing> & { machines?: PickerMachine[]; error?: string }) | null;
+  json: (Partial<PickerListing> & { machines?: PickerMachine[]; error?: string; trusted?: boolean }) | null;
 }
 // a new folder being named (newFolder)
 interface PickerNaming {
   name: string;
   at: string;
   value: string;
+  sending: boolean;
+  focused: boolean;
+}
+// a chosen folder Claude Code's folder trust question is asked about (choose): the
+// folder, its path as the board reads it, whether the yes is on its way to the board,
+// and whether the question has taken the focus yet
+interface PickerTrust {
+  folder: ChosenFolder;
+  path: string;
   sending: boolean;
   focused: boolean;
 }

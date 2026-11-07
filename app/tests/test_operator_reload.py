@@ -141,6 +141,8 @@ class Reload(unittest.TestCase):
     def lane(self, name):
         folder = self.allowed / name
         folder.mkdir(exist_ok=True)
+        status, said = self.board.call("POST", "/trust", str(folder), page=True)     # as the folder picker does
+        self.assertEqual(status, 200, said)
         status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
         self.assertEqual(status, 200, made)
         return made["id"], folder

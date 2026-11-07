@@ -7,8 +7,9 @@ The board's rule, driven through the board's own application in this process
 with the lane's clock in the test's hands:
 
   wanted    a card waiting on a project of this Mac makes its lane wanted, with
-            its folder, its project's name and when the newest of what waits
-            came; so does a reminder that went off on a card with no messages
+            its folder, its project's name, when the newest of what waits
+            came and whether the board trusts its folder; so does a reminder
+            that went off on a card with no messages
   not       no lane is wanted with a claim held, a /wait open, only cards from
             before autostart_since, only a card passed over for typing, or for
             a project on a paired server
@@ -47,6 +48,9 @@ this test:
   failed    a start that fails answers one card with the reason, credited to no
             agent, and starts nothing more until a newer message, which tries
             again; a folder outside the home folder is refused the same way
+  trust     a card on a project whose folder the board does not trust starts no
+            agent and gets nothing posted, and the log says so once; once the
+            person trusts the folder, the next message starts it
   terminal  a card on a lane where an agent in a terminal listens goes to that
             agent, and the operator starts none; an agent in a terminal that
             joins a lane the operator's agent listens on keeps it, and the
@@ -196,6 +200,8 @@ class Wanted(unittest.TestCase):
             S._last_wait[ow] = 0.0
         S._state["autostart_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
+        for folder in ("/home/you/demo", "/home/you/other"):     # trusted in the folder picker
+            S._trust("", folder, "accepted")
         S._save()
         self.app = S.build_app()
 
@@ -246,7 +252,8 @@ class Wanted(unittest.TestCase):
         self.assertEqual(self.wanted(), [], "a card the person is still typing on was taken as waiting")
         S._typed_at.clear()
         came = S._box("m1")["pending"][-1]["ts"]
-        self.assertEqual(self.wanted(), [{"lane": "demo", "folder": "/home/you/demo", "project": "Demo", "since": came}])
+        self.assertEqual(self.wanted(), [{"lane": "demo", "folder": "/home/you/demo", "project": "Demo", "since": came,
+                                          "trusted": True}])
         # a built-in lane sits in the checkout, and is named for itself
         S._state["boxes"].append({**S._box("m4"), "id": "m9", "owner": "facilitator", "pending": []})
         self.say("m9")
@@ -496,11 +503,12 @@ class StoodDown(unittest.TestCase):
     def test_a_wanted_lane_has_an_agent_that_stood_down_listen_again_and_starts_nothing(self):
         mine = self.lanes._running["demo"] = self.Agent("demo")
         mine.standing_down.set()
-        threads = self.lanes.want([{"lane": "demo", "folder": str(self.root), "project": "Demo", "since": 5.0}])
+        threads = self.lanes.want([{"lane": "demo", "folder": str(self.root), "project": "Demo", "since": 5.0,
+                                    "trusted": True}])
         self.assertEqual((threads, mine.listened, mine.ended), ([], 1, 0))
         # one that listens is left alone
         self.assertEqual(self.lanes.want([{"lane": "demo", "folder": str(self.root), "project": "Demo",
-                                           "since": 6.0}]), [])
+                                           "since": 6.0, "trusted": True}]), [])
         self.assertEqual(mine.listened, 1)
 
     def test_an_agent_with_nothing_open_that_stood_down_is_ended_and_recorded_stopped(self):
@@ -603,9 +611,14 @@ class Autostart(unittest.TestCase):
     def use_env(self, **env):
         self.table["fake"]["env"] = {**self.table["fake"]["env"], **env}
 
-    def lane(self, name, inside=True):
+    def lane(self, name, inside=True, trusted=True):
+        """A project on a new folder, made as the folder picker makes one: its
+        folder trusted first (POST /trust), unless trusted is False."""
         folder = (self.allowed if inside else self.board.home / "outside") / name
         folder.mkdir(exist_ok=True)
+        if trusted:
+            status, said = self.board.call("POST", "/trust", str(folder), page=True)
+            self.assertEqual(status, 200, said)
         status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
         self.assertEqual(status, 200, made)
         self.addCleanup(self.stop_quietly, made["id"])
@@ -659,7 +672,7 @@ class Autostart(unittest.TestCase):
         self.assertNotIn("wanted", said or {})
         found = until(lambda: next((w for w in self.poll(secret) if w["lane"] == lane), None), 10)
         self.assertEqual(found, {"lane": lane, "folder": str((self.allowed / "answered").resolve()),
-                                 "project": "answered", "since": found["since"]})
+                                 "project": "answered", "since": found["since"], "trusted": True})
         self.assertFalse(self.board.card(card).get("reply"))
         del self.lanes._held_off[lane]
         self.assertTrue(self.reply_of(card), "the card was not answered once the operator could start its agent")
@@ -796,6 +809,26 @@ class Autostart(unittest.TestCase):
         folder = next(p["dir"] for p in self.board.state()["projects"] if p["id"] == lane)
         self.assertEqual(reply, cards.plain(cards.START_FOLDER % (folder, "outside the home folder")))
         self.assertEqual(self.prompts_seen(), [])
+
+    # -- trust
+    def test_a_folder_the_board_does_not_trust_starts_no_agent_until_the_person_trusts_it(self):
+        lane = self.lane("untrusted", trusted=False)
+        folder = next(p["dir"] for p in self.board.state()["projects"] if p["id"] == lane)
+        card = self.say(lane, "Waits", "start please")
+        said = "did not start an agent (lane %s): the board does not trust the project's folder" % lane
+        self.assertTrue(until(lambda: said in self.notes, 15), self.notes)
+        time.sleep(2)       # polls come and go meanwhile
+        self.assertEqual(self.notes.count(said), 1, "said more than once for what waits")
+        self.assertEqual(self.prompts_seen(), [])
+        self.assertIsNone(self.entry(lane))
+        self.assertFalse(self.board.card(card).get("reply"), "something was posted on the card")
+        self.assertFalse(self.board.holds_claim(lane), "the operator took the card")
+        # the person trusts the folder in the picker; the next message starts the agent
+        status, trusted = self.board.call("POST", "/trust", folder, page=True)
+        self.assertEqual((status, trusted), (200, {"ok": True, "path": folder}))
+        self.board.say(card, "and now")
+        self.assertTrue(until(lambda: self.prompts_seen(), 15), "the agent was not started once the folder was trusted")
+        self.assertTrue(self.reply_of(card), "the card was not answered")
 
     # -- terminal
     def test_a_card_on_a_lane_where_an_agent_in_a_terminal_listens_goes_to_that_agent(self):

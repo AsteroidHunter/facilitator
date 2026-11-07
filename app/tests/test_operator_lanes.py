@@ -144,6 +144,8 @@ class Lanes(unittest.TestCase):
     def lane(self, name, inside=True):
         folder = (self.allowed if inside else self.board.home / "outside") / name
         folder.mkdir(exist_ok=True)
+        status, said = self.board.call("POST", "/trust", str(folder), page=True)     # as the folder picker does
+        self.assertEqual(status, 200, said)
         status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
         self.assertEqual(status, 200, made)
         return made["id"]

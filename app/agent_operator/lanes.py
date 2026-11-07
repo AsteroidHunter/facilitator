@@ -3,8 +3,14 @@
 The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
 on a project of this Mac, with no agent listening on its lane and no agent in a
-terminal working it; server.py, agents started by themselves). For each one it
-is not running or starting already, the operator (want), on a thread of its own:
+terminal working it; server.py, agents started by themselves). Each also says
+whether the board trusts the project's folder (trusted; server.py, folder
+trust): the person said yes to Claude Code's own question about it in the
+board's folder picker, or Claude Code trusts it, or it was a project before
+the board asked. The operator never starts an agent in a folder that is not
+trusted: it posts nothing on the card, and its log says so once for what waits.
+For each other one it is not running or starting already, the operator (want),
+on a thread of its own:
 
   - fences the project's folder (below);
   - picks the agent's conversation up again when the record has one: the same
@@ -1775,6 +1781,7 @@ class Lanes:
         self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
         self._starting = set()
         self._held_off = {}             # lane -> since of the waiting cards a start failed for
+        self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
 
     def note(self, words):
@@ -1870,15 +1877,17 @@ class Lanes:
 
     # -- the agents the board wants started
     def want(self, wanted):
-        """The board's wanted lanes, [{lane, folder, project, since}], from its
-        sealed answer to a poll (see the top of this file): an agent is started,
-        or its conversation picked up, on a thread of its own for each lane this
-        operator is not running or starting, unless a start failed there, or
-        its agent kept failing on a card (give_up), and nothing newer than what
-        waited then has come. An agent that stood down for an agent in a
-        terminal and still runs listens again. Called with every answer, so a
-        lane wanted again while its agent starts is left to that start.
-        Returns the threads, which a test can join."""
+        """The board's wanted lanes, [{lane, folder, project, since, trusted}],
+        from its sealed answer to a poll (see the top of this file): an agent is
+        started, or its conversation picked up, on a thread of its own for each
+        lane this operator is not running or starting, unless a start failed
+        there, or its agent kept failing on a card (give_up), and nothing newer
+        than what waited then has come. No agent is ever started in a folder the
+        board does not trust (trusted is not true): nothing is posted for it,
+        and the log says so once for what waits. An agent that stood down for an
+        agent in a terminal and still runs listens again. Called with every
+        answer, so a lane wanted again while its agent starts is left to that
+        start. Returns the threads, which a test can join."""
         threads = []
         if self._closing.is_set():
             return threads
@@ -1892,7 +1901,13 @@ class Lanes:
                 continue
             if not isinstance(since, (int, float)) or isinstance(since, bool):
                 since = None
+            trusted = item.get("trusted") is True
             with self._lock:
+                told = not trusted and lane in self._untrusted and self._untrusted[lane] == since
+                if trusted:
+                    self._untrusted.pop(lane, None)
+                else:
+                    self._untrusted[lane] = since
                 mine = self._running.get(lane)
                 # one that stood down for an agent in a terminal, which has left, and still runs listens again
                 again = mine is not None and mine.failed is None and mine.standing_down.is_set() \
@@ -1900,12 +1915,14 @@ class Lanes:
                 if again:
                     mine.listen_again()
                 held = self._held_off.get(lane)
-                start = not (lane in self._starting or (mine is not None and mine.failed is None)) \
+                start = trusted and not (lane in self._starting or (mine is not None and mine.failed is None)) \
                     and (held is None or (since is not None and since > held))
                 if start:
                     self._starting.add(lane)
             if again:
                 self.note("the lane of an agent that stood down is wanted again, so it listens again (lane %s)" % lane)
+            if not trusted and not told:
+                self.note("did not start an agent (lane %s): the board does not trust the project's folder" % lane)
             if not start:
                 continue
             thread = threading.Thread(target=self._autostart, args=(lane, folder, project, since), daemon=True)

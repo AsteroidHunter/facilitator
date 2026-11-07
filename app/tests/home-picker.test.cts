@@ -65,9 +65,10 @@ async function openPage(view: import("puppeteer-core").Viewport) {
   return { context, page };
 }
 // the board's folder picker, as a reader works it: home's folder row opens it,
-// a path typed in its field goes to that folder, and Choose answers it. no
-// folder closes it with the cross instead. the copy's home is its own folder,
-// so the picker lists nothing else
+// a path typed in its field goes to that folder, and Choose answers it, after
+// Yes on Claude Code's trust question for a folder the copy has not trusted.
+// no folder closes it with the cross instead. the copy's home is its own
+// folder, so the picker lists nothing else
 async function pick(page: import("puppeteer-core").Page, folder: string | null, opener = "#homenew") {
   await page.click(opener, { delay: 10 });
   await page.waitForFunction(() => globalThis.FolderPicker?.isOpen() && document.querySelector(".fp-panel [data-f=path]"));
@@ -81,6 +82,8 @@ async function pick(page: import("puppeteer-core").Page, folder: string | null, 
   await page.waitForFunction(name => document.querySelector(".fp-panel .fp-loc .fp-nm")?.textContent === name &&
     !document.querySelector<HTMLButtonElement>(".fp-panel .fp-go")!.disabled, {}, path.basename(folder));
   await page.click(".fp-panel .fp-go", { delay: 10 });
+  await page.waitForFunction(() => !FolderPicker.isOpen() || document.querySelector(".fp-panel [data-a=trust]:not(:disabled)"));
+  if (await page.evaluate(() => FolderPicker.isOpen())) await page.click(".fp-panel [data-a=trust]", { delay: 10 });
   await page.waitForFunction(() => !FolderPicker.isOpen());
 }
 async function goHome(page: import("puppeteer-core").Page) {

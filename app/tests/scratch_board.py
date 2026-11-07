@@ -5,7 +5,7 @@ touches the real board on 8877 or anything in the real home. Not a test.
 
     board = ScratchBoard(root)       # root: an empty folder, deleted by the caller
     board.start()
-    lane = board.add_project("demo", folder)     # folder: inside board.home
+    lane = board.add_project("demo", folder)     # folder: inside board.home, trusted first
     card = board.new_card(lane, "a title")
     board.say(card, "what the person types")     # sent as the board's page sends it
     board.stop()
@@ -116,7 +116,12 @@ class ScratchBoard:
         except (OSError, ValueError):
             return None, None
 
-    def add_project(self, name, folder):
+    def add_project(self, name, folder, trusted=True):
+        """A project on folder, made as the folder picker makes one: the folder
+        trusted first (POST /trust), unless trusted is False."""
+        if trusted:
+            status, said = self.call("POST", "/trust", str(folder), page=True)
+            assert status == 200, said
         status, made = self.call("POST", "/project?name=" + name, str(folder), page=True)
         assert status == 200, made
         return made["id"]

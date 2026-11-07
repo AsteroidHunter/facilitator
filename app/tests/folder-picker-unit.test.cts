@@ -1,8 +1,10 @@
 // The board's folder picker (folder-picker.js) without a page: its moves
-// against a made-up server, its dates and counts, the view it keeps, and the
-// markup it draws for the panel (mocks A and B) and the drop (mock C). The
-// sheet is read for the rules the mocks set: no purple, no accent, every
-// class its own. No browser starts and no folder is read.
+// against a made-up server, its dates and counts, the view it keeps, the
+// markup it draws for the panel (mocks A and B) and the drop (mock C), and
+// Claude Code's own folder trust question, asked on a chosen folder the board
+// does not trust yet. The sheet is read for the rules the mocks set: no
+// purple, no accent, every class its own. No browser starts and no folder is
+// read.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
@@ -25,7 +27,7 @@ const NOW = new Date(2026, 9, 18, 14, 32).getTime();
 const AT = new Date(2026, 9, 18, 9, 41).getTime() / 1000;
 function server(over: FolderPickerUnitOver = {}){
   const tree: Record<string, string[]> = JSON.parse(JSON.stringify(TREE));
-  const asked: string[] = [];
+  const asked: string[] = [], trusted: string[] = [];
   const listing: (p: string) => Partial<PickerListing> = p => {
     const rel = p === HOME ? [] : p.slice(HOME.length + 1).split("/");
     const trail = [{ name: "robin", path: HOME }];
@@ -58,9 +60,21 @@ function server(over: FolderPickerUnitOver = {}){
       tree[p].push(n); tree[p + "/" + n] = [];
       return { ok: true, status: 200, json: { ok: true, name: n, path: p + "/" + n } };
     }
+    // every folder is trusted but those the test names, until a yes is posted for one
+    if (u.pathname === "/trust"){
+      if (init && init.method === "POST"){
+        if (over.trustRefused) return { ok: false, status: 400, json: { error: "body must be a folder under home" } };
+        trusted.push(String(init.body));
+        return { ok: true, status: 200, json: { ok: true, path: String(init.body) } };
+      }
+      if (over.trustDown) return { ok: false, status: 0, json: null };
+      if (over.trustBad) return { ok: false, status: 400, json: { error: "body must be a folder under home" } };
+      const p = u.searchParams.get("path")!;
+      return { ok: true, status: 200, json: { path: p, trusted: trusted.includes(p) || !(over.untrusted || []).includes(p) } };
+    }
     throw new Error("unexpected " + url);
   }
-  return { ask, asked, tree };
+  return { ask, asked, tree, trusted };
 }
 const store = (seed: Record<string, string> = {}): FolderPickerUnitStore => { const m = new Map(Object.entries(seed)); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), m }; };
 async function picker(opts: FolderPickerOptions = {}, over: FolderPickerUnitOver = {}){
@@ -367,6 +381,110 @@ test("a listing the server stopped short says not every folder is listed", async
   assert.match(p.drawPanel(), /<div class="fp-note">Not every folder here is listed<\/div>/);
   p.at = { ...p.at!, cut: false };
   assert.doesNotMatch(p.drawPanel() + p.drawDrop(), /folders here are not listed|Not every folder/);
+});
+
+// Claude Code's own folder trust question, word for word, from its TrustDialog
+// (Claude Code 2.1.316): the title, the folder, two lines, the link, and the two
+// options, the cancel first
+const CHECK = "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
+  "open source project, or work from your team). If not, take a moment to review what's in this folder first.";
+const ABLE = "Claude Code'll be able to read, edit, and execute files here.";
+const words: (html: string) => string = html => strip(html).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+test("a folder the board does not trust is asked about first, in Claude Code's own words, on the panel and the drop", async () => {
+  for (const kind of ["panel", "drop"] satisfies FolderPickerOptions["kind"][]) {
+    const seen: string[] = [];
+    const { p, s } = await picker({ kind, choose: async f => { seen.push(f.path); return null; } }, { untrusted: [HOME + "/projects"] });
+    await p.go(HOME + "/projects");
+    assert.equal(await p.choose(), null);
+    assert.ok(s.asked.includes("/trust?path=%2FUsers%2Frobin%2Fprojects"), "the board was not asked");
+    assert.deepEqual(seen, [], "the page's own step ran before the question was answered");
+    assert.deepEqual(p.trust, { folder: { machine: "this", path: HOME + "/projects", name: "projects", short: "~/projects" },
+      path: HOME + "/projects", sending: false, focused: false });
+    const html = kind === "drop" ? p.drawDrop() : p.drawPanel();
+    assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", CHECK, ABLE, "Security guide", "No, exit",
+      "Yes, I trust this folder"].join(" "));
+    assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
+    assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
+    assert.match(html, /<a class="fp-tlink" href="https:\/\/code\.claude\.com\/docs\/en\/security" target="_blank" rel="noopener noreferrer">Security guide<\/a>/);
+    assert.ok(html.endsWith('<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">No, exit</button>' +
+      '<button type="button" class="fp-btn fp-go" data-a="trust">Yes, I trust this folder</button></div>'), "the two options, the cancel first");
+    assert.doesNotMatch(html, /data-a="choose"|data-f="path"|fp-sb|fp-trow/, "the folders are not drawn under the question");
+  }
+});
+
+test("Yes records the folder with the board, and it goes on as Choose takes it; asked again, it is trusted", async () => {
+  const seen: string[] = [];
+  const { p, s } = await picker({ choose: async f => { seen.push(f.path); return null; } }, { untrusted: [HOME + "/projects"] });
+  await p.go(HOME + "/projects");
+  await p.choose();
+  const going = p.acceptTrust();
+  assert.equal(p.trust!.sending, true);
+  assert.match(p.drawPanel(), /data-a="trust" disabled>/, "the yes could be pressed again while on its way");
+  assert.match(p.drawPanel(), /data-a="untrust">No, exit/, "No, exit was taken away");
+  assert.equal(await p.acceptTrust(), null, "a second yes went out");
+  assert.deepEqual(await going, { machine: "this", path: HOME + "/projects", name: "projects", short: "~/projects" });
+  assert.deepEqual(s.trusted, [HOME + "/projects"]);
+  assert.ok(s.asked.includes("POST /trust"), "posted without a machine for this Mac");
+  assert.deepEqual(seen, [HOME + "/projects"], "the page's own step ran once, after the yes");
+  // the same folder chosen again is trusted now: no question
+  p.trust = null;
+  assert.equal((await p.choose())!.path, HOME + "/projects");
+  assert.equal(p.trust, null);
+  // with no page step, the yes answers the folder for the page to make a project of
+  const panel = await picker({}, { untrusted: [HOME + "/notes"] });
+  await panel.p.go(HOME + "/notes");
+  assert.equal(await panel.p.choose(), null);
+  assert.equal((await panel.p.acceptTrust())!.path, HOME + "/notes");
+});
+
+test("declining adds nothing: No, exit, the cross and Escape close the picker with no folder", async () => {
+  const seen: string[] = [];
+  const { p, s } = await picker({ kind: "drop", choose: async f => { seen.push(f.path); return null; } }, { untrusted: [HOME] });
+  assert.equal(await p.choose(), null);
+  assert.ok(p.trust);
+  assert.deepEqual([seen, s.trusted], [[], []]);
+  // the page's wiring: No, exit is the cancel, the cross the picker's own, Escape on the question closes
+  assert.match(CODE, /case "cancel": case "untrust": close\(null\); break;/);
+  assert.match(p.drawDrop(), /class="fp-x" data-a="cancel"/);
+  assert.match(CODE, /if \(p\.trust\)\{\n\s+if \(e\.key === "Escape"\)\{ e\.preventDefault\(\); close\(null\); \}/);
+  // and the question opens on No, exit, as Claude Code's does
+  assert.match(CODE, /const no = panel\.querySelector\("\[data-a=untrust\]"\);\n\s+if \(no\)\{ no\.focus/);
+});
+
+test("a refused yes is said under the question, and a page's words after a yes over the folders", async () => {
+  for (const kind of ["panel", "drop"] satisfies FolderPickerOptions["kind"][]) {
+    const refused = await picker({ kind }, { untrusted: [HOME + "/notes"], trustRefused: true });
+    await refused.p.go(HOME + "/notes");
+    await refused.p.choose();
+    assert.equal(await refused.p.acceptTrust(), null);
+    assert.equal(refused.p.note, "Body must be a folder under home");
+    assert.ok(refused.p.trust, "the question went away");
+    assert.match(kind === "drop" ? refused.p.drawDrop() : refused.p.drawPanel(), kind === "drop"
+      ? /<div class="fp-err" role="alert">Body must be a folder under home<\/div><\/div><div class="fp-ft">/
+      : /<div class="fp-note fp-bad" role="alert">Body must be a folder under home<\/div><\/div><div class="fp-ft">/);
+  }
+  const { p } = await picker({ kind: "drop", choose: async () => "that folder is already open as notes" }, { untrusted: [HOME + "/notes"] });
+  await p.go(HOME + "/notes");
+  await p.choose();
+  assert.equal(await p.acceptTrust(), null);
+  assert.equal(p.trust, null);
+  assert.equal(p.note, "That folder is already open as notes");
+  assert.match(p.drawDrop(), /<span class="fp-title">Open a new folder<\/span>/);
+});
+
+test("a board that does not answer the check says so, and a folder it refuses goes to the page's own step", async () => {
+  const seen: string[] = [];
+  const down = await picker({ choose: async f => { seen.push(f.path); return null; } }, { trustDown: true });
+  assert.equal(await down.p.choose(), null);
+  assert.equal(down.p.note, "The board did not answer. Try again in a moment.");
+  assert.equal(down.p.trust, null);
+  assert.equal(seen.length, 0, "the page's own step ran");
+  const bad = await picker({ choose: async f => { seen.push(f.path); return "that folder is outside your home folder"; } }, { trustBad: true });
+  assert.equal(await bad.p.choose(), null);
+  assert.equal(bad.p.trust, null);
+  assert.deepEqual(seen, [HOME]);
+  assert.equal(bad.p.note, "That folder is outside your home folder");
 });
 
 test("the sheet and the code keep the house rules: no purple, no accent, no dashes, every class the picker's own", () => {

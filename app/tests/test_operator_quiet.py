@@ -284,7 +284,7 @@ class Quiet(unittest.TestCase):
         self.move(40)
         self.goes_off(mine, lane)
         card = self.say(lane, "Second", "words of the second card")
-        wanted = [{"lane": lane, "folder": str(folder), "project": "Again", "since": time.time()}]
+        wanted = [{"lane": lane, "folder": str(folder), "project": "Again", "since": time.time(), "trusted": True}]
         for thread in mine.want(wanted):
             thread.join(60)
         self.assertEqual(mine.running(), [lane], mine.notes)
@@ -326,7 +326,7 @@ class Quiet(unittest.TestCase):
         (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
         mine = self.generation()
         mine.agent = "fake"     # the agent a new conversation is started with
-        wanted = [{"lane": lane, "folder": str(folder), "project": "Past", "since": time.time()}]
+        wanted = [{"lane": lane, "folder": str(folder), "project": "Past", "since": time.time(), "trusted": True}]
         for thread in mine.want(wanted):
             thread.join(60)
         self.assertEqual(mine.running(), [lane], mine.notes)
