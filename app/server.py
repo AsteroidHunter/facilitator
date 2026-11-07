@@ -1378,6 +1378,19 @@ Endpoints:
                                the messages it was handed. This is the only
                                message an agent sends on a card; /note and
                                /progress were removed.
+  POST /release?box=ID[&claim=ACK] -> the lane's claim on the card is let go
+                               with nothing posted, for an agent the operator
+                               runs whose turn ended with no reply to post.
+                               What the claim handed over leaves the card
+                               unanswered, so the card is not handed out again
+                               for it; words that came after the claim stay
+                               queued and the card goes back in its lane's
+                               queue. The card lands as a dismissed card does:
+                               no reply, no turn passed to you, no push. claim
+                               is the claim's receipt, as on /reply. 409 (held
+                               false) when the lane holds no claim on the card,
+                               or not that one. Agents only; the agent door
+                               does not let it through. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -3016,7 +3029,7 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "owner", "/fresh": "owner", "/unread": "owner", "/create": "owner",
-    "/reply": "box", "/working": "box", "/ping": "box", "/title": "box", "/testing": "box",
+    "/reply": "box", "/release": "box", "/working": "box", "/ping": "box", "/title": "box", "/testing": "box",
     "/park": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
@@ -12560,6 +12573,41 @@ def _to_doing(box: dict) -> None:
         _stamp_rest(box, time.time())
 
 
+def _post_release(q: Query, text: str):
+    """The lane's agent lets its claim on the card go with nothing posted: an
+    agent the operator runs ended its turn with no reply to post. What the
+    claim handed over leaves the card unanswered, as on every way of letting a
+    claim go but a reply (_release_claim), so the card is not handed out again
+    for it; words that came after the claim stay, and put the card back in its
+    lane's queue. The card lands where the landing rule puts it, as a dismissed
+    card does: no reply is added, the turn does not pass to the reader and no
+    phone is woken. claim, when given, is the claim's receipt, as on /reply:
+    only that claim is let go. 409 (held false) when the lane holds no claim on
+    the card, or not that one."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        ow = box.get("owner", "facilitator")
+        rec = (_state.get("ack") or {}).get(ow) or {}
+        claim = q.one("claim")
+        if _state["busy"].get(ow) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
+            return 409, {"error": "the lane holds no such claim on this card", "held": False}
+        _release_claim(box)
+        _state["ack"][ow] = None
+        box.pop("claim_agent", None)
+        if not _flag_live(box):
+            _handover(box)
+            box["state"] = _rest(box)
+        _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
+        _log("release", bid, "")
+        _save()
+        return 200, {"ok": True}
+
+
 def _post_note_removed(q: Query, text: str):
     # notes were removed 2026-10-19: a note released the claim and started a
     # green heartbeat of its own without answering, so a card could sit green
@@ -16087,6 +16135,7 @@ ROUTES = [
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
+    Route("/release", _state_endpoint(_post_release, "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
     Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),

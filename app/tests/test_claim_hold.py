@@ -24,6 +24,12 @@ claim's age set back by the test.
             under that claim: sent again after its answer was lost, when new
             words have put the card back with the lane, it is refused and the
             newer claim stands
+  release   the lane's agent lets its claim go with nothing posted: what the
+            claim handed over leaves the card unanswered, words that came after
+            it wait and put the card back in the lane's queue, the card rests
+            grey with no turn passed to the person; a release naming an older
+            receipt, or a card the lane does not hold, lets nothing go, and a
+            page is refused
 
     python3 -m unittest tests/test_claim_hold.py
 """
@@ -327,6 +333,61 @@ class ClaimHold(unittest.TestCase):
         # a card of the lane that it does not hold is refused the same way
         status, said = self.agent("POST", "/reply", "box=m2&claim=" + second, b"not this card")
         self.assertEqual((status, said.get("held")), (409, False), said)
+
+    # -- release
+    def test_a_release_lets_the_claim_go_with_nothing_posted(self):
+        receipt = self.claimed(keep=True)
+        # words that came after the claim was handed over are not in it
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", b"and one more thing", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        self.later(1)
+        status, said = self.agent("POST", "/release", "box=m1&claim=" + receipt)
+        self.assertEqual((status, said), (200, {"ok": True}))
+        self.assertFalse(self.held())
+        self.assertEqual(S._lane_heard["facilitator"], self.now)
+        self.assertIsNone(S._state["ack"]["facilitator"])
+        box = S._box("m1")
+        self.assertEqual((box.get("full_replies", 0), box.get("reply_full") or ""), (0, ""))
+        # the claim's words left unanswered; the later ones wait, with the card in the lane's queue for them
+        self.assertEqual([m["text"] for m in box["pending"]], ["and one more thing"])
+        self.assertIn("m1", S._state["inbox"])
+        self.assertEqual(S._shown(box), "queued")
+        S._typed_at.clear()
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box"), claim.get("messages")), (200, "m1", ["and one more thing"]))
+        status, said = self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])
+        self.assertEqual(status, 200, said)
+        # with nothing after the claim, the card rests as it was before anything waited, still the agent's turn
+        status, said = self.agent("POST", "/release", "box=m1&claim=" + claim["ack"])
+        self.assertEqual((status, said), (200, {"ok": True}))
+        box = S._box("m1")
+        self.assertEqual((box["pending"], S._shown(box), box["ball"]), ([], "new", "me"))
+        self.assertNotIn("m1", S._state["inbox"])
+        self.assertEqual(self.listen(), (200, {"idle": True}))
+
+    def test_a_release_lets_go_only_the_claim_it_names_and_only_for_an_agent(self):
+        first = self.claimed(keep=True)
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        self.assertEqual(status, 200, said)
+        second = self.claimed(keep=True, words=b"and one more thing")
+        # an older receipt lets nothing go, nor does a card the lane does not hold
+        for query in ("box=m1&claim=" + first, "box=m2&claim=" + second, "box=m2"):
+            status, said = self.agent("POST", "/release", query)
+            self.assertEqual((status, said.get("held")), (409, False), query)
+        self.assertEqual(self.agent("POST", "/release", "box=m99")[0], 400)
+        status, said = self.run_(ask(self.app, "POST", "/release", "box=m1", b"", PAGE_WRITE))
+        self.assertEqual(status, 403, said)
+        self.assertTrue(self.held())
+        self.assertEqual(S._state["ack"]["facilitator"]["token"], second)
+        # with no receipt named, the claim the lane holds on the card goes
+        status, said = self.agent("POST", "/release", "box=m1")
+        self.assertEqual((status, said), (200, {"ok": True}))
+        self.assertFalse(self.held())
+        # the card keeps its earlier reply and rests grey: the turn does not pass to the person
+        box = S._box("m1")
+        self.assertEqual((box["reply_full"], box["full_replies"], box["pending"]), ("the first answer", 1, []))
+        self.assertEqual((box["state"], box["ball"]), ("rest", "me"))
+        self.assertIn("/release", S.LANE_ROUTES)
 
 
 if __name__ == "__main__":
