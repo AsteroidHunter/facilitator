@@ -475,11 +475,15 @@ def agent_key():
 
 def local_request(port, route, data=None, method=None):
     """A request for the board's own port carrying its agent key, for LOCAL
-    to open."""
+    to open. Run by an agent the operator started (FACILITATOR_OPERATOR_AGENT=1
+    in its environment), it carries the operator's mark too, so the board never
+    counts that agent's widget answers and posts as an agent's in a terminal."""
     request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
     key = agent_key()
     if key:
         request.add_header("Authorization", "Bearer " + key)
+    if os.environ.get("FACILITATOR_OPERATOR_AGENT") == "1":
+        request.add_header("X-Facilitator-Nonce", secrets.token_hex(16))
     return request
 
 

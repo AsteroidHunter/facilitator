@@ -1284,7 +1284,11 @@ Endpoints:
                                widget_messages, each {from: "widget", widget,
                                about, text, ts}, which are never in messages
                                (messages may be empty). Also returns
-                               {"idle":true} on timeout.
+                               {"idle":true} on timeout. A /wait that carries the
+                               operator's mark on a lane where a listener in a
+                               terminal was within TERMINAL_WINDOW claims nothing
+                               and answers {"idle":true,"terminal":true}: the
+                               agent the operator started there stands down.
                                A card is not handed out until 3.5 seconds after
                                the reader's last change in its typing box or
                                last message on it, except a card sent a voice
@@ -3080,13 +3084,38 @@ def _lane_in_touch(ow: str) -> bool:
 # terminal, so an agent in a terminal that reconnects after a restart is waited
 # for; a lane from before the board saved that counts so when anything ever
 # listened on it. Runtime only, like the rest of presence.
+#
+# The agents the operator starts carry the mark on their own calls as well: the
+# operator starts each with FACILITATOR_OPERATOR_AGENT=1, which has the
+# facilitator skill's inspect name data/operator-agent.curl for its key file
+# (the agent key and a mark of its own, written beside agent.curl), and the
+# facilitator command and onboard.py add a mark themselves. So the reply or
+# widget answer of an agent the board started never counts it as one in a
+# terminal.
+#
+# A lane's cards go to one agent at a time, and an agent in a terminal keeps
+# its lane: the operator's /wait on a lane where a listener in a terminal was
+# within TERMINAL_WINDOW claims nothing and is answered {"idle": true,
+# "terminal": true} (STAND_DOWN), checked before every claim and on every pass
+# of a held /wait, so one that joins while the operator listens ends that /wait
+# within a pass. The operator's agent there then takes no more cards. A /wait
+# that finds one there as it begins is not counted as a listener, and is
+# answered after STAND_DOWN_HOLD, so an operator that does not know the answer
+# and asks again at once is slowed.
 TERMINAL_WINDOW = 900.0   # seconds after a listener in a terminal was last on its lane that no agent is started there
+STAND_DOWN = {"idle": True, "terminal": True}
+STAND_DOWN_HOLD = 2.0     # seconds an operator's /wait on a lane with a listener in a terminal waits before that answer
 _terminal_heard: dict = {}
 
 
 def _terminal_seen(ow: str) -> None:
     """A listener in a terminal was on the lane just now. Callers hold _lock."""
     _terminal_heard[ow] = _lane_now()
+
+
+def _terminal_now(ow: str) -> bool:
+    with _lock:
+        return _terminal_on_lane(ow)
 
 
 def _terminal_on_lane(ow: str) -> bool:
@@ -3194,6 +3223,9 @@ def _wanted_now() -> list:
 # one of them could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
+# the same key with the operator's mark, for the agents the operator starts (see a
+# listener in a terminal on the lane)
+OPERATOR_CURL_PATH = DATA / "operator-agent.curl"
 WINDOW_KEYS_PATH = DATA / "window-keys.json"
 # the shape of secrets.token_urlsafe(32), the key's own shape: a file holding
 # anything else is made again
@@ -3263,6 +3295,16 @@ def _agent_curl(key: str) -> str:
     return f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
 
 
+def _operator_curl(key: str, mark: str) -> str:
+    """agent.curl with the operator's mark (a nonce of the operator's shape,
+    the same on every call: the mark is no proof and needs none)."""
+    return f'header = "Authorization: Bearer {key}"\nheader = "X-Facilitator-Nonce: {mark}"\nnoproxy = "*"\n'
+
+
+OPERATOR_CURL_SHAPE = re.compile(r'header = "Authorization: Bearer ([A-Za-z0-9_-]{43})"\n'
+                                 r'header = "X-Facilitator-Nonce: ([0-9a-f]{32})"\nnoproxy = "\*"\n')
+
+
 def _read_window_keys() -> list:
     try:
         raw = json.loads(WINDOW_KEYS_PATH.read_text())
@@ -3278,7 +3320,9 @@ def _read_window_keys() -> list:
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
     the agent key and its curl config, made when there is none and kept after,
-    and the window cookies' hashes. A key that cannot be kept stops the start,
+    the curl config of the agents the operator starts (the key with the
+    operator's mark, made again when the key changed), and the window cookies'
+    hashes. A key that cannot be kept stops the start,
     since a board that could not be asked for one would answer anybody."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
@@ -3297,7 +3341,13 @@ def _lock_up() -> None:
             kept = False
         if not kept:
             _write_private(AGENT_CURL_PATH, _agent_curl(key))
-        for path in (AGENT_KEY_PATH, AGENT_CURL_PATH):
+        try:
+            found = OPERATOR_CURL_SHAPE.fullmatch(OPERATOR_CURL_PATH.read_text())
+        except OSError:
+            found = None
+        if found is None or found.group(1) != key:
+            _write_private(OPERATOR_CURL_PATH, _operator_curl(key, secrets.token_hex(16)))
+        for path in (AGENT_KEY_PATH, AGENT_CURL_PATH, OPERATOR_CURL_PATH):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:
                 os.chmod(path, 0o600)
     except OSError as error:
@@ -8659,7 +8709,9 @@ def _wait_poll(owner: str, operator: bool = False):
     comes off its hold (None when none was), which is when to look again.
     operator says the listener carries the operator's mark, which the claim
     keeps (by), so a claim handed to a listener in a terminal and taken back
-    counts as that listener on the lane until then."""
+    counts as that listener on the lane until then. A listener with the mark on
+    a lane where a listener in a terminal was within TERMINAL_WINDOW claims
+    nothing: the answer is STAND_DOWN."""
     with _lock:
         # the short clock first: a hand-off nobody confirmed comes back
         # after 90 seconds, long before the steal-back below notices
@@ -8682,6 +8734,9 @@ def _wait_poll(owner: str, operator: bool = False):
                 if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
                     _state["inbox"].insert(0, stale)
                 _save()
+        if operator and _terminal_on_lane(owner):
+            # a listener in a terminal is on the lane: the operator's agent claims nothing here
+            return STAND_DOWN, None
         if _state["busy"][owner] is None:
             now = time.monotonic()
             queued = [i for i in _state["inbox"]
@@ -9714,6 +9769,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "board.sqlite", "board.sqlite-wal", "board.sqlite-shm",
                  "server.lock", "agent.key", "agent.key.tmp", "agent.curl", "agent.curl.tmp",
+                 "operator-agent.curl", "operator-agent.curl.tmp",
                  "window-keys.json", "window-keys.json.tmp")
 PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log", "chromelog-*.log")
 
@@ -15723,6 +15779,20 @@ class WaitRoute:
         # the receipt of the claim this listener keeps listening through, if any
         keep = q.one("keep")[:KEEP_MAX] or None
         operator = q.operator
+        if operator and await run_in_threadpool(_terminal_now, owner):
+            # an agent in a terminal keeps its lane: the operator's agent is told to stand down,
+            # without counting as a listener (see a listener in a terminal on the lane)
+            gone = asyncio.Event()
+            watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
+            try:
+                await asyncio.wait_for(gone.wait(), STAND_DOWN_HOLD)
+                return      # nobody is listening any more
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                watcher.cancel()
+            await _answer(200, STAND_DOWN, route=route)(scope, receive, send)
+            return
         if _waits_open >= WAIT_SLOTS:
             # the listeners' seats are all taken: a loop that has lost its way
             # and opened many is told to come back, and the seats the real
@@ -15759,6 +15829,10 @@ class WaitRoute:
                         # 500 every command gets and asks again
                         await _send_response(_answer(500, {"error": "the board could not save its state"},
                                                      route=route), scope, receive, send)
+                        return
+                    if outcome is STAND_DOWN:
+                        watcher.cancel()
+                        await _send_response(_answer(200, STAND_DOWN, route=route), scope, receive, send)
                         return
                     if outcome is not None:
                         payload = outcome

@@ -450,8 +450,11 @@ class Reload(unittest.TestCase):
         card = self.say(lane, "A long job", "please stall here")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
         self.ended(first, lane)
-        # someone else answers the card, which lets the lane's claim go, and the person writes again
-        status, said = self.board.call("POST", "/reply?box=" + card, "answered by someone else")
+        # the card is answered with the operator's mark, as by the agent itself, which lets the lane's claim go
+        # (without the mark that is an agent in a terminal, whose lane the operator's agent leaves), and the
+        # person writes again
+        status, said = self.board.call("POST", "/reply?box=" + card, "answered by someone else",
+                                       headers={**self.board.agent(), "X-Facilitator-Nonce": "ab" * 16})
         self.assertEqual((status, said.get("ok")), (200, True), said)
         self.assertFalse(self.board.holds_claim(lane))
         self.board.say(card, "one more question")

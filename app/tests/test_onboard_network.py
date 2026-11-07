@@ -107,6 +107,49 @@ class LocalNetworkErrors(unittest.TestCase):
         self.assertEqual(said["base"], "http://127.0.0.1:8877")
         self.assertEqual(list(said), ["status", "owner", "port", "runbook", "curl", "base"])
 
+    def test_an_agent_the_operator_started_is_named_the_key_file_with_its_mark_and_its_calls_carry_it(self):
+        sent = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *rest):
+                return False
+
+        def opened(request, timeout):
+            sent.append(request)
+            return Answer(b"{}")
+
+        with tempfile.TemporaryDirectory() as folder:
+            curl, marked = Path(folder) / "agent.curl", Path(folder) / "operator-agent.curl"
+            curl.write_text('header = "Authorization: Bearer ' + "k" * 43 + '"\n')
+            with patch.object(onboard, "AGENT_CURL", curl), patch.object(onboard, "OPERATOR_CURL", marked), \
+                    patch.object(onboard, "profile_name", return_value=None):
+                for given, made, named in (({}, True, curl), ({"FACILITATOR_OPERATOR_AGENT": "1"}, False, curl),
+                                           ({"FACILITATOR_OPERATOR_AGENT": "1"}, True, marked),
+                                           ({"FACILITATOR_OPERATOR_AGENT": "0"}, True, curl)):
+                    with self.subTest(env=given, made=made):
+                        if made:
+                            marked.write_text(curl.read_text() + 'header = "X-Facilitator-Nonce: ' + "0" * 32 + '"\n')
+                        elif marked.exists():
+                            marked.unlink()
+                        with patch.dict(onboard.os.environ, given, clear=False):
+                            if "FACILITATOR_OPERATOR_AGENT" not in given:
+                                onboard.os.environ.pop("FACILITATOR_OPERATOR_AGENT", None)
+                            said, _ = self.invoke(onboard.inspect, [self.state])
+                        self.assertEqual(said["curl"], f"-K {named}")
+            with patch.object(onboard, "port", return_value=8877), \
+                    patch.object(onboard.OPENER, "open", side_effect=opened):
+                for value in (None, "1"):
+                    with patch.dict(onboard.os.environ, {}, clear=False):
+                        onboard.os.environ.pop("FACILITATOR_OPERATOR_AGENT", None)
+                        if value:
+                            onboard.os.environ["FACILITATOR_OPERATOR_AGENT"] = value
+                        onboard.request("POST", "/reply?box=m1", data=b"words")
+        self.assertIsNone(sent[0].get_header("X-facilitator-nonce"))
+        self.assertRegex(sent[1].get_header("X-facilitator-nonce"), r"\A[0-9a-f]{32}\Z")
+
     def test_every_local_call_carries_the_key_and_no_proxy(self):
         sent = []
 

@@ -83,7 +83,9 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
                            the prompt names (its first line "Card ID: title"), with the
                            board at FAKE_ACP_BOARD and its key in the file FAKE_ACP_KEY_FILE,
-                           as an agent that answers a card itself
+                           as an agent that answers a card itself; started with
+                           FACILITATOR_OPERATOR_AGENT=1, as the operator starts its agents, the
+                           post carries the operator's mark, as data/operator-agent.curl does
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
                            session/resume (and session/load), "load" offers session/load only,
                            and without it (or "none") it offers neither. Either one answers
@@ -91,6 +93,11 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
                            and a usage report of 99999) and then answers
+  FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
+                           zero, each session/resume or session/load takes one off and is
+                           answered with JSON-RPC's Internal error (-32603), or never answered
+  FAKE_ACP_CRASH           a prompt that holds the words "crash here" streams "Partial words."
+                           and the program ends (exit 1) before the turn does
   FAKE_ACP_SLOW            seconds it waits before it answers initialize, as a first start that
                            takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
@@ -294,6 +301,24 @@ def picked_of(answer):
     return outcome.get("optionId") if outcome.get("outcome") == "selected" else outcome.get("outcome")
 
 
+def resume_trouble():
+    """How this pick-up goes wrong, per FAKE_ACP_RESUME_TROUBLE: "error", "stall"
+    or None, the file's count of troubled pick-ups going down by one each time."""
+    path = os.environ.get("FAKE_ACP_RESUME_TROUBLE")
+    if not path:
+        return None
+    try:
+        said = json.loads(open(path).read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or not isinstance(said.get("left"), int) or said["left"] <= 0:
+        return None
+    said["left"] -= 1
+    with open(path, "w") as f:
+        f.write(json.dumps(said))
+    return said.get("how")
+
+
 def post_own_reply(text, words):
     """Post a reply to the card the prompt names, the way an agent answers a card itself."""
     named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
@@ -301,9 +326,13 @@ def post_own_reply(text, words):
     if not card:
         return
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    headers = {"Authorization": "Bearer " + key}
+    if os.environ.get("FACILITATOR_OPERATOR_AGENT") == "1":
+        # the operator's mark, as the key file the skill names for an agent the operator started carries it
+        headers["X-Facilitator-Nonce"] = os.urandom(16).hex()
     request = urllib.request.Request(
         os.environ["FAKE_ACP_BOARD"] + "/reply?" + urllib.parse.urlencode({"box": card}),
-        data=words.encode(), method="POST", headers={"Authorization": "Bearer " + key})
+        data=words.encode(), method="POST", headers=headers)
     urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20).read()
 
 
@@ -332,6 +361,12 @@ def main():
                           "agentInfo": {"name": "fake-acp-agent", "version": "0"}})
         elif method in ("session/resume", "session/load") and os.environ.get("FAKE_ACP_WAY") in (
                 ("resume", "load") if method == "session/load" else ("resume",)):
+            trouble = resume_trouble()
+            if trouble == "stall":
+                continue
+            if trouble == "error":
+                send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
+                continue
             if params.get("sessionId") != SESSION:
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Session not found"}})
                 continue
@@ -384,6 +419,11 @@ def main():
                 warn = False
             if os.environ.get("FAKE_ACP_STALL") and "stall here" in text:
                 continue
+            if os.environ.get("FAKE_ACP_CRASH") and "crash here" in text:
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "c1",
+                        "content": {"type": "text", "text": "Partial words."}})
+                sys.stdout.flush()
+                os._exit(1)
             if os.environ.get("FAKE_ACP_BLOCKED") and "blocked" in text:
                 count = int(os.environ.get("FAKE_ACP_BLOCKED_COUNT") or "1")
                 for n in range(1, count + 1):

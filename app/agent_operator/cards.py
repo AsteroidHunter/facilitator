@@ -14,7 +14,9 @@ the board then keeps that claim for as long as this listener is in touch,
 however long the agent's turn takes, where the claim of a listener in a
 terminal is taken back after 15 minutes. Only a listener that was handed the
 claim knows its receipt, so an operator that never received a claim cannot keep
-it. finish_card is
+it. On a lane where an agent in a terminal was within the board's 15 minutes,
+the board hands the operator's listen call no card and says so, which
+take_card raises as TerminalOnLane: that agent keeps the lane. finish_card is
 given the agent's first turn (a function that returns it once it has ended),
 asks the board whether anything new came meanwhile (GET /fresh), and, when
 nothing did and the agent has not answered the card itself, posts the turn's
@@ -174,6 +176,11 @@ class BoardError(Exception):
 
 class Refused(BoardError):
     """The board answered, and turned down what was posted."""
+
+
+class TerminalOnLane(Exception):
+    """The board handed the listen call no card because an agent in a terminal
+    is on the lane, which keeps it: the operator's agent stands down there."""
 
 
 class Board:
@@ -553,14 +560,17 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     """Listen for the lane's next card and confirm it. keep, when given, is the
     receipt (ack) of the claim whose turn is still open, which the board keeps
     while this listener is in touch. The claim the board handed over, or None
-    when no card came within wait_seconds. Raises BoardError when the board
-    cannot be reached or refuses a call."""
+    when no card came within wait_seconds. Raises TerminalOnLane when the board
+    says an agent in a terminal is on the lane (checked before every claim), and
+    BoardError when the board cannot be reached or refuses a call."""
     query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
     status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
+    if claim.get("terminal") is True and not claim.get("box"):
+        raise TerminalOnLane("an agent in a terminal is on the lane")
     if claim.get("idle") or not claim.get("box"):
         return None
     status, confirmed = board.call("POST", "/ack", {"owner": lane, "token": claim.get("ack") or ""})

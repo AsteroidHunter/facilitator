@@ -1,7 +1,10 @@
 """Agents start by themselves, live: a card on a project with no agent starts the
 project's Claude Code agent on Haiku and is answered; the test ends the agent; a
 reminder set a few seconds out on the card starts it again, on the same
-conversation and with the same name, and is answered. Then one more card, on a
+conversation and with the same name, and is answered. Between the two, a second
+card has the agent print FACILITATOR_OPERATOR_AGENT from its own shell, which
+shows the variable that has its own calls to the board carry the operator's
+mark reaches the commands it runs. Then one more card, on a
 second project whose agent loads the person's own Claude Code settings (their
 hooks and plugins, as every session of theirs runs them), starts that agent and
 is answered, which shows the person's setup does not stop an agent the operator
@@ -156,6 +159,16 @@ class AutostartLive(unittest.TestCase):
         self.assertIn("haiku", entry["model"].lower())
         self.assertRegex(entry["name"], r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
         name, session = entry["name"], entry["session"]
+
+        # -- 1b. the agent's own commands see the variable that has its calls to the board carry the operator's mark
+        marked = board.new_card(lane, "Mark")
+        board.say(marked, "Run the shell command `printenv %s` and reply with only what it printed, or with the "
+                          "single word none if it printed nothing." % lanes.MARK_ENV)
+        seen = until(lambda: board.card(marked).get("reply"), 120)
+        print("the agent's shell sees %s=%r" % (lanes.MARK_ENV, seen))
+        self.assertEqual((seen or "").strip().strip("`").strip(), "1", "the operator's agent did not get the "
+                         "variable; the operator's log: %s" % notes)
+        self.assertTrue(until(lambda: self.entry(operator_folder, lane)["working"] == [], 20))
 
         # -- 2. the test ends the agent
         self.assertEqual(first[0].stop(lane), {"state": "stopped"})

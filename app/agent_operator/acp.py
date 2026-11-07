@@ -29,7 +29,9 @@ was ended and started anew (resume_session): with session/resume when the agent
 offers it, which sends no history, else with session/load, which sends the
 whole history back as session/update messages; those are read and thrown away,
 and neither the callback nor any turn sees them (way_back says which the agent
-offers).
+offers). An agent that no longer knows the conversation answers with ACP's
+Resource not found error (NOT_FOUND), which both the Claude agent and Codex
+give for an unknown session; not_found says whether a refusal was that one.
 
 A prompt can also be sent without waiting for its turn to end (start_prompt),
 which is how the operator hands a second card to an agent whose first turn is
@@ -94,6 +96,8 @@ STDERR_SHOWN = 400      # and the most of them a message carries
 TITLE_SHOWN = 300       # characters of a step's title that are kept, the rest marked cut
 REASON_SHOWN = 200      # characters of the reason auto mode gave for blocking a step
 CALLS_KEPT = 500        # tool calls whose titles, and blocked steps whose ids, are remembered
+PICK_UP_SECONDS = 120   # how long session/resume or session/load may take
+NOT_FOUND = -32002      # ACP's Resource not found: the agent's answer for a session it does not know
 METHOD_NOT_FOUND = -32601
 DENIED = "Permission denied: "     # how the Claude agent's report of a blocked step begins
 REVIEW = "guardian_assessment:"     # how the id of the tool call of a Codex Auto review begins
@@ -108,7 +112,12 @@ AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 
 
 class AcpError(Exception):
-    """Something went wrong talking to the agent; the message says what, in plain words."""
+    """Something went wrong talking to the agent; the message says what, in plain words.
+    code is the JSON-RPC error code of a request the agent refused, else None."""
+
+    def __init__(self, *args, code=None):
+        super().__init__(*args)
+        self.code = code
 
 
 class AcpClosed(AcpError):
@@ -305,6 +314,13 @@ def way_back(capabilities):
     if caps.get("loadSession") is True:
         return "load"
     return None
+
+
+def not_found(problem):
+    """Whether the agent refused a request with ACP's Resource not found, as it
+    answers session/resume or session/load for a conversation it does not know.
+    A timeout, a program that ended or any other refusal is not."""
+    return isinstance(problem, AcpError) and not isinstance(problem, AcpClosed) and problem.code == NOT_FOUND
 
 
 class Turn:
@@ -521,7 +537,9 @@ class Client:
             if waiter is not None:
                 if isinstance(message.get("error"), dict):
                     error = message["error"]
-                    waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")))
+                    code = error.get("code") if isinstance(error.get("code"), int) else None
+                    waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")),
+                                            code=code)
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
@@ -805,7 +823,7 @@ class Client:
         with self._lock:
             self._replaying = how == "load"
         try:
-            result = self.request("session/" + how, params, timeout=120)
+            result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
         finally:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
