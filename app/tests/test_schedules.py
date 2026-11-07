@@ -1360,7 +1360,9 @@ class Details(Base):
         plain = {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []}
         self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator")[1], plain)
         status, again = self.agent("GET", "/fresh", "owner=facilitator&held=1")
-        self.assertEqual((status, again), (200, {**plain, "reminder_messages": got["reminder_messages"]}))
+        # with the claim's receipt, which the operator names on its listen calls once it hands the card over again
+        self.assertEqual((status, again), (200, {**plain, "reminder_messages": got["reminder_messages"],
+                                                 "ack": got["ack"]}))
         # asking again hands nothing over: the reply answers the one handed over, and the other waits
         self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1], again)
         self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Handled.")[0], 200)
