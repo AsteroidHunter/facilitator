@@ -1289,6 +1289,8 @@ Endpoints:
                                terminal was within TERMINAL_WINDOW claims nothing
                                and answers {"idle":true,"terminal":true}: the
                                agent the operator started there stands down.
+                               Its keep= still keeps the claim it names, so
+                               the turn open then posts its reply.
                                A card is not handed out until 3.5 seconds after
                                the reader's last change in its typing box or
                                last message on it, except a card sent a voice
@@ -3104,7 +3106,11 @@ def _lane_in_touch(ow: str) -> bool:
 # within a pass. The operator's agent there then takes no more cards. A /wait
 # that finds one there as it begins is not counted as a listener, and is
 # answered after STAND_DOWN_HOLD, so an operator that does not know the answer
-# and asks again at once is slowed.
+# and asks again at once is slowed. Such a /wait that names a claim's receipt
+# (keep=) still keeps that claim (_keep_named), as a held one does: the agent
+# that stands down goes on asking with it until its open turn's reply is
+# posted, so the claim is neither taken back after 15 minutes nor handed to the
+# agent in the terminal before then.
 TERMINAL_WINDOW = 900.0   # seconds after a listener in a terminal was last on its lane that no agent is started there
 STAND_DOWN = {"idle": True, "terminal": True}
 STAND_DOWN_HOLD = 2.0     # seconds an operator's /wait on a lane with a listener in a terminal waits before that answer
@@ -3116,9 +3122,16 @@ def _terminal_seen(ow: str) -> None:
     _terminal_heard[ow] = _lane_now()
 
 
-def _terminal_now(ow: str) -> bool:
+def _terminal_now(ow: str, keep: str | None = None) -> bool:
+    """Whether a listener in a terminal is on the lane, for an operator's /wait
+    as it begins. keep is the receipt that /wait names, if any: on such a lane
+    the claim it names is kept all the same (_keep_named)."""
     with _lock:
-        return _terminal_on_lane(ow)
+        if not _terminal_on_lane(ow):
+            return False
+        if keep:
+            _keep_named(ow, keep)
+        return True
 
 
 def _terminal_on_lane(ow: str) -> bool:
@@ -8692,17 +8705,23 @@ def _wait_leave(owner: str, keep: str | None = None, operator: bool = False) -> 
         # a wait is in touch until its very end, so the lane's quiet starts here
         _lane_heard[owner] = _lane_now()
         if keep:
-            now = _lane_now()
             open_ = _keepers.setdefault(owner, {})
             if open_.get(keep, 0) > 1:
                 open_[keep] -= 1
             else:
                 open_.pop(keep, None)
-            ended = _keep_ended.setdefault(owner, {})
-            # a receipt last named LISTENER_TOUCH ago or more keeps nothing any more
-            for gone in [t for t, at in ended.items() if now - at >= LISTENER_TOUCH]:
-                del ended[gone]
-            ended[keep] = now
+            _keep_named(owner, keep)
+
+
+def _keep_named(owner: str, keep: str) -> None:
+    """A listener named the receipt keep just now: the claim it names stays in
+    touch for LISTENER_TOUCH from here (_listener_in_touch). Callers hold _lock."""
+    now = _lane_now()
+    ended = _keep_ended.setdefault(owner, {})
+    # a receipt last named LISTENER_TOUCH ago or more keeps nothing any more
+    for gone in [t for t, at in ended.items() if now - at >= LISTENER_TOUCH]:
+        del ended[gone]
+    ended[keep] = now
 
 
 def _wait_poll(owner: str, operator: bool = False):
@@ -15782,9 +15801,10 @@ class WaitRoute:
         # the receipt of the claim this listener keeps listening through, if any
         keep = q.one("keep")[:KEEP_MAX] or None
         operator = q.operator
-        if operator and await run_in_threadpool(_terminal_now, owner):
+        if operator and await run_in_threadpool(_terminal_now, owner, keep):
             # an agent in a terminal keeps its lane: the operator's agent is told to stand down,
-            # without counting as a listener (see a listener in a terminal on the lane)
+            # without counting as a listener, and the claim of its open turn is kept (see a
+            # listener in a terminal on the lane)
             gone = asyncio.Event()
             watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
             try:

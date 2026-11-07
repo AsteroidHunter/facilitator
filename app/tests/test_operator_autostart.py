@@ -20,7 +20,8 @@ with the lane's clock in the test's hands:
             the board saved that, any lane that ever had one) counts from the
             board's start, and one whose last listener was the operator's does
             not; the operator's /wait claims nothing on such a lane and says so,
-            at once when one joins while it is held
+            at once when one joins while it is held, and still keeps the claim
+            it names past the board's 15 minutes
   not found only the agent's Resource not found counts as a conversation it no
             longer knows
   nudge     the operator's held poll goes home at once when nudged, and the
@@ -49,8 +50,11 @@ this test:
   terminal  a card on a lane where an agent in a terminal listens goes to that
             agent, and the operator starts none; an agent in a terminal that
             joins a lane the operator's agent listens on keeps it, and the
-            operator's agent stands down and is ended; a failed start takes no
-            card from a lane an agent in a terminal joined while it started
+            operator's agent stands down and is ended; a turn open then keeps
+            its claim (each listen call names it) and posts its reply first; a
+            request for an OK open then is answered cancelled and its turn
+            stopped, so the agent ends; a failed start takes no card from a lane
+            an agent in a terminal joined while it started
   failing   an agent that fails on a card is counted on it and its claim stays;
             the second failure on the same card answers it with what the agent
             wrote, lets the claim go, and nothing starts until a newer message;
@@ -222,10 +226,11 @@ class Wanted(unittest.TestCase):
     def later(self, seconds):
         self.now += seconds
 
-    def listen(self, lane, headers, keep_open=False):
+    def listen(self, lane, headers, keep_open=False, keep=None):
         """One listen call on the lane: (status, answer) of one that answers at
-        once, or with keep_open, a coroutine runner that holds it open."""
-        query = "owner=%s&timeout=0&agent=opus" % lane
+        once, or with keep_open, a coroutine runner that holds it open. keep is
+        the receipt of the claim it names, if any."""
+        query = "owner=%s&timeout=0&agent=opus" % lane + ("&keep=" + keep if keep else "")
 
         async def listen():
             stays = asyncio.Event()
@@ -363,6 +368,29 @@ class Wanted(unittest.TestCase):
         self.later(S.TERMINAL_WINDOW)
         status, claim = self.listen("demo", OPERATOR)
         self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
+
+    def test_the_operators_listen_that_stands_down_still_keeps_the_claim_it_names(self):
+        self.say("m1")
+        status, claim = self.listen("demo", OPERATOR)
+        self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
+        status, _ = self.run_(ask(self.app, "POST", "/ack", "owner=demo&token=" + claim["ack"], headers=OPERATOR))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.listen("demo", CURL), (200, {"idle": True}))         # an agent in a terminal joins
+        S._state["busy_ts"]["demo"] = time.time() - 16 * MINUTE                    # the turn has run 16 minutes
+        with mock.patch.object(S, "STAND_DOWN_HOLD", 0.05):
+            self.assertEqual(self.listen("demo", OPERATOR, keep=claim["ack"]), (200, {"idle": True, "terminal": True}))
+        self.later(S.LISTENER_TOUCH - 1)
+        with S._lock:
+            S._wait_poll("facilitator")         # the steal-back, as any listen call makes it
+        self.assertEqual(S._state["busy"]["demo"], "m1", "the claim the operator's agent named was taken back")
+        # one that names another receipt keeps nothing, and once none names it the claim is taken back
+        with mock.patch.object(S, "STAND_DOWN_HOLD", 0.05):
+            self.assertEqual(self.listen("demo", OPERATOR, keep="0123456789ab"), (200, {"idle": True, "terminal": True}))
+        self.later(2)
+        with S._lock:
+            S._wait_poll("facilitator")
+        self.assertIsNone(S._state["busy"]["demo"])
+        self.assertIn("m1", S._state["inbox"])
 
     def test_a_held_operator_listen_stands_down_when_an_agent_in_a_terminal_joins(self):
         async def joined():
@@ -811,6 +839,73 @@ class Autostart(unittest.TestCase):
         listener.join(45)
         self.assertEqual(got[0][1].get("box"), second, got)
         self.assertEqual(len(self.prompts_seen()), 1, "the operator's agent was handed a card beside a terminal's")
+        status, _ = self.board.call("POST", "/ack?owner=%s&token=%s" % (lane, got[0][1]["ack"]))
+        self.assertEqual(status, 200)
+
+    def terminal_listens(self, lane):
+        """An agent in a terminal listens on the lane (a /wait without the
+        operator's mark, held 60 seconds): the list its answer goes in, and the
+        thread."""
+        got = []
+        listener = threading.Thread(target=lambda: got.append(self.board.call(
+            "GET", "/wait?owner=%s&timeout=60&agent=claude-code" % lane)), daemon=True)
+        listener.start()
+        return got, listener
+
+    def test_a_turn_open_when_an_agent_in_a_terminal_joins_keeps_its_claim_and_posts_its_reply(self):
+        lane = self.lane("kept")
+        self.use_env(FAKE_ACP_TAKES="10")
+        first = self.say(lane, "First", "the operator's agent takes this")
+        self.assertEqual(self.reply_of(first), "ECHO: the operator's agent takes this")
+        named, real = [], cards.take_card
+
+        def take_card(api, on, *rest, **given):
+            if on == lane:
+                named.append((given.get("keep"), time.monotonic()))
+            return real(api, on, *rest, **given)
+
+        with mock.patch.object(lanes, "KEEP_EVERY", 1), mock.patch.object(lanes.cards, "take_card", take_card):
+            slow = self.say(lane, "Slow", "take your time")
+            self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 15), "the slow card was not handed over")
+            receipt = self.lanes._running[lane]._kept[1]
+            got, listener = self.terminal_listens(lane)
+            self.assertTrue(until(lambda: [n for n in self.notes if "terminal is on lane %s" % lane in n], 10),
+                            "the operator's agent did not stand down")
+            stood = time.monotonic()
+            # the turn's reply is posted on its own claim, and the agent is ended after
+            self.assertEqual(self.reply_of(slow, 30), "ECHO: take your time")
+            self.assertTrue(until(lambda: (self.entry(lane) or {}).get("state") == "stopped", 20), self.entry(lane))
+        # while it stood down, its listen calls kept naming the claim of the open turn
+        kept = [keep for keep, at in named if at > stood]
+        self.assertGreaterEqual(kept.count(receipt), 2, named)
+        self.assertEqual(set(kept), {receipt}, named)
+        # the card waits for the terminal's agent, which gets the next one
+        self.assertEqual(got, [], "the terminal's agent was handed a card the operator's agent held")
+        last = self.say(lane, "Last", "for the terminal's agent")
+        listener.join(70)
+        self.assertEqual(got[0][1].get("box"), last, got)
+        status, _ = self.board.call("POST", "/ack?owner=%s&token=%s" % (lane, got[0][1]["ack"]))
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.prompts_seen()), 2)
+
+    def test_a_request_for_an_ok_open_when_an_agent_in_a_terminal_joins_is_cancelled_and_the_agent_ends(self):
+        lane = self.lane("asking")
+        self.use_env(FAKE_ACP_PERMISSION="both")
+        card = self.say(lane, "Asks", "run something")
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("asking"), 20), "the request was not asked")
+        asked = self.board.card(card).get("reply")
+        got, listener = self.terminal_listens(lane)
+        # the request is answered cancelled and its turn stopped: what the turn wrote is posted, and the agent ends
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("state") == "stopped", 30), self.entry(lane))
+        self.assertTrue([n for n in self.notes if "request(s) for an OK there were answered cancelled" in n
+                         and lane in n])
+        self.assertEqual(self.reply_of(card, 10, other_than=asked), "Let me look.")
+        self.assertIn({"permission": "withdrawn"}, [json.loads(line) for line in self.log.read_text().splitlines()])
+        self.assertNotIn(lane, self.lanes.running())
+        # the person's answer on the card goes to the terminal's agent
+        self.board.say(card, "1")
+        listener.join(70)
+        self.assertEqual(got[0][1].get("box"), card, got)
         status, _ = self.board.call("POST", "/ack?owner=%s&token=%s" % (lane, got[0][1]["ack"]))
         self.assertEqual(status, 200)
 

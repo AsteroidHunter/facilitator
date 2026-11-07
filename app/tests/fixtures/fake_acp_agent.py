@@ -102,6 +102,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
                            answered, as a turn the operator's end cuts off
+  FAKE_ACP_TAKES           seconds a prompt that holds the words "take your time" waits before
+                           its final message, as a long turn does
   FAKE_ACP_HOLD            a prompt that holds the words "start a worker" streams "Dispatched.",
                            posts a reply of its own as above, and does not end its turn, as the
                            Claude agent holds a turn open for a worker. The next prompt ends
@@ -479,6 +481,8 @@ def main():
                 log({"unknown_method": answer.get("error")})
             if os.environ.get("FAKE_ACP_POST_REPLY") == "1":
                 post_own_reply(text, "Posted by the agent itself.")
+            if os.environ.get("FAKE_ACP_TAKES") and "take your time" in text:
+                time.sleep(float(os.environ["FAKE_ACP_TAKES"]))
             last = text.splitlines()[-1] if text.splitlines() else ""
             if os.environ.get("FAKE_ACP_REPLY"):
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "m2",

@@ -43,10 +43,21 @@ A lane's cards go to one agent at a time, and an agent in a terminal keeps its
 lane: the board hands the operator's listen call no card on a lane where a
 listener in a terminal was within its 15 minutes, checked before every claim,
 and says so (cards.TerminalOnLane). The operator's agent there then stands down:
-it takes no more cards, what it holds goes on to its end and is posted (or its
-claim let go) as usual, and once nothing is open its program is ended and the
-record says stopped, so the lane's next start picks the conversation up again.
-The answer to a failed start takes no card on such a lane either.
+it takes no more cards, and what it holds goes on to its end and is posted (or
+its claim let go) as usual. Until then its listen calls go on, one every
+KEEP_EVERY seconds, each naming the receipt of the claim whose turn is open
+(keep=), which the board answers with no card and takes as keeping that claim,
+so the board neither takes it back after 15 minutes nor hands its card to the
+agent in the terminal before the reply is posted. A permission request open
+then, or one that comes after, cannot be asked on a card (the person's answer
+would go to the agent in the terminal): it is answered "cancelled" and its turn
+stopped (session/cancel), so the turn ends and what it wrote is posted. Once
+nothing is open its program is ended and the record says stopped, so the
+lane's next start picks the conversation up again; only then is the lane the
+terminal agent's alone. A listen call the board answers with no word of a
+terminal (the agent in the terminal has been gone 15 minutes) has the agent
+listen again, as a lane wanted again does. The answer to a failed start takes
+no card on such a lane either.
 
 The agents the operator starts carry the operator's mark on their own calls to
 the board, as its listen calls do: each program is started with MARK_ENV
@@ -267,6 +278,8 @@ PICK_UP_TRIES = 3               # programs started to pick a conversation up bef
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
+KEEP_EVERY = 20                 # seconds between the listen calls that keep a claim while its agent stands down
+                                # (the board keeps it for 60 seconds after each)
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -801,18 +814,29 @@ class Orchestrator:
                 self.owner.record.end_turn(self.lane, hand.card)
 
     def _listen(self):
+        """Listen for the lane's cards until the agent is stopped. While it
+        stands down for an agent in a terminal, it takes no card: a listen call
+        goes only every KEEP_EVERY seconds, and only while a turn holds the
+        lane's claim, naming that claim's receipt so the board keeps it (see the
+        top of this file)."""
         fails = 0
         if self._cut_off:
             self._take_up_again()
+        kept_at = 0.0
         while not self.stopping.is_set():
             with self._handed_lock:
                 keep = self._kept[1] if self._kept is not None else None
+            if self.standing_down.is_set() and (keep is None or time.monotonic() < kept_at + KEEP_EVERY):
+                self.stopping.wait(1)
+                continue
             try:
                 claim = cards.take_card(self.api, self.lane, self.word, WAIT_SECONDS, keep=keep)
                 fails = 0
             except cards.TerminalOnLane:
-                self._stand_down()
-                return
+                kept_at = time.monotonic()
+                if not self.standing_down.is_set():
+                    self._stand_down()
+                continue
             except cards.BoardError as problem:
                 if self.stopping.is_set():
                     return
@@ -821,7 +845,14 @@ class Orchestrator:
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
                 continue
-            if claim is None or self.stopping.is_set():
+            if self.stopping.is_set():
+                continue
+            if self.standing_down.is_set():
+                # the board no longer finds an agent in a terminal on the lane
+                self.owner.note("no agent in a terminal is on lane %s any more, so the operator's agent there "
+                                "listens again" % self.lane)
+                self.standing_down.clear()
+            if claim is None:
                 continue
             if not self._route(claim):
                 self._hand_over(claim)
@@ -984,7 +1015,11 @@ class Orchestrator:
     # -- requests for the person's OK
     def _permission(self, request):
         """The agent asks for the person's OK (on the client's thread for it): it
-        waits its turn to be asked on a card (_asker)."""
+        waits its turn to be asked on a card (_asker), unless the agent stands
+        down for an agent in a terminal (_turn_down)."""
+        if self.standing_down.is_set():
+            self._turn_down()
+            return
         with self._ask_ready:
             self._requests.append(request)
             self._ask_ready.notify_all()
@@ -1500,14 +1535,31 @@ class Orchestrator:
         this agent takes no more cards there. What it holds goes on to its end
         and is posted, or its claim let go, as usual; once nothing is open its
         program is ended and the record says stopped, so the next start on the
-        lane picks the conversation up again (Lanes.stood_down). A lane wanted
-        again before then has it listen again (listen_again)."""
+        lane picks the conversation up again (Lanes.stood_down). Meanwhile its
+        listen calls keep the claim of the turn open (_listen), and its
+        permission requests are turned down (_turn_down). A lane wanted again
+        before then has it listen again (listen_again)."""
         self.owner.note("an agent in a terminal is on lane %s, so the operator's agent there takes no more cards"
                         % self.lane)
         self.standing_down.set()
+        self._turn_down()
         thread = threading.Thread(target=self._wind_down, daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _turn_down(self):
+        """Standing down, the agent's permission requests cannot be asked on a
+        card: the person's answer would go to the agent in the terminal, and the
+        turn would wait for it for ever. Every one open is answered "cancelled"
+        and its turn stopped (_stop, session/cancel), so the turn ends and what
+        it wrote is posted."""
+        asked = self.client.asking() if self.client is not None else []
+        if not asked:
+            return
+        tag = asked[0].turn.tag if asked[0].turn is not None else None
+        self.owner.note("an agent in a terminal is on lane %s, so %d request(s) for an OK there were answered "
+                        "cancelled and the turn stopped" % (self.lane, len(asked)))
+        self._stop(tag if isinstance(tag, _Hand) else None)
 
     def _wind_down(self):
         while not self.stopping.wait(1):
@@ -1523,11 +1575,9 @@ class Orchestrator:
 
     def listen_again(self):
         """The lane is wanted again before this agent's program was ended for
-        standing down: it listens again. The caller holds the Lanes lock."""
+        standing down: it listens again, on the listen thread that kept its
+        claims meanwhile. The caller holds the Lanes lock."""
         self.standing_down.clear()
-        thread = threading.Thread(target=self._listen, daemon=True)
-        thread.start()
-        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def end(self, state=None):
         """End the program's whole process group and cut the listen call; record
