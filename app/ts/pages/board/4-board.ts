@@ -536,7 +536,11 @@ function setTab(owner: string){
   // the board being left, for the crossfade; none when it is not on screen
   const fade = owner !== activeOwner ? boardFadeTake() : null;
   if (LOCKED && owner !== LOCKED) return;
-  if (homeOpen) setHome(false);   // a project tab leaves home for its board
+  // a project chosen leaves home for its board. a step off the open project
+  // because it was just closed (closeTab, or renderTabs when another window
+  // closed it) is not a choice: home stays up, and the pill names the project
+  // stepped onto
+  if (homeOpen && !tabShut(lastState, activeOwner!)) setHome(false);
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
   // the project being left leads the faint suggestions beside the pill
   if (owner !== activeOwner && validActiveOwnerIds.has(activeOwner)){
@@ -1106,7 +1110,7 @@ function closeTab(ow: string){
   writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
               closed: [...rec.closed, ow] });
   // the open project was closed: the board takes the one after it in the
-  // list, or the one before it at the end
+  // list, or the one before it at the end. closed from home, home stays up
   if (activeOwner === ow){
     const i = open.indexOf(ow);
     const next = open[i + 1] || open[i - 1];
