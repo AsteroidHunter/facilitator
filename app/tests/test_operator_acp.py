@@ -23,9 +23,10 @@ of the board on a free port in a /tmp folder, never 8877.
             one that takes neither is not started
   turn      a prompt returns the stop reason and the messages in order, the
             last one picked, every update passed on, the last usage kept
-  asks      a permission request is refused with the agent's reject_once
-            option, or cancelled when it has none; any other request from the
-            agent is refused as not found
+  asks      a permission request waits, held with its options in the agent's
+            order, until it is answered by an option's id (never the first
+            reject_once of its own accord); any other request from the agent is
+            refused as not found (test_operator_permissions.py has the rest)
   clean     no API key and no CLAUDE_CODE_* variable reaches the agent; the
             entry's own variables do
   close     the agent's whole process group is gone after close()
@@ -363,16 +364,32 @@ class Client(FakeAgent):
             turn.add(update)
         self.assertEqual([m["text"] for m in turn.messages], ["One message", "Two"])
 
-    def test_a_permission_request_is_refused_with_reject_once_or_cancelled(self):
-        for offered, outcome in (("both", {"outcome": "selected", "optionId": "reject"}),
-                                 ("allow-only", {"outcome": "cancelled"})):
-            with self.subTest(offered):
-                if (self.dir / "log").exists():
-                    (self.dir / "log").unlink()
-                client = self.client(FAKE_ACP_PERMISSION=offered, FAKE_ACP_LOG=str(self.dir / "log"))
-                self.assertEqual(client.prompt("hi").stop_reason, "end_turn")
-                self.assertEqual(self.log(), [{"permission": outcome}])
-                client.close()
+    def test_a_permission_request_waits_and_is_answered_by_the_option_id(self):
+        asked = []
+        argv, extra = agents.launch("fake", fake_table(FAKE_ACP_PERMISSION="both", FAKE_ACP_LOG=str(self.dir / "log")))
+        client = acp.Client(argv, self.dir, extra, on_permission=asked.append)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        turn = client.start_prompt("run something please", tag="mine")
+        self.assertTrue(until(lambda: asked, 10))
+        request = asked[0]
+        # held, not answered: the turn waits
+        time.sleep(0.5)
+        self.assertFalse(turn.done.is_set())
+        self.assertEqual(self.log(), [])
+        self.assertEqual(client.asking(), [request])
+        self.assertEqual(([o["optionId"] for o in request.options], request.title), (["allow", "reject"], "Run a command"))
+        self.assertIs(request.turn, turn)
+        self.assertEqual(request.turn.tag, "mine")
+        with self.assertRaisesRegex(acp.AcpError, "offers no option 'maybe'"):
+            client.answer_permission(request.id, "maybe")
+        self.assertTrue(client.answer_permission(request.id, "allow"))
+        self.assertFalse(client.answer_permission(request.id, "allow"))     # once only
+        self.assertEqual(turn.wait(10).last_message(), "Picked allow. ECHO: run something please")
+        self.assertEqual(self.log(), [{"permission": {"outcome": "selected", "optionId": "allow"}}])
+        self.assertEqual((request.done.is_set(), request.ended, client.asking()), (True, "answered", []))
 
     def test_any_other_request_from_the_agent_is_not_found(self):
         client = self.client(FAKE_ACP_UNKNOWN_METHOD="1", FAKE_ACP_LOG=str(self.dir / "log"))

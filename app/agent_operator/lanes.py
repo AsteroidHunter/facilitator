@@ -87,6 +87,43 @@ board, which hands it out on its own. A program that cannot come back, a folder
 that cannot be used any more and a conversation the agent no longer knows are
 each recorded as failed, with the reason.
 
+A request the agent makes for the person's OK (session/request_permission) is
+asked on a card, one at a time; later ones wait in order. The card is the one
+whose turn was the oldest open when the request came; with no turn open (the
+Claude agent can start work of its own after a background task ends) it is the
+project's newest free Omni ticket (nothing waiting on it, no claim on it, not
+in Done, Docked or Deferred), or a new one. The request is posted there as a
+reply (cards.ask_text), which turns the card to the person and pushes to the
+phone like any reply, and lets go of the lane's claim on it. The record keeps
+asking: that card and the number of options, never the step's words.
+
+The person's answer is the next claim the lane gets on that card. One message
+of the person's own whose text is a listed number (cards.picked) goes back to
+the agent as that option, matched by its optionId; the claim then becomes the
+open turn's claim, so the turn's end posts the reply on it (with no turn open,
+the card is handed to the agent with a line saying which option was passed
+on). Anything else counts as No: words, a number not listed, several messages,
+a widget message, a reminder, or a message an agent sent. The agent's turn is
+stopped first (session/cancel, which also answers the request; the agents
+table says how each agent takes words, and for the Claude agent that is the
+only way, since a plain No does not end its turn), and then the whole claim
+goes to the agent as its next message, in the usual card form. Prompts the
+agent had queued behind the stopped turn end with it, and are sent again.
+While the lane holds a claim on another card (a card handed over while the
+request waited, which the agent works only after the waiting turn), the
+person's answer cannot be handed over, so the operator reads it off the
+board's state (GET /state) every WATCH_SECONDS and answers the same way; the
+claim of that answer, when the board hands it over later, becomes the turn's
+claim. A request the agent withdraws, or one lost to a restart (the record's
+asking survives it), leaves its card showing it: the next message there is
+handed to the agent with a line saying the request had ended, and what came.
+
+Each step auto mode blocked adds one line to the reply posted on its turn's
+card (cards.blocked_lines). Steps from a turn that posts nothing go out on
+their own on the same card when the turn ends, or with the card's next reply
+when the card was handed over again. Steps that come with no turn open are
+gathered for GATHER_SECONDS and posted on the agent's most recent card.
+
 A card whose turn ends with no reply to post gets one plain line in its place
 (cards.finish_card), so the lane's claim on it is let go: the board keeps a claim
 for as long as the operator's listen call names it (by the receipt the claim was
@@ -107,6 +144,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -130,6 +168,8 @@ WAIT_SECONDS = 120              # one listen call
 INTRO_SECONDS = 180             # the first message may load the agent's tools and settings
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
+WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
+GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -285,6 +325,61 @@ def mid_turn(folder):
 
 # ---- one orchestrator -----------------------------------------------------------------
 
+class _Hand:
+    """One hand-over of a card to the agent: the claim its answer is posted on
+    (whose receipt changes when the person's answer to a request is bound to
+    it), the text last sent, every turn asked for it, and what can change its
+    course: superseded (an answer read off the board's state, or a newer
+    message, answers the card instead), resend (the agent cancelled its queued
+    prompt with a stopped turn, so it is sent again), bound (cleared while the
+    claim of an answer read off the board's state is owed to it), and asked (a
+    request posted on its card let its claim go, so a card the lane no longer
+    holds was not answered by the agent itself). mine is None for a message
+    with no claim (a worker the restart ended)."""
+
+    def __init__(self, claim, mine, text):
+        self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
+        self.turns = []
+        self.taken = []         # blocked steps earlier turns left for the card, taken for this one's post
+        self.superseded = False
+        self.resend = False
+        self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
+        self.finished = False
+        self.bound = threading.Event()
+        self.bound.set()
+        self._lock = threading.Lock()
+
+    def open(self):
+        """Whether a turn asked for it has not ended yet."""
+        return not self.finished and any(not turn.done.is_set() for turn in self.turns)
+
+    def take_resend(self):
+        with self._lock:
+            again, self.resend = self.resend, False
+            return again
+
+    def take(self, steps):
+        self.taken.extend(steps)
+        return steps
+
+
+class _Asking:
+    """A permission request asked on a card: the request, the card, and the
+    hand-over whose turn was the oldest open when it came (None when none was)."""
+
+    def __init__(self, request, card, hand):
+        self.request, self.card, self.hand = request, card, hand
+
+
+class _Early:
+    """An answer read off the board's state for a request on card: the message
+    that answered it and the option it picked, and the hand-over owed the claim
+    of that message (None when no turn waits on it)."""
+
+    def __init__(self, hand, text, title, number, name):
+        self.hand, self.text, self.title, self.number, self.name = hand, text, title, number, name
+
+
 class Orchestrator:
     def __init__(self, owner, lane, agent, name, model, folder, project):
         self.owner = owner              # the Lanes that holds it
@@ -304,8 +399,20 @@ class Orchestrator:
         self._handings = 0
         self._handed_lock = threading.Lock()
         self._kept = None               # (hand-over number, receipt) of the newest claim whose turn is open
+        self._open_hands = set()        # the hand-overs whose answer is not finished
         self.launched = False           # whether program_folder says yet where its program is started from
         self.program_folder = None      # that folder, or None for a program that is not an installed package
+        self.table = {}
+        self._last_card = None          # the card handed over last, where blocked steps of no turn go
+        self._ask_lock = threading.Lock()
+        self._ask_ready = threading.Condition(self._ask_lock)
+        self._requests = []             # permission requests waiting to be asked, oldest first
+        self._asking = None             # the request asked on a card now (_Asking)
+        self._ended = set()             # cards showing a request that ended unanswered (withdrawn, or lost to a restart)
+        self._early = {}                # card -> _Early: an answer read off the board's state, owed its claim
+        self._owed = {}                 # card -> blocked steps no post carried yet, for its next reply
+        self._stray = []                # blocked steps with no turn open, being gathered
+        self._gathering = False
 
     # -- starting
     def start(self, table):
@@ -313,7 +420,8 @@ class Orchestrator:
         record it and send the first message. Raises Refusal, with the program
         ended, when it did not get as far as listening."""
         argv, env = self._launch(table)
-        self.client = acp.Client(argv, self.folder, env, on_update=self._update, on_refused=self._refused)
+        self.table = table
+        self.client = self._client(argv, env)
         reason, recorded = None, False
         try:
             self.client.start()
@@ -327,7 +435,7 @@ class Orchestrator:
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
                 "started": started, "model": model, "effort": effort, "mode": mode, "usage": None,
-                "state": "running", "reason": None})
+                "asking": None, "state": "running", "reason": None})
             recorded = True
             intro = self.client.prompt(INTRO.format(project=self.project, lane=self.lane), timeout=INTRO_SECONDS)
             if intro.stop_reason != "end_turn":
@@ -339,9 +447,18 @@ class Orchestrator:
             if recorded and not self.stopping.is_set():
                 self.owner.record.update(self.lane, state="failed", reason=reason)
             raise Refusal("%s did not start: %s" % (self._label(table), reason))
-        thread = threading.Thread(target=self._listen, daemon=True)
-        thread.start()
-        self._threads.append(thread)
+        self._go()
+
+    def _client(self, argv, env):
+        return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
+                          on_blocked=self._stray_step)
+
+    def _go(self):
+        """Listen for the lane's cards, and ask the agent's requests on cards."""
+        for target in (self._listen, self._asker):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            self._threads.append(thread)
 
     def reload(self, table, entry, top):
         """Bring this agent back from its record entry: start its program, pick
@@ -349,7 +466,17 @@ class Orchestrator:
         Refusal, with the program ended and the record saying failed with the
         reason, when it cannot be brought back; nothing is recorded when the
         operator ended meanwhile."""
-        self._cut_off = [c for c in entry.get("working") or [] if isinstance(c, str)]
+        self.table = table
+        asked = entry.get("asking") if isinstance(entry.get("asking"), dict) else {}
+        held = asked.get("card") if isinstance(asked.get("card"), str) else None
+        # the turn that waited for an answer on that card is lost: the answer, when it comes, is
+        # handed over with a line saying so, and the card is not taken for one cut off
+        self._cut_off = [c for c in entry.get("working") or [] if isinstance(c, str) and c != held]
+        if held is not None:
+            self._ended.add(held)
+            self.owner.record.update(self.lane, working=list(self._cut_off))
+        known = [c for c in entry.get("cards") or [] if isinstance(c, str)]
+        self._last_card = known[-1] if known else None
         reason = self._come_back(table, entry, top)
         if reason is None and self.stopping.is_set():
             reason = "the operator ended first"
@@ -359,9 +486,7 @@ class Orchestrator:
             if not self.stopping.is_set():
                 self.owner.record.update(self.lane, state="failed", reason=reason, working=[])
             raise Refusal(reason)
-        thread = threading.Thread(target=self._listen, daemon=True)
-        thread.start()
-        self._threads.append(thread)
+        self._go()
 
     def _come_back(self, table, entry, top):
         """None when the conversation was picked up again, else why not, in plain words."""
@@ -374,7 +499,7 @@ class Orchestrator:
         except Refusal as refused:
             return _short(refused)
         self.owner.record.update(self.lane, program_folder=self.program_folder)
-        self.client = acp.Client(argv, self.folder, env, on_update=self._update, on_refused=self._refused)
+        self.client = self._client(argv, env)
         try:
             self.client.start()
             self.client.initialize()
@@ -497,26 +622,37 @@ class Orchestrator:
         own reply let it go), so the operator posts nothing for this turn: the agent
         finishes the card itself. The turn is open in the record until it ends, so
         a second restart tells the agent again."""
+        hand = _Hand({"box": card}, None, cards.worker_ended_text(card))
+        with self._handed_lock:
+            self._open_hands.add(hand)
         self.owner.record.start_turn(self.lane, card)
         try:
-            turn = self.client.start_prompt(cards.worker_ended_text(card))
+            turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
+            self._finished(hand)
             self._fail(str(problem))
             return
-        thread = threading.Thread(target=self._finish_told, args=(card, turn), daemon=True)
+        thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _finish_told(self, card, turn):
+    def _finish_told(self, hand, turn):
         try:
-            turn.wait()
+            turn = turn.wait()
+            while turn.stop_reason == "cancelled" and hand.take_resend():
+                turn = self._prompt(hand, hand.text).wait()
+            if not self.stopping.is_set():
+                steps = cards.steps_of(hand.turns)
+                if steps:
+                    self._post_steps(hand.card, steps)
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
             return
         finally:
+            self._finished(hand)
             if not self.stopping.is_set():
-                self.owner.record.end_turn(self.lane, card)
+                self.owner.record.end_turn(self.lane, hand.card)
 
     def _listen(self):
         fails = 0
@@ -538,7 +674,14 @@ class Orchestrator:
                 continue
             if claim is None or self.stopping.is_set():
                 continue
-            self._hand_over(claim)
+            if not self._route(claim):
+                self._hand_over(claim)
+
+    def _prompt(self, hand, text):
+        """Send text to the agent for a hand-over, its turn tied to it, and return the turn."""
+        turn = self.client.start_prompt(text, tag=hand)
+        hand.turns.append(turn)
+        return turn
 
     def _hand_over(self, claim, text=None):
         """Send the card to the agent now, whatever the agent is still doing, and
@@ -549,42 +692,65 @@ class Orchestrator:
         the board keeps the claim through it. text is what to send when it is
         not the card as it was claimed."""
         card = claim["box"]
+        text = text if text is not None else cards.prompt_text(claim)
         with self._handed_lock:
             self._handings += 1
             mine = self._handed[card] = self._handings
             if claim.get("ack"):
                 self._kept = (mine, claim["ack"])
+            hand = _Hand(claim, mine, text)
+            self._open_hands.add(hand)
+        self._last_card = card
         self.owner.record.add_card(self.lane, card)
         self.owner.record.start_turn(self.lane, card)
         try:
-            first = self.client.start_prompt(text if text is not None else cards.prompt_text(claim))
+            first = self._prompt(hand, text)
         except acp.AcpError as problem:
+            self._finished(hand)
             self._fail(str(problem))
             return
-        thread = threading.Thread(target=self._finish, args=(claim, first, mine), daemon=True)
+        thread = threading.Thread(target=self._finish, args=(hand, first), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _finish(self, claim, first, mine):
-        card = claim["box"]
+    def _finished(self, hand):
+        with self._handed_lock:
+            hand.finished = True
+            self._open_hands.discard(hand)
+            if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
+                self._kept = None
+
+    def _finish(self, hand, first):
+        card, mine = hand.card, hand.mine
         turns = []
 
-        def ended(turn):
+        def settle(turn):
+            """A turn of this hand-over once it has ended. One the agent cancelled while
+            it was queued behind a turn whose request the person answered with words is
+            asked again; one whose request was answered off the board's state waits for
+            the claim of that answer, which its reply is posted on."""
             turns.append(turn)
+            if turn.stop_reason == "cancelled" and hand.take_resend():
+                return settle(self._prompt(hand, hand.text).wait())
+            while not hand.bound.wait(1):
+                if self.stopping.is_set():
+                    raise acp.AcpError("the operator is ending")
             return turn
 
         def ask(text):
-            return ended(self.client.prompt(text, timeout=None))
+            hand.text = text
+            return settle(self._prompt(hand, text).wait())
 
         def newest():
             with self._handed_lock:
-                return self._handed.get(card) == mine
+                return self._handed.get(card) == mine and not hand.superseded
 
         unreached = None
         try:
             try:
-                done = cards.finish_card(self.api, self.lane, claim, lambda: ended(first.wait()), ask, newest,
-                                         self.notice)
+                done = cards.finish_card(self.api, self.lane, hand.claim, lambda: settle(first.wait()), ask, newest,
+                                         self.notice, owed=lambda: hand.take(self._take_owed(card)),
+                                         released=lambda: hand.asked)
             except acp.AcpError as problem:
                 if not self.stopping.is_set():
                     self._fail(str(problem))
@@ -599,42 +765,49 @@ class Orchestrator:
                 return
             if unreached is not None:
                 self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
-                self._post_later(claim, mine, turns)
-            elif done["why"] and done["reply"] is not None:
-                self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place"
-                                % done["why"])
-            elif done["why"]:
-                self.owner.note("an agent's card was left unposted: %s" % done["why"])
+                self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
+            else:
+                if done["why"] and done["reply"] is not None:
+                    self.owner.note("an agent's reply was not posted (%s); a line saying so was posted in its place"
+                                    % done["why"])
+                elif done["why"]:
+                    self.owner.note("an agent's card was left unposted: %s" % done["why"])
+                if done["unposted"] and done["again"]:
+                    self._owe(card, done["unposted"])       # they go with the newer turn's reply
+                elif done["unposted"]:
+                    self._post_steps(card, done["unposted"])
         finally:
             # the turn is over once its answer is posted or given up on, a later post included: until
             # then the listen calls keep naming its claim and the record keeps it open, so an operator
             # of a later version waits for it. A turn cut off by the operator's own end, a later post
             # still waiting included, stays in the record: it is handed over again
-            with self._handed_lock:
-                if self._kept is not None and self._kept[0] == mine:
-                    self._kept = None
+            self._finished(hand)
             if not self.stopping.is_set():
                 self.owner.record.end_turn(self.lane, card)
 
-    def _post_later(self, claim, mine, turns):
+    def _post_later(self, claim, mine, turns, steps=()):
         """The board could not be reached, or refused a line, while a card was
         finished: once it answers, and while the lane still holds the card
         under the same claim and it was not handed over again, the last turn's
-        reply is posted, or the line for a turn with none (cards.finish_card),
-        or the line saying the board turned the reply down when it does so
-        again. The post names the claim's receipt, so a reply or line that
-        reached the board with its answer lost (which let the claim go) is not
-        posted a second time, even when new words have since put the card back
-        with the lane. Tries until then or until the agent is stopped."""
+        reply is posted with the lines for steps auto mode blocked (alone when
+        the board turns those down), or the line for a turn with none
+        (cards.finish_card), or the line saying the board turned the reply down
+        when it does so again. The post names the claim's receipt, so a reply or
+        line that reached the board with its answer lost (which let the claim
+        go) is not posted a second time, even when new words have since put the
+        card back with the lane. Tries until then or until the agent is
+        stopped."""
         card, receipt = claim["box"], claim.get("ack")
         last = turns[-1]
         reply = last.last_message() if last.stop_reason == "end_turn" else ""
+        lines = cards.blocked_lines(steps)
         if last.stop_reason != "end_turn":
-            texts = [cards.stopped_line(last.stop_reason)]
+            line = cards.stopped_line(last.stop_reason)
+            texts = [line + "\n\n" + lines, line] if lines else [line]
         elif not reply.strip():
-            texts = [cards.NO_MESSAGE_LINE]
+            texts = [lines or cards.NO_MESSAGE_LINE]
         else:
-            texts = [reply, cards.REFUSED_LINE]
+            texts = ([reply + "\n\n" + lines] if lines else []) + [reply, cards.REFUSED_LINE]
         fails = 0
         while not self.stopping.is_set():
             with self._handed_lock:
@@ -655,6 +828,347 @@ class Orchestrator:
             self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
             fails += 1
 
+    # -- requests for the person's OK
+    def _permission(self, request):
+        """The agent asks for the person's OK (on the client's thread for it): it
+        waits its turn to be asked on a card (_asker)."""
+        with self._ask_ready:
+            self._requests.append(request)
+            self._ask_ready.notify_all()
+
+    def _asker(self):
+        """Ask the agent's requests on cards, one at a time, in the order they came."""
+        while not self.stopping.is_set():
+            with self._ask_ready:
+                if not self._requests:
+                    self._ask_ready.wait(1)
+                    continue
+                request = self._requests.pop(0)
+            if request.done.is_set():
+                continue
+            try:
+                self._ask(request)
+            except Exception as problem:
+                self.owner.note("a request for an OK was not asked on a card (lane %s): unexpected %s"
+                                % (self.lane, type(problem).__name__))
+
+    def _ask(self, request):
+        """Post one request on its card (the top of this file says which) and
+        wait until it is answered or ends, reading the card off the board's
+        state meanwhile when the lane holds another card's claim."""
+        hand = request.turn.tag if request.turn is not None and isinstance(request.turn.tag, _Hand) else None
+        card = hand.card if hand is not None else self._omni(request)
+        if card is None:
+            return
+        # asked before it is posted, so an answer that comes the moment it lands finds it
+        asking = _Asking(request, card, hand)
+        with self._ask_lock:
+            self._asking = asking
+            self._ended.discard(card)
+        if not self._post_ask(card, request):
+            with self._ask_lock:
+                if self._asking is asking:
+                    self._asking = None
+            return
+        if hand is not None:
+            hand.asked = True
+        self.owner.record.update(self.lane, asking={"card": card, "options": len(request.options)})
+        self.owner.note("asked the person for an OK on a card (lane %s, %d options)" % (self.lane, len(request.options)))
+        while not request.done.wait(WATCH_SECONDS):
+            if self.stopping.is_set():
+                return
+            self._watch(asking)
+        with self._ask_lock:
+            if self._asking is not asking:
+                return
+            # it ended with no answer from the person (the agent withdrew it, or its turn was stopped):
+            # the card still shows it, so the next message there goes over with a line saying so
+            self._asking = None
+            self._ended.add(card)
+        self.owner.note("a request for an OK ended before an answer came (%s, lane %s)" % (request.ended, self.lane))
+
+    def _omni(self, request):
+        """The card for a request no turn was open for: the project's newest free
+        Omni ticket, or a new one (made once, however often the board is asked).
+        None when the request ended or the agent is stopped first."""
+        op, fails = secrets.token_hex(16), 0
+        while not self.stopping.is_set() and not request.done.is_set():
+            try:
+                return cards.free_omni(self.api, self.lane) or cards.new_omni(self.api, self.lane, op)
+            except cards.BoardError as problem:
+                if fails == 0:
+                    self.owner.note("could not find a card for a request for an OK (lane %s): %s; trying again"
+                                    % (self.lane, problem))
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        return None
+
+    def _post_ask(self, card, request):
+        """Post the request on the card; True once it is there. A board that turns
+        it down gets a shorter one; one that turns that down too leaves the agent
+        answered with its first reject option (or its turn stopped, when it offers
+        none), since nobody can be asked."""
+        label = self._label(self.table)
+        texts = [cards.ask_text(label, request)]
+        short = cards.ask_text(label, request, short=True)
+        if short != texts[0]:
+            texts.append(short)
+        fails = 0
+        while not self.stopping.is_set() and not request.done.is_set():
+            try:
+                cards.post_ask(self.api, card, texts[0])
+                return True
+            except cards.Refused as problem:
+                texts.pop(0)
+                if texts:
+                    continue
+                self.owner.note("the board turned down a request for an OK (%s), so it was answered No (lane %s)"
+                                % (problem, self.lane))
+                reject = next((o for o in request.options if o.get("kind") in ("reject_once", "reject_always")), None)
+                if reject is None:
+                    hand = request.turn.tag if request.turn is not None else None
+                    self._stop(hand if isinstance(hand, _Hand) else None)
+                    return False
+                try:
+                    self.client.answer_permission(request.id, reject["optionId"])
+                except acp.AcpError as broke:
+                    self._fail(str(broke))
+                return False
+            except cards.BoardError as problem:
+                if fails == 0:
+                    self.owner.note("could not post a request for an OK (lane %s): %s; trying again" % (self.lane, problem))
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        return False
+
+    def _watch(self, asking):
+        """While the lane holds another card's claim, the person's answer on the
+        request's card is not handed over (the lane holds one claim, and that
+        card's turn waits behind the request): it is read off the board's state."""
+        with self._handed_lock:
+            kept = self._kept
+        if kept is None or (asking.hand is not None and kept[0] == asking.hand.mine):
+            return
+        try:
+            status, state = self.api.call("GET", "/state", timeout=60)
+        except cards.BoardError:
+            return
+        if status != 200 or not isinstance(state, dict):
+            return
+        busy = (state.get("busy") or {}).get(self.lane) if isinstance(state.get("busy"), dict) else None
+        if busy is None or busy == asking.card:
+            return
+        box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == asking.card), None)
+        texts, bys = list((box or {}).get("pendingTexts") or []), list((box or {}).get("pendingBy") or [])
+        with self._ask_lock:
+            used = self._early.get(asking.card)
+        if used is not None and texts[:1] == [used.text]:
+            texts, bys = texts[1:], bys[1:]     # the answer to the request before, still waiting for its claim
+        if texts:
+            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True)
+
+    def _answer(self, asking, claim, early=False):
+        """The person answered the request asked on a card: claim is the claim the
+        lane got on that card, or what waits on it, read off the board's state
+        (early). True when the claim was dealt with here."""
+        request, card, hand = asking.request, asking.card, asking.hand
+        with self._ask_lock:
+            if self._asking is not asking:
+                return False
+            self._asking = None
+        number = cards.picked(claim, len(request.options))
+        if not (early and number is not None):
+            # an answer read off the board's state is kept in the record until its claim comes, so
+            # one cut off by a restart in between still reaches the agent with the line saying so
+            self.owner.record.update(self.lane, asking=None)
+        if number is None:
+            self.owner.note("the person answered a request for an OK with words, which count as No (lane %s)" % self.lane)
+            self._words(asking)
+            if early:
+                if hand is not None:
+                    hand.superseded = True      # the words wait on the card, and come over as the card again
+                return True
+            self._hand_over(claim)
+            return True
+        option = request.options[number - 1]
+        try:
+            sent = self.client.answer_permission(request.id, option["optionId"])
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+            return True
+        if not sent:
+            self.owner.note("a request for an OK ended before the person's answer reached it (lane %s)" % self.lane)
+            if early:
+                with self._ask_lock:
+                    self._ended.add(card)       # the record keeps asking: the answer goes over with the line
+                return True
+            self._hand_over(claim, cards.ended_text(claim))
+            return True
+        self.owner.note("passed the person's answer to a request for an OK to the agent (option %d of %d, lane %s)"
+                        % (number, len(request.options), self.lane))
+        name = " ".join(str(option.get("name") or option["optionId"]).split())
+        live = hand is not None and hand.mine is not None and hand.open()
+        if early:
+            if live:
+                hand.bound.clear()
+            with self._ask_lock:
+                self._early[card] = early_answer = _Early(hand if live else None, claim["messages"][0],
+                                                          request.title, number, name)
+            thread = threading.Thread(target=self._wait_early, args=(card, early_answer), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+            return True
+        if live:
+            self._bind(hand, claim)
+        else:
+            self._hand_over(claim, cards.answered_text(claim, request.title, number, name))
+        return True
+
+    def _words(self, asking):
+        """Words count as No: the agent's turn is stopped (session/cancel, which
+        answers its open requests too), and the words go to it next."""
+        how = (self.table.get(self.agent) or {}).get("words") or agents.WORDS
+        if how != agents.WORDS:
+            self.owner.note("the agents table names no known way for %s to take words (%s), so its turn is stopped"
+                            % (self.agent, json.dumps(str(how)[:40])))
+        self._stop(asking.hand)
+
+    def _stop(self, hand):
+        """Stop the agent's turn (session/cancel, which answers its open requests
+        too). The prompts it had queued behind that turn end with it, so they are
+        sent again; hand's is not."""
+        with self._handed_lock:
+            for other in self._open_hands:
+                if other is not hand and other.open():
+                    other.resend = True
+        with self._ask_ready:
+            self._requests = []
+        try:
+            self.client.cancel()
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+
+    def _bind(self, hand, claim):
+        """The person's answer to a request came as a claim: it becomes the claim
+        of the turn that waited, so that turn's end posts its reply on it."""
+        with self._handed_lock:
+            hand.claim["ack"] = claim.get("ack")
+            hand.asked = False
+            if claim.get("ack") and not hand.finished:
+                self._kept = (hand.mine, claim["ack"])
+
+    def _route(self, claim):
+        """A claim the listen call got that belongs to a request: the answer to the
+        one asked on its card, the claim owed to an answer read off the board's
+        state, or the next message on a card whose request ended unanswered. True
+        when it was dealt with here; False for a card to hand over as it is."""
+        card = claim["box"]
+        with self._ask_lock:
+            early = self._early.pop(card, None)
+            asking = self._asking if self._asking is not None and self._asking.card == card else None
+            ended = early is None and asking is None and card in self._ended
+            self._ended.discard(card)
+        if early is not None:
+            if asking is None:
+                self.owner.record.update(self.lane, asking=None)
+            same = (claim.get("messages") == [early.text] and (claim.get("message_by") or [None])[0] != "agent"
+                    and not claim.get("widget_messages") and not claim.get("reminder_messages"))
+            if same and early.hand is not None and not early.hand.finished:
+                self._bind(early.hand, claim)
+                early.hand.bound.set()
+                return True
+            if same:
+                self._hand_over(claim, cards.answered_text(claim, early.title, early.number, early.name))
+                return True
+            if early.hand is not None:
+                early.hand.superseded = True    # more came with the answer: the card goes over again, and that answers it
+                early.hand.bound.set()
+        if asking is not None:
+            return self._answer(asking, claim)
+        if ended:
+            self.owner.record.update(self.lane, asking=None)
+            self._hand_over(claim, cards.ended_text(claim))
+            return True
+        return False
+
+    def _wait_early(self, card, early):
+        """An answer read off the board's state waits for its claim. When the card
+        no longer has it waiting and the lane does not hold it (the message was
+        taken off the card), the turn that waited posts nothing on the card."""
+        while not self.stopping.wait(WATCH_SECONDS):
+            with self._ask_lock:
+                if self._early.get(card) is not early:
+                    return
+            try:
+                status, state = self.api.call("GET", "/state", timeout=60)
+            except cards.BoardError:
+                continue
+            if status != 200 or not isinstance(state, dict):
+                continue
+            busy = (state.get("busy") or {}).get(self.lane) if isinstance(state.get("busy"), dict) else None
+            box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
+            if busy == card or (box is not None and box.get("pendingTexts")):
+                continue
+            with self._ask_lock:
+                if self._early.get(card) is not early:
+                    return
+                del self._early[card]
+                cleared = self._asking is None or self._asking.card != card
+            if cleared:
+                self.owner.record.update(self.lane, asking=None)
+            if early.hand is not None:
+                early.hand.superseded = True
+                early.hand.bound.set()
+            return
+
+    # -- steps auto mode blocked
+    def _stray_step(self, step):
+        """A blocked step with no turn open (on the client's reader thread): gathered
+        for GATHER_SECONDS, then posted on the agent's most recent card."""
+        with self._ask_lock:
+            self._stray.append(step)
+            if self._gathering:
+                return
+            self._gathering = True
+        threading.Thread(target=self._post_stray, daemon=True).start()
+
+    def _post_stray(self):
+        self.stopping.wait(GATHER_SECONDS)
+        with self._ask_lock:
+            steps, self._stray, self._gathering = self._stray, [], False
+        if self.stopping.is_set() or not steps:
+            return
+        card = self._last_card
+        if card is None:
+            self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)" % (len(steps), self.lane))
+            return
+        with self._handed_lock:
+            busy = any(h.card == card and h.open() for h in self._open_hands)
+        if busy:
+            self._owe(card, steps)      # they go with the reply of the turn open on it
+        else:
+            self._post_steps(card, steps)
+
+    def _post_steps(self, card, steps):
+        """Post the lines for blocked steps on the card on their own, or keep them
+        for its next reply when the lane holds the card now or the board cannot
+        take them."""
+        try:
+            if cards.post_lines(self.api, self.lane, card, cards.blocked_lines(steps)):
+                return
+        except cards.BoardError as problem:
+            self.owner.note("could not post the steps auto mode blocked on a card (%s); they go with its next reply"
+                            % problem)
+        self._owe(card, steps)
+
+    def _owe(self, card, steps):
+        with self._ask_lock:
+            self._owed.setdefault(card, []).extend(steps)
+
+    def _take_owed(self, card):
+        with self._ask_lock:
+            return self._owed.pop(card, [])
+
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
     def _update(self, params):
@@ -671,10 +1185,6 @@ class Orchestrator:
         if use != self._last_use:
             self._last_use = use
             self.owner.record.update(self.lane, usage=use)
-
-    def _refused(self, title, in_turn):
-        if not in_turn:
-            self.owner.note("an agent asked for an OK with no card to put it on; it was refused")
 
     # -- the end
     def _fail(self, reason):
@@ -693,6 +1203,8 @@ class Orchestrator:
         """End the program's whole process group and cut the listen call; record
         the state given, if any. Safe to call twice."""
         self.stopping.set()
+        with self._ask_ready:
+            self._ask_ready.notify_all()
         if self.client is not None:
             self.client.close()
         self.api.abort()

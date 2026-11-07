@@ -25,8 +25,8 @@ that model as the current one.
 After the card's answer the test watches one more thing and only prints it, so
 nothing the model decides can fail the run: a turn that starts a background
 worker, ended by the next prompt (as the next card's would), and what arrives
-and when, including the worker's result. The agent has no shell here (every
-request for an OK is refused until approvals come), so the worker only reads a
+and when, including the worker's result. Nothing here answers a request for an
+OK (the operator would ask it on a card and wait), so the worker only reads a
 file.
 
 Whatever happens, it ends the agent's process group, stops the operator and the
@@ -249,8 +249,8 @@ class OrchestratorLive(unittest.TestCase):
         rows = [(when - begun, "update  " + kind + "  " + label) for when, kind, label in events] + marks
         for when, words in sorted(rows, key=lambda row: row[0]):
             print("%7.1f  %s" % (when, words))
-        print("--- A: refused %s, last message %r | B: refused %s, last message %r ---" % (
-            first.refused, first.last_message(), second.refused, second.last_message()))
+        print("--- A: blocked %s, last message %r | B: blocked %s, last message %r ---" % (
+            first.blocked, first.last_message(), second.blocked, second.last_message()))
 
     # -- cleanup
     @staticmethod

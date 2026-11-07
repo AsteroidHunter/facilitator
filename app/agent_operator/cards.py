@@ -55,15 +55,24 @@ is told so in a message with no card attached, and finishes the card itself.
 When words wait on such a card the board hands it out on its own, and nothing is
 done.
 
-A request the agent made that needed the person's OK was refused (asking the
-person on the card is not built yet); each refusal puts one plain line at the
-end of the reply that is posted. A Notice given to finish_card adds its line
-there too, once: the line saying the agent runs in Manual mode, since auto mode
-is not available to it.
+A request the agent makes for the person's OK is asked on a card as a reply
+(ask_text): a header naming the agent and the step, the agent's own options
+numbered in the order it sent them, and a closing line. The person answers on
+that card: one message of theirs that is a listed number picks that option
+(picked), and anything else counts as No (lanes.py does both). Each step auto
+mode blocked adds one line after the reply that is posted (blocked_lines): the
+first BLOCKED_SHOWN of them, then one line counting the rest. A turn whose card
+gets no post from it (handed over again, or answered by the agent itself)
+leaves its lines in the result's unposted, for the operator to post on their
+own or with the card's next reply. A turn that wrote no message posts its lines
+alone, in place of the line saying it wrote none. A Notice given to finish_card
+adds its line after the reply too, once: the line saying the agent runs in
+Manual mode, since auto mode is not available to it.
 
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
-`refused` (titles) and `last_message()` (acp.Turn is one). The board's address
+`blocked` (steps, each {id, title, reason}) and `last_message()` (acp.Turn is
+one). The board's address
 and the file holding its key are parameters, either of them a function when it
 can change. The board is called on its own port with its key as a bearer
 header, never through a proxy, which would be handed the key. Given the file
@@ -76,6 +85,7 @@ Runs on python3 3.7 and newer, standard library only."""
 
 import http.client
 import json
+import re
 import socket
 import threading
 import urllib.parse
@@ -88,7 +98,8 @@ VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 # a reminder's fields that are not among its details: the mark, its words and its
 # line, which have places of their own, and when it went off, which due and late say
 REMINDER_SHOWN = ("from", "text", "line", "ts")
-REFUSALS_SHOWN = 5      # refused titles one reply lists; the rest are counted
+BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line
+STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
 WORKER_ENDED = ("The operator restarted, so any worker you started for card %s was ended. Finish that card now. "
@@ -105,6 +116,28 @@ NO_MESSAGE_LINE = "The agent finished without writing a reply. Write on this car
 REFUSED_LINE = ("The board turned down the agent's reply each time it was written, so it was not posted. "
                 "Write on this card again to have it try once more.")
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
+
+# a request for the person's OK, as the card shows it
+ASK_HEADER = "%s asks before going on: %s"
+ASK_CLOSING = "Reply with a number, or write what to do instead."
+NO_TITLE = "a step it did not name"
+# the lines for steps auto mode blocked
+BLOCKED_LINE = "Auto mode blocked a step: %s (%s)."
+BLOCKED_BARE = "Auto mode blocked a step: %s."
+BLOCKED_MORE = "Auto mode blocked %d more steps."
+BLOCKED_ONE_MORE = "Auto mode blocked 1 more step."
+
+# what the agent is told with a card whose message answers a request of its own
+ANSWERED_NOTE = ("This message answers your request for permission for the step \"%s\": the person picked option %d, "
+                 "\"%s\", and that answer was passed to you. Your reply to this message is posted on this card.")
+ENDED_NOTE = ("Your earlier request for permission on this card had ended before this message came (the operator "
+              "restarted, or the request was withdrawn), so the step it asked about did not run. The message above "
+              "was sent in answer to it: a number names one of the options in the order you offered them. Run the "
+              "step again if the person allowed it.")
+
+OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
+OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
+MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
 
 
 class BoardError(Exception):
@@ -291,25 +324,125 @@ def worker_ended_text(card):
     return WORKER_ENDED % card
 
 
-def refusal_line(title):
-    """The plain line one refused request puts on the card."""
-    return ("Facilitator refused a request from the agent: %s. Asking you for an OK on a card is not built yet, "
-            "so every request that needs one is turned down." % (title or "no title was given"))
+def plain(text):
+    """text shown as it is on the card: each character the card's markdown reads
+    as a mark is escaped, so a command's * or [[ shows as typed and names no card."""
+    return MARKDOWN.sub(r"\\\1", str(text))
 
 
-def refusal_lines(turns):
-    """The text for every request the turns' agent was refused, to put after
-    the reply, or ''. One request gets its own sentence. Two or more get the
-    reason said once and the titles in a list, the first REFUSALS_SHOWN of them
-    and a last item counting the rest."""
-    titles = [t for turn in turns for t in getattr(turn, "refused", [])]
-    if len(titles) < 2:
-        return refusal_line(titles[0]) if titles else ""
-    items = ["- %s" % (t or "no title was given") for t in titles[:REFUSALS_SHOWN]]
-    if len(titles) > REFUSALS_SHOWN:
-        items.append("- and %d more" % (len(titles) - REFUSALS_SHOWN))
-    return ("Facilitator refused %d requests from the agent, because asking you for an OK on a card is not built yet:"
-            "\n\n%s" % (len(titles), "\n".join(items)))
+def ask_text(label, request, short=False):
+    """The card's words for a permission request (an acp.Request): the header
+    naming the agent (label) and the step, the options numbered in the agent's
+    order and named as the agent names them, and the closing line. short cuts
+    the step to STEP_SHORT characters, for a board that turned the full text
+    down (a reply to the small card has at most 100 words)."""
+    title = request.title or NO_TITLE
+    if short and len(title) > STEP_SHORT:
+        title = title[:STEP_SHORT - 1].rstrip() + "\u2026"
+    options = ["%d. %s" % (n, plain(" ".join(str(o.get("name") or o["optionId"]).split())))
+               for n, o in enumerate(request.options, 1)]
+    return "%s\n\n%s\n\n%s" % (ASK_HEADER % (label, plain(title)), "\n".join(options), ASK_CLOSING)
+
+
+def picked(claim, count):
+    """The option (1 to count) a claim picks: exactly one message, the person's
+    own, whose trimmed text is a listed number, with nothing typed in the card's
+    widget and no reminder beside it. None for anything else, which counts as
+    No: words, a number not listed, several messages, a widget message, a
+    reminder, or a message an agent sent."""
+    texts = claim.get("messages") or []
+    if len(texts) != 1 or claim.get("widget_messages") or claim.get("reminder_messages"):
+        return None
+    bys = claim.get("message_by") or []
+    if (bys[0] if bys else None) == "agent":
+        return None
+    said = str(texts[0]).strip()
+    if not re.fullmatch(r"[0-9]{1,4}", said) or not 1 <= int(said) <= count:
+        return None
+    return int(said)
+
+
+def answered_text(claim, title, number, name):
+    """The prompt for a card whose message picked an option of a request that no
+    open turn waits on: the card as prompt_text gives it, and a line saying
+    which option of which request was passed on."""
+    return prompt_text(claim) + "\n\n" + ANSWERED_NOTE % (title or NO_TITLE, number, name)
+
+
+def ended_text(claim):
+    """The prompt for a card whose message answers a request that ended first
+    (the operator restarted, or the agent withdrew it)."""
+    return prompt_text(claim) + "\n\n" + ENDED_NOTE
+
+
+def blocked_line(step):
+    """The line one blocked step puts on the card."""
+    title = plain((step or {}).get("title") or NO_TITLE)
+    reason = (step or {}).get("reason")
+    return BLOCKED_LINE % (title, plain(reason)) if reason else BLOCKED_BARE % title
+
+
+def blocked_lines(steps):
+    """The lines for the blocked steps, one each for the first BLOCKED_SHOWN and
+    one counting the rest, or ''."""
+    steps = list(steps or [])
+    lines = [blocked_line(step) for step in steps[:BLOCKED_SHOWN]]
+    more = len(steps) - BLOCKED_SHOWN
+    if more > 0:
+        lines.append(BLOCKED_ONE_MORE if more == 1 else BLOCKED_MORE % more)
+    return "\n".join(lines)
+
+
+def steps_of(turns):
+    """Every blocked step of the turns, in order."""
+    return [step for turn in turns for step in getattr(turn, "blocked", None) or []]
+
+
+def post_lines(board, lane, card, text):
+    """Post text on the card on its own, when the lane holds no claim on it (a
+    post would let a claim go, and answer words it never saw). True when posted,
+    False when the lane holds the card. Raises Refused and BoardError."""
+    if holding(board, lane) == card:
+        return False
+    _line(board, card, text)
+    return True
+
+
+def post_ask(board, card, text):
+    """Post a request for the person's OK on the card, as a reply. Raises
+    Refused when the board turns it down and BoardError when it cannot be
+    reached."""
+    _line(board, card, text)
+
+
+def free_omni(board, lane):
+    """The lane's newest Omni ticket that is free (nothing waiting on it, no
+    claim on it, not in Done, Docked or Deferred), read off the board's state,
+    or None. Raises BoardError."""
+    status, state = board.call("GET", "/state", timeout=60)
+    if status != 200 or not isinstance(state, dict):
+        raise BoardError("the board answered %s to the request for its state" % status)
+    busy = state.get("busy") if isinstance(state.get("busy"), dict) else {}
+    best = None
+    for box in state.get("boxes") or []:
+        if not isinstance(box, dict) or box.get("owner") != lane:
+            continue
+        number = OMNI.fullmatch(str(box.get("title") or ""))
+        if number is None or box.get("pendingTexts") or busy.get(lane) == box.get("id") \
+                or box.get("done") or box.get("docked") or box.get("parked"):
+            continue
+        if best is None or int(number.group(1)) > best[0]:
+            best = (int(number.group(1)), box.get("id"))
+    return best[1] if best is not None else None
+
+
+def new_omni(board, lane, op):
+    """A new Omni ticket in the lane (POST /create), made once for the operation
+    id op however often it is sent. Its id; BoardError when it was not made."""
+    status, made = board.call("POST", "/create", {"owner": lane, "op": op}, body=OMNI_ASKED.encode("utf-8"))
+    if status != 200 or not isinstance(made, dict) or not isinstance(made.get("id"), str):
+        raise BoardError("the board answered %s to the request for a new card" % status)
+    return made["id"]
 
 
 def stopped_line(stop_reason):
@@ -448,69 +581,119 @@ def _refused_unless_ok(status, posted):
         raise Refused("the board refused a line on the card: %s" % (problem or status))
 
 
-def finish_card(board, lane, claim, first, ask, newest=None, notice=None):
+def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=None, released=None):
     """Have the agent's turn for a claim end well and post its answer. `first`
     is a function that returns the first turn once it has ended (the prompt for
     the claim, prompt_text, was sent already); `ask(text)` sends more and returns
     that turn ended. `newest`, when given, says whether this claim is still the
     newest hand-over of its card; one that is not posts nothing. `notice`, when
-    given, is a Notice whose line the reply posted carries. A dict: card, title,
-    turns (every turn asked), reply (the text posted: the agent's reply, or the
-    line posted in its place, or None), and why, a plain sentence, when the
-    agent's reply was not posted. Raises BoardError when the board cannot be
-    reached or refuses a call or a line, and whatever `first` and `ask` raise."""
+    given, is a Notice whose line the reply posted carries. `owed`, when given,
+    is a function returning the blocked steps earlier turns left for this card,
+    called once, when the post is made. `released`, when given, says whether the
+    operator itself let the card's claim go (it asked the person for an OK on
+    the card, and no answer took the claim's place): a card the lane no longer
+    holds then was not answered by the agent, and the reply is posted on it all
+    the same. A dict: card, title, turns (every turn
+    asked), reply (the text posted: the agent's reply, or the line posted in its
+    place, or None), why, a plain sentence, when the agent's reply was not
+    posted, again (the card was handed over again), and unposted, the blocked
+    steps no post carried. Raises BoardError when the board cannot be reached or
+    refuses a call or a line, and whatever `first` and `ask` raise."""
     card = claim["box"]
-    done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None}
+    done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "why": None, "again": False,
+            "unposted": []}
+    taken = []
+
+    def steps():
+        if owed is not None and not done.get("owed"):
+            done["owed"] = True
+            taken.extend(owed() or [])
+        return taken + steps_of(done["turns"])
+
     rounds, turn = 0, first()
     while True:
         done["turns"].append(turn)
         if newest is not None and not newest():
             # checked before /fresh, which would hand the newer claim's words to this turn
             done["why"] = "the card was handed over again, so the newer turn answers it"
+            done["again"] = True
+            done["unposted"] = steps()
             return done
         if turn.stop_reason != "end_turn":
             done["why"] = "the turn stopped with %r, not at its end" % (turn.stop_reason,)
-            line = stopped_line(turn.stop_reason)
-            if let_go(board, lane, card, line):
-                done["reply"] = line
+            line, found = stopped_line(turn.stop_reason), steps()
+            lines = blocked_lines(found)
+            text = line + ("\n\n" + lines if lines else "")
+            unheld = released is not None and released()
+
+            def put(words):
+                if unheld:
+                    _line(board, card, words)
+                    return True
+                return let_go(board, lane, card, words)
+            try:
+                posted = put(text)
+            except Refused:
+                if not lines:
+                    raise
+                posted, text = put(line), line
+                done["unposted"] = found        # the line went alone: the steps are still to be posted
+            if posted:
+                done["reply"] = text
+            else:
+                done["unposted"] = found
             return done
-        if rounds >= MORE_ROUNDS:
-            # no more checks for new words: what comes now waits for the next hand-over
+        if rounds >= MORE_ROUNDS or (released is not None and released()):
+            # no more checks for new words: what comes now waits for the next hand-over. A card
+            # whose claim a request let go is not the lane's, and /fresh would hand over the
+            # words of the card the lane holds instead
             fresh = {"box": holding(board, lane)}
         else:
             status, fresh = board.call("GET", "/fresh", {"owner": lane})
             if status != 200 or not isinstance(fresh, dict):
                 raise BoardError("the board answered %s to the check for new words" % status)
         held = fresh.get("box")
-        if held != card:
+        if held != card and not (released is not None and released()):
             # the claim is gone or moved on: the agent answered the card itself
             # (a reply releases the claim), or the board took the card back
             done["why"] = ("the agent answered the card itself, so nothing was posted" if held is None
                            else "the lane's claim moved to another card, so nothing was posted")
+            done["unposted"] = steps()
             return done
-        if fresh.get("messages") or fresh.get("widget_messages"):
+        if held == card and (fresh.get("messages") or fresh.get("widget_messages")):
             text = more_text(card, fresh)
         else:
             reply = turn.last_message()
             if not reply.strip():
                 done["why"] = "the agent wrote no message to post"
-                _line(board, card, NO_MESSAGE_LINE)
-                done["reply"] = NO_MESSAGE_LINE
+                lines = blocked_lines(steps())
+                _line(board, card, lines or NO_MESSAGE_LINE)    # the blocked steps say what the turn met
+                done["reply"] = lines or NO_MESSAGE_LINE
                 return done
             told = notice.line() if notice is not None else ""
-            lines = "\n\n".join(part for part in (told, refusal_lines(done["turns"])) if part)
+            found = steps()
+            lines = "\n\n".join(part for part in (told, blocked_lines(found)) if part)
             status, posted = _post(board, card, reply + ("\n\n" + lines if lines else ""))
             if (status != 200 or not _ok(posted)) and lines:
                 status, posted = _post(board, card, reply)      # the lines were not worth losing the answer for
                 lines = told = ""
+                done["unposted"] = found
             if status == 200 and _ok(posted):
                 done["reply"] = reply + ("\n\n" + lines if lines else "")
                 if told:
                     notice.posted(told)
                 return done
+            done["unposted"] = []
             problem = (posted or {}).get("error") if isinstance(posted, dict) else None
             if not problem or rounds >= MORE_ROUNDS:
                 done["why"] = "the board refused the reply: %s" % (problem or status)
+                lines = blocked_lines(found)
+                if lines:
+                    status, posted = _post(board, card, REFUSED_LINE + "\n\n" + lines)
+                    if status == 200 and _ok(posted):
+                        done["reply"] = REFUSED_LINE + "\n\n" + lines
+                        return done
+                    done["unposted"] = found
                 _line(board, card, REFUSED_LINE)
                 done["reply"] = REFUSED_LINE
                 return done

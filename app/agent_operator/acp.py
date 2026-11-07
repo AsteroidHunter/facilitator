@@ -40,11 +40,28 @@ turn that has not ended.
 
 It tells the agent it offers no file reading, file writing or terminals, so
 the agent does its own file work and runs its own commands. A request from
-the agent for permission is refused with the agent's own "reject once"
-option (or answered "cancelled" when it offers none); any other request from
-the agent is answered "method not found". The program's standard error is
-kept, a tail of it only, for the sentences that say what went wrong, and is
-never written anywhere whole."""
+the agent for permission (session/request_permission) is not answered at
+once: it is kept, with its tool call and its options in the agent's order,
+and handed to on_permission off the reader thread, in the order the requests
+came (Request). It is answered with answer_permission(id, optionId); cancel()
+sends session/cancel and then answers every request still open "cancelled",
+as ACP asks of a client that cancels (the Claude agent withdraws its own
+request first, with $/cancel_request). A $/cancel_request from the agent, or
+its program ending, drops a request. A request that offers no option is
+answered "cancelled", the only answer it leaves.
+
+A step that auto mode blocked (the Claude agent's tool_call_update with
+status failed, and either _meta.claudeCode.toolResponse.decisionReasonType
+"classifier" or a _meta.claudeCode.nonExecutionKind starting "automode") is
+counted once per tool call, since two updates come for each and the first can
+go missing: its title is the one the call's own tool_call gave, its reason the
+words after "Permission denied: ". It goes to the oldest open turn's blocked
+list, or to on_blocked when no turn is open (the Claude agent can start work of
+its own after a background task ends).
+
+Any other request from the agent is answered "method not found". The program's
+standard error is kept, a tail of it only, for the sentences that say what went
+wrong, and is never written anywhere whole."""
 
 import json
 import os
@@ -64,8 +81,11 @@ KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR")
 
 STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
-TITLE_SHOWN = 120       # characters of a refused request's title that are kept
+TITLE_SHOWN = 300       # characters of a step's title that are kept, the rest marked cut
+REASON_SHOWN = 200      # characters of the reason auto mode gave for blocking a step
+CALLS_KEPT = 500        # tool calls whose titles, and blocked steps whose ids, are remembered
 METHOD_NOT_FOUND = -32601
+DENIED = "Permission denied: "     # how the Claude agent's report of a blocked step begins
 # how the Claude agent's own line saying it put the session in Accept edits in place of
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
@@ -192,6 +212,36 @@ def model_named(config_options, wanted, alias=None):
     return None
 
 
+def one_line(text, most):
+    """text with every run of white space made one space, cut to most characters
+    with the cut marked."""
+    plain = " ".join(str(text or "").split())
+    return plain if len(plain) <= most else plain[:most - 1].rstrip() + "\u2026"
+
+
+def auto_blocked(update):
+    """Whether a session update reports a step that auto mode blocked, in either
+    of the two shapes the Claude agent sends."""
+    if update.get("sessionUpdate") != "tool_call_update" or update.get("status") != "failed":
+        return False
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    response = claude.get("toolResponse") if isinstance(claude.get("toolResponse"), dict) else {}
+    kind = claude.get("nonExecutionKind")
+    return response.get("decisionReasonType") == "classifier" or (isinstance(kind, str) and kind.startswith("automode"))
+
+
+def denied_reason(update):
+    """The words after "Permission denied: " in an update's text content, or None."""
+    for item in update.get("content") or []:
+        inner = item.get("content") if isinstance(item, dict) else None
+        text = inner.get("text") if isinstance(inner, dict) else None
+        if isinstance(text, str) and text.startswith(DENIED):
+            reason = one_line(text[len(DENIED):], REASON_SHOWN).rstrip(".")
+            return reason or None
+    return None
+
+
 def way_back(capabilities):
     """How an agent offers to pick up a conversation it holds, from the
     capabilities it gave at initialize: "resume" (session/resume, no history
@@ -208,14 +258,17 @@ def way_back(capabilities):
 
 class Turn:
     """What one prompt gave back: the messages the agent wrote, in order, the
-    last usage report, and why the turn stopped."""
+    last usage report, the steps auto mode blocked, and why the turn stopped.
+    tag is whatever the caller gave start_prompt, kept with the turn, so a
+    request that comes while it is the oldest open can be tied back to it."""
 
-    def __init__(self):
+    def __init__(self, tag=None):
         self.stop_reason = None
         self.response = None    # the agent's whole answer to the prompt
         self.messages = []      # [{"id": messageId or None, "text": str}]
         self.usage = None       # the last usage_update
-        self.refused = []       # the title of each permission request refused while this turn was the oldest open
+        self.blocked = []       # each step auto mode blocked while this turn was the oldest open: {id, title, reason}
+        self.tag = tag
         self.done = threading.Event()
         self.error = None
         self._last_chunk = False
@@ -267,6 +320,33 @@ class Turn:
         return ""
 
 
+class Request:
+    """A permission request the agent waits on (session/request_permission): its
+    JSON-RPC id, the tool call it is about, that call's title on one line (cut
+    to TITLE_SHOWN), the options it offers in the agent's order (each with its
+    optionId, name and kind), and turn, the oldest open turn when it came (None
+    when none was). done is set once it is no longer open, and ended says how:
+    "answered", "cancelled", "withdrawn" (by the agent) or "ended" (its program
+    ended)."""
+
+    def __init__(self, ident, params, turn):
+        self.id = ident
+        self.session_id = params.get("sessionId")
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        self.tool_call = call
+        self.title = one_line(call.get("title"), TITLE_SHOWN)
+        self.options = [o for o in params.get("options") or []
+                        if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
+        self.turn = turn
+        self.ended = None
+        self.done = threading.Event()
+
+    def close(self, how):
+        if not self.done.is_set():
+            self.ended = how
+            self.done.set()
+
+
 class _Waiter:
     def __init__(self, turn=None):
         self.done = threading.Event()
@@ -276,12 +356,14 @@ class _Waiter:
 
 
 class Client:
-    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_refused=None):
+    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
+                 on_blocked=None):
         self.argv = list(argv)
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
-        self.on_refused = on_refused        # called with the request's title when a permission request is refused
+        self.on_permission = on_permission  # called with each Request as it comes, on a thread of its own
+        self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
         self.session_id = None
         self.config_options = []
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
@@ -296,6 +378,11 @@ class Client:
         self._replaying = False             # a session/load is under way: its history is read and dropped
         self._stderr = ""
         self._threads = []
+        self._asking = {}                   # the permission requests open now, by id, oldest first
+        self._untold = []                   # requests not handed to on_permission yet, oldest first
+        self._telling = False
+        self._titles = {}                   # tool call id -> its title, the newest CALLS_KEPT
+        self._blocked = {}                  # tool call id -> its blocked step, the newest CALLS_KEPT
 
     # -- the program
     def start(self):
@@ -348,6 +435,9 @@ class Client:
         with self._lock:
             self._ended = True
             waiting, self._pending = list(self._pending.values()), {}
+            asked, self._asking = list(self._asking.values()), {}
+        for request in asked:
+            request.close("ended")
         for waiter in waiting:
             waiter.error = AcpClosed(self._ended_words())
             self._finish(waiter)
@@ -384,6 +474,11 @@ class Client:
                 waiter.done.set()
         elif "id" in message:
             self._answer_request(message)
+        elif method == "$/cancel_request" and isinstance(message.get("params"), dict):
+            with self._lock:
+                request = self._asking.pop(message["params"].get("requestId"), None)
+            if request is not None:
+                request.close("withdrawn")
         elif method == "session/update" and isinstance(message.get("params"), dict):
             self._on_update(message["params"])
 
@@ -394,15 +489,47 @@ class Client:
                 if self._replaying:
                     return      # the history of a conversation being loaded: read, and thrown away
                 turn = self._turns[0] if self._turns else None
+            step = None
             if params.get("sessionId") == self.session_id:
                 self._follow(update)
+                step = self._step(update)
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
+                if step is not None:
+                    turn.blocked.append(step)
+            elif step is not None and self.on_blocked is not None:
+                try:
+                    self.on_blocked(step)
+                except Exception:
+                    pass
             if self.on_update is not None:
                 try:
                     self.on_update(params)
                 except Exception:
                     pass
+
+    def _step(self, update):
+        """A new blocked step this update reports ({id, title, reason}), or None.
+        Every tool call's title is remembered on the way, and a step seen before
+        only gets the reason it lacked."""
+        ident = update.get("toolCallId")
+        if not isinstance(ident, str) or not ident:
+            return None
+        with self._lock:
+            if update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("title"):
+                self._titles[ident] = one_line(update["title"], TITLE_SHOWN)
+                _trim(self._titles)
+            if not auto_blocked(update):
+                return None
+            reason = denied_reason(update)
+            seen = self._blocked.get(ident)
+            if seen is not None:
+                if reason and not seen["reason"]:
+                    seen["reason"] = reason
+                return None
+            step = self._blocked[ident] = {"id": ident, "title": self._titles.get(ident, ""), "reason": reason}
+            _trim(self._blocked)
+            return step
 
     def _follow(self, update):
         """The session's options and mode, as the agent changes them."""
@@ -426,31 +553,77 @@ class Client:
 
     def _answer_request(self, message):
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
-        if message.get("method") == "session/request_permission":
-            options = [o for o in params.get("options") or [] if isinstance(o, dict)]
-            refuse = next((o for o in options if o.get("kind") == "reject_once" and o.get("optionId")), None)
-            outcome = ({"outcome": "selected", "optionId": refuse["optionId"]} if refuse
-                       else {"outcome": "cancelled"})
-            self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}})
-            self._refused(params)
-        else:
+        if message.get("method") != "session/request_permission":
             self._send({"jsonrpc": "2.0", "id": message["id"],
                         "error": {"code": METHOD_NOT_FOUND, "message": "Method not found"}})
-
-    def _refused(self, params):
-        """A permission request has just been refused: its title (the tool
-        call's own, cut short) goes to the turn that is running and to
-        on_refused."""
-        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        title = " ".join(str(call.get("title") or "").split())[:TITLE_SHOWN]
+            return
         with self._lock:
-            turn = self._turns[0] if self._turns else None
-        if turn is not None:
-            turn.refused.append(title)
-        if self.on_refused is not None:
+            request = Request(message["id"], params, self._turns[0] if self._turns else None)
+            if request.options:
+                self._asking[request.id] = request
+        if not request.options:
+            request.close("cancelled")
+            self._send({"jsonrpc": "2.0", "id": request.id, "result": {"outcome": {"outcome": "cancelled"}}})
+            return
+        if self.on_permission is not None:
+            with self._lock:
+                self._untold.append(request)
+                if self._telling:
+                    return
+                self._telling = True
+            threading.Thread(target=self._tell, daemon=True).start()
+
+    def _tell(self):
+        """Hand each request to on_permission, in the order the requests came, off
+        the reader thread."""
+        while True:
+            with self._lock:
+                if not self._untold:
+                    self._telling = False
+                    return
+                request = self._untold.pop(0)
             try:
-                self.on_refused(title, turn is not None)
+                self.on_permission(request)
             except Exception:
+                pass
+
+    def asking(self):
+        """The permission requests open now, oldest first."""
+        with self._lock:
+            return list(self._asking.values())
+
+    def answer_permission(self, ident, option_id):
+        """Answer the open request ident with its option option_id. True when the
+        answer was sent; False when the request is no longer open (answered,
+        withdrawn, or its program ended). AcpError for an option the request
+        does not offer."""
+        with self._lock:
+            request = self._asking.get(ident)
+            if request is None:
+                return False
+            if option_id not in [o["optionId"] for o in request.options]:
+                raise AcpError("the request offers no option %r" % (option_id,))
+            del self._asking[ident]
+        request.close("answered")
+        self._send({"jsonrpc": "2.0", "id": ident,
+                    "result": {"outcome": {"outcome": "selected", "optionId": option_id}}})
+        return True
+
+    def cancel(self):
+        """Stop the session's work (session/cancel), then answer every request
+        still open "cancelled", as ACP asks of a client that cancels. The prompts
+        sent before it end "cancelled", the ones still queued behind the turn
+        that is running included. AcpError when the program has ended."""
+        if self.session_id is None:
+            raise AcpError("there is no session to cancel")
+        self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
+        with self._lock:
+            asked, self._asking = list(self._asking.values()), {}
+        for request in asked:
+            request.close("cancelled")
+            try:
+                self._send({"jsonrpc": "2.0", "id": request.id, "result": {"outcome": {"outcome": "cancelled"}}})
+            except AcpError:
                 pass
 
     def _send(self, message):
@@ -600,12 +773,13 @@ class Client:
             raise AcpError("the agent did not set its %s to %s" % (category, value))
         return value
 
-    def start_prompt(self, text):
+    def start_prompt(self, text, tag=None):
         """Send one prompt and return its Turn at once, not waiting for the
-        agent. turn.wait() gives it back when the turn has ended."""
+        agent. turn.wait() gives it back when the turn has ended. tag is kept as
+        turn.tag before the prompt goes."""
         if self.session_id is None:
             raise AcpError("there is no session to prompt")
-        turn = Turn()
+        turn = Turn(tag)
         waiter = _Waiter(turn)
         with self._lock:
             if self._ended:
@@ -626,10 +800,10 @@ class Client:
             raise
         return turn
 
-    def prompt(self, text, timeout=300):
+    def prompt(self, text, timeout=300, tag=None):
         """One turn: the text as one text block, waited for. Returns a Turn.
         timeout=None waits for as long as the turn takes."""
-        turn = self.start_prompt(text)
+        turn = self.start_prompt(text, tag)
         try:
             return turn.wait(timeout)
         except AcpError:
@@ -686,3 +860,9 @@ class Client:
             except (OSError, ValueError):
                 pass
         self._proc = None
+
+
+def _trim(kept):
+    """Drop the oldest entries of a dict past CALLS_KEPT."""
+    while len(kept) > CALLS_KEPT:
+        del kept[next(iter(kept))]

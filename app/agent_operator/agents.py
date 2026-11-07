@@ -35,6 +35,10 @@ An entry says:
   manual_mode  the mode a session is put in when the agent will not take mode,
                one that asks before every step that needs an OK (MANUAL_MODE
                when left out); never one that accepts edits or skips the asking
+  words        how the agent takes words in answer to its request for the
+               person's OK (WORDS when left out): "cancel", its turn is stopped
+               (session/cancel, which also answers the request) and the words
+               are sent as its next message
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found, the installed package is found or installed, the sign-in is read, and
@@ -108,11 +112,13 @@ KNOWN = {
         "effort": "xhigh",
         "mode": "auto",
         "manual_mode": "default",
+        "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
     },
 }
 
 MODE = "auto"               # the mode a session is put in when the entry names none
 MANUAL_MODE = "default"     # and the one when that mode is refused: the Claude agent's Manual
+WORDS = "cancel"            # how an agent takes words in answer to a request, when its entry names none
 
 # where Node is looked for after FACILITATOR_NODE and before PATH, in order; NVM_NODE is
 # inside the home folder and stands for the newest of its matches

