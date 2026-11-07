@@ -1028,9 +1028,10 @@ test("each row has its number in the monospace face and a greyer ink, as tall as
   assert.equal(f.rows().length, 11); assert.equal(numOf(f.rows()[10])!.textContent, "11"); assert.equal(f.menu.style["--pnum"], "2ch");
 });
 
-test("unread names are Plex's 600 and the rest its 400, in the pill, the faint names and the list, and both weights are loaded", () => {
-  assert.match(html, /family=IBM\+Plex\+Sans:wght@[^&"]*\b400\b[^&"]*\b600\b/, "the font link lacks 400 or 600");
-  assert.match(html, /family=IBM\+Plex\+Mono:wght@[^&"]*\b400\b/);
+test("unread names are Plex's 600 and the rest its 400, in the pill, the faint names and the list, and the fonts come from the board", () => {
+  assert.match(html, /<link href="\/fonts\/board\.css" rel="stylesheet">/, "the page does not load the board's own font stylesheet");
+  assert.match(html, /<link href="\/fonts\/inter\.css" rel="stylesheet">/);
+  assert.doesNotMatch(html, /<link[^>]*fonts\.googleapis\.com/, "the page still links Google Fonts");
   assert.equal(decl(rule(sheet, "body.focus #projpill.unread #projname"), "font-weight"), "600");
   assert.equal(decl(rule(sheet, "body.focus #tabbar .psug.unread .plabel"), "font-weight"), "600");
   assert.equal(decl(rule(sheet, "#projmenu .projrow.unread .pname"), "font-weight"), "600");
