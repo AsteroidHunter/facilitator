@@ -115,6 +115,28 @@ print(json.dumps([limits.read_claude(p) for p in ${lit(names)}]))`);
   ]);
 });
 
+test("the time the page says it was updated is that of the figures still in play, not of a window that is over", () => {
+  const dir = scratch();
+  const bare = path.join(dir, "bare");
+  fs.mkdirSync(bare);
+  const file = path.join(dir, "claude.json");
+  fs.writeFileSync(file, JSON.stringify({ five_hour: { used_percentage: 5, resets_at: 9000 }, seven_day: { used_percentage: 83, resets_at: 9000 } }));
+  fs.utimesSync(file, 8000, 8000);
+  const old = { at: 1000, primary: { used_percent: 40, window_minutes: 300, resets_at: 2000 },
+                secondary: { used_percent: 30, window_minutes: 10080, resets_at: 3000 } };
+  const live = { ...old, secondary: { used_percent: 30, window_minutes: 10080, resets_at: 9500 } };
+  const got = py(`import json, limits
+out = []
+for record in (${lit(old)}, ${lit(live)}, None):
+    box = limits.Limits(${lit(file)}, lambda r=record: r, path=${lit(bare)}, clock=lambda: 8500.0)
+    out.append(box.answer()["fetched"])
+print(json.dumps(out))`);
+  // codex's windows are all over: the Claude file's time is the page's time
+  // codex still has an open window, read long ago: that old time is honest
+  // no codex at all: the Claude file's time
+  assert.deepEqual(got, [8000, 1000, 8000]);
+});
+
 test("a tool shows only when it has a number: neither tool, either one or both", () => {
   const dir = scratch();
   const bare = path.join(dir, "no-commands");
