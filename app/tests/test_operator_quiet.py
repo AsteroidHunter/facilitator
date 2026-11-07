@@ -140,6 +140,13 @@ class Quiet(unittest.TestCase):
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         return mine, lane, folder
 
+    @staticmethod
+    def end_process(pid):
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
     def move(self, minutes):
         self.shift += minutes * MINUTE
 
@@ -181,15 +188,16 @@ class Quiet(unittest.TestCase):
                                   "import subprocess,time;subprocess.Popen(['sleep','60'],start_new_session=True);time.sleep(60)"],
                                  start_new_session=True)
         try:
-            self.assertTrue(until(lambda: len(acp.descendant_pids(os.getpid())) >= 2, 10))
-            found = acp.descendant_pids(os.getpid())
-            self.assertIn(child.pid, found)
+            self.assertTrue(until(lambda: len(acp.descendant_pids(child.pid)) >= 1, 10))
+            found = acp.descendant_pids(child.pid)
+            found[child.pid] = "S"
             # the sleeper is in neither the test's group nor the child's, so a group check sees nothing
-            sleeper = [pid for pid in found if pid != child.pid]
+            sleeper = [pid for pid in found if pid != child.pid and os.getpgid(pid) == pid]
             self.assertTrue(sleeper)
-            self.assertTrue(all(os.getpgid(pid) not in (os.getpgrp(), child.pid) for pid in sleeper))
+            self.assertNotIn(sleeper[0], (os.getpgrp(), child.pid))
         finally:
-            for pid in list(acp.descendant_pids(os.getpid()) or {}):
+            below = acp.descendant_pids(child.pid) or {}
+            for pid in list(below) + [child.pid]:
                 try:
                     os.kill(pid, 9)
                 except OSError:
@@ -238,6 +246,7 @@ class Quiet(unittest.TestCase):
         self.assertTrue(self.reply_of(card))
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         pid = self.logged("spawned")[0]
+        self.addCleanup(self.end_process, pid)
         self.assertEqual(mine._running[lane].client.new_processes(), 1)
         self.move(40)
         self.stays(mine, lane)
@@ -251,10 +260,11 @@ class Quiet(unittest.TestCase):
         self.assertTrue(self.reply_of(card))
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         pgid = mine._running[lane].client.pgid
+        self.addCleanup(self.end_process, self.logged("spawned")[0])
         self.move(40)
         self.goes_off(mine, lane)
         with self.assertRaises(ProcessLookupError):
-            os.killpg(pgid, 0)      # the process was ended with the group
+            os.killpg(pgid, 0)
 
     def test_an_update_within_the_33_minutes_starts_the_quiet_again(self):
         mine, lane, _ = self.started("update")

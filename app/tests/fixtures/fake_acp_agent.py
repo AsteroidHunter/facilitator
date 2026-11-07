@@ -354,8 +354,7 @@ def main():
         with open(env_file, "w") as f:
             json.dump(dict(os.environ), f)
     if os.environ.get("FAKE_ACP_CHILD"):
-        child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL,
-                                                start_new_session=True)
+        child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL)
         log({"child": child.pid})
     session = {"model": first_model(), "mode": "default", "effort": "default"}
     warn = False        # the line saying auto mode is unavailable, owed to the next turn
@@ -521,6 +520,7 @@ def main():
                     update({"sessionUpdate": "tool_call_update", "toolCallId": "tbg", "status": "completed"})
                 if "spawn a process" in text:
                     log({"spawned": subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                 start_new_session=True).pid})
             if os.environ.get("FAKE_ACP_BLOCKED_LATER") and "block later" in text:
                 blocked(9, "rm -rf build", "both")
