@@ -52,7 +52,12 @@ to /wait?owner=, and a subagent's file under <session>/subagents/ counts with
 its session's own file. A Codex file says yes when one of its function calls
 runs such a command. Only the yes or no is kept, never the command. Workers a
 lane starts as separate command-line runs, not as subagents, never run the
-helper and count as no. Each day's tokens are split by it three ways: board
+helper and count as no. A session the board's own operator started for a
+project (its agent, which the operator listens for and never runs the helper)
+counts as yes too: the ledger is given the ids of those conversations (the
+operator's record, agents.json, names them), and a Claude Code file named for
+one, a subagent's under it included, or a Codex rollout file ending with one,
+is board. Each day's tokens are split by it three ways: board
 (yes), off_board (no) and board_unknown, the files counted before the board
 kept the answer.
 
@@ -294,6 +299,19 @@ def _session_file(path: str) -> str | None:
     return os.path.dirname(folder) + ".jsonl"
 
 
+def _operator_session(path: str, tool, ids) -> bool:
+    """Whether a log file is one of the operator's conversations: a Claude Code
+    file is named for its session id (a subagent's file sits under the session's
+    folder), a Codex rollout file ends with it."""
+    if tool == "claude":
+        main = _session_file(path)
+        stem = os.path.basename(main or path)
+        return stem[:-len(".jsonl")] in ids if stem.endswith(".jsonl") else False
+    stem = os.path.basename(path)
+    stem = stem[:-len(".jsonl")] if stem.endswith(".jsonl") else stem
+    return stem in ids or stem[-36:] in ids
+
+
 # ---- the ledger -------------------------------------------------------------
 
 class TokenLedger:
@@ -301,7 +319,8 @@ class TokenLedger:
     runs (None keeps them in memory only). Safe to call from several threads:
     one refresh runs at a time and the others wait for its answer."""
 
-    def __init__(self, folders: dict, cache_path: Path | None = None):
+    def __init__(self, folders: dict, cache_path: Path | None = None, operator_sessions=None):
+        self.operator_sessions = operator_sessions      # a function giving the operator's conversation ids
         self.roots = {tool: tuple(folders.get(tool, ())) for tool in TOOLS}
         self.cache_path = Path(cache_path) if cache_path else None
         self.lock = threading.Lock()
@@ -604,11 +623,13 @@ class TokenLedger:
             self._add(rec, "meter_days", "codex", running,
                       days_of(obj.get("timestamp")), _codex_counts(last))
 
-    def _share(self, path: str, rec: dict) -> str:
+    def _share(self, path: str, rec: dict, ids=frozenset()) -> str:
         """Which of SHARES a file's tokens go in: board when it, or for a
         Claude subagent its session's own file, ran the helper; board_unknown
         when that cannot be told; off_board otherwise."""
         answers = [rec.get("board")]
+        if ids and _operator_session(path, rec.get("tool"), ids):
+            return "board"
         main = _session_file(path) if rec.get("tool") == "claude" else None
         if main is not None and isinstance(self.files.get(main), dict):
             answers.append(self.files[main].get("board"))
@@ -618,11 +639,20 @@ class TokenLedger:
             return "board_unknown"
         return "off_board"
 
+    def _operator_ids(self) -> frozenset:
+        """The conversation ids the operator's record names, or none."""
+        try:
+            return frozenset(i for i in (self.operator_sessions() if self.operator_sessions else ())
+                             if isinstance(i, str) and i)
+        except Exception:
+            return frozenset()
+
     def _tally(self) -> dict:
         """{name: {day: [four kinds]}} for each tool and each of SHARES over
         every file under the current folders, the ones that have since gone
         included. The shares split the same tokens the tools do."""
         out = {name: {} for name in (*TOOLS, *SHARES)}
+        ids = self._operator_ids()
         for path, rec in self.files.items():
             tool = rec.get("tool")
             if tool not in TOOLS or not self._under(path, tool):
@@ -630,7 +660,7 @@ class TokenLedger:
             days = rec.get("days", {})
             if tool == "codex" and not rec.get("records"):
                 days = rec.get("meter_days", {})
-            share = self._share(path, rec)
+            share = self._share(path, rec, ids)
             for day, counts in days.items():
                 for name in (tool, share):
                     row = out[name].setdefault(day, [0, 0, 0, 0])

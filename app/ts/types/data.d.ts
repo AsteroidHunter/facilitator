@@ -127,6 +127,8 @@ interface LaneAgent {
   name: string;
   alive: boolean;
   offrecord?: boolean;
+  // the lane is this Mac's operator's, which starts its agent on the next card: not offline when only off
+  operator?: boolean;
 }
 
 // each server's link: whether it is up, and whether its projects are faded (_remote_reading)

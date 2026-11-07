@@ -6619,14 +6619,29 @@ def _phone_box(b: dict) -> dict:
     }
 
 
+def _operator_holds(ow: str, connected: bool) -> bool:
+    """Whether the lane's agent is the operator's, which it starts again by
+    itself on the lane's next card: the lane's last listener carried the
+    operator's mark and this Mac's operator is connected now. Such a lane is
+    not offline when its agent is only off (agents that go off after a quiet
+    time, app/agent_operator/lanes.py). Callers hold _lock."""
+    return connected and _state.get("listeners", {}).get(ow) == "operator" and not _lane_server(ow)
+
+
+def _operator_connected() -> bool:
+    return bool(_remote is not None and _remote.mac_operator()["connected"])
+
+
 def _live_section() -> dict:
     now = time.time()
+    connected = _operator_connected()
     return {
         "listening": _listening(),
         "listenerGap": {ow: round(now - _last_wait.get(ow, 0.0), 1) for ow in OWNERS},
         "agents": {ow: {
             "name": _agent_names.get(ow) or "claude",
-            "alive": _waiters.get(ow, 0) > 0 or (now - _last_wait.get(ow, 0.0)) < 900 or bool(_state["busy"].get(ow)),
+            "alive": _waiters.get(ow, 0) > 0 or (now - _last_wait.get(ow, 0.0)) < 900 or bool(_state["busy"].get(ow))
+                     or _operator_holds(ow, connected),
         } for ow in OWNERS},
         # each server's link, on every reading: it moves without the revision
         "remote": _remote_reading(),
@@ -6957,15 +6972,20 @@ def _agents_reading() -> dict:
     stated agent name, and alive meaning connected now, seen within the steal
     window, or holding a card. Callers hold _lock."""
     st = _state
+    connected = _operator_connected()
     return {ow: {
         "name": _agent_names.get(ow) or "claude",
         "alive": _waiters.get(ow, 0) > 0
                  or (time.time() - _last_wait.get(ow, 0.0)) < 900
-                 or bool(st["busy"].get(ow)),
+                 or bool(st["busy"].get(ow))
+                 or _operator_holds(ow, connected),
+        # the operator's lane, its agent perhaps off: the offline banner stays away
+        "operator": _operator_holds(ow, connected),
         # alive but absent from the listening call for over a minute,
         # holding nothing and with no live job registered: the agent is
         # working off the record and the bar says so
         "offrecord": _waiters.get(ow, 0) == 0 and st["busy"].get(ow) is None
+                     and not _operator_holds(ow, connected)
                      and 60 < (time.time() - _last_wait.get(ow, 0.0)) < 900
                      and not any(
                          _flag_live(b)
@@ -7822,6 +7842,22 @@ _token_ledger = None
 _token_ledger_lock = threading.Lock()
 
 
+def _operator_session_ids() -> list:
+    """The ids of every conversation this Mac's operator started for a project's
+    agent, its present one and its past ones, from the operator's record (ids
+    only): the usage counts take those sessions for board use."""
+    try:
+        data = json.loads((DATA / "operator" / "agents.json").read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for entry in data.get("agents", []) if isinstance(data, dict) else []:
+        if isinstance(entry, dict):
+            out.append(entry.get("session"))
+            out.extend(entry.get("past_sessions") or [])
+    return [i for i in out if isinstance(i, str)]
+
+
 def _ledger():
     import tokens
     try:
@@ -7834,7 +7870,7 @@ def _ledger():
         # the folders are read fresh like every other config key, and a change
         # to them starts a ledger over them from the same cache
         if _token_ledger is None or _token_ledger.roots != folders:
-            _token_ledger = tokens.TokenLedger(folders, TOKENS_CACHE)
+            _token_ledger = tokens.TokenLedger(folders, TOKENS_CACHE, _operator_session_ids)
         return _token_ledger
 
 

@@ -3786,7 +3786,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
 // quiet is the reading's own plus that
 function drawListeners(state: BoardReading, gone = 0){
   const offOwners = Object.keys(state.listening || NAME).filter(ow =>
-    (state.everListened || {})[ow] &&
+    (state.everListened || {})[ow] && !state.agents?.[ow]?.operator &&
     !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] + gone > 300);
   document.body.classList.toggle("offline", offOwners.length > 0);
   if (offOwners.length){

@@ -203,6 +203,40 @@ class Helper(Logs):
         self.assertEqual(self.split(again), {"board": 2 + 2 + 110, "off_board": 2, "board_unknown": 0})
 
 
+class OperatorSessions(Logs):
+    """The conversations the board's own operator started never run the helper, so the
+    ledger is given their ids (the operator's record names them) and counts them as board."""
+    SESSION = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
+    PAST = "11111111-2222-3333-4444-555555555555"
+
+    def ledger_for(self, *ids):
+        return tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
+                                  self.cache, lambda: list(ids))
+
+    def test_a_claude_file_named_for_a_session_and_its_subagents_are_board(self):
+        self.put(self.claude / (self.SESSION + ".jsonl"), [claude("m1", [10, 0, 0, 10])])
+        self.put(self.claude / self.SESSION / "subagents" / "agent-a.jsonl", [claude("m2", [1, 0, 0, 1])])
+        self.put(self.claude / (self.PAST + ".jsonl"), [claude("m3", [2, 0, 0, 2])])
+        self.put(self.claude / "another.jsonl", [claude("m4", [4, 0, 0, 4])])
+        self.assertEqual(self.split(self.ledger_for(self.SESSION, self.PAST)),
+                         {"board": 20 + 2 + 4, "off_board": 8, "board_unknown": 0})
+
+    def test_a_codex_rollout_file_ending_with_a_session_id_is_board(self):
+        self.put(self.codex / ("rollout-2026-10-04T12-00-00-" + self.SESSION + ".jsonl"), [record("r1", 100, 60, 10)])
+        self.put(self.codex / "rollout-2026-10-04T12-00-00-another.jsonl", [record("r2", 50, 0, 5)])
+        self.assertEqual(self.split(self.ledger_for(self.SESSION)), {"board": 110, "off_board": 55, "board_unknown": 0})
+
+    def test_no_ids_changes_nothing_and_a_broken_function_is_no_ids(self):
+        self.put(self.claude / (self.SESSION + ".jsonl"), [claude("m1", [10, 0, 0, 10])])
+        self.assertEqual(self.split(self.ledger_for()), {"board": 0, "off_board": 20, "board_unknown": 0})
+
+        def broken():
+            raise OSError("no record")
+        ledger = tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
+                                    self.cache, broken)
+        self.assertEqual(self.split(ledger), {"board": 0, "off_board": 20, "board_unknown": 0})
+
+
 class TakenOver(Logs):
     """A cache written before the board kept the answer: version 2, the same
     records without "board"."""

@@ -162,6 +162,32 @@ class Lane(unittest.TestCase):
             S._remote = None
         shutil.rmtree(self.dir, ignore_errors=True)
 
+    def test_the_lane_of_the_operators_agent_stays_alive_while_the_operator_is_connected(self):
+        """An agent of the operator's that went off after a quiet time is started again by the
+        operator on the lane's next card, so its lane is not offline while that operator polls."""
+        old = time.time() - 5000
+        S._last_wait["facilitator"] = old
+        S._last_wait["demo"] = old
+        S._state.setdefault("listeners", {}).update({"facilitator": "operator", "demo": "operator"})
+
+        def readings(connected):
+            stub = mock.Mock()
+            stub.mac_operator.return_value = {"connected": connected, "version": "10"}
+            stub.status.return_value = {}
+            with mock.patch.object(S, "_remote", stub), S._lock:
+                return S._agents_reading()["facilitator"], S._agents_reading()["demo"], \
+                    S._live_section()["agents"]["facilitator"]
+        mac, server, live = readings(True)
+        self.assertEqual((mac["alive"], mac["operator"], mac["offrecord"], live["alive"]), (True, True, False, True))
+        self.assertEqual((server["alive"], server["operator"]), (False, False))     # a server's lane is not this Mac's
+        # no operator connected: the lane is as quiet as it was, and the banner may say so
+        mac, _, live = readings(False)
+        self.assertEqual((mac["alive"], mac["operator"], live["alive"]), (False, False, False))
+        # a lane whose last listener was in a terminal is never held by the operator
+        S._state["listeners"]["facilitator"] = "terminal"
+        mac, _, _ = readings(True)
+        self.assertEqual((mac["alive"], mac["operator"]), (False, False))
+
     # -- helpers
     def run_(self, coro):
         return asyncio.run(coro)
