@@ -8,8 +8,8 @@ folder, never 8877) and a scripted agent that needs no model and no network
             off, keeping its session, name, model and effort; nothing is posted
             on any card and the log says so
   stays     it does not go off with a turn open, a request for the person's OK
-            waiting, a tool call started and not ended, a new process in its
-            group (for an agent whose entry says group_check), or an update
+            waiting, a tool call started and not ended, a new process below it
+            (in any session; for an agent whose entry says group_check), or an update
             within the 33 minutes; each one ending lets the clock run again
   again     the next wanted card picks the same conversation up, with the same
             name, and the agent is not told what it is a second time
@@ -174,6 +174,27 @@ class Quiet(unittest.TestCase):
         # nothing was posted on any card for it
         self.assertEqual([(b["id"], b.get("reply")) for b in self.board.state()["boxes"]],
                          [(b["id"], b.get("reply")) for b in replies])
+
+    def test_a_process_in_a_session_of_its_own_is_found_below_its_parent(self):
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c",
+                                  "import subprocess,time;subprocess.Popen(['sleep','60'],start_new_session=True);time.sleep(60)"],
+                                 start_new_session=True)
+        try:
+            self.assertTrue(until(lambda: len(acp.descendant_pids(os.getpid())) >= 2, 10))
+            found = acp.descendant_pids(os.getpid())
+            self.assertIn(child.pid, found)
+            # the sleeper is in neither the test's group nor the child's, so a group check sees nothing
+            sleeper = [pid for pid in found if pid != child.pid]
+            self.assertTrue(sleeper)
+            self.assertTrue(all(os.getpgid(pid) not in (os.getpgrp(), child.pid) for pid in sleeper))
+        finally:
+            for pid in list(acp.descendant_pids(os.getpid()) or {}):
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+            child.wait()
 
     def test_the_33_minutes_are_a_constant(self):
         self.assertEqual(lanes.QUIET_SECONDS, 33 * 60)

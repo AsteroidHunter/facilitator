@@ -75,7 +75,7 @@ quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
 tool calls seen starting whose end has not come (open_calls, a subagent's and a
 background terminal's included), when the last session/update came (idle_seconds),
 and, for an agent whose background shells it is not told the end of, the
-processes in its group that were not there when it was ready (mark_ready,
+processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
 new_processes). close_session sends session/close when the agent offers it.
 
 Any other request from the agent is answered "method not found". The program's
@@ -138,21 +138,31 @@ def clock():
     return time.monotonic()
 
 
-def group_pids(pgid):
-    """{pid: state} of the processes in the process group pgid, from ps; None when
-    ps could not be read."""
+def descendant_pids(root):
+    """{pid: state} of the processes below the process root, found by parent
+    process id from one read of ps (a shell a program starts in a session of its
+    own is still its child); None when ps could not be read."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], stdout=subprocess.PIPE,
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
         return None
-    found = {}
+    children = {}
+    states = {}
     for line in out.stdout.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) == pgid:
-            found[int(parts[0])] = parts[2]
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+            states[int(parts[0])] = parts[2]
+    found = {}
+    waiting = [root]
+    while waiting:
+        for pid in children.get(waiting.pop(), []):
+            if pid not in found and pid != root:
+                found[pid] = states[pid]
+                waiting.append(pid)
     return found
 
 
@@ -487,7 +497,7 @@ class Client:
                                             # the turn the call was started in, the newest CALLS_KEPT
         self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
         self._seen_at = clock()             # when the last session/update came
-        self._baseline = None               # the pids in the program's group when it was ready
+        self._baseline = None               # the pids below the program when it was ready
 
     # -- the program
     def start(self):
@@ -684,18 +694,18 @@ class Client:
             return clock() - self._seen_at
 
     def mark_ready(self):
-        """The program is set up: its quiet clock starts, and the processes its
-        group holds now are the ones it needs."""
+        """The program is set up: its quiet clock starts, and the processes below
+        it now are the ones it needs."""
         with self._lock:
             self._seen_at = clock()
-        self._baseline = group_pids(self.pgid) if self.pgid else None
+        self._baseline = descendant_pids(self._proc.pid) if self.pgid else None
 
     def new_processes(self):
-        """How many processes its group holds that were not there at mark_ready (a
+        """How many processes below it that were not there at mark_ready (a
         zombie does not count); None when that cannot be told."""
         if self._baseline is None or not self.pgid:
             return None
-        now = group_pids(self.pgid)
+        now = descendant_pids(self._proc.pid)
         if now is None:
             return None
         return sum(1 for pid, state in now.items() if pid not in self._baseline and not state.startswith("Z"))

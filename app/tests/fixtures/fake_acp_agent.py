@@ -84,7 +84,7 @@ gives in the program's table entry:
   FAKE_ACP_BACKGROUND     "1": a prompt that holds the words "open a call" leaves a tool call
                            in progress after its turn ends, and one that holds "end the call" ends
                            it (a tool_call_update completed) with no prompt open; a prompt that
-                           holds "spawn a process" starts a long sleep in the program's group
+                           holds "spawn a process" starts a long sleep in a session of its own, as Claude Code does
                            and writes {"spawned": pid} to the log
 
 A prompt that holds the words "say nothing" ends its turn at once, with no message.
@@ -354,7 +354,8 @@ def main():
         with open(env_file, "w") as f:
             json.dump(dict(os.environ), f)
     if os.environ.get("FAKE_ACP_CHILD"):
-        child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL)
+        child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL,
+                                                start_new_session=True)
         log({"child": child.pid})
     session = {"model": first_model(), "mode": "default", "effort": "default"}
     warn = False        # the line saying auto mode is unavailable, owed to the next turn
@@ -519,7 +520,8 @@ def main():
                 if "end the call" in text:
                     update({"sessionUpdate": "tool_call_update", "toolCallId": "tbg", "status": "completed"})
                 if "spawn a process" in text:
-                    log({"spawned": subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL).pid})
+                    log({"spawned": subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL,
+                                                start_new_session=True).pid})
             if os.environ.get("FAKE_ACP_BLOCKED_LATER") and "block later" in text:
                 blocked(9, "rm -rf build", "both")
             if os.environ.get("FAKE_ACP_PERMISSION_LATER") and "ask later" in text:
