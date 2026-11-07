@@ -176,6 +176,23 @@ def _messages(texts, vias, bys, agents):
     return "\n\n".join(lines)
 
 
+def _widget_messages(entries):
+    """Each message typed in the card's widget (widget_messages), marked as typed
+    there, with the widget's name and the item it is about, which an answer in
+    the widget names."""
+    parts = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("text"):
+            continue
+        mark = "Message typed in the card's widget"
+        if entry.get("widget"):
+            mark += " " + json.dumps(str(entry["widget"]))
+        if entry.get("about"):
+            mark += ", about item " + json.dumps(str(entry["about"]))
+        parts.append("%s:\n%s" % (mark, entry["text"]))
+    return "\n\n".join(parts)
+
+
 def _detail(value):
     if value is None:
         return "none"
@@ -209,9 +226,11 @@ def _reminders(entries):
 def prompt_text(claim):
     """The prompt for a claim the board handed over: the card's id and title,
     then each message with how it was typed and who sent it, the last message
-    last, then each reminder or follow-up that went off on the card."""
+    last, then each message typed in the card's widget, then each reminder or
+    follow-up that went off on the card."""
     parts = [_messages(claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
                        claim.get("message_agent") or []),
+             _widget_messages(claim.get("widget_messages") or []),
              _reminders(claim.get("reminder_messages") or [])]
     return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
                                   "\n\n".join(p for p in parts if p))
@@ -220,22 +239,16 @@ def prompt_text(claim):
 def more_text(card, fresh):
     """The prompt for what came on the card after it was handed over."""
     parts = [_messages(fresh.get("messages") or [], fresh.get("message_via") or [],
-                       fresh.get("message_by") or [], fresh.get("message_agent") or [])]
-    for entry in fresh.get("widget_messages") or []:
-        if isinstance(entry, dict) and entry.get("text"):
-            parts.append("Message typed in the card's widget:\n%s" % entry["text"])
+                       fresh.get("message_by") or [], fresh.get("message_agent") or []),
+             _widget_messages(fresh.get("widget_messages") or [])]
     return "More came on card %s:\n\n%s" % (card, "\n\n".join(p for p in parts if p))
 
 
 def again_text(claim):
     """The prompt for a card whose earlier turn was lost when the operator
-    ended: the card as prompt_text gives it, any words typed in its widget, and
-    a last line saying so."""
-    text = prompt_text(claim)
-    for entry in claim.get("widget_messages") or []:
-        if isinstance(entry, dict) and entry.get("text"):
-            text += "\n\nMessage typed in the card's widget:\n%s" % entry["text"]
-    return text + "\n\n" + AGAIN_NOTE
+    ended: the card as prompt_text gives it, with any words typed in its widget,
+    and a last line saying so."""
+    return prompt_text(claim) + "\n\n" + AGAIN_NOTE
 
 
 def worker_ended_text(card):

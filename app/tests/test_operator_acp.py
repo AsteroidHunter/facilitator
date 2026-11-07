@@ -21,7 +21,9 @@ of the board on a free port in a /tmp folder, never 8877.
             come meanwhile are handed over before anything is posted
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
-            and its details, after the person's words when there are any
+            and its details, after the person's words when there are any;
+            words typed in the card's widget come before it, each marked
+            with the widget's name and the item it is about
 
     python3 -B -m unittest tests/test_operator_acp.py -v
 """
@@ -380,6 +382,32 @@ class Prompt(unittest.TestCase):
             "Check the phone logs again once the fix is in"])
         self.assertIn("; followUp: done; after: box m3, title Fix the freeze; markedBy: opus; "
                       "latest: 2026-11-20T17:00:00-08:00; next: none; last: yes;", follow_up)
+
+    def test_words_typed_in_the_widget_come_marked_with_the_widget_and_item_after_the_cards_words(self):
+        claim = {"box": "m12", "title": "Issue review", "messages": ["the third one is a duplicate"],
+                 "message_via": [None], "message_by": [None], "message_agent": [None],
+                 "widget_messages": [{"from": "widget", "widget": "tasks", "about": "task-7",
+                                      "text": "same bug as task 3?", "ts": 1793814111.3},
+                                     {"from": "widget", "widget": "tasks", "about": "task-9",
+                                      "text": "file this one", "ts": 1793814120.0}],
+                 "reminder_messages": [REMINDER]}
+        text = cards.prompt_text(claim)
+        person, first, second, reminder = text.split("\n\n")[1:]
+        self.assertEqual(person, "Message from the person:\nthe third one is a duplicate")
+        self.assertEqual(first, 'Message typed in the card\'s widget "tasks", about item "task-7":\nsame bug as task 3?')
+        self.assertEqual(second, 'Message typed in the card\'s widget "tasks", about item "task-9":\nfile this one')
+        self.assertTrue(reminder.startswith("Reminder from the board, not the person's words:"))
+
+    def test_a_claim_holding_only_widget_words_hands_them_over(self):
+        claim = {"box": "m12", "title": "Issue review", "messages": [], "message_via": [], "message_by": [],
+                 "message_agent": [], "widget_messages": [{"from": "widget", "widget": "tasks", "about": "task-7",
+                                                           "text": "same bug as task 3?", "ts": 1793814111.3}]}
+        self.assertEqual(cards.prompt_text(claim), 'Card m12: Issue review\n\nMessage typed in the card\'s widget '
+                                                   '"tasks", about item "task-7":\nsame bug as task 3?')
+        # words that come later on the card read the same way
+        self.assertEqual(cards.more_text("m12", {"widget_messages": claim["widget_messages"]}),
+                         'More came on card m12:\n\nMessage typed in the card\'s widget "tasks", '
+                         'about item "task-7":\nsame bug as task 3?')
 
     def test_a_claim_without_reminders_reads_as_it_always_did(self):
         claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],
