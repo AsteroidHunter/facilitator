@@ -14,7 +14,9 @@ the board then keeps that claim for as long as this listener is in touch,
 however long the agent's turn takes, where the claim of a listener in a
 terminal is taken back after 15 minutes. Only a listener that was handed the
 claim knows its receipt, so an operator that never received a claim cannot keep
-it. finish_card is
+it. On a lane where an agent in a terminal was within the board's 15 minutes,
+the board hands the operator's listen call no card and says so, which
+take_card raises as TerminalOnLane: that agent keeps the lane. finish_card is
 given the agent's first turn (a function that returns it once it has ended),
 asks the board whether anything new came meanwhile (GET /fresh), and, when
 nothing did and the agent has not answered the card itself, posts the turn's
@@ -80,6 +82,14 @@ command, a subagent) is told to an agent that never starts a turn by itself in
 one message with no card attached (late_text): it names the card and the work,
 and the operator posts nothing for it, so the agent posts on the card itself
 when the person needs to know.
+
+When the agent the operator starts by itself for a project cannot start, the
+operator answers the project's next card itself (start_failed_texts): the
+reason, as the refusal words it (agents.py's sentences for Node, the install
+and the sign-in each name the command that fixes them), and, for a failure the
+next try may get past, a line saying when that is. These are the only words of
+the operator's own that reach a card besides MANUAL_LINE, the request text and
+the blocked-step lines.
 
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
@@ -147,6 +157,14 @@ ENDED_NOTE = ("Your earlier request for permission on this card had ended before
               "was sent in answer to it: a number names one of the options in the order you offered them. Run the "
               "step again if the person allowed it.")
 
+# the reply a card gets when its project's agent cannot start (lanes.py): the
+# folder refused, the program that did not get as far as listening, and the line
+# for a failure the next try may get past. The other reasons are agents.py's
+START_FOLDER = "No agent can start in this project's folder, %s: %s."
+START_STOPPED = "%s did not start: %s"
+START_AGAIN = "The next message or reminder on this project tries again."
+START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
+
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
 OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
 MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
@@ -158,6 +176,11 @@ class BoardError(Exception):
 
 class Refused(BoardError):
     """The board answered, and turned down what was posted."""
+
+
+class TerminalOnLane(Exception):
+    """The board handed the listen call no card because an agent in a terminal
+    is on the lane, which keeps it: the operator's agent stands down there."""
 
 
 class Board:
@@ -389,6 +412,26 @@ def ended_text(claim):
     return prompt_text(claim) + "\n\n" + ENDED_NOTE
 
 
+def start_failed_texts(reason, again=False):
+    """The replies for a card whose project's agent could not start, the one to
+    post first: the reason, shown as it is, with START_AGAIN after it when the
+    next start may get past it (again); then the same with the reason cut to
+    START_SHORT characters, for a board that turned the first down (a reply to
+    the small card has at most 100 words)."""
+    texts = []
+    for words in (reason, _cut(reason, START_SHORT)):
+        text = plain(words) + ("\n\n" + START_AGAIN if again else "")
+        if text not in texts:
+            texts.append(text)
+    return texts
+
+
+def _cut(text, most):
+    """text cut to most characters, the cut marked."""
+    text = str(text)
+    return text if len(text) <= most else text[:most - 1].rstrip() + "\u2026"
+
+
 def blocked_line(step):
     """The line one blocked step puts on the card."""
     title = plain((step or {}).get("title") or NO_TITLE)
@@ -517,14 +560,17 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     """Listen for the lane's next card and confirm it. keep, when given, is the
     receipt (ack) of the claim whose turn is still open, which the board keeps
     while this listener is in touch. The claim the board handed over, or None
-    when no card came within wait_seconds. Raises BoardError when the board
-    cannot be reached or refuses a call."""
+    when no card came within wait_seconds. Raises TerminalOnLane when the board
+    says an agent in a terminal is on the lane (checked before every claim), and
+    BoardError when the board cannot be reached or refuses a call."""
     query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
     status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
+    if claim.get("terminal") is True and not claim.get("box"):
+        raise TerminalOnLane("an agent in a terminal is on the lane")
     if claim.get("idle") or not claim.get("box"):
         return None
     status, confirmed = board.call("POST", "/ack", {"owner": lane, "token": claim.get("ack") or ""})

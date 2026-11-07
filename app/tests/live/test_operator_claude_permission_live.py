@@ -28,8 +28,8 @@ tokens of their plan, so it never runs by itself:
 The board is a scratch copy on a free port in /tmp/acp-proof-<8 hex digits>,
 never 8877, with its lock on and its own home; HOME stays the real one for the
 agent, where Claude Code's login is. The operator runs in a thread of this test
-(its folder fence set to the scratch home); the request to start comes through
-the board's route with the window's cookie. The session asks Claude Code to load
+(its folder fence set to the scratch home); the agent is started directly, as
+the operator starts the one a card asks for. The session asks Claude Code to load
 the project's settings only (settingSources ["project"]), so the ask rule is read
 and the person's own hooks, plugins and connectors stay out. The effort is the
 lowest the operator's entry is given here, low.
@@ -145,11 +145,9 @@ class PermissionLive(unittest.TestCase):
         mine = self.run_operator(board, operator_folder, notes, runs)
         self.assertTrue(until(lambda: self.operator_connected(board), 30), "the operator did not connect")
 
-        # -- started through the route on Haiku (the program installed the first time)
+        # -- started on Haiku (the program installed the first time)
         began = time.monotonic()
-        status, said = board.call("POST", "/orchestrator/start?owner=" + lane,
-                                  json.dumps({"agent": "claude", "name": "proof", "model": "haiku"}), page=True)
-        self.assertEqual(status, 200, said)
+        mine[0].start(lane, "claude", "", "haiku", str(real_folder), "proof")
         signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
         pgids.append(mine[0]._running[lane].client.pgid)
         entry = self.entry(operator_folder, lane)

@@ -15,8 +15,8 @@ The board is a scratch copy on a free port in /tmp/acp-proof-<8 hex digits>,
 never 8877, with its lock on and its own home; HOME stays the real one for the
 agent, where Claude Code's login is. The operator runs in a thread of this test
 (its folder fence set to the scratch home, since the agent's home is the real
-one); the request to start comes through the board's route with the window's
-cookie. The session asks Claude Code to load no user settings, so the person's
+one); the agent is started directly, as the operator starts the one a card
+asks for. The session asks Claude Code to load no user settings, so the person's
 hooks, plugins and connectors stay out and the turns stay small, and the
 operator asks for the same when it picks the conversation up again. The model is
 Haiku before the agent's first message, and again before it is asked anything
@@ -135,12 +135,10 @@ class ReloadLive(unittest.TestCase):
         first = self.run_operator(board, operator_folder, notes, runs)
         self.assertTrue(until(lambda: self.operator_connected(board), 30), "the operator did not connect")
 
-        # -- started through the route on Haiku, given a word on one card
+        # -- started on Haiku, given a word on one card
         began = time.monotonic()
-        status, said = board.call("POST", "/orchestrator/start?owner=" + lane,
-                                  json.dumps({"agent": "claude", "name": "haiku", "model": "haiku"}), page=True)
-        self.assertEqual(status, 200, "%s\nthe operator's log: %s" % (said, notes))
-        print("\nstarted through the route in %.1f s: %s" % (time.monotonic() - began, json.dumps(said)))
+        said = first[0].start(lane, "claude", "", "haiku", str(real_folder), "proof")
+        print("\nstarted in %.1f s: %s" % (time.monotonic() - began, json.dumps(said)))
         self.assertIn("haiku", said["model"].lower(), "the model is not Haiku")
         self.assertRegex(said["name"], r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
         before = first[0]._running[lane]
@@ -201,10 +199,8 @@ class ReloadLive(unittest.TestCase):
         print("token use after the second card: %s" % json.dumps(entry["usage"]))
         self.assertEqual((entry["cards"], entry["state"]), ([card, card2], "running"))
 
-        # -- stopped through the route
-        self.assertTrue(until(lambda: self.operator_connected(board), 30), "the second operator did not connect")
-        status, said = board.call("POST", "/orchestrator/stop?owner=" + lane, "", page=True)
-        self.assertEqual((status, said), (200, {"ok": True, "state": "stopped"}))
+        # -- stopped
+        self.assertEqual(second[0].stop(lane), {"state": "stopped"})
         with self.assertRaises(ProcessLookupError, msg="the agent's process group is still there"):
             os.killpg(pgids[1], 0)
         self.assertEqual(self.entry(operator_folder, lane)["state"], "stopped")

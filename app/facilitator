@@ -246,6 +246,14 @@ CONFIG = DATA / "run.config.json"
 # and never through a proxy
 AGENT_KEY = DATA / "agent.key"
 AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
+# the same key with the operator's mark, which the board writes for the agents
+# the operator starts (FACILITATOR_OPERATOR_AGENT=1 in their environment): the
+# mark on such an agent's calls comes from this file alone, and never goes on a
+# listen (/wait) or its confirmation (/ack), which only the operator's own
+# process makes with the mark
+OPERATOR_CURL = DATA / "operator-agent.curl"
+OPERATOR_MARK = re.compile(r'^header = "X-Facilitator-Nonce: ([0-9a-f]{32})"$', re.M)
+UNMARKED_ROUTES = ("/wait", "/ack")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 RETIRED_OWNERS = frozenset({"triage"})
 # the Mac app keeps its command line inside the bundle and off PATH
@@ -473,13 +481,32 @@ def agent_key():
     return key if AGENT_KEY_SHAPE.fullmatch(key) else None
 
 
+def operator_mark(route):
+    """The operator's mark for a call to route, read from OPERATOR_CURL, when
+    an agent the operator started runs this command (FACILITATOR_OPERATOR_AGENT=1
+    in its environment); None for anyone else, for a listen or its confirmation,
+    and when the board has written no such file."""
+    if os.environ.get("FACILITATOR_OPERATOR_AGENT") != "1" or urlparse(route).path in UNMARKED_ROUTES:
+        return None
+    try:
+        found = OPERATOR_MARK.search(OPERATOR_CURL.read_text())
+    except OSError:
+        return None
+    return found.group(1) if found else None
+
+
 def local_request(port, route, data=None, method=None):
     """A request for the board's own port carrying its agent key, for LOCAL
-    to open."""
+    to open. Run by an agent the operator started, it carries the operator's
+    mark from that agent's key file too (operator_mark), so the board never
+    counts that agent's widget answers and posts as an agent's in a terminal."""
     request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
     key = agent_key()
     if key:
         request.add_header("Authorization", "Bearer " + key)
+    mark = operator_mark(route)
+    if mark:
+        request.add_header("X-Facilitator-Nonce", mark)
     return request
 
 

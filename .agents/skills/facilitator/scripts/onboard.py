@@ -3,7 +3,15 @@
 
 On the Mac every call carries the board's agent key, which the board keeps in
 data/agent.key with a curl config beside it, data/agent.curl, and inspect
-names that file for the runbook's curl lines once the board has made it.
+names that file for the runbook's curl lines once the board has made it. An
+agent the operator started (FACILITATOR_OPERATOR_AGENT=1 in its environment)
+is named data/operator-agent.curl instead, which carries the operator's mark
+as well, so the board never counts that agent's replies as an agent's in a
+terminal. This helper's own calls never carry the mark, whatever the
+environment says: its listen (/wait) and confirmation (/ack) are an agent's in
+a terminal, and only the operator's own process listens with the mark, so a
+variable that reaches an agent in a terminal (through a tmux server an agent
+the operator started launched, say) never hides that agent from the board.
 
 On one of the person's servers, where the setup program (app/agent_operator/pair.py) put
 this skill in ~/.facilitator/skill with remote.json beside it, the board is
@@ -41,6 +49,8 @@ RUNBOOK = REPO / "app" / "RUNBOOK.md"
 PROFILE = REPO / "data" / "profile.json"
 AGENT_KEY = REPO / "data" / "agent.key"
 AGENT_CURL = REPO / "data" / "agent.curl"
+OPERATOR_CURL = REPO / "data" / "operator-agent.curl"
+OPERATOR_AGENT = "FACILITATOR_OPERATOR_AGENT"   # set to 1 for the agents the operator starts
 REMOTE_FILE = REPO / "remote.json"
 LISTEN_SECONDS = 420
 CLIENT_SLACK = 10
@@ -124,9 +134,15 @@ def agent_key():
     return key if KEY_SHAPE.fullmatch(key) else None
 
 
+def operator_agent():
+    """Whether this helper runs for an agent the operator started."""
+    return os.environ.get(OPERATOR_AGENT) == "1"
+
+
 def request(method, route, *, timeout=3, data=None):
     """One call to the board's own port with its agent key, never through a
-    proxy, which would be handed the key. data is the body, as bytes."""
+    proxy, which would be handed the key, and never with the operator's mark
+    (see the top of this file). data is the body, as bytes."""
     url = f"http://127.0.0.1:{port()}{route}"
     key = agent_key()
     headers = {"Authorization": "Bearer " + key} if key else {}
@@ -598,9 +614,12 @@ def inspect(args):
     common = {"owner": owner, "port": port(), "runbook": str(RUNBOOK)}
     # the key file goes with the runbook once the board has made it: a board
     # older than the key, still running after an update, makes none and asks
-    # for none, and curl -K on a missing file stops before it calls
-    if AGENT_CURL.is_file():
-        common.update(curl=f"-K {AGENT_CURL}", base=f"http://127.0.0.1:{port()}")
+    # for none, and curl -K on a missing file stops before it calls. An agent
+    # the operator started gets the one with the operator's mark, when the
+    # board has made it
+    curl = OPERATOR_CURL if operator_agent() and OPERATOR_CURL.is_file() else AGENT_CURL
+    if curl.is_file():
+        common.update(curl=f"-K {curl}", base=f"http://127.0.0.1:{port()}")
     # the person's first name goes with the runbook, and none for no name
     name = profile_name()
     if name:

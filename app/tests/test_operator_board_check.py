@@ -2,9 +2,9 @@
 answers on the board's port without the key the operator shares with the board
 (as a program of another account could, after taking the port while the board is
 down) gets nothing done: a fake board on a free port, never 8877, in a /tmp
-folder, answers the operator's polls with a request to start an agent, to list a
-folder and to make one, and a listen call with a card, each with no seal, with a
-made-up seal, and with a seal made with another key.
+folder, answers the operator's polls with a project whose agent to start, a
+request to list a folder and one to make one, and a listen call with a card,
+each with no seal, with a made-up seal, and with a seal made with another key.
 
   ignored   none of those is acted on: no agent is started or recorded, no folder
             is made, no answer is sent back, and the card is not handed over
@@ -58,8 +58,8 @@ class FakeBoard:
     took the port), "made-up" (a seal of the right shape) or "other-key" (a
     real seal, with a key of its own). Every request it gets is kept."""
 
-    def __init__(self, mode, asks):
-        self.mode, self.asks = mode, asks
+    def __init__(self, mode, asks, wanted=()):
+        self.mode, self.asks, self.wanted = mode, asks, list(wanted)
         self.other = secrets.token_hex(32)
         self.seen = []
         fake = self
@@ -98,7 +98,7 @@ class FakeBoard:
                         # the board's first answer to a poll with no proof: refused, with a challenge
                         self.answer(401, {"error": "only this Mac's operator asks this", "challenge": challenge})
                     else:
-                        self.answer(200, {"asks": fake.asks, "challenge": challenge})
+                        self.answer(200, {"asks": fake.asks, "wanted": fake.wanted, "challenge": challenge})
                 elif self.path.startswith("/ack"):
                     self.answer(200, {"ok": True})
                 else:
@@ -151,14 +151,15 @@ class SquatterIgnored(unittest.TestCase):
         self.table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
                                "env": {"FAKE_ACP_PROMPTS": str(self.prompts)}}}
         self.asks = [
-            {"id": "1-aaaa", "op": "start", "args": ["squat", "fake", "helper", "haiku", str(self.allowed), "Squat"]},
             {"id": "2-bbbb", "op": "dirs", "args": [str(self.home), ""]},
             {"id": "3-cccc", "op": "mkdir", "args": [str(self.allowed), "made-by-squatter"]},
         ]
+        self.wanted = [{"lane": "squat", "folder": str(self.allowed), "project": "Squat", "since": time.time()}]
 
     def run_operator_against(self, fake):
         (self.folder / "mac.json").write_text(json.dumps({"board": fake.base, "key": str(self.root / "agent.key")}))
-        mine = lanes.Lanes(self.folder, fake.base, self.root / "agent.key", table=self.table, home=str(self.allowed))
+        mine = lanes.Lanes(self.folder, fake.base, self.root / "agent.key", table=self.table, home=str(self.allowed),
+                           agent="fake")
         agent_operator.FOLDER = self.folder
         self.addCleanup(setattr, agent_operator, "FOLDER", None)
         stopping = threading.Event()
@@ -200,17 +201,17 @@ class SquatterIgnored(unittest.TestCase):
         self.assertIs(json.loads((self.folder / "operator.state").read_text())["connected"], False)
 
     def test_a_fake_board_with_no_seal_gets_nothing_done(self):
-        with FakeBoard("none", self.asks) as fake:
+        with FakeBoard("none", self.asks, self.wanted) as fake:
             mine = self.run_operator_against(fake)
         self.check_nothing_done(fake, mine)
 
     def test_a_fake_board_with_a_made_up_seal_gets_nothing_done(self):
-        with FakeBoard("made-up", self.asks) as fake:
+        with FakeBoard("made-up", self.asks, self.wanted) as fake:
             mine = self.run_operator_against(fake)
         self.check_nothing_done(fake, mine)
 
     def test_a_fake_board_sealing_with_a_key_of_its_own_gets_nothing_done(self):
-        with FakeBoard("other-key", self.asks) as fake:
+        with FakeBoard("other-key", self.asks, self.wanted) as fake:
             mine = self.run_operator_against(fake)
         self.check_nothing_done(fake, mine)
 
