@@ -892,9 +892,12 @@
      row of pixels and nothing on the next. so the ramp is moved onto that line:
      the same depth and the same two stops, written from the top instead of from
      the bottom so it can end on the band the script measures.
-     the line is not quite the box's top edge and that matters. it is that edge
-     less the answer's own margin-bottom, the 3.5px of clear air, so the white
-     over this box is the same width the other cards leave.
+     the line is not quite the box's top edge and that matters. with nothing
+     waiting it is the bar's top edge less the answer's own margin-bottom, the
+     3.5px of clear air, so the answer runs on to the bar's line on every card.
+     with a message waiting it is that message's top edge less the white under
+     the grey panel at the answer's head (waitAir), so the white under the top
+     panel and over the bottom one are the same.
      three layers, and the two operators between them are the whole of it.
      the first is the ramp above, multiplied into whatever the other two make, so
      it governs the answer whatever the layers under it say.
@@ -1031,9 +1034,10 @@
      the panel over the answer stands in, so the two panels are one width with
      one right edge by construction, and it leaves the small step the old box
      left under itself before the row the reader types in. it is the card's own
-     opaque white, edge to edge: the answer's band ends at its top edge, at rest
-     and on every frame of a run (sentBand in card-logic.js), so the white
-     covers what the band's fade has already taken down */
+     opaque white, edge to edge: the answer's band ends above its top edge, by
+     the white under the grey panel (waitAir), at rest and on every frame of a
+     run (sentBand in card-logic.js), so the white covers what the band's fade
+     has already taken down */
   body.focus .box.sel .sentwrap{
     display:flex; flex-direction:column; flex:none;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);

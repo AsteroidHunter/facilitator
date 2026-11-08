@@ -24,3 +24,7 @@ declare var reportProblem: ReportProblem | undefined;
 // the phone's incident history: card-logic.js reads it as window.phoneHistory?. on every
 // page, and only the phone has one
 declare var phoneHistory: PhoneHistory | undefined;
+// the Mac board's white over a message waiting at the card's foot (waitAir): card-logic.js
+// adds it to the band of a turn's picture (turnPicture) only after typeof says it is
+// there, and the onboarding has none
+declare var waitAir: ((el: Partial<CardParts>) => number) | undefined;

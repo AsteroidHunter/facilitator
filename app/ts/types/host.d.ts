@@ -106,6 +106,10 @@ interface CardParts {
   // card-logic.js's band at the answer's foot (watchBand): its last height and its writer
   bandAt?: number;
   bandWrite?: () => void;
+  // the Mac board's white over a waiting message (waitAir): the face it last measured,
+  // and that face's boxes and the ink of its tall letters
+  inkFont?: string;
+  inkFace?: InkFace;
   // card-logic.js's: the loop left the card at its card stop, a turn of the answer held
   // while it is read, and the answered batch the board last named for the card
   cycleStop?: boolean;
@@ -143,6 +147,14 @@ interface CardParts {
   // the phone's: the messages not getting through whose marks the sent panel was last
   // opened to show (drawSent)
   sentWarned?: string;
+}
+
+// one face's measures as the canvas reports them (waitAir, the Mac board): its ascent and
+// descent boxes, and the ink ascent of its tall letters
+interface InkFace {
+  up: number;
+  down: number;
+  ink: number;
 }
 // a card's answer scroller (replyview), marked by card-logic.js while a panel over the
 // answer is cut back: the room under the answer is held, and its scroll is watched

@@ -2406,6 +2406,37 @@ function boxBand(reply: Element, wrap: Element, skip = 0, scale = 1){
   return Math.max(0, Math.round(b));
 }
 
+// the white the answer's fade leaves over a message waiting at the card's foot,
+// added to the band. the owner's word: the white space below the top box and
+// above the bottom box uniform, and the gap not hardcoded. so it is the white
+// under the grey panel at the answer's head, read off the measures that make
+// that white: the room the panel's mark stands in, the step under its seat, and
+// the answer's first line box down to the top of its ink. a card with no panel
+// reads the mark's room off the waiting message, which is the same kind of
+// panel. it moves the fade and no word, so the answer still stands still when a
+// message is sent; with nothing waiting it adds nothing, and the answer runs on
+// to the bar's line. less the clear air boxBand already counts, and in whole
+// pixels for the reason boxBand is
+function waitAir(el: Partial<CardParts>){
+  const waiting = el.sentwrap && el.sentwrap.firstElementChild;
+  if (!waiting || !el.reply || !el.replyview) return 0;
+  const cs = getComputedStyle(el.reply);
+  if (el.inkFont !== cs.font){
+    // the face's own boxes and the ink of its tall letters, once for each face
+    const t = document.createElement("canvas").getContext("2d")!;
+    t.font = cs.font;
+    const m = t.measureText("Hdlbk");
+    el.inkFont = cs.font;
+    el.inkFace = { up: m.fontBoundingBoxAscent, down: m.fontBoundingBoxDescent, ink: m.actualBoundingBoxAscent };
+  }
+  const f = el.inkFace!;
+  const ink = ((parseFloat(cs.lineHeight) || 0) - f.up - f.down) / 2 + (f.up - f.ink);
+  const mark = parseFloat(getComputedStyle(el.answ || waiting).marginBottom) || 0;
+  const step = el.answwrap ? parseFloat(getComputedStyle(el.answwrap).paddingBottom) || 0 : 0;
+  const clear = parseFloat(getComputedStyle(el.replyview).marginBottom) || 0;
+  return Math.max(0, Math.round(mark + step + ink - clear));
+}
+
 // the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
 // and not a timer or a hook on each send: it delivers after layout and before
 // paint on every frame the wrapper's height changes, a sent panel arriving or
@@ -2421,7 +2452,7 @@ function watchBand(el: CardParts){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
-    const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1));
+    const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;
     el.box.style.setProperty("--boxband", band + "px");
@@ -2573,7 +2604,8 @@ function snapCard(){
   // merge or a bubble opened never moves it (the owner's word:
   // the answer is a thing of its own, and nothing the
   // bubbles do is a reason for it to move). the fade at its foot still ends
-  // on the bubbles' top edge (--boxband), which is a mask and moves no ink
+  // over the bubbles (--boxband, with waitAir's white), which is a mask and
+  // moves no ink
   const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
   // the panel of answered messages above the answer: while it stands open, or
   // moves, the answer keeps the
@@ -2615,67 +2647,15 @@ function snapCard(){
   const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
   const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
   const rem = room % line;
-  // the remainder is spent as air at the head of the answer, and on a card with
-  // nothing standing over the answer it goes to the NEARER whole line, so the
-  // air under the title is disturbed by at most half a line either way.
-  // with the answered panel standing there the remainder may only be GIVEN, so
-  // the answer's first line always clears the panel above it rather than pulling
-  // up under it.
-  const s = (rem > line / 2 && !answ) ? rem - line : rem;
-  if (Math.abs(s) > 0.5){
-    if (answ){
-      // The answered panel and the waiting box frame the answer as a pair. Share
-      // the spare room between those two edges: the upper share pushes the prose
-      // down off the panel above (a margin on the prose block, inside the
-      // scroller), the lower share lifts the scroller's own foot off the waiting
-      // box. The two add back to exactly s, so the answer keeps its snapped line
-      // count. Balance the white the eye sees, from the foot of the panel's room for
-      // its delivery mark to the first glyph and from the last unobscured glyph to
-      // the waiting box. A Range describes the font box, not its ink; canvas
-      // supplies this face's actual ink bounds. Moving one pixel from the lower
-      // share to the upper moves every glyph down one, so half the measured
-      // difference is the balanced share.
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d")!;
-      context.font = cs.font;
-      const metrics = context.measureText(r.textContent || "M");
-      const inkTop: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent;
-      const inkBottom: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
-      const firstRange = document.createRange();
-      firstRange.selectNodeContents(first);
-      const firstLine = [...firstRange.getClientRects()].find(x => x.height > 2);
-      const pendingTop = el.pendwrap.getBoundingClientRect().top + seat;
-      const lines = [];
-      const walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()){
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        lines.push(...range.getClientRects());
-      }
-      const lastLine = lines.filter(q => q.height > 2 && q.bottom > rect.top &&
-        q.top < rect.bottom && inkBottom(q) <= pendingTop)
-        .sort((a, b) => inkBottom(b) - inkBottom(a))[0];
-      const markRoom = parseFloat(getComputedStyle(answ).marginBottom) || 0;
-      const top0 = firstLine ? inkTop(firstLine) - (answ.getBoundingClientRect().bottom + markRoom) : 0;
-      const bottom0 = lastLine ? pendingTop - inkBottom(lastLine) : top0;
-      // When the answer ends above the foot measured here (pendingTop, the
-      // bar's top edge), the white below its last line is room it did not need
-      // rather than a boundary gap; it cannot be made equal by moving the line.
-      // In that case keep the line at the smallest top gap and put the snap
-      // remainder below it. Only an answer that runs on past that edge is framed
-      // by it. Telling the two apart by distance alone (two lines) missed an
-      // answer that ended a line or two above the bar, and pushed it up to a
-      // line further down off the panel than every other card's.
-      const ends = !lines.some(q => q.height > 2 && inkBottom(q) > pendingTop);
-      const balanced = (ends || bottom0 > line * 2) ? 0 : (bottom0 - top0) / 2;
-      const upper = Math.max(0, Math.min(s, balanced));
-      const lower = s - upper;
-      r.style.marginTop = upper.toFixed(2) + "px";
-      view.style.marginBottom = (parseFloat(vcs.marginBottom) + lower).toFixed(2) + "px";
-    } else {
-      view.style.marginTop = s.toFixed(2) + "px";
-    }
-  }
+  // the remainder is spent as air at the head of the scroller, and it goes to
+  // the NEARER whole line, so the air under the title is disturbed by at most
+  // half a line either way. it is never spent at the foot: a scroller lifted off
+  // the bar lifts the fade with it, and the answer then dissolves up to a line
+  // above the bar's line with empty white under it. the answered panel rides at
+  // the head of this same scroller, so it moves with the answer, and the white
+  // between the two is the same on every card
+  const s = rem > line / 2 ? rem - line : rem;
+  if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
   // the answer has moved, so the title's two gaps are no longer a pair. this
   // runs from inside the snap and not beside it, so the two can never be a
   // frame apart
@@ -5592,8 +5572,8 @@ function rowBox(el: CardParts){
 // the second step: the row as tall as it can stand with the response's first
 // two lines (pipeLines) still at full ink over the answer's fade at the card's
 // foot, which is --replyfade over the answer's clear air above the top of what
-// stands at the foot: the answer's own margin under it, as boxBand reads it,
-// which the snap (snapCard) can widen. read off the card as it is laid out
+// stands at the foot: the answer's own margin under it, as boxBand reads it.
+// read off the card as it is laid out
 // now, with the answer at its head, so the title's lines, the answered bubbles
 // over the response, the sent panel and the card's own size all count. a
 // response of one line keeps that one, and one with none keeps the response's
