@@ -288,6 +288,9 @@ class FolderTrust(unittest.TestCase):
 
     # -- wanted
     def test_each_wanted_lane_says_whether_its_folder_is_trusted(self):
+        switch = mock.patch.object(S, "AUTOSTART", True)    # lanes are wanted once starting agents by hand is retired
+        switch.start()
+        self.addCleanup(switch.stop)
         with S._lock:
             S._state["projects"] = [{"id": n, "name": n.title(), "dir": str(self.home / n)} for n in ("kept", "fresh", "cc")]
             for n in ("kept", "fresh", "cc"):

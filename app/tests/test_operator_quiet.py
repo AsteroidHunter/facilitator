@@ -9,8 +9,13 @@ folder, never 8877) and a scripted agent that needs no model and no network
             on any card and the log says so
   stays     it does not go off with a turn open, a request for the person's OK
             waiting, a tool call started and not ended, a new process below it
-            (in any session; for an agent whose entry says group_check), or an update
-            within the 33 minutes; each one ending lets the clock run again
+            that a command started (in any session; for an agent whose entry
+            says group_check), or an update within the 33 minutes; each one
+            ending lets the clock run again
+  own       a server it started after it was ready with no command (as Claude
+            Code starts an MCP server), and the process that server starts a
+            moment later, keep nothing on; only the head of a branch's start
+            counts, and a program started again below the agent is no head
   again     the next wanted card picks the same conversation up, with the same
             name, and the agent is not told what it is a second time
   reload    when the operator starts, an agent recorded running with nothing
@@ -253,6 +258,48 @@ class Quiet(unittest.TestCase):
         os.kill(pid, 9)
         self.assertTrue(until(lambda: mine._running[lane].client.new_processes() == 0, 10))
         self.goes_off(mine, lane)
+
+    def test_a_server_started_after_it_was_ready_and_what_that_server_starts_keep_nothing_on(self):
+        mine, lane, _ = self.started("own-server", {"group_check": True}, FAKE_ACP_BACKGROUND="1")
+        card = self.say(lane, "Server", "start a server")
+        self.assertTrue(self.reply_of(card))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        server = self.logged("server")[0]
+        self.addCleanup(self.end_process, server)
+        below = until(lambda: list(acp.descendant_pids(server) or {}), 10)
+        self.assertTrue(below, "the server did not start its own process")
+        for pid in below:
+            self.addCleanup(self.end_process, pid)
+        self.assertEqual(mine._running[lane].client.new_processes(), 0)
+        self.move(40)
+        self.goes_off(mine, lane)
+
+    def test_only_a_branch_whose_head_a_command_started_is_work(self):
+        # 101 the agent's own program, there when it was ready; 102 a server it started after, and
+        # 103 what that server started while a command ran; 104 a command left running, and 105
+        # below it; 106 a program started again below the agent, outside any command, and 107 a
+        # command's shell below it; 108 a command's process that ended (a zombie); 109 one ps gave
+        # no start for
+        found = {101: (100, "S", 0.0), 102: (101, "S", 10.0), 103: (102, "S", 21.0), 104: (101, "Ss", 20.5),
+                 105: (104, "S", 60.0), 106: (100, "S", 40.0), 107: (106, "S", 50.5), 108: (101, "Z", 20.5),
+                 109: (101, "S", None)}
+        spans = [(18.0, 24.0), (48.0, 53.0)]
+        self.assertEqual(acp.work_below(found, {101: "S"}, 100, spans), 4)     # 104, 105, 107 and 109
+        self.assertEqual(acp.work_below(found, {101: "S"}, 100, []), 1)        # 109 alone
+        self.assertEqual(acp.work_below({}, {}, 100, spans), 0)
+
+    def test_when_a_process_started_is_read_from_ps(self):
+        self.assertEqual([acp._elapsed(t) for t in ("05:07", "01:02:03", "2-01:02:03", "1:2:3:4", "x", "a-01:02")],
+                         [307, 3723, 2 * 86400 + 3723, None, None, None])
+        import subprocess
+        child = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        at = time.time()
+        found = acp.processes_below(os.getpid())
+        self.assertEqual(found[child.pid][0], os.getpid())
+        self.assertLess(abs(found[child.pid][2] - at), 2.5)
+        self.assertEqual(acp.descendant_pids(os.getpid())[child.pid], found[child.pid][1])
 
     def test_the_group_is_not_looked_at_for_an_agent_whose_entry_does_not_say_so(self):
         mine, lane, _ = self.started("no-group-check", FAKE_ACP_BACKGROUND="1")

@@ -3,7 +3,8 @@
 The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
 on a project of this Mac, with no agent listening on its lane and no agent in a
-terminal working it; server.py, agents started by themselves). Each also says
+terminal working it; server.py, agents started by themselves). It names none
+until starting agents by hand is retired (server.py, AUTOSTART). Each also says
 whether the board trusts the project's folder (trusted; server.py, folder
 trust): the person said yes to Claude Code's own question about it in the
 board's folder picker, or Claude Code trusts it, or it was a project before
@@ -160,9 +161,11 @@ answered, no request for the person's OK, no step the operator owes a card, no
 tool call the agent reported starting and not ending (a subagent's and a
 background terminal's included), no session/update for the whole time, and for
 an agent whose entry says group_check (Claude Code, which reports no end of a
-background shell) no process in the program's group that was not there when it
-was ready. Going off sends session/close when the agent offers it, then ends the
-program's whole process group and the listen call, and writes a line to the log.
+background shell) no process below the program that one of its commands started
+after it was ready (acp.py, new_processes; a server Claude Code starts for the
+session is not one). Going off sends session/close when the agent offers it,
+then ends the program's whole process group and the listen call, and writes a
+line to the log.
 An agent standing down for an agent in a terminal does not go off here; it ends
 as that says. The record also keeps the ids of the conversations the lane had
 before (past_sessions, ids only), which the board reads to count their tokens as
@@ -1571,7 +1574,7 @@ class Orchestrator:
                     or self._gathering or self._late_gathering or self._late_work:
                 return False
         if (self.table.get(self.agent) or {}).get("group_check"):
-            # no end of a background shell is reported, so a process that is new in the group is work
+            # no end of a background shell is reported, so a process a command started is work
             if client.new_processes() != 0:
                 return False
         with self._handed_lock:
