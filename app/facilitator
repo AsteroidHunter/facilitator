@@ -5275,8 +5275,7 @@ def cmd_agents(args):
                                   "--folder", str(OPERATOR_FOLDER)],
                                  stdout=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
     except OSError as why:
-        sys.exit(problem("Could not start the download of the agent copies: %s." % (why.strerror or type(why).__name__),
-                         "Run ./install.sh again."))
+        sys.exit(problem("Could not start the download of the agent copies: %s." % (why.strerror or type(why).__name__)))
     stopped = False
     spinner = None
     try:

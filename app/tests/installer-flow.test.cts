@@ -104,8 +104,8 @@ test("input that ends before a key stops setup before anything is changed", asyn
     for (const input of ["", "y"]) {
       const { code, text } = await f.piped([], { input });
       assert.equal(code, 1, text);
-      assert.ok(text.includes("⚠ No answer was read.\n\nRun ./install.sh again in a terminal. Nothing was changed.\n"), text);
-      assert.doesNotMatch(text, /2\. Python/);
+      assert.ok(text.includes("⚠ No answer was read. Nothing was changed.\n"), text);
+      assert.doesNotMatch(text, /2\. Python|install\.sh again|in a terminal/);
     }
     assert.deepEqual(await f.calls(), []);
     await assertNothingChanged(f);

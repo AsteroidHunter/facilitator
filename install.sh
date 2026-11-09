@@ -260,8 +260,8 @@ printf '\n'
 # anything is changed
 USE_CLAUDE=''
 USE_CODEX=''
-ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read.' '' 'Run ./install.sh again in a terminal. Nothing was changed.'
-ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read.' '' 'Run ./install.sh again in a terminal. Nothing was changed.'
+ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
   stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
