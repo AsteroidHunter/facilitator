@@ -140,8 +140,9 @@ AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
 # "_claude/rateLimit" (the SDK's SDKRateLimitInfo). Every ordinary event holds both windows
 # under unifiedWindows.five_hour and unifiedWindows.seven_day, each {utilization (a fraction,
-# 0 to 1), resetsAt (seconds since 1970)}; the top-level utilization is there only while
-# Claude Code warns about one window, so it is not read. The home page's box reads them as
+# 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
+# (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
+# about one window, so it is not read. The home page's box reads them as
 # the status line gives them: used_percentage from 0 to 100 and resets_at in seconds.
 RATE_LIMIT_META = "_claude/rateLimit"
 LIMIT_WINDOWS = ("five_hour", "seven_day")
@@ -412,7 +413,7 @@ def _finite(value):
 def limit_window(update):
     """{window name: {"used_percentage", "resets_at"}} for each of the five hour and
     seven day limits a usage_update carries in unifiedWindows, empty when it carries
-    none. A window whose utilization is not a number from 0 to 1 or whose resetsAt
+    none. A window whose utilization is not a number of 0 or more or whose resetsAt
     is not a number is left out."""
     meta = update.get("_meta") if isinstance(update, dict) else None
     info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
@@ -425,8 +426,8 @@ def limit_window(update):
         if not isinstance(window, dict):
             continue
         used, resets = window.get("utilization"), window.get("resetsAt")
-        if _finite(used) and 0 <= used <= 1 and _finite(resets):
-            found[name] = {"used_percentage": round(used * 100, 4), "resets_at": resets}
+        if _finite(used) and used >= 0 and _finite(resets):
+            found[name] = {"used_percentage": min(round(used * 100, 4), 100), "resets_at": resets}
     return found
 
 

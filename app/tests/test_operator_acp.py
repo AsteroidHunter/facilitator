@@ -419,9 +419,13 @@ class Client(FakeAgent):
         self.assertEqual(self.limits(self.BOTH), {
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
             "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
-        broken = self.info({"utilization": 1.5, "resetsAt": 1}, {"resetsAt": 2})
+        broken = self.info({"utilization": -0.5, "resetsAt": 1}, {"resetsAt": 2})
         self.assertEqual(self.limits(broken), {
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        past_cap = self.info({"utilization": 1.5, "resetsAt": 1}, {"resetsAt": 2})
+        self.assertEqual(self.limits(past_cap), {
+            "five_hour": {"used_percentage": 100, "resets_at": 1},
             "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
         mixed = self.info({"utilization": 0.5, "resetsAt": 1788999999}, {"utilization": -0.1, "resetsAt": 3})
         self.assertEqual(self.limits(mixed), {
@@ -430,8 +434,9 @@ class Client(FakeAgent):
 
     def test_malformed_values_write_nothing(self):
         bad_windows = [{"utilization": "0.4", "resetsAt": 1}, {"utilization": True, "resetsAt": 1},
-                       {"utilization": 38, "resetsAt": 1}, {"utilization": -0.1, "resetsAt": 1},
+                       {"utilization": -38, "resetsAt": 1}, {"utilization": -0.1, "resetsAt": 1},
                        {"utilization": 0.4, "resetsAt": "soon"}, {"utilization": float("nan"), "resetsAt": 1},
+                       {"utilization": float("inf"), "resetsAt": 1},
                        {"resetsAt": 1}, {"utilization": 0.4}, "x", None]
         bad = [self.info(w, w) for w in bad_windows] + [
             {"status": "allowed"}, {"unifiedWindows": "x"}, {"unifiedWindows": {"overage": self.F5}}, "five_hour", None]
