@@ -80,12 +80,25 @@ new_processes). close_session sends session/close when the agent offers it.
 
 Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
-wrong, and is never written anywhere whole."""
+wrong, and is never written anywhere whole.
+
+In the Mac app the agent's program is not started here: the app's agent host
+(desktop/electron/ts/agent-host.ts) runs it on the app's own Node, and the client
+talks to it through the host's socket (Client's host, HostProcess), which carries
+the same lines. The host is told which agent, its pin folder, the working folder
+and the environment, and answers with the process id the quiet check walks, the
+program's lines, its standard error and its end. Ending the program is the host's
+work then: the client asks for it, and the host ends the program's input, then
+its process and every one below it. A host that does not answer, or that goes
+while the program runs (the app closed or crashed, or is between its old and new
+copy), is told apart from the program ending on its own (HostGone, host_gone)."""
 
 import json
 import os
+import queue
 import re
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -118,6 +131,11 @@ CLOSE_SECONDS = 5       # how long session/close may take
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
 AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
+HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
+HOST_START_SECONDS = 30     # how long the host may take to answer a start
+HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
+HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
+                            # grace of 4 seconds after SIGTERM, then sends SIGKILL)
 
 
 class AcpError(Exception):
@@ -131,6 +149,11 @@ class AcpError(Exception):
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+class HostGone(AcpError):
+    """The Mac app's agent host does not answer: the app is closed, or between
+    its old and new copy."""
 
 
 def clock():
@@ -464,16 +487,205 @@ class _Waiter:
         self.turn = turn        # the Turn a session/prompt request is for
 
 
+def host_answers(path, seconds=HOST_PROBE_SECONDS):
+    """Whether the Mac app's agent host listens on its socket at path: a
+    connection is made and closed, asking for nothing."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(seconds)
+    try:
+        probe.connect(str(path))
+        return True
+    except (OSError, socket.timeout):
+        return False
+    finally:
+        probe.close()
+
+
+class _Lines:
+    """One of a hosted program's outputs, read as a pipe is: readline gives what
+    came, in order, and b"" once it has ended."""
+
+    def __init__(self):
+        self._items = queue.Queue()
+        self._ended = False
+
+    def put(self, data):
+        self._items.put(data)
+
+    def end(self):
+        self._items.put(b"")
+
+    def readline(self):
+        if self._ended:
+            return b""
+        item = self._items.get()
+        if item == b"":
+            self._ended = True
+        return item
+
+    def close(self):
+        pass
+
+
+class _HostInput:
+    """A hosted program's input, written as a pipe is: each line goes to the
+    host as {"in": line}."""
+
+    def __init__(self, proc):
+        self._proc = proc
+
+    def write(self, data):
+        for line in data.split(b"\n"):
+            if line:
+                self._proc.send({"in": line.decode("utf-8", "replace")})
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class HostProcess:
+    """An agent program the Mac app's agent host runs for the client, with what
+    the client uses of a program it starts itself: stdin, stdout and stderr,
+    pid (the program's utility process, below which the quiet check looks),
+    poll() and wait(). request is {agent, folder, cwd, env}. Raises HostGone when
+    the host does not answer, and AcpError when it refuses, with its reason.
+    gone says, once the program has ended, that it ended because the host went
+    (the connection closed with no end said) or because the app's own quit ended
+    it, not on its own."""
+
+    def __init__(self, path, request, seconds=HOST_START_SECONDS):
+        self.pid = None
+        self.returncode = None
+        self.gone = False
+        self._done = threading.Event()
+        self._send_lock = threading.Lock()
+        self.stdin = _HostInput(self)
+        self.stdout = _Lines()
+        self.stderr = _Lines()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.settimeout(seconds)
+        try:
+            self._sock.connect(str(path))
+        except (OSError, socket.timeout) as problem:
+            self._sock.close()
+            raise HostGone("the Facilitator app's agent host does not answer (%s)"
+                           % (getattr(problem, "strerror", None) or type(problem).__name__))
+        self._reader = self._sock.makefile("rb")
+        try:
+            self.send(request)
+            first = self._next()
+            while first is not None and "pid" not in first and "refused" not in first and "exit" not in first:
+                first = self._next()
+        except (OSError, socket.timeout, AcpError) as problem:
+            self._shut()
+            raise HostGone("the Facilitator app's agent host did not answer the start (%s)"
+                           % (getattr(problem, "strerror", None) or type(problem).__name__))
+        if first is None:
+            self._shut()
+            raise HostGone("the Facilitator app's agent host closed the connection before the agent started")
+        if "refused" in first:
+            self._shut()
+            if first.get("closing") is True:
+                raise HostGone("the Facilitator app is closing")
+            raise AcpError("the Facilitator app's agent host would not start it: %s" % one_line(first["refused"], 200))
+        if "exit" in first or not isinstance(first.get("pid"), int) or isinstance(first.get("pid"), bool):
+            self._shut()
+            raise AcpError("the agent's program did not start in the Facilitator app")
+        self.pid = first["pid"]
+        self._sock.settimeout(None)
+        threading.Thread(target=self._relay, daemon=True).start()
+
+    def send(self, message):
+        """One line to the host; OSError when the connection is gone."""
+        data = (json.dumps(message) + "\n").encode("utf-8")
+        with self._send_lock:
+            self._sock.sendall(data)
+
+    def _next(self):
+        """The host's next object, or None once the connection has ended."""
+        while True:
+            line = self._reader.readline()
+            if not line:
+                return None
+            try:
+                said = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(said, dict):
+                return said
+
+    def _relay(self):
+        try:
+            while True:
+                said = self._next()
+                if said is None:
+                    break
+                if isinstance(said.get("out"), str):
+                    self.stdout.put((said["out"] + "\n").encode("utf-8"))
+                elif isinstance(said.get("err"), str):
+                    self.stderr.put(said["err"].encode("utf-8"))
+                elif "exit" in said:
+                    code = said.get("exit")
+                    self.returncode = code if isinstance(code, int) and not isinstance(code, bool) else -1
+                    self.gone = said.get("closing") is True
+        except (OSError, ValueError):
+            pass
+        if self.returncode is None:
+            self.returncode = -1
+            self.gone = True     # the connection ended with no end said: the host went
+        self.stdout.end()
+        self.stderr.end()
+        self._done.set()
+        self._shut()
+
+    def _shut(self):
+        for part in (self._reader if hasattr(self, "_reader") else None, self._sock):
+            try:
+                if part is not None:
+                    part.close()
+            except OSError:
+                pass
+
+    def poll(self):
+        return self.returncode if self._done.is_set() else None
+
+    def wait(self, timeout=None):
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired("agent host", timeout)
+        return self.returncode
+
+    def end(self, seconds=HOST_END_SECONDS):
+        """Ask the host to end the program, and wait for it to say it has; the
+        connection is closed then, which ends the program too."""
+        try:
+            self.send({"end": True})
+        except OSError:
+            pass
+        self._done.wait(seconds)
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self._shut()
+
+
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None):
+                 on_blocked=None, on_late=None, host=None, on_ended=None):
         self.argv = list(argv)
+        # {"socket", "agent", "folder"}: the Mac app's agent host starts the program (see the top of this file)
+        self.host = host
+        self.host_gone = False              # the program ended because the host went, or the app's quit ended it
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
         self.on_permission = on_permission  # called with each Request as it comes, on a thread of its own
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
+        self.on_ended = on_ended            # called with this client once the program's output has ended
         self.session_id = None
         self.config_options = []
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
@@ -501,6 +713,15 @@ class Client:
 
     # -- the program
     def start(self):
+        if self.host is not None:
+            self._proc = HostProcess(self.host["socket"], {"agent": self.host["agent"], "folder": self.host["folder"],
+                                                          "cwd": self.cwd, "env": self.env})
+            self.pgid = None
+            for target in (self._read, self._read_stderr):
+                thread = threading.Thread(target=target, daemon=True)
+                thread.start()
+                self._threads.append(thread)
+            return
         try:
             self._proc = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -518,6 +739,8 @@ class Client:
             return self._stderr[-STDERR_SHOWN:].strip()
 
     def _ended_words(self):
+        if self.host_gone:
+            return "the Facilitator app closed, which ended the agent's program"
         tail = self.stderr_tail()
         code = self._proc.poll() if self._proc else None
         words = "the agent's program ended" + (" (exit %s)" % code if code is not None else "")
@@ -532,8 +755,9 @@ class Client:
             pass
 
     def _read(self):
+        proc = self._proc
         try:
-            for line in iter(self._proc.stdout.readline, b""):
+            for line in iter(proc.stdout.readline, b""):
                 try:
                     message = json.loads(line.decode("utf-8", "replace"))
                 except ValueError:
@@ -546,7 +770,13 @@ class Client:
         except (OSError, ValueError):
             pass
         # the program has closed its output: whatever waits is told, once
-        self._proc.poll()
+        proc.poll()
+        if self.host is not None:
+            try:
+                proc.wait(HOST_END_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            self.host_gone = bool(proc.gone)
         with self._lock:
             self._ended = True
             waiting, self._pending = list(self._pending.values()), {}
@@ -557,6 +787,11 @@ class Client:
             waiter.error = AcpClosed(self._ended_words())
             self._finish(waiter)
             waiter.done.set()
+        if self.on_ended is not None:
+            try:
+                self.on_ended(self)
+            except Exception:
+                pass
 
     def _finish(self, waiter):
         """The agent's answer to a prompt (or the end of its program) is in
@@ -698,12 +933,17 @@ class Client:
         it now are the ones it needs."""
         with self._lock:
             self._seen_at = clock()
-        self._baseline = descendant_pids(self._proc.pid) if self.pgid else None
+        self._baseline = descendant_pids(self._proc.pid) if self._walked() else None
+
+    def _walked(self):
+        """Whether the processes below the program can be looked at: one this
+        client started, or the host's, once it said its pid."""
+        return bool(self.pgid) or (self.host is not None and self._proc is not None and bool(self._proc.pid))
 
     def new_processes(self):
         """How many processes below it that were not there at mark_ready (a
         zombie does not count); None when that cannot be told."""
-        if self._baseline is None or not self.pgid:
+        if self._baseline is None or not self._walked():
             return None
         now = descendant_pids(self._proc.pid)
         if now is None:
@@ -1055,9 +1295,16 @@ class Client:
 
     def close(self, grace=4.0):
         """End the program's whole process group, TERM first and KILL after the
-        grace, and reap it. Safe to call twice."""
+        grace, and reap it; a program the host runs, the host ends (HostProcess.end).
+        Safe to call twice."""
         proc = self._proc
         if proc is None:
+            return
+        if self.host is not None:
+            proc.end()
+            for thread in self._threads:
+                thread.join(timeout=2)
+            self._proc = None
             return
         try:
             proc.stdin.close()

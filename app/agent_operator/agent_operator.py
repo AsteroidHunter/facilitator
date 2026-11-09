@@ -48,7 +48,11 @@ its conversation up again (lanes.py). It keeps its record of them in agents.json
 in that folder, and ends them when it ends. When it starts again it brings back
 the agents the record says were running, with their conversations, and hands a
 card cut off mid-turn to its agent again (lanes.py). A server's operator starts
-none.
+none. When the board belongs to a Facilitator app, the app runs the agents'
+programs on its own Node, through its agent host's socket, which mac.json names
+(agent_host, written by the facilitator command whenever the board has an app)
+and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator then
+looks for no Node, and starts no agent while the app is closed (lanes.py).
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
@@ -78,7 +82,7 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "13"                  # sent in each poll; the board keeps it with the server
+VERSION = "14"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -90,8 +94,10 @@ STOP_WAIT = 15                 # seconds a stop waits for the operator to end, a
 def record():
     """On a server: remote.json beside this program, {server, name, board, home},
     home being ~/.facilitator. On the Mac (--folder): mac.json in that folder,
-    {board, key}, made by the facilitator command, as {board, home, key, mac}.
-    None when this was not set up."""
+    {board, key[, agent_host]}, made by the facilitator command, as {board, home,
+    key, mac, agent_host}: agent_host is the socket of the app's agent host, from
+    mac.json, else from FACILITATOR_AGENT_HOST, else None (no app: the operator
+    starts its agents' programs itself). None when this was not set up."""
     try:
         rec = json.loads((FOLDER / MAC_FILE if FOLDER else REMOTE_FILE).read_text())
     except (OSError, ValueError):
@@ -102,7 +108,11 @@ def record():
     if FOLDER:
         if not isinstance(rec.get("key"), str) or not rec["key"].startswith("/"):
             return None
-        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True}
+        host = rec.get("agent_host")
+        if not (isinstance(host, str) and host.startswith("/")):
+            host = os.environ.get("FACILITATOR_AGENT_HOST") or None
+            host = host if host and host.startswith("/") else None
+        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True, "agent_host": host}
     if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/"):
         return None
     return rec
@@ -233,7 +243,8 @@ def run(rec, lanes=None, stopping=None):
         if mac and lanes is None:
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
-                                       note=lambda words: note(LIVE["rec"], words))
+                                       note=lambda words: note(LIVE["rec"], words),
+                                       host=lambda: LIVE["rec"].get("agent_host"))
         LIVE["rec"] = rec
         if lanes is not None:
             lanes.reload()     # the agents the record says were running, brought back on threads of their own

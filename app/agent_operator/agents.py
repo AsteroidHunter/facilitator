@@ -75,7 +75,10 @@ An entry says:
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found (to run the adapter), the installed package is found or installed, the
-sign-in is read, and the command line is given back.
+sign-in is read, and the command line is given back. In the Mac app no Node is
+looked for: the app's agent host runs the adapter on the app's own Node, from
+the installed package (launch_from's host), so only the package and the sign-in
+are needed.
 
 Which agent a project gets when none is named (choose): the first of CHOICE
 that the person said yes to at setup (agents/chosen.json in the operator folder,
@@ -616,11 +619,14 @@ def launch(name, table=None, environ=None, base=None, folder=None, root=None):
     return argv, env
 
 
-def launch_from(name, table=None, environ=None, base=None, folder=None, root=None):
+def launch_from(name, table=None, environ=None, base=None, folder=None, root=None, host=False):
     """launch's (argv, extra environment) and the folder the program is
     started from: the folder its package is installed in, or None for a
     program that is not an npm package. The operator keeps that folder while
-    the agent runs, so tidy leaves it alone."""
+    the agent runs, so tidy leaves it alone. host: the Mac app's agent host runs
+    the program, on its own Node, from that folder: no Node is looked for, and
+    argv names the program alone (the host goes by the agent's name and the
+    folder, never by argv)."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -628,7 +634,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     label = entry.get("label") or name
     argv, extra = [], {}
     node = where = None
-    if entry.get("node"):
+    if entry.get("node") and not host:
         node, seen = find_node(entry["node"], environ, root)
         if node is None:
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
@@ -787,10 +793,10 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
-def choose(table=None, environ=None, base=None, folder=None, root=None):
+def choose(table=None, environ=None, base=None, folder=None, root=None, host=False):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
-    installed yet and reads its sign-in). Raises AgentUnavailable naming each
+    installed yet and reads its sign-in; host as there). Raises AgentUnavailable naming each
     one's reason, one to a line, when none can; when no Node new enough for
     any of them is found, that one reason, naming them all. Its kind is the
     reasons' when they are all of one kind."""
@@ -798,7 +804,7 @@ def choose(table=None, environ=None, base=None, folder=None, root=None):
     reasons = []
     for name in wanted_names(known, folder):
         try:
-            launch_from(name, known, environ, base, folder, root)
+            launch_from(name, known, environ, base, folder, root, host)
             return name
         except AgentUnavailable as refused:
             reasons.append((name, known[name].get("label") or name, refused))

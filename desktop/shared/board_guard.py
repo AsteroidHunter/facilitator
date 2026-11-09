@@ -44,7 +44,9 @@ as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit; SIGINFO
 the board running, which it does by sending detach. With --own-board the guard also
 keeps this Mac's operator (the board's command starts it, in data/operator) the same
 way: started at launch and at each ready, left running by a detach, by the app's death
-and by a board restart, and stopped by Quit after the board. The guard
+and by a board restart, and stopped by Quit after the board; the Electron app's guard
+tells it where the app's agent host listens (data/operator/agent-host.sock), since the
+app runs the agents on its own Node. The guard
 writes data/desktop-app.json, which the CLI reads to find the app. With
 --may-move, a pair something else holds moves the board to the next free pair, as
 facilitator run does, and a board of this folder's on another pair is adopted where
@@ -54,6 +56,7 @@ it is; the config is written either way.
 import argparse
 import importlib.machinery
 import importlib.util
+import inspect
 import json
 import os
 import queue
@@ -94,6 +97,7 @@ MOVE_TRIES = 3              # moves to a free pair at one launch or Try again, a
 # the verdicts that move a board with --may-move: the pair is held by something else
 MOVE_REASONS = ("port-foreign", "bridge-port-held", "other-board", "port-ambiguous")
 RECORD = "desktop-app.json" # in the board's data/: where the CLI finds the app
+AGENT_HOST = ("data", "operator", "agent-host.sock")   # in the board folder: the Electron app's agent host
 RECORD_KEPT = ("node", "npm", "sign_identity")   # what the install recorded, kept when the guard rewrites it
 PASS_HASH = re.compile(r"[0-9a-f]{64}")   # the SHA-256 of the window cookie the app held before, in hex
 
@@ -767,7 +771,7 @@ class Guard:
         if self.quitting or not self.operator_busy.acquire(blocking=False):
             return
         try:
-            started = cli.start_operator(port) if not self.quitting else None
+            started = self.operator_started(cli, port) if not self.quitting else None
             if started is None:
                 return
         except (Exception, SystemExit):
@@ -775,6 +779,19 @@ class Guard:
         finally:
             self.operator_busy.release()
         self.log("operator", level="info" if started else "error", outcome="running" if started else "not-started")
+
+    def operator_started(self, cli, port):
+        """The board's command starts the operator. The Electron app runs the
+        agents itself, through its agent host in the board's data/operator, so
+        the operator is told where that listens (FACILITATOR_AGENT_HOST), when
+        the board's command takes it."""
+        try:
+            takes = "agent_host" in inspect.signature(cli.start_operator).parameters
+        except (TypeError, ValueError):
+            takes = False
+        if self.engine != "electron" or not takes:
+            return cli.start_operator(port)
+        return cli.start_operator(port, agent_host=str(self.checkout.joinpath(*AGENT_HOST)))
 
     def stop_operator(self):
         """Quit: the operator stopped, after the board."""

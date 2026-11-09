@@ -595,16 +595,28 @@ def on_app_env():
 # without sending it, and acts only on answers the board sealed with it. A start
 # replaces an operator of an earlier version, so restart and run bring in the one
 # on disk, but not while one of its agents is in the middle of a turn: it is
-# replaced once none is.
+# replaced once none is. When this board belongs to a Facilitator app that has an
+# agent host, the app runs the agents' programs on its own Node through it, and
+# its socket is data/operator/agent-host.sock: mac.json names it (agent_host) on
+# every start, however the operator was started, so an operator started from a
+# terminal with the app closed still uses the app's host once the app is open. A
+# clone with no app, or with an app built before the host came, leaves it out,
+# and its operator starts the agents' programs itself.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
 OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
+AGENT_HOST_SOCKET = OPERATOR_FOLDER / "agent-host.sock"
+AGENT_HOST_MARK = b'"agent-host.js"'     # in a built app's app.asar header, when the app has the host
+ASAR_HEAD = 1024 * 1024                  # bytes of app.asar read for it: the header comes first
 
 
-def operator_command(*words):
+def operator_command(*words, agent_host=None):
     """The operator's own program, run for this Mac's folder, its words and
-    whether it said it worked: (ok, output)."""
+    whether it said it worked: (ok, output). agent_host, when given, is passed
+    as FACILITATOR_AGENT_HOST."""
     env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    if agent_host:
+        env["FACILITATOR_AGENT_HOST"] = str(agent_host)
     try:
         done = subprocess.run([server_python(), "-B", str(OPERATOR_PROGRAM), "--folder", str(OPERATOR_FOLDER), *words],
                               capture_output=True, text=True, timeout=OPERATOR_WAIT, env=env,
@@ -614,13 +626,38 @@ def operator_command(*words):
     return done.returncode == 0, (done.stdout or "").strip()
 
 
-def operator_set_up(port):
-    """data/operator and the file telling the operator where the board is, made
-    for this account alone; written again each time, since the board may have
-    moved to another pair."""
+def app_runs_agents():
+    """Whether this board's app runs the agents itself, through its agent host: a
+    downloaded app's board folder (the app copied it in), or a checkout whose
+    installed app (data/desktop-app.json names a bundle that is there) was built
+    with the host, its app.asar listing agent-host.js. An app built before the
+    host came leaves the operator starting the agents' programs itself until it
+    is built again (facilitator restart does, when the app's code changed)."""
+    if app_layout():
+        return True
+    bundle = (read_desktop_app() or {}).get("bundle")
+    if not (isinstance(bundle, str) and bundle and os.path.isdir(os.path.join(bundle, "Contents", "MacOS"))):
+        return False
+    try:
+        with open(os.path.join(bundle, "Contents", "Resources", "app.asar"), "rb") as f:
+            return AGENT_HOST_MARK in f.read(ASAR_HEAD)
+    except OSError:
+        return False
+
+
+def operator_set_up(port, agent_host=None):
+    """data/operator and the file telling the operator where the board is and,
+    when the board's app runs the agents (app_runs_agents, or the app's guard
+    names its host), where the app's agent host listens; made for this account
+    alone and written again each time, since the board may have moved to another
+    pair."""
     OPERATOR_FOLDER.mkdir(mode=0o700, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
-    record = json.dumps({"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}) + "\n"
+    fields = {"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}
+    host = agent_host or (str(AGENT_HOST_SOCKET) if app_runs_agents() else None)
+    if host:
+        fields["agent_host"] = str(host)
+    record = json.dumps(fields) + "\n"
     target = OPERATOR_FOLDER / "mac.json"
     tmp = target.with_name("mac.json.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -629,16 +666,17 @@ def operator_set_up(port):
     os.replace(tmp, target)
 
 
-def start_operator(port):
+def start_operator(port, agent_host=None):
     """The operator running for the board on this port: one that runs already is
     left as it is and finds the board's address afresh, unless it is of an
     earlier version, which is replaced once none of its agents is in the middle
-    of a turn. True when it runs."""
+    of a turn. agent_host is the app's agent host, which the app's guard names.
+    True when it runs."""
     try:
-        operator_set_up(port)
+        operator_set_up(port, agent_host)
     except OSError:
         return False
-    return operator_command("start", "--quiet")[0]
+    return operator_command("start", "--quiet", agent_host=agent_host)[0]
 
 
 def stop_operator():

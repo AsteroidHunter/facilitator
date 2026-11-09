@@ -268,6 +268,18 @@ listen call names only a claim this operator was handed, so a claim the
 operator before it held and nobody handed over again is left to the board's
 15 minute steal-back.
 
+In the Mac app, the app's agent host runs each agent's program, on the app's own
+Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
+only while the app is open. While the host does not answer, no agent starts or
+is brought back, and nothing is posted on any card: the lanes that wait go on
+waiting. An agent that the host's going ended (the app quit, crashed, or is
+between its old and new copy) has not failed: nothing is posted and no failure
+is counted; one with a turn open or a request for the person's OK waiting is
+left in the record as running, with its cards, and one with nothing open is
+recorded off. Once the host answers again, the agents left running are brought
+back as at a reload, and the cards their turns were on are handed to them
+again; the others start on their next card or reminder.
+
 Runs on python3 3.7 and newer, standard library only."""
 
 import importlib.util
@@ -297,6 +309,7 @@ WAIT_SECONDS = 120              # one listen call
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
+HOST_KIND = "host"              # a start the app's agent host could not make, being away: nothing is posted
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
@@ -538,6 +551,7 @@ class Orchestrator:
         self.word = None                # what the listen call names it by: its model's class
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
+        self.hosted = None              # the socket of the app's agent host that runs its program, or None
         self.api = cards.Board(owner.base, owner.key_file, owner.seal_file)
         self.stopping = threading.Event()
         self.standing_down = threading.Event()  # an agent in a terminal is on the lane: no more cards are taken
@@ -569,6 +583,7 @@ class Orchestrator:
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
         self._claiming = False          # a card was taken and is not handed over yet
+        self._listening = False         # set up and listening for its lane's cards (_go)
         self._off_now = False           # the agent is going off: no card is taken from here
 
     # -- starting
@@ -581,6 +596,7 @@ class Orchestrator:
         self.table = table
         self.client = self._client(argv, env)
         reason = None
+        away = False
         try:
             self.client.start()
             self.client.initialize()
@@ -608,20 +624,33 @@ class Orchestrator:
             self.owner.record.put(fresh)
         except acp.AcpError as problem:
             reason = _short(str(problem))
+            away = isinstance(problem, acp.HostGone) or self.client.host_gone
         if reason is not None:
             self.client.close()
+            if away:
+                raise Refusal(reason, HOST_KIND)
             raise Refusal(cards.START_STOPPED % (self._label(table), reason), "stopped")
         self._intro = INTRO.format(project=self.project, lane=self.lane)
         self._go()
 
     def _client(self, argv, env):
+        host = {"socket": self.hosted, "agent": self.agent, "folder": self.program_folder or ""} if self.hosted else None
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
-                          on_blocked=self._stray_step, on_late=self._late)
+                          on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended)
+
+    def _program_ended(self, client):
+        """The program's output ended. One the app's agent host's going ended is
+        cut off at once, with a turn open or not (_cut_off_by_host); any other end
+        is found, as before, by the next step that needs the program."""
+        if self._listening and client is self.client and client.host_gone and not self.stopping.is_set():
+            thread = threading.Thread(target=self._cut_off_by_host, daemon=True)
+            thread.start()
 
     def _go(self):
         """Listen for the lane's cards, ask the agent's requests on cards, and
         watch for the agent to go quiet."""
         self.client.mark_ready()
+        self._listening = True
         for target in (self._listen, self._asker, self._quiet_watch):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
@@ -650,7 +679,9 @@ class Orchestrator:
         if refused is not None:
             if self.client is not None:
                 self.client.close()
-            if not self.stopping.is_set():
+            # one the app's agent host could not bring back, being away, stays in the record as it
+            # was, for when the host answers again
+            if not self.stopping.is_set() and refused.kind != HOST_KIND:
                 self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
             raise refused
         if entry.get("introduced") is False:
@@ -690,6 +721,8 @@ class Orchestrator:
                 try:
                     self.client.resume_session(entry.get("session"), self.folder, how, meta=self.owner.session_meta)
                 except acp.AcpError as problem:
+                    if self.client.host_gone:
+                        return Refusal(_short(problem), HOST_KIND)
                     if acp.not_found(problem):
                         return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
                     if tries >= PICK_UP_TRIES or self.stopping.is_set():
@@ -706,6 +739,8 @@ class Orchestrator:
                 self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
+                if isinstance(problem, acp.HostGone) or self.client.host_gone:
+                    return Refusal(_short(problem), HOST_KIND)
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
 
@@ -777,9 +812,10 @@ class Orchestrator:
         program is started from; Refusal with the reason when it cannot start.
         The environment carries MARK_ENV, so the agent's own calls to the board
         carry the operator's mark (see the top of this file)."""
+        self.hosted = self.owner.host_socket()
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
-                                                  folder=self.owner.folder)
+                                                  folder=self.owner.folder, host=self.hosted is not None)
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind)
         self.program_folder = str(where) if where is not None else None
@@ -1598,7 +1634,11 @@ class Orchestrator:
         counted in the record (failures: the card and how many times running
         the agent failed on it); at FAILS_PER_CARD the operator answers that
         card itself and lets its claim go (Lanes.give_up), so the card is not
-        handed to the agent again and again."""
+        handed to the agent again and again. An agent the app's agent host's
+        going ended has not failed (_cut_off_by_host)."""
+        if self.client is not None and self.client.host_gone:
+            self._cut_off_by_host()
+            return
         with self._fail_lock:
             if self.stopping.is_set():
                 return
@@ -1619,6 +1659,30 @@ class Orchestrator:
         self.client.close()
         if failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
             self.owner.give_up(self.lane, failing, fields["failures"]["count"])
+
+    def _cut_off_by_host(self):
+        """The app's agent host went while the agent ran (the app quit, crashed, or
+        is between its old and new copy), which ended its program: nothing is
+        posted and no failure counted. With a turn open or a request for the
+        person's OK waiting, the record is left saying running, with its cards,
+        so the agent is brought back once the host answers again (Lanes.host_lost);
+        with nothing open it is recorded off, and starts on its next card."""
+        with self._fail_lock:
+            if self.stopping.is_set():
+                return
+            self.stopping.set()
+        self.owner.host_lost(self)
+        entry = self.owner.record.get(self.lane) or {}
+        busy = bool(entry.get("working") or entry.get("asking"))
+        if not busy:
+            self.owner.record.update(self.lane, state="off", reason=None)
+        self.owner.note("the Facilitator app's agent host went, which ended an agent (%s, lane %s); %s"
+                        % (self.agent, self.lane, "it is brought back with its cut-off turn once the host answers again"
+                           if busy else "it starts on its next card"))
+        with self._ask_ready:
+            self._ask_ready.notify_all()
+        self.api.abort()
+        self.client.close()
 
     def _failing(self, hand):
         """The hand-over of the card the agent failed on: the one whose claim the
@@ -1762,10 +1826,13 @@ class Lanes:
     alone: the agent an agent started by itself gets in place of the one
     agents.choose picks, and a word in the model it is started on in place of
     the entry's default (the operator itself passes neither). An agent program
-    is installed into folder's agents/ the first time it is needed (agents.py)."""
+    is installed into folder's agents/ the first time it is needed (agents.py).
+    host is the socket of the Mac app's agent host that runs the agents, or a
+    function giving it now (None when the operator starts them itself); left
+    out, FACILITATOR_AGENT_HOST in environ names it (host_socket)."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
-                 seal_file=None, agent=None, model=None):
+                 seal_file=None, agent=None, model=None, host=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -1783,6 +1850,9 @@ class Lanes:
         self._held_off = {}             # lane -> since of the waiting cards a start failed for
         self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
+        self._host = host
+        self._host_away = False         # the app's agent host did not answer, or went while agents ran
+        self._host_said = False         # the log says it does not answer, until it answers again
 
     def note(self, words):
         if self._note is not None:
@@ -1791,12 +1861,62 @@ class Lanes:
             except Exception:
                 pass
 
+    # -- the Mac app's agent host
+    def host_socket(self):
+        """The socket of the Mac app's agent host that runs this operator's
+        agents, or None when the operator starts their programs itself: host as
+        given (a function is asked each time, since the operator reads mac.json
+        afresh at every poll), else FACILITATOR_AGENT_HOST in environ."""
+        if self._host is not None:
+            found = self._host() if callable(self._host) else self._host
+        else:
+            found = (self.environ if self.environ is not None else os.environ).get(acp.HOST_ENV)
+        return str(found) if found and os.path.isabs(str(found)) else None
+
+    def host_lost(self, mine=None):
+        """The app's agent host went, or did not answer a start: mine, an agent it
+        cut off, is no longer this operator's running one, and the agents left
+        running in the record are brought back once the host answers (_host_ready)."""
+        with self._lock:
+            if mine is not None and self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+            self._host_away = True
+
+    def _host_ready(self):
+        """Whether agents can be started now: always when the operator starts
+        their programs itself; with the app's agent host, while it answers. The
+        first time it answers after it was away, the agents left running in the
+        record are brought back (_reload). The log says once that it does not
+        answer, and once that it answers again."""
+        path = self.host_socket()
+        if path is None:
+            return True
+        if acp.host_answers(path):
+            with self._lock:
+                back, self._host_away, self._host_said = self._host_away, False, False
+            if back:
+                self.note("the Facilitator app's agent host answers again; agents whose turns it cut off are brought back")
+                self._reload()
+            return True
+        with self._lock:
+            told, self._host_away, self._host_said = self._host_said, True, True
+        if not told:
+            self.note("the Facilitator app's agent host does not answer, so no agent starts until the app is open")
+        return False
+
     # -- coming back
     def reload(self):
         """Bring back the agents the record says were running when the operator
         last ended (see the top of this file), each on a thread of its own since
         starting a program takes seconds. An agent already running or starting
-        here is left alone. Returns the threads, which a test can join."""
+        here is left alone. While the app's agent host does not answer, nothing
+        is brought back yet (_host_ready). Returns the threads, which a test can
+        join."""
+        if not self._host_ready():
+            return []
+        return self._reload()
+
+    def _reload(self):
         self.tidy()
         with self._lock:
             running = [e for e in self.record.all() if e.get("state") == "running"
@@ -1879,7 +1999,11 @@ class Lanes:
             try:
                 mine.reload(self.table, entry, top)
             except Refusal as refused:
-                if not mine.stopping.is_set():
+                if refused.kind == HOST_KIND:
+                    self.host_lost()
+                    self.note("did not reload an agent (lane %s): the Facilitator app's agent host is away; it is "
+                              "brought back once the host answers" % lane)
+                elif not mine.stopping.is_set():
                     self.note("could not reload an agent (lane %s): %s" % (lane, refused))
                 mine = None
                 return
@@ -1939,6 +2063,8 @@ class Lanes:
         threads = []
         if self._closing.is_set():
             return threads
+        if not self._host_ready():
+            return threads      # the app is closed: the lanes wait, and nothing is posted
         for item in wanted[:WANTED_MAX] if isinstance(wanted, list) else ():
             if not isinstance(item, dict):
                 continue
@@ -1988,6 +2114,11 @@ class Lanes:
             except Refusal as refused:
                 if self._closing.is_set():
                     return      # the operator ending cut the start short: nothing to tell the person
+                if refused.kind == HOST_KIND:
+                    # the app closed meanwhile: the lane waits for it, with nothing posted
+                    self.host_lost()
+                    self.note("did not start an agent (lane %s): the Facilitator app's agent host is away" % lane)
+                    return
                 self.note("did not start an agent (lane %s): %s" % (lane, " ".join(str(refused).split())))
                 with self._lock:
                     self._held_off[lane] = since if since is not None else now()
@@ -2197,7 +2328,8 @@ class Lanes:
         mark go, so it is never taken for neither."""
         if not agent:
             try:
-                agent = agents.choose(self.table, environ=self.environ, folder=self.folder)
+                agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
+                                      host=self.host_socket() is not None)
             except agents.AgentUnavailable as refused:
                 raise Refusal(str(refused), refused.kind)
         if agent not in self.table:

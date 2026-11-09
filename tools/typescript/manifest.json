@@ -81,6 +81,14 @@
       "output": "app/sw.js"
     },
     {
+      "source": "desktop/electron/ts/agent-host.ts",
+      "output": "desktop/electron/src/agent-host.js"
+    },
+    {
+      "source": "desktop/electron/ts/agent-shim.ts",
+      "output": "desktop/electron/src/agent-shim.js"
+    },
+    {
       "source": "desktop/electron/ts/app-settings.ts",
       "output": "desktop/electron/src/app-settings.js"
     },
