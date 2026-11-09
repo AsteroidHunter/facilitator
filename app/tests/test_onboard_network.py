@@ -10,6 +10,7 @@ import errno
 import importlib.util
 import io
 import json
+import shlex
 import socket
 import tempfile
 import unittest
@@ -102,10 +103,20 @@ class LocalNetworkErrors(unittest.TestCase):
                                         "runbook": str(onboard.RUNBOOK)})
                 curl.write_text('header = "Authorization: Bearer ' + "k" * 43 + '"\n')
                 said, _ = self.invoke(onboard.inspect, [self.state])
-        self.assertEqual(said["curl"], f"-K {curl}")
-        self.assertTrue(Path(said["curl"][len("-K "):]).is_absolute())
+        self.assertEqual(said["curl"], f"-K {shlex.quote(str(curl))}")
+        self.assertTrue(Path(shlex.split(said["curl"])[1]).is_absolute())
         self.assertEqual(said["base"], "http://127.0.0.1:8877")
         self.assertEqual(list(said), ["status", "owner", "port", "runbook", "curl", "base"])
+
+    def test_a_key_file_under_a_path_with_a_space_is_answered_as_one_shell_word(self):
+        with tempfile.TemporaryDirectory() as folder:
+            spaced = Path(folder) / "Application Support" / "board"
+            spaced.mkdir(parents=True)
+            curl = spaced / "agent.curl"
+            curl.write_text('header = "Authorization: Bearer ' + "k" * 43 + '"\n')
+            with patch.object(onboard, "AGENT_CURL", curl), patch.object(onboard, "profile_name", return_value=None):
+                said, _ = self.invoke(onboard.inspect, [self.state])
+        self.assertEqual(shlex.split(said["curl"]), ["-K", str(curl)])
 
     def test_an_agent_the_operator_started_is_named_the_key_file_with_its_mark_and_no_call_here_carries_it(self):
         sent = []
@@ -138,7 +149,7 @@ class LocalNetworkErrors(unittest.TestCase):
                             if "FACILITATOR_OPERATOR_AGENT" not in given:
                                 onboard.os.environ.pop("FACILITATOR_OPERATOR_AGENT", None)
                             said, _ = self.invoke(onboard.inspect, [self.state])
-                        self.assertEqual(said["curl"], f"-K {named}")
+                        self.assertEqual(said["curl"], f"-K {shlex.quote(str(named))}")
             # the variable can reach an agent in a terminal (through a tmux server an agent the
             # operator started launched): its listen and confirmation must still count it as one
             with patch.object(onboard, "port", return_value=8877), \

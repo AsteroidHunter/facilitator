@@ -36,6 +36,7 @@ import importlib.util
 import json
 import os
 import secrets
+import shlex
 import shutil
 import socket
 import stat
@@ -154,7 +155,7 @@ class OnAServer(unittest.TestCase):
         printed, said = self.run_helper("inspect")
         self.assertEqual((said["status"], said["owner"], said["remote"], said["server"]), ("ready", "demo", True, "lab"))
         config = self.top / "agents" / "demo.curl"
-        self.assertEqual(said["curl"], f"-K {config}")
+        self.assertEqual(said["curl"], f"-K {shlex.quote(str(config))}")
         self.assertEqual(said["base"], "http://board")
         self.assertNotIn(KEY, printed)
         self.assertNotIn(str(self.port), printed)   # the board's address stays in the config
