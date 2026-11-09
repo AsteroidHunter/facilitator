@@ -116,8 +116,9 @@ test("a download that cannot finish stops setup with its reason, and the copies 
   await using({ download: "fails" }, async f => {
     const { code, text } = await f.piped([], { answers: "yy" });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("✓ Packages installed.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
-    assert.doesNotMatch(text, /Downloading|⠋|\r/, "a pipe gets no spinner and no progress line");
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n"), text);
+    assert.doesNotMatch(text, /⠋|\r/, "a pipe gets no spinner and no carriage return");
     assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
     assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex y"]);
   });
@@ -132,12 +133,12 @@ test("a yes that is not signed in stops setup with the line the check gives", as
   });
 });
 
-test("piped, each download shows its final line alone: no spinner frame, no progress line, no carriage return", async () => {
+test("piped, each download shows a plain Downloading line then its ready line: no spinner frame, no carriage return", async () => {
   await using({}, async f => {
     const { code, text } = await f.piped([], { answers: "yy" });
     assert.equal(code, 0, text);
-    assert.ok(text.includes("✓ Packages installed.\n✓ Facilitator's copy of Claude Code is ready.\n✓ Facilitator's copy of Codex is ready.\n\n3. Mobile app\n"), text);
-    assert.doesNotMatch(text, /Downloading|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|\r/);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n✓ Facilitator's copy of Claude Code is ready.\nDownloading Facilitator's copy of Codex.\n✓ Facilitator's copy of Codex is ready.\n\n3. Mobile app\n"), text);
+    assert.doesNotMatch(text, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|\r/);
   });
 });
 
@@ -393,7 +394,7 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
         + "No Python this setup can use was found (it needs 3.9 or newer).\n"
         + "uv will provide one for the private environment.\n"
         + "uv is not installed. Installing it with the astral.sh installer\ninto your home.\n"), `${python}: ${text}`);
-      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\n✓ Facilitator's copy of Claude Code is ready\.\n\n3\. Mobile app\n/);
+      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\nDownloading Facilitator's copy of Claude Code\.\n✓ Facilitator's copy of Claude Code is ready\.\n\n3\. Mobile app\n/);
       assert.doesNotMatch(text, /Installing Python|Python 3\.14\.10 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
         "a line between the uv lines and the two ready lines was printed:\n" + text);
       assert.doesNotMatch(text, /Installed Python 3\.14\.10 \(fake uv\)/, "uv's own line was printed");
