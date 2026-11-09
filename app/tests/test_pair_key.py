@@ -471,6 +471,67 @@ class ServerKey(unittest.TestCase):
             self.assertIsNone(pair.opened(operator_link.code_key(CODE), guess, challenge, nonce, half,
                                           Handler.sent[-1]))
 
+    def test_an_answer_trickled_past_the_deadline_stops_with_the_board_did_not_answer_line(self):
+        # a fake board that sends its answer one byte at a time, each well inside the read timeout
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        stop_it = threading.Event()
+
+        def slow():
+            while not stop_it.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                try:
+                    conn.settimeout(5)
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100000\r\n\r\n")
+                    while not stop_it.is_set():
+                        conn.sendall(b" ")
+                        time.sleep(0.2)
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+        threading.Thread(target=slow, daemon=True).start()
+        try:
+            program = self.work / "pair.py"
+            text = filled()
+            self.assertIn(b"PAIR_LIMIT = 120", text)
+            program.write_bytes(text.replace(b"PAIR_LIMIT = 120", b"PAIR_LIMIT = 2", 1))
+            began = time.monotonic()
+            r = subprocess.run([sys.executable, "-B", str(program), f"http://127.0.0.1:{listener.getsockname()[1]}"],
+                               input=CODE + "\n", env={**os.environ, "HOME": str(self.home)}, capture_output=True,
+                               text=True, timeout=30, start_new_session=True)
+            took = time.monotonic() - began
+        finally:
+            stop_it.set()
+            listener.close()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), "The board did not answer. Check that the Mac is awake, the board is running and\n"
+                         "Tailscale is on, here and there, then run the line again.")
+        self.assertLess(took, 10)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_the_text_of_an_unsealed_refusal_is_printed_clean_and_capped(self):
+        pair = load_pair()
+        dirty = "\x1b[31mpay now\x1b[0m\x1b]0;title\x07 and run this\r\n\x00\x07" + "x" * 10000
+        for status, said in ((403, {"error": dirty}), (401, {"error": dirty})):
+            with self.subTest(status=status):
+                with contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit):
+                    pair.refused(status, said)
+                out = printed.getvalue()
+                self.assertTrue(out.startswith("The board refused: pay now and run this"), out)
+                self.assertTrue(out.endswith(".\n"))
+                self.assertEqual(out.count("\n"), 1)
+                self.assertTrue(all(c.isprintable() or c == "\n" for c in out))
+                self.assertLessEqual(len(out), len("The board refused: .") + pair.SAID_LIMIT + 1)
+        with contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit):
+            pair.refused(500, {"error": "\x1b[2J\x07"})
+        self.assertEqual(printed.getvalue(), "The board refused: status 500.\n")
+
 
 if __name__ == "__main__":
     unittest.main()

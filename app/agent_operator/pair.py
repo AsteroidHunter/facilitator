@@ -51,6 +51,8 @@ SKILL_LINK = Path(".agents") / "skills" / "facilitator"
 OPERATOR_DIR = "app/agent_operator/"   # where the board's checkout keeps the operator's files
 OPERATOR_NAME = "operator"             # its folder in ~/.facilitator
 AGENT_NAMES = "app/agent_names.py"     # the board's rule for a model's class, which lanes.py reads: put flat beside it
+PAIR_LIMIT = 120       # seconds the whole pairing is given at the board's door, however slowly it answers
+SAID_LIMIT = 200       # characters of a refusal's text that are printed
 CONNECT_WAIT = 15      # seconds the operator is given to reach the board before this says so
 # the shape of the keys the board makes, as onboard.py checks a lane's key:
 # a server key of any other shape is refused before anything is written
@@ -250,7 +252,19 @@ def refused(status, said):
     if status == 200:
         not_sealed()
     error = said.get("error") if isinstance(said, dict) else None
-    stop("The board refused: " + (error if isinstance(error, str) else "status " + str(status)) + ".")
+    error = printable(error) if isinstance(error, str) else ""
+    stop("The board refused: " + (error or "status " + str(status)) + ".")
+
+
+ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")
+
+
+def printable(text):
+    """Text from an answer nobody has checked, safe to print: its terminal
+    escape sequences removed, then only printable characters kept (no control
+    characters, no line breaks), and no more than SAID_LIMIT of them."""
+    text = ESCAPES.sub("", text)
+    return "".join(c for c in text if c.isprintable())[:SAID_LIMIT].strip()
 
 
 def not_sealed():
@@ -262,7 +276,20 @@ def not_sealed():
 def trade(board, code):
     """The code for this server's key and the skill's files (pair_with)."""
     home = os.path.expanduser("~")
-    return pair_with(board, code, {"host": socket.gethostname(), "home": home, "top": os.path.realpath(home)})
+    asked = {"host": socket.gethostname(), "home": home, "top": os.path.realpath(home)}
+
+    def late(signum, frame):
+        stop("The board did not answer. Check that the Mac is awake, the board is running and",
+             "Tailscale is on, here and there, then run the line again.")
+    # a hard limit on the whole pairing: a read's timeout restarts with every byte
+    # that arrives, so an answerer sending one byte a minute would hold it for ever
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(PAIR_LIMIT)
+    try:
+        return pair_with(board, code, asked)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def pair_with(board, code, asked):
