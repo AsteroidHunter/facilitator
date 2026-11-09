@@ -227,6 +227,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -5212,6 +5213,45 @@ def bring_in_app_after_pull(pulled):
     return False
 
 
+SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+class Spinner:
+    """One line, a frame and a label, redrawn in place until stop, which clears
+    the whole line. Only on a terminal: elsewhere it draws nothing, so a pipe or a
+    log holds the final line alone."""
+
+    def __init__(self, label):
+        self.label = label
+        self.live = sys.stdout.isatty()
+        self.done = threading.Event()
+        self.thread = None
+
+    def start(self):
+        if self.live:
+            self.draw(0)
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+
+    def draw(self, n):
+        sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
+        sys.stdout.flush()
+
+    def run(self):
+        n = 1
+        while not self.done.wait(0.1):
+            self.draw(n)
+            n += 1
+
+    def stop(self):
+        if self.live:
+            self.done.set()
+            self.thread.join()
+            sys.stdout.write("\r\033[2K")
+            sys.stdout.flush()
+            self.live = False
+
+
 def cmd_agents(args):
     """Setup's download of Facilitator's own copies of Claude Code and Codex, for
     the agents the person answered y to (_agents --claude y|n --codex y|n). It
@@ -5238,9 +5278,18 @@ def cmd_agents(args):
         sys.exit(problem("Could not start the download of the agent copies: %s." % (why.strerror or type(why).__name__),
                          "Run ./install.sh again."))
     stopped = False
+    spinner = None
     try:
         for line in child.stdout:
             line = line.rstrip("\n")
+            if spinner is not None:
+                spinner.stop()
+                spinner = None
+            if line.startswith("Downloading ") and line.endswith("."):
+                # one line while it downloads, which the next line replaces
+                spinner = Spinner(line[:-1])
+                spinner.start()
+                continue
             if line.startswith("\N{WARNING SIGN} "):
                 stopped = True
                 print(line, file=sys.stderr)
@@ -5250,9 +5299,13 @@ def cmd_agents(args):
                 print(line)
         code = child.wait()
     except KeyboardInterrupt:
+        if spinner is not None:
+            spinner.stop()
         child.terminate()
         child.wait()
         raise
+    if spinner is not None:
+        spinner.stop()
     if code != 0:
         if not stopped:
             print("\N{WARNING SIGN} The download of the agent copies did not finish.", file=sys.stderr)
