@@ -546,22 +546,24 @@ class Chosen(unittest.TestCase):
         self.table["claude"]["claude_code"] = "node_modules/x/claude"
         self.table["codex"]["codex_native"] = "node_modules/x/codex"
         self.lanes.record.put({"lane": "old", "state": "off", "working": []})       # it has run agents
+        asked = []
 
-        def claude(entry, where):
-            return Path(where) / "node_modules/x/claude"
+        def claude(program, *args, **kwargs):
+            asked.append(str(program))
+            return None
 
-        def codex(entry, where):
-            return Path(where) / "node_modules/x/codex"
+        def codex(program, *args, **kwargs):
+            asked.append(str(program))
+            return "Codex is not signed in on this machine."
 
-        with mock.patch.object(agents, "read_sign_in", return_value=None), \
-                mock.patch.object(agents, "read_codex_sign_in",
-                                  return_value="Codex is not signed in on this machine."), \
-                mock.patch.object(agents, "claude_code", side_effect=claude), \
-                mock.patch.object(agents, "codex_native", side_effect=codex):
+        with mock.patch.object(agents, "persons_own", side_effect=lambda name, env=None: Path("/own") / name), \
+                mock.patch.object(agents, "read_sign_in", side_effect=claude), \
+                mock.patch.object(agents, "read_codex_sign_in", side_effect=codex):
             self.lanes.finish_installs().join(20)
         self.assertEqual(agents.chosen(self.root / "operator"), {"claude": True, "codex": False})
         self.assertEqual(self.notes[0], "recorded the agents this person is signed in to: claude")
-        self.assertEqual(sorted(set(self.fetched)), ["claude", "codex"])   # codex's copy was downloaded to ask it
+        self.assertEqual(asked, ["/own/claude", "/own/codex"])      # the persons' own programs were asked
+        self.assertEqual(self.fetched, ["claude"])      # only the one they use was downloaded
 
     def test_setup_answering_meanwhile_is_not_overwritten(self):
         self.lanes.record.put({"lane": "old", "state": "off", "working": []})

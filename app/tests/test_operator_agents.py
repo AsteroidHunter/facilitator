@@ -803,7 +803,7 @@ class Chosen(Scratch):
 
 
 class Detect(Scratch):
-    """A board set up before setup asked is told which agents its person uses."""
+    """A board set up before setup asked is told which agents its person uses, with no download."""
 
     def setUp(self):
         super().setUp()
@@ -811,40 +811,62 @@ class Detect(Scratch):
                                  "claude_code": CLAUDE},
                       "codex": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
                                 "codex_native": CODEX_NATIVE}}
-
-    def signed(self, claude, codex):
+        patch = mock.patch.object(agents, "PERSON_PLACES", ("~/.local/bin", str(self.dir / "brew")))
+        patch.start()
+        self.addCleanup(patch.stop)
         agents._signed_in.clear()
-        self.install_control(makes=[PROGRAM, CLAUDE.format(platform=PLATFORM), CODEX_PROGRAM],
-                             claude=self.claude_text(claude), texts={CODEX_PROGRAM: self.codex_text(codex)})
+
+    def own(self, name, answer, place="~/.local/bin"):
+        """The person's own program, at one of the places looked in."""
+        folder = self.home / ".local/bin" if place.startswith("~") else Path(place)
+        text = self.claude_text(answer) if name == "claude" else self.codex_text(answer)
+        return executable(folder / name, text)
 
     def detect(self):
         return agents.detect(self.table, self.env, self.checkout, self.operator)
 
-    def test_each_agent_is_told_by_its_own_sign_in(self):
-        for claude, codex, expected in ((SIGNED_IN, CODEX_SIGNED_OUT, {"claude": True, "codex": False}),
-                                        (SIGNED_OUT, CHATGPT, {"claude": False, "codex": True}),
-                                        (SIGNED_IN, CHATGPT, {"claude": True, "codex": True}),
-                                        (API_KEY, CHATGPT, {"claude": False, "codex": True})):
-            shutil.rmtree(str(self.operator / "agents"), ignore_errors=True)
-            self.signed(claude, codex)
-            self.assertEqual(self.detect(), expected)
+    def test_each_agent_is_told_by_the_persons_own_program_and_nothing_is_downloaded(self):
+        self.own("claude", SIGNED_IN)
+        self.own("codex", CODEX_SIGNED_OUT, str(self.dir / "brew"))
+        self.assertEqual(self.detect(), {"claude": True, "codex": False})
+        self.assertEqual(self.install_calls(), [])
+        agents._signed_in.clear()
+        self.own("claude", SIGNED_OUT)
+        self.own("codex", CHATGPT, str(self.dir / "brew"))
+        self.assertEqual(self.detect(), {"claude": False, "codex": True})
+        self.assertEqual(self.install_calls(), [])
 
-    def test_a_copy_that_is_missing_is_downloaded_to_ask_and_one_that_is_there_is_not(self):
-        self.signed(SIGNED_IN, CHATGPT)
-        self.detect()
-        self.assertEqual(len(self.install_calls()), 2)
-        self.detect()
-        self.assertEqual(len(self.install_calls()), 2)
+    def test_an_agent_with_no_program_anywhere_counts_as_not_used(self):
+        self.own("claude", SIGNED_IN)
+        self.assertEqual(self.detect(), {"claude": True, "codex": False})
+        self.assertEqual(self.codex_runs(), [])
 
-    def test_neither_signed_in_is_no_answers(self):
-        self.signed(SIGNED_OUT, CODEX_SIGNED_OUT)
+    def test_path_is_looked_in_first(self):
+        self.env["PATH"] = str(self.path_dir)
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        self.own("claude", SIGNED_OUT)
+        self.assertEqual(self.detect(), {"claude": True, "codex": False})
+
+    def test_our_own_copy_is_asked_when_it_is_installed(self):
+        sha = hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
+        pin = self.operator / "agents" / "claude" / sha[:16]
+        executable(pin / CLAUDE.format(platform=PLATFORM), self.claude_text(SIGNED_IN))
+        (pin / PROGRAM).parent.mkdir(parents=True, exist_ok=True)
+        (pin / PROGRAM).write_text("//")
+        (pin / agents.STAMP).write_text(sha + "\n")
+        self.own("claude", SIGNED_OUT)      # the person's own would say no: ours is the one asked
+        self.assertEqual(self.detect(), {"claude": True, "codex": False})
+        self.assertEqual(self.install_calls(), [])
+
+    def test_neither_signed_in_or_neither_found_is_no_answers(self):
+        self.assertIsNone(self.detect())
+        self.own("claude", SIGNED_OUT)
+        self.own("codex", CODEX_SIGNED_OUT)
         self.assertIsNone(self.detect())
 
-    def test_a_sign_in_that_could_not_be_read_or_a_download_that_failed_is_no_answers_yet(self):
-        self.signed(SIGNED_IN, {"err": "Error checking login status: broken\n", "code": 1})
-        self.assertIsNone(self.detect())
-        self.signed(SIGNED_IN, CHATGPT)
-        self.install_control(fail=True)
+    def test_a_sign_in_that_could_not_be_read_is_no_answers_yet(self):
+        self.own("claude", SIGNED_IN)
+        self.own("codex", {"err": "Error checking login status: broken\n", "code": 1})
         self.assertIsNone(self.detect())
 
     def test_a_board_has_used_agents_before_when_its_record_or_a_pin_folder_is_there(self):

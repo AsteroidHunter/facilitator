@@ -721,16 +721,36 @@ def used_before(folder):
         return False
 
 
+PERSON_PLACES = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")     # besides PATH, which the app fixes short
+
+
+def persons_own(name, environ=None):
+    """The person's own installed program for the agent (claude or codex): the
+    first runnable one on PATH, then in PERSON_PLACES, or None. It is only ever
+    asked for a status, never started as an agent."""
+    env = os.environ if environ is None else environ
+    home = env.get("HOME") or os.path.expanduser("~")
+    folders = [f for f in (env.get("PATH") or "").split(os.pathsep) if f]
+    folders += [home + f[1:] if f.startswith("~") else f for f in PERSON_PLACES]
+    for folder in folders:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return Path(path)
+    return None
+
+
 def detect(table=None, environ=None, base=None, folder=None):
     """For a board set up before setup asked its two questions, which agents the
     person already uses, told by which of them is signed in the one way allowed
-    (read_sign_in, read_codex_sign_in, on Facilitator's own copy of each, which is
-    downloaded first when it is not there: no program can be asked without one).
+    (read_sign_in, read_codex_sign_in). Nothing is downloaded: the question is
+    put to Facilitator's own copy when one is installed, else to the person's own
+    program (persons_own), which gives the same answer since our copies share
+    their sign-in; an agent with neither counts as not used. Only a status is
+    asked, and no sign-in file is read.
     {"claude": bool, "codex": bool}, or None when nothing can be recorded yet: a
-    copy could not be downloaded, a sign-in could not be read (an answer of
-    "could not be read", not of "not signed in"), or the person is signed in to
-    neither, so they are asked about nothing and the board keeps trying both
-    (unanswered)."""
+    sign-in could not be read (an answer of "could not be read", not of "not
+    signed in"), or the person is signed in to neither, so they are asked about
+    nothing and the board keeps trying both (unanswered)."""
     known = KNOWN if table is None else table
     found = {}
     for name in CHOICE:
@@ -739,16 +759,17 @@ def detect(table=None, environ=None, base=None, folder=None):
                 or not (entry.get("claude_code") or entry.get("codex_native")):
             found[name] = False
             continue
-        try:
-            where = installed(name, entry, environ, base, folder) or install(name, entry, folder, base)
-            if entry.get("claude_code"):
-                program = claude_code(entry, where)
-                why = read_sign_in(program, environ) if program is not None else UNREAD
-            else:
-                program = codex_native(entry, where)
-                why = read_codex_sign_in(program, environ) if program is not None else UNREAD
-        except AgentUnavailable:
-            return None
+        where = installed(name, entry, environ, base, folder)
+        reader = read_sign_in if entry.get("claude_code") else read_codex_sign_in
+        if where is not None:
+            program = claude_code(entry, where) if entry.get("claude_code") else codex_native(entry, where)
+        else:
+            program = None
+        program = program or persons_own(name, environ)
+        if program is None:
+            found[name] = False
+            continue
+        why = reader(program, environ)
         if why is not None and UNREAD in why:
             return None
         found[name] = why is None
