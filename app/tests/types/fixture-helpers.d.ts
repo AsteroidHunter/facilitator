@@ -480,10 +480,11 @@ interface LimitsFixtureBoard {
 
 // ---- installer-sandbox.cts ------------------------------------------------------
 
-// what the throwaway machine has, for sandbox: which agents exist, which python3, how uv is got, what the fake venv and uv say they are, a fake
+// what the throwaway machine has, for sandbox: what the agent download does, which python3, how uv is got, what the fake venv and uv say they are, a fake
 // node and npm, a step that hangs, a step that fails, and a fake Homebrew
 interface InstallerSandboxOptions {
-  agents?: ("claude" | "codex")[];
+  // what the stand-in for the operator's agent download does (see sandbox)
+  download?: "ready" | "fails" | "unsigned";
   python?: "system" | "missing" | "old" | "apple";
   uv?: "present" | "curl" | "curl-tampered" | "curl-fails" | "curl-empty" | "absent";
   venvPython?: string;
@@ -523,8 +524,8 @@ interface InstallerSandbox {
   calls(): Promise<string[]>;
   clean(): Promise<void>;
   has(file: string): Promise<boolean>;
-  piped(args?: string[]): Promise<InstallerSandboxRun>;
-  terminal(steps: InstallerSandboxStep[], args?: string[], options?: { color?: boolean }): Promise<InstallerSandboxTerminalRun>;
+  piped(args?: string[], options?: { answers?: string; input?: string }): Promise<InstallerSandboxRun>;
+  terminal(steps: InstallerSandboxStep[], args?: string[], options?: { color?: boolean; answers?: string }): Promise<InstallerSandboxTerminalRun>;
   commandPiped(args: string[]): Promise<InstallerSandboxRun>;
   commandTerminal(args: string[], steps: InstallerSandboxStep[], options?: { color?: boolean }): Promise<InstallerSandboxTerminalRun>;
 }

@@ -739,14 +739,31 @@ def persons_own(name, environ=None):
     return None
 
 
+def sign_in_of(name, entry, environ=None, base=None, folder=None):
+    """(found, why) for one agent: whether a program to ask exists, and the
+    sign-in reader's answer from it (None when signed in). The question is put to
+    Facilitator's own copy when one is installed, else to the person's own program
+    (persons_own), which gives the same answer since our copies share their
+    sign-in. Nothing is downloaded, only a status is asked, and no sign-in file is
+    read. (False, None) when there is no program, or the entry has no way to ask."""
+    if not isinstance(entry, dict) or not entry.get("package") \
+            or not (entry.get("claude_code") or entry.get("codex_native")):
+        return False, None
+    where = installed(name, entry, environ, base, folder)
+    reader = read_sign_in if entry.get("claude_code") else read_codex_sign_in
+    program = None
+    if where is not None:
+        program = claude_code(entry, where) if entry.get("claude_code") else codex_native(entry, where)
+    program = program or persons_own(name, environ)
+    if program is None:
+        return False, None
+    return True, reader(program, environ)
+
+
 def detect(table=None, environ=None, base=None, folder=None):
     """For a board set up before setup asked its two questions, which agents the
     person already uses, told by which of them is signed in the one way allowed
-    (read_sign_in, read_codex_sign_in). Nothing is downloaded: the question is
-    put to Facilitator's own copy when one is installed, else to the person's own
-    program (persons_own), which gives the same answer since our copies share
-    their sign-in; an agent with neither counts as not used. Only a status is
-    asked, and no sign-in file is read.
+    (sign_in_of): an agent with no program to ask counts as not used.
     {"claude": bool, "codex": bool}, or None when nothing can be recorded yet: a
     sign-in could not be read (an answer of "could not be read", not of "not
     signed in"), or the person is signed in to neither, so they are asked about
@@ -754,25 +771,10 @@ def detect(table=None, environ=None, base=None, folder=None):
     known = KNOWN if table is None else table
     found = {}
     for name in CHOICE:
-        entry = known.get(name)
-        if not isinstance(entry, dict) or not entry.get("package") \
-                or not (entry.get("claude_code") or entry.get("codex_native")):
-            found[name] = False
-            continue
-        where = installed(name, entry, environ, base, folder)
-        reader = read_sign_in if entry.get("claude_code") else read_codex_sign_in
-        if where is not None:
-            program = claude_code(entry, where) if entry.get("claude_code") else codex_native(entry, where)
-        else:
-            program = None
-        program = program or persons_own(name, environ)
-        if program is None:
-            found[name] = False
-            continue
-        why = reader(program, environ)
-        if why is not None and UNREAD in why:
+        there, why = sign_in_of(name, known.get(name), environ, base, folder)
+        if there and why is not None and UNREAD in why:
             return None
-        found[name] = why is None
+        found[name] = there and why is None
     return found if any(found.values()) else None
 
 

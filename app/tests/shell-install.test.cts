@@ -364,7 +364,7 @@ test('help and unknown installer arguments do not create or edit files', async (
 });
 
 test('./install.sh sets up a fake checkout and exposes the real CLI command', async () => {
-  const f = await sandbox({ agents: ['claude', 'codex'] });
+  const f = await sandbox();
   try {
     const first = await f.piped();
     assert.equal(first.code, 0, first.text);

@@ -1,5 +1,7 @@
 // A throwaway home and a throwaway copy of the checkout for running ./install.sh,
-// with fake claude, codex, mdfind, open, uv and brew on PATH. PATH holds the
+// with fake mdfind, open, uv and brew on PATH, and a stand-in for the operator's
+// download of Facilitator's own agent copies (no claude or codex exists here, and
+// nothing is fetched). PATH holds the
 // fakes, then /usr/bin and /bin only, so no real Chrome lookup, uv, brew, node or
 // download can be reached. Every fake that is called writes a line to calls.log.
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
@@ -65,8 +67,12 @@ async function script(file: string, text: string) {
   await fs.chmod(file, 0o755);
 }
 
-// agents: which of claude and codex exist. mdfind and open are stand-ins that
-// only write each call down, so nothing real is looked up or opened. python: "system" (a good
+// download: what the stand-in for the operator's agent download does when setup
+// calls it: "ready" (each agent answered y is made ready), "fails" (the first
+// one cannot be downloaded) or "unsigned" (an agent answered y is not signed in).
+// Its calls are written down as "agents --claude y --codex n". mdfind and open are
+// stand-ins that only write each call down, so nothing real is looked up or
+// opened. python: "system" (a good
 // python3), "missing" (python3 fails), "old" (python3 fails the version
 // check) or "apple" (python3 is the /usr/bin/python3 macOS ships, which has no
 // scrypt).
@@ -85,7 +91,7 @@ async function script(file: string, text: string) {
 // middle of either. fail: "python" makes the fake uv's Python install print
 // a few lines and then exit with an error. brew: true puts a fake Homebrew on
 // PATH that would install uv, so a test can show it is never asked.
-async function sandbox({ agents = ["claude"], python = "system", uv = "present",
+async function sandbox({ download = "ready", python = "system", uv = "present",
   venvPython = "3.14.10", uvVersion = "0.13.7", pathUv = "", node = false, hang = "", fail = "", brew = false }: InstallerSandboxOptions = {}): Promise<InstallerSandbox> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "facilitator-installer-")));
   const home = path.join(dir, "home");
@@ -118,7 +124,26 @@ fi
 `);
   }
 
-  for (const name of agents) await script(path.join(tools, name), "#!/bin/sh\nexit 0\n");
+  await fs.mkdir(path.join(app, "agent_operator"));
+  await fs.writeFile(path.join(app, "agent_operator", "agent_operator.py"), `import sys
+with open(${JSON.stringify(log)}, "a") as calls:
+    calls.write(" ".join(sys.argv[1:sys.argv.index("--folder")]) + "\\n")
+words = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+mode = ${JSON.stringify(download)}
+names = {"--claude": "Claude Code", "--codex": "Codex"}
+if mode == "unsigned":
+    print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
+          + " is not signed in on this machine. Sign in to it, then run setup again.")
+    sys.exit(3)
+for word, name in names.items():
+    if words[word] != "y":
+        continue
+    print("Downloading Facilitator's copy of " + name + ".")
+    if mode == "fails":
+        print("\\N{WARNING SIGN} Facilitator's copy of " + name + " could not be downloaded: the server said 404.")
+        sys.exit(1)
+    print("Facilitator's copy of " + name + " is ready.")
+`);
   await script(path.join(tools, "mdfind"), `#!/bin/sh\necho "mdfind $*" >> "${log}"\nexit 0\n`);
   await script(path.join(tools, "open"), `#!/bin/sh\necho "open $*" >> "${log}"\necho 'Unable to find application' >&2\nexit 1\n`);
 
@@ -218,15 +243,21 @@ if [ -n "$out" ]; then cat "${path.join(dir, "served-installer.sh")}" > "$out"; 
     clean: () => fs.rm(dir, { recursive: true, force: true }),
     has: file => fs.access(file).then(() => true, () => false),
     // no terminal: stdin and stdout are pipes
-    async piped(args = []) {
-      const done = await exec("bash", [path.join(repo, "install.sh"), ...args], { cwd: repo, env }).then(
+    // answers are the keys read for the two agent questions ("yn": uses Claude
+    // Code, not Codex); input replaces everything read from standard input
+    async piped(args = [], { answers = "yn", input = answers }: { answers?: string; input?: string } = {}) {
+      const child = exec("bash", [path.join(repo, "install.sh"), ...args], { cwd: repo, env });
+      child.child.stdin?.end(input);
+      return child.then(
         ({ stdout, stderr }) => ({ code: 0, text: stdout + stderr }),
         error => ({ code: error.code, text: error.stdout + error.stderr }));
-      return done;
     },
     // a terminal: steps are [text to wait for, keys to send]; colour codes are
     // stripped from the text unless color is set
-    async terminal(steps, args = [], { color = false } = {}) {
+    // answers are the keys sent to the two agent questions first ("yn"); an empty
+    // string sends none, for a test that answers them in its own steps
+    async terminal(steps, args = [], { color = false, answers = "yn" } = {}) {
+      if (answers) steps = [["Do you use Claude Code? (y / n) ", answers[0]], ["Do you use Codex? (y / n) ", answers[1]], ...steps];
       const job = JSON.stringify({ argv: ["bash", path.join(repo, "install.sh"), ...args], cwd: repo, env, steps, color });
       const { stdout } = await exec("python3", ["-c", DRIVER, job], { env: process.env, timeout: 120000, maxBuffer: 1 << 24 });
       return JSON.parse(stdout);

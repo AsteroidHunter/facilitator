@@ -6,8 +6,6 @@ set -euo pipefail
 CLONE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$CLONE/app"
 
-CLAUDE_URL='https://code.claude.com/docs/en/overview'
-CODEX_URL='https://developers.openai.com/codex/cli'
 # uv's own installer, locked to one release and run only when what comes back
 # has exactly this fingerprint; keep both in step with UV_PIN and
 # UV_INSTALL_SHA256 in app/facilitator.
@@ -256,23 +254,16 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 
 section '1. Claude Code or Codex'
-agent_found=0
-if command -v claude >/dev/null 2>&1; then
-  ok 'Claude Code found.'
-  agent_found=1
-fi
-if command -v codex >/dev/null 2>&1; then
-  ok 'Codex found.'
-  agent_found=1
-fi
-if [ "$agent_found" -eq 0 ]; then
-  stop_plain 'Neither Claude Code nor Codex was found.' \
-    '' \
-    'Facilitator needs at least one of them. Install one:' \
-    "Claude Code: $CLAUDE_URL" \
-    "Codex: $CODEX_URL" \
-    '' \
-    'Then run ./install.sh again. Nothing was changed.'
+say 'Facilitator currently works with Claude Code and Codex.'
+printf '\n'
+# one key each, y or n; the input ending before a key stops the run here, before
+# anything is changed
+USE_CLAUDE=''
+USE_CODEX=''
+ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read.' '' 'Run ./install.sh again in a terminal. Nothing was changed.'
+ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read.' '' 'Run ./install.sh again in a terminal. Nothing was changed.'
+if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
+  stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
 
 PY=''
@@ -290,6 +281,9 @@ if [ -z "$PY" ]; then
   preflight
 fi
 FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
+# Facilitator's own copy of each agent answered y, downloaded now, not at the
+# agent's first start; it says why and stops when one cannot be
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || exit 1
 
 mobile_app
 

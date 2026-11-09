@@ -891,6 +891,15 @@ class Command(Scratch):
                                                     "codex": dict(entry, label="Codex")})
         patch.start()
         self.addCleanup(patch.stop)
+        self.signed_in = {"claude": (True, None), "codex": (True, None)}
+        self.asked = []
+        stub = mock.patch.object(agents, "sign_in_of", self.sign_in_of)
+        stub.start()
+        self.addCleanup(stub.stop)
+
+    def sign_in_of(self, name, entry, environ=None, base=None, folder=None):
+        self.asked.append((name, folder))
+        return self.signed_in[name]
 
     def run_command(self, *words):
         out = io.StringIO()
@@ -926,7 +935,7 @@ class Command(Scratch):
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 1)
         self.assertEqual(lines, ["Downloading Facilitator's copy of Claude Code.",
-                                 "Facilitator's copy of Claude Code could not be downloaded: @fake/acp could not be "
+                                 "\N{WARNING SIGN} Facilitator's copy of Claude Code could not be downloaded: @fake/acp could not be "
                                  "downloaded (the server said 404)."])
         self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})     # the operator repairs it
         self.assertEqual(len(self.install_calls()), 1)      # it stopped at the first
@@ -936,6 +945,31 @@ class Command(Scratch):
         code, lines = self.run_command("--claude", "y", "--codex", "n", "--folder", str(self.operator))
         self.assertEqual((code, lines), (0, ["Facilitator's copy of Claude Code is ready."]))
         self.assertEqual(len(self.install_calls()), 1)
+
+    def test_a_yes_that_is_not_signed_in_stops_with_one_line_and_changes_nothing(self):
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
+        self.assertEqual(code, 3)
+        self.assertEqual(lines, ["\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
+                                 "run codex login. Then run setup again."])
+        self.assertEqual(list(self.operator.iterdir()), [])
+        self.assertIsNone(agents.chosen(self.operator))
+        self.assertEqual(self.install_calls(), [])
+
+    def test_an_agent_with_no_program_to_ask_is_not_signed_in_and_each_such_yes_has_its_own_line(self):
+        self.signed_in = {"claude": (False, None), "codex": (False, None)}
+        code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
+        self.assertEqual((code, lines), (3, [
+            "\N{WARNING SIGN} Claude Code is not signed in on this machine. Sign in to Claude Code, then run setup again.",
+            "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in to Codex, then run setup again."]))
+        self.assertEqual(self.install_calls(), [])
+
+    def test_only_the_agents_answered_yes_are_checked(self):
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        code, lines = self.run_command("--claude", "y", "--codex", "n", "--folder", str(self.operator))
+        self.assertEqual(code, 0)
+        self.assertEqual([name for name, _ in self.asked], ["claude"])
+        self.assertEqual(self.asked[0][1], self.operator, "it asks our copy in this operator folder first")
 
     def test_words_that_are_not_these_are_usage_and_do_nothing(self):
         for words in ([], ["--claude", "y"], ["--claude", "yes", "--codex", "n", "--folder", "x"],

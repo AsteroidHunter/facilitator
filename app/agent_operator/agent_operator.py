@@ -78,7 +78,7 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "12"                  # sent in each poll; the board keeps it with the server
+VERSION = "13"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -466,12 +466,34 @@ def terminated(signum, frame):
     raise KeyboardInterrupt
 
 
+def unsigned(answers, folder):
+    """One line for each agent answered y that the person is not signed in to
+    (agents.sign_in_of, the same check a board set up earlier is told by), each
+    saying to sign in and run setup again; none when all are signed in."""
+    import agents
+    lines = []
+    for name in agents.CHOICE:
+        if not answers[name]:
+            continue
+        entry = agents.KNOWN[name]
+        there, why = agents.sign_in_of(name, entry, folder=folder)
+        if there and why is None:
+            continue
+        label = entry["label"]
+        lines.append(why + " Then run setup again." if there else
+                     "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
+    return lines
+
+
 def agents_command(words):
     """agents --claude y|n --codex y|n --folder DIR: record the answers of
     setup's two questions in DIR/agents/chosen.json, then download Facilitator's
     copy of each agent answered y, one after another. Exits 0 when every chosen
     agent is installed, 1 with the reason when one is not, 2 when the words are
-    not these, or when both answers are n (nothing is written then)."""
+    not these, or when both answers are n (nothing is written then), and 3 when
+    an agent answered y is not signed in (its own words say so; nothing is
+    written or downloaded then). Each line that stops it starts with a warning
+    sign."""
     import agents
     answers, folder, i = {}, None, 0
     while i < len(words):
@@ -489,10 +511,15 @@ def agents_command(words):
         return 2
     if not any(answers.values()):
         return 2
+    stops = unsigned(answers, folder)
+    if stops:
+        for line in stops:
+            print("\N{WARNING SIGN} " + line)
+        return 3
     try:
         agents.write_chosen(folder, answers)
     except OSError as problem:
-        print("Could not record the answers: %s." % (problem.strerror or type(problem).__name__))
+        print("\N{WARNING SIGN} Could not record the answers: %s." % (problem.strerror or type(problem).__name__))
         return 1
     for name in agents.CHOICE:
         if not answers[name]:
@@ -507,7 +534,10 @@ def agents_command(words):
         try:
             agents.install(name, entry, folder)
         except agents.AgentUnavailable as refused:
-            print(str(refused))
+            first, *rest = str(refused).splitlines() or [""]
+            print("\N{WARNING SIGN} " + first)
+            for line in rest:
+                print("  " + line)
             return 1
         print("%s is ready." % label)
     return 0

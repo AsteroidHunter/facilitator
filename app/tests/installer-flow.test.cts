@@ -11,8 +11,6 @@ const path: typeof import("node:path") = require("node:path");
 const { sandbox, root }: import("./installer-sandbox.cts").Api = require("./installer-sandbox.cts");
 
 const URLS = {
-  claude: "https://code.claude.com/docs/en/overview",
-  codex: "https://developers.openai.com/codex/cli",
   tailscale: "https://tailscale.com/download",
 };
 const PASSWORD = "Sandbox-pass-2026!";
@@ -48,33 +46,96 @@ function assertSections(text: string, titles: string[]) {
   assert.doesNotMatch(text, /\n\n\n/, "two blank lines in a row");
 }
 
-test("with neither Claude Code nor Codex it prints both links, stops, and changes nothing", async () => {
-  await using({ agents: [] }, async f => {
-    const { code, text } = await f.terminal([]);
+const INTRO = "Facilitator currently works with Claude Code and Codex.\n\n";
+const USE_CLAUDE = "Do you use Claude Code? (y / n) ";
+const USE_CODEX = "Do you use Codex? (y / n) ";
+const NEEDS = "⚠ Facilitator needs Claude Code or Codex. Run setup again once you use one of them.\n";
+
+test("no to both stops with the line that says an agent is needed, changes nothing, and downloads nothing", async () => {
+  await using({}, async f => {
+    const { code, text } = await f.terminal([[USE_CLAUDE, "n"], [USE_CODEX, "n"]], [], { answers: "" });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("1. Claude Code or Codex\n───────────────────────\n\n"
-      + "⚠ Neither Claude Code nor Codex was found.\n\n"
-      + "Facilitator needs at least one of them. Install one:\n"
-      + `Claude Code: ${URLS.claude}\n`
-      + `Codex: ${URLS.codex}\n\n`
-      + "Then run ./install.sh again. Nothing was changed.\n"), text);
+    assert.ok(text.includes("1. Claude Code or Codex\n───────────────────────\n\n" + INTRO
+      + `${USE_CLAUDE}n\n${USE_CODEX}n\n\n${NEEDS}`), text);
+    assert.ok(text.endsWith(NEEDS), "nothing follows the needs line:\n" + text);
     assert.doesNotMatch(text, /2\. Python/);
-    assert.deepEqual(await f.calls(), [], "nothing was looked up or run");
+    assert.deepEqual(await f.calls(), [], "nothing was looked up, run or downloaded");
     await assertNothingChanged(f);
   });
 });
 
-test("one of the two is enough, and each one found is named", async () => {
-  for (const [agents, found, absent] of [[["claude"], "Claude Code", "Codex"], [["codex"], "Codex", "Claude Code"],
-    [["claude", "codex"], "Claude Code found.\n✓ Codex", ""]] as [("claude" | "codex")[], string, string][]) {
-    await using({ agents }, async f => {
-      const { code, text } = await f.piped();
-      assert.equal(code, 0, text);
-      assert.ok(text.includes(`✓ ${found} found.`), `${agents}: ${text}`);
-      if (absent) assert.doesNotMatch(text, new RegExp(`${absent} found`), agents.join());
+test("the four answers: yes and no, no and yes, both yes each go on and name the agents to download", async () => {
+  for (const [answers, call, ready] of [
+    ["yn", "agents --claude y --codex n", ["Claude Code"]],
+    ["ny", "agents --claude n --codex y", ["Codex"]],
+    ["yy", "agents --claude y --codex y", ["Claude Code", "Codex"]],
+  ] as [string, string, string[]][]) {
+    await using({}, async f => {
+      const { code, text, unsent } = await f.terminal([[PHONE, "n"]], [], { answers });
+      assert.equal(code, 0, `${answers}: ${text}`);
+      assert.deepEqual(unsent, []);
+      assert.ok(text.includes("1. Claude Code or Codex\n───────────────────────\n\n" + INTRO
+        + `${USE_CLAUDE}${answers[0]}\n${USE_CODEX}${answers[1]}\n\n`), text);
+      assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), [call]);
+      for (const name of ["Claude Code", "Codex"]) {
+        assert.equal(text.includes(`✓ Facilitator's copy of ${name} is ready.`), ready.includes(name), `${answers} ${name}: ${text}`);
+      }
+      assert.doesNotMatch(text, /(Claude Code|Codex) found\./, "the old check for an installed agent is gone");
       assert.match(text, /\n2\. Python\n/);
+      assert.ok(text.indexOf("✓ Packages installed.") < text.indexOf("is ready."), "the download comes after the Python step:\n" + text);
     });
   }
+});
+
+test("a key that is not y or n is ignored until one comes", async () => {
+  await using({}, async f => {
+    const { code, text, unsent } = await f.terminal([[USE_CLAUDE, "xq\n Y"], [USE_CODEX, "7N"], [PHONE, "n"]], [], { answers: "" });
+    assert.equal(code, 0, text);
+    assert.deepEqual(unsent, []);
+    assert.ok(text.includes(`${USE_CLAUDE}y\n${USE_CODEX}n\n`), text);
+    assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex n"]);
+  });
+});
+
+test("input that ends before a key stops setup before anything is changed", async () => {
+  await using({}, async f => {
+    for (const input of ["", "y"]) {
+      const { code, text } = await f.piped([], { input });
+      assert.equal(code, 1, text);
+      assert.ok(text.includes("⚠ No answer was read.\n\nRun ./install.sh again in a terminal. Nothing was changed.\n"), text);
+      assert.doesNotMatch(text, /2\. Python/);
+    }
+    assert.deepEqual(await f.calls(), []);
+    await assertNothingChanged(f);
+  });
+});
+
+test("a download that cannot finish stops setup with its reason, and the copies already made stay", async () => {
+  await using({ download: "fails" }, async f => {
+    const { code, text } = await f.piped([], { answers: "yy" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+    assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+    assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex y"]);
+  });
+});
+
+test("a yes that is not signed in stops setup with the line the check gives", async () => {
+  await using({ download: "unsigned" }, async f => {
+    const { code, text } = await f.piped();
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then run setup again.\n"), text);
+    assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+  });
+});
+
+test("a second run asks again and rewrites the answers", async () => {
+  await using({}, async f => {
+    assert.equal((await f.piped([], { answers: "yn" })).code, 0);
+    assert.equal((await f.piped([], { answers: "ny" })).code, 0);
+    assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")),
+      ["agents --claude y --codex n", "agents --claude n --codex y"]);
+  });
 });
 
 test("the installer asks nothing about Chrome and looks nothing up", async () => {
@@ -87,17 +148,17 @@ test("the installer asks nothing about Chrome and looks nothing up", async () =>
 });
 
 test("a full run with no phone client makes the private environment and the command, and asks nothing else", async () => {
-  await using({ agents: ["claude", "codex"] }, async f => {
+  await using({}, async f => {
     const { code, text, unsent } = await f.terminal([[PHONE, "n"]]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
     assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
-    assert.ok(text.includes("✓ Claude Code found.\n✓ Codex found.\n"), text);
     assert.ok(text.includes("2. Python\n─────────\n\n"
       + "Setup installs what Facilitator needs when it is missing.\n\n"
       + "✓ uv found.\n"), text);
     assert.doesNotMatch(text, /runs this setup|only the tests need|--dev/, "a line about the setup's Python or about --dev was printed:\n" + text);
-    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14.10 environment ready.\n✓ Packages installed.\n\n3. Mobile app\n"), text);
+    assert.ok(text.includes("✓ uv found.\n✓ Python 3.14.10 environment ready.\n✓ Packages installed.\n"
+      + "Downloading Facilitator's copy of Claude Code.\n✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
     assert.doesNotMatch(text, /Setting up|Installing the packages|Board settings created|Starting board created/,
       "a line between the two ready lines was printed:\n" + text);
     assert.doesNotMatch(text, /fake uv|Board installed|Config lives beside|Environment created|Packages synced|Wrote run\.config/,
@@ -194,7 +255,7 @@ test("a run with no terminal asks nothing, treats the phone client as no, and sa
     assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
     assert.ok(text.includes("3. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n\n"
       + "✓ facilitator command and agent skill installed\n"), text);
-    assert.doesNotMatch(text, /\(y \/ n\)|3\.1 Tailscale|3\.2 App password|App password|Tailscale/);
+    assert.doesNotMatch(text, /Would you like|Is Tailscale|3\.1 Tailscale|3\.2 App password|App password|Tailscale/);
     assert.ok(text.endsWith(`${CLOSING}\n\n`), text.slice(-200));
   });
 });
@@ -282,7 +343,7 @@ test("Ctrl+C in the shell's own Python install exits with the same sentence and 
 });
 
 test("a second run on an installed copy keeps the password and the config and makes nothing again", async () => {
-  await using({ agents: ["claude", "codex"] }, async f => {
+  await using({}, async f => {
     const first = await f.terminal([[PHONE, "y"], [BOTH, "y"], [ANSWER, "y"], ...PASSWORDS]);
     assert.equal(first.code, 0, first.text);
     const edited = '{"my": "edit"}\n';
@@ -312,7 +373,7 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
         + "No Python this setup can use was found (it needs 3.9 or newer).\n"
         + "uv will provide one for the private environment.\n"
         + "uv is not installed. Installing it with the astral.sh installer\ninto your home.\n"), `${python}: ${text}`);
-      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\n\n3\. Mobile app\n/);
+      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\nDownloading Facilitator's copy of Claude Code\.\n✓ Facilitator's copy of Claude Code is ready\.\n\n3\. Mobile app\n/);
       assert.doesNotMatch(text, /Installing Python|Python 3\.14\.10 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
         "a line between the uv lines and the two ready lines was printed:\n" + text);
       assert.doesNotMatch(text, /Installed Python 3\.14\.10 \(fake uv\)/, "uv's own line was printed");
@@ -497,7 +558,7 @@ test("a file already on the facilitator command's name stops the run in plain li
     await fs.writeFile(bin, "something else\n");
     const { code, text } = await f.piped();
     assert.equal(code, 1, text);
-    assert.ok(text.includes("✓ Claude Code found.\n\n"
+    assert.ok(text.includes("Do you use Codex? (y / n) n\n\n"
       + `⚠ The facilitator command could not be set up: a file already exists at ${bin}.\n\n`
       + "Move or remove that file, then run ./install.sh again. Nothing was changed.\n"), text);
     assert.doesNotMatch(text, /Leaving it untouched|\n {2}\S/, "an indented line was printed");
@@ -508,7 +569,7 @@ test("a file already on the facilitator command's name stops the run in plain li
 
 test("the help text is short, and the script has no Claude limits step and no em dash", async () => {
   await using({}, async f => {
-    const { code, text } = await f.terminal([], ["--help"]);
+    const { code, text } = await f.terminal([], ["--help"], { answers: "" });
     assert.equal(code, 0, text);
     assert.equal(text, "usage: ./install.sh [--dev]\n\nInstalls Facilitator on this Mac.\n\n  --dev   also install what the test suite needs (needs node and npm)\n");
     assert.doesNotMatch(text, /limits/i);
