@@ -84,7 +84,7 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "14"                  # sent in each poll; the board keeps it with the server
+VERSION = "15"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -246,7 +246,8 @@ def run(rec, lanes=None, stopping=None):
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
                                        note=lambda words: note(LIVE["rec"], words),
-                                       host=lambda: LIVE["rec"].get("agent_host"), need_host=True)
+                                       host=lambda: LIVE["rec"].get("agent_host"), need_host=True,
+                                       limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
         LIVE["rec"] = rec
         if lanes is not None:
             lanes.reload()     # the agents the record says were running, brought back on threads of their own

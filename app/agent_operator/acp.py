@@ -137,6 +137,13 @@ CLOSE_SECONDS = 5       # how long session/close may take
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
 AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
+# the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
+# "_claude/rateLimit" (the SDK's SDKRateLimitInfo): rateLimitType, utilization (a fraction,
+# 0 to 1) and resetsAt (seconds since 1970). The home page's box reads them as the status
+# line gives them: used_percentage from 0 to 100 and resets_at in seconds.
+RATE_LIMIT_META = "_claude/rateLimit"
+LIMIT_WINDOWS = ("five_hour", "seven_day")
+_limits_lock = threading.Lock()
 HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
 HOST_START_SECONDS = 30     # how long the host may take to answer a start
 HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
@@ -393,6 +400,61 @@ def not_found(problem):
     answers session/resume or session/load for a conversation it does not know.
     A timeout, a program that ended or any other refusal is not."""
     return isinstance(problem, AcpError) and not isinstance(problem, AcpClosed) and problem.code == NOT_FOUND
+
+
+def _finite(value):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return ok and value == value and abs(value) != float("inf")
+
+
+def limit_window(update):
+    """(window name, {"used_percentage", "resets_at"}) from a usage_update that
+    carries a five hour or seven day limit, else None. A value that is not a
+    number, a utilization outside 0 to 1 or a type of any other kind is not one."""
+    meta = update.get("_meta") if isinstance(update, dict) else None
+    info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
+    if not isinstance(info, dict) or info.get("rateLimitType") not in LIMIT_WINDOWS:
+        return None
+    used, resets = info.get("utilization"), info.get("resetsAt")
+    if not _finite(used) or not 0 <= used <= 1 or not _finite(resets):
+        return None
+    return info["rateLimitType"], {"used_percentage": round(used * 100, 4), "resets_at": resets}
+
+
+def write_limit(path, update):
+    """Keep the limit window a usage_update carries in the limits file (the board's
+    data/claude-limits.json, as claude-statusline.py writes it): only that window is
+    replaced, the other stays, and the file is written whole, mode 600, and moved
+    into place. Anything else the update holds is left alone, and so is a file
+    that cannot be written."""
+    found = limit_window(update)
+    if found is None or not path:
+        return False
+    name, window = found
+    path = str(path)
+    with _limits_lock:
+        try:
+            with open(path) as handle:
+                kept = json.load(handle)
+        except (OSError, ValueError):
+            kept = {}
+        windows = {key: kept[key] for key in LIMIT_WINDOWS
+                   if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
+        windows[name] = window
+        temp = path + ".tmp"
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as out:
+                os.fchmod(fd, 0o600)
+                out.write(json.dumps(windows, separators=(",", ":")))
+            os.replace(temp, path)
+        except OSError:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            return False
+    return True
 
 
 class Turn:
@@ -698,7 +760,7 @@ class HostProcess:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, host=None, on_ended=None):
+                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None):
         self.argv = list(argv)
         # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
@@ -710,6 +772,7 @@ class Client:
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
         self.on_ended = on_ended            # called with this client once the program's output has ended
+        self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
         self.session_id = None
         self.config_options = []
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
@@ -867,6 +930,8 @@ class Client:
                 turn = self._turns[0] if self._turns else None
             step = late = None
             if params.get("sessionId") == self.session_id:
+                if self.limits_file and update.get("sessionUpdate") == "usage_update":
+                    write_limit(self.limits_file, update)
                 self._seen(update)
                 self._follow(update)
                 step = self._step(update)

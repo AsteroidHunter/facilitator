@@ -640,7 +640,8 @@ class Orchestrator:
         host = {"socket": self.hosted, "agent": self.agent, "folder": self.program_folder or "",
                 "key": read_secret(self.owner.seal_file)} if self.hosted else None
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
-                          on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended)
+                          on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
+                          limits_file=self.owner.limits_file if self.agent == "claude" else None)
 
     def _program_ended(self, client):
         """The program's output ended. One the app's agent host's going ended is
@@ -1841,7 +1842,7 @@ class Lanes:
     start the programs themselves)."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
-                 seal_file=None, agent=None, model=None, host=None, need_host=False):
+                 seal_file=None, agent=None, model=None, host=None, need_host=False, limits_file=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -1861,6 +1862,7 @@ class Lanes:
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
         self._host = host
         self.need_host = need_host
+        self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
         self._host_away = False         # the app's agent host did not answer, or went while agents ran
         self._host_said = False         # the log says it does not answer, until it answers again
 

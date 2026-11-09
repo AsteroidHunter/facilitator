@@ -81,9 +81,9 @@ class FakeAgent(unittest.TestCase):
         for client in self.clients:
             client.close()
 
-    def client(self, on_update=None, **env):
+    def client(self, on_update=None, limits_file=None, **env):
         argv, extra = agents.launch("fake", fake_table(**env))
-        client = acp.Client(argv, self.dir, extra, on_update=on_update)
+        client = acp.Client(argv, self.dir, extra, on_update=on_update, limits_file=limits_file)
         self.clients.append(client)
         client.start()
         client.initialize()
@@ -190,7 +190,7 @@ class Owner:
 
     def __init__(self, folder):
         self.base, self.key_file, self.seal_file, self.folder = "http://127.0.0.1:9", folder / "key", None, folder
-        self.session_meta = self.environ = None
+        self.session_meta = self.environ = self.limits_file = None
         self.notes = []
 
     def note(self, words):
@@ -354,6 +354,103 @@ class Client(FakeAgent):
         self.assertEqual((turn.usage["used"], turn.usage["size"]), (1234, 200000))
         self.assertEqual(seen, ["agent_message_chunk", "tool_call", "agent_message_chunk",
                                 "agent_message_chunk", "usage_update"])
+
+    def limits(self, *infos, **env):
+        """Run one turn that sends these rate_limit_info objects, with the limits file named, and say what it holds."""
+        self.path = self.dir / "claude-limits.json"
+        argv, extra = agents.launch("fake", fake_table(FAKE_ACP_RATE_LIMITS=json.dumps(list(infos)), **env))
+        client = acp.Client(argv, self.dir, extra, limits_file=str(self.path))
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        client.prompt("hello there")
+        return json.loads(self.path.read_text()) if self.path.exists() else None
+
+    FIVE = {"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.38, "resetsAt": 1788992400}
+    WEEK = {"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.1, "resetsAt": 1789592400}
+
+    def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_status_lines_shape(self):
+        # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
+        # resetsAt is in seconds (1788992400 is September 2026), the status line's units are
+        # used_percentage from 0 to 100 and resets_at in seconds
+        self.assertEqual(self.limits(self.FIVE, self.WEEK), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        import limits       # what the home page reads from it
+        self.assertEqual(limits.settle(limits.read_claude(self.path), 1788000000)["five_hour"],
+                         {"used": 38, "resets": 1788992400})
+        self.assertEqual(limits.read_claude(self.path)["five_hour"], {"used": 38, "resets": 1788992400})
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
+
+    def test_the_other_window_is_kept_when_one_updates(self):
+        self.assertEqual(self.limits(self.FIVE, self.WEEK)["seven_day"]["used_percentage"], 10)
+        newer = dict(self.FIVE, utilization=0.5)
+        self.assertEqual(self.limits(newer), {
+            "five_hour": {"used_percentage": 50, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_other_types_and_malformed_values_write_nothing(self):
+        bad = [dict(self.FIVE, rateLimitType="seven_day_opus"), dict(self.FIVE, rateLimitType="overage"),
+               dict(self.FIVE, rateLimitType=None), dict(self.FIVE, utilization="0.4"),
+               dict(self.FIVE, utilization=True), dict(self.FIVE, utilization=38), dict(self.FIVE, utilization=-0.1),
+               dict(self.FIVE, resetsAt="soon"), {"status": "allowed"}, "five_hour", None]
+        self.assertIsNone(self.limits(*bad))
+        for meta in ({"_claude/rateLimit": ["five_hour"]}, {"_claude/rateLimit": 5}, {"other": 1}, "text", None):
+            self.assertIsNone(acp.limit_window({"sessionUpdate": "usage_update", "_meta": meta}))
+        self.assertIsNone(acp.limit_window({"sessionUpdate": "usage_update"}))
+
+    def test_a_file_with_nonsense_in_it_is_replaced_and_one_window_of_it_that_is_there_is_kept(self):
+        path = self.dir / "claude-limits.json"
+        path.write_text("not json")
+        self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5}, "other": 1}))
+        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5},
+                                                  "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_the_limit_is_written_with_no_turn_open_and_not_for_another_session_or_a_replay(self):
+        client = self.client(limits_file=str(self.dir / "claude-limits.json"))
+        update = {"sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"_claude/rateLimit": self.FIVE}}
+        client._on_update({"sessionId": "someone-else", "update": update})
+        self.assertFalse((self.dir / "claude-limits.json").exists())
+        client._replaying = True
+        client._on_update({"sessionId": client.session_id, "update": update})
+        self.assertFalse((self.dir / "claude-limits.json").exists())
+        client._replaying = False
+        self.assertEqual(client._turns, [])
+        client._on_update({"sessionId": client.session_id, "update": update})
+        self.assertEqual(json.loads((self.dir / "claude-limits.json").read_text()),
+                         {"five_hour": {"used_percentage": 38, "resets_at": 1788992400}})
+
+    def test_only_a_claude_agent_of_an_operator_that_names_a_limits_file_gets_one(self):
+        import lanes
+        owner = Owner(self.dir)
+        claude = lanes.Orchestrator(owner, "a-lane", "claude", None, "", str(self.dir), "Demo")
+        codex = lanes.Orchestrator(owner, "b-lane", "codex", None, "", str(self.dir), "Demo")
+        self.assertEqual([claude._client(["x"], {}).limits_file, codex._client(["x"], {}).limits_file], [None, None])
+        owner.limits_file = str(self.dir / "claude-limits.json")
+        self.assertEqual([claude._client(["x"], {}).limits_file, codex._client(["x"], {}).limits_file],
+                         [owner.limits_file, None])
+        self.assertIsNone(lanes.Lanes(self.dir, "http://127.0.0.1:9", "k").limits_file)
+        self.assertEqual(lanes.Lanes(self.dir, "http://127.0.0.1:9", "k", limits_file="f").limits_file, "f")
+
+    def test_a_client_with_no_limits_file_writes_nothing(self):
+        client = self.client()
+        client._on_update({"sessionId": client.session_id, "update": {
+            "sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"_claude/rateLimit": self.FIVE}}})
+        self.assertEqual([p.name for p in self.dir.iterdir() if "limits" in p.name], [])
+
+    def test_the_adapters_new_ways_post_nothing_and_add_no_blocked_steps(self):
+        # 0.101.0's idle compaction reports with compaction_update and compaction_summary_chunk,
+        # a notice with no capability is the agent message AUTO_UNAVAILABLE keeps out
+        turn = acp.Turn()
+        for kind in ("compaction_update", "compaction_summary_chunk", "notice", "plan"):
+            turn.add({"sessionUpdate": kind, "content": {"type": "text", "text": "a summary"}, "title": "Compacting"})
+        self.assertEqual((turn.messages, turn.blocked), ([], []))
+        client = acp.Client(["x"], self.dir)
+        for kind in ("compaction_update", "compaction_summary_chunk"):
+            self.assertIsNone(client._step({"sessionUpdate": kind, "status": "failed", "title": "Compacting"}))
 
     def test_chunks_with_no_message_id_join_until_something_else_comes_between(self):
         turn = acp.Turn()

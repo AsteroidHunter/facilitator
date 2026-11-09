@@ -62,6 +62,9 @@ gives in the program's table entry:
                            effort}
   FAKE_ACP_SETTINGS        append each change asked for to this file, in order, as {"set": [what,
                            value]}, what being model, mode or effort
+  FAKE_ACP_RATE_LIMITS     a JSON list of rate_limit_info objects: each goes out as a usage_update
+                           whose _meta "_claude/rateLimit" holds it, after the turn's own usage
+                           report, as the Claude agent sends the plan limits
   FAKE_ACP_MODES           how it takes modes: "no-auto" offers no auto mode (session/set_mode
                            with auto is an error); "accept-edits" offers auto but puts the session
                            in acceptEdits when asked for it, says so with current_mode_update,
@@ -506,6 +509,9 @@ def main():
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "m2",
                         "content": {"type": "text", "text": last}})
             update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000})
+            for info in json.loads(os.environ.get("FAKE_ACP_RATE_LIMITS") or "[]"):
+                update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000,
+                        "_meta": {"_claude/rateLimit": info}})
             stop = os.environ.get("FAKE_ACP_STOP") if "stop early" in text else None
             reply(ident, {"stopReason": stop or "end_turn"})
             if worker_result:
