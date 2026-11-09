@@ -78,7 +78,7 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
-VERSION = "11"                  # sent in each poll; the board keeps it with the server
+VERSION = "12"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -237,6 +237,7 @@ def run(rec, lanes=None, stopping=None):
         LIVE["rec"] = rec
         if lanes is not None:
             lanes.reload()     # the agents the record says were running, brought back on threads of their own
+            lanes.finish_installs()     # the chosen agents' copies a new pin or a cut-off download left missing
         try:
             return poll_loop(rec, mac, lanes, stopping)
         finally:
@@ -465,9 +466,58 @@ def terminated(signum, frame):
     raise KeyboardInterrupt
 
 
+def agents_command(words):
+    """agents --claude y|n --codex y|n --folder DIR: record the answers of
+    setup's two questions in DIR/agents/chosen.json, then download Facilitator's
+    copy of each agent answered y, one after another. Exits 0 when every chosen
+    agent is installed, 1 with the reason when one is not, 2 when the words are
+    not these, or when both answers are n (nothing is written then)."""
+    import agents
+    answers, folder, i = {}, None, 0
+    while i < len(words):
+        word = words[i]
+        value = words[i + 1] if i + 1 < len(words) else None
+        if word in ("--claude", "--codex") and value in ("y", "n") and word[2:] not in answers:
+            answers[word[2:]] = value == "y"
+        elif word == "--folder" and value and folder is None:
+            folder = Path(value)
+        else:
+            break
+        i += 2
+    if i < len(words) or set(answers) != {"claude", "codex"} or folder is None:
+        print("usage: agent_operator.py agents --claude y|n --codex y|n --folder DIR")
+        return 2
+    if not any(answers.values()):
+        return 2
+    try:
+        agents.write_chosen(folder, answers)
+    except OSError as problem:
+        print("Could not record the answers: %s." % (problem.strerror or type(problem).__name__))
+        return 1
+    for name in agents.CHOICE:
+        if not answers[name]:
+            continue
+        entry = agents.KNOWN[name]
+        label = agents.copy_of(entry["label"])
+        if agents.installed(name, entry, folder=folder) is not None:
+            print("%s is ready." % label)
+            continue
+        print("Downloading %s." % label)
+        sys.stdout.flush()
+        try:
+            agents.install(name, entry, folder)
+        except agents.AgentUnavailable as refused:
+            print(str(refused))
+            return 1
+        print("%s is ready." % label)
+    return 0
+
+
 def main(argv):
     global FOLDER
     words = argv[1:]
+    if words[:1] == ["agents"]:
+        return agents_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \

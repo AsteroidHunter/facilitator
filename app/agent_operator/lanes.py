@@ -1815,6 +1815,54 @@ class Lanes:
             thread.start()
         return threads
 
+    def finish_installs(self):
+        """Download, on a thread of its own, the current pin of each agent the
+        person said yes to at setup whose pin folder is missing (a new pin after
+        an update, or a download cut short). A board set up before setup asked
+        has no answers and has run agents before: it is told which agents the person is signed in to
+        (agents.detect), those are recorded as the answers, and nothing is shown
+        or asked; when that cannot be told yet, nothing is downloaded ahead and
+        it is tried again at the next start. A start of such an agent in the
+        meantime waits for the download under the install lock (agents.install),
+        and if this one failed, makes its own try. Returns the thread, which a
+        test can join."""
+        thread = threading.Thread(target=self._finish_installs, daemon=True)
+        thread.start()
+        return thread
+
+    def _finish_installs(self):
+        said = agents.chosen(self.folder)
+        if said is None:
+            if not agents.used_before(self.folder):
+                return      # nothing to go by: a first start downloads as before, and a later operator start tells
+            try:
+                said = agents.detect(self.table, self.environ, folder=self.folder)
+            except Exception as problem:
+                self.note("could not tell which agents this person uses: %s" % type(problem).__name__)
+                return
+            if said is None:
+                self.note("could not yet tell which agents this person uses; both stay open")
+                return
+            if agents.chosen(self.folder) is None and not self._closing.is_set():     # setup may have answered meanwhile
+                agents.write_chosen(self.folder, said)
+                self.note("recorded the agents this person is signed in to: %s"
+                          % ", ".join(n for n in agents.CHOICE if said[n]))
+        for name in agents.CHOICE:
+            entry = self.table.get(name)
+            if not said.get(name) or not isinstance(entry, dict) or not entry.get("package"):
+                continue
+            if self._closing.is_set():
+                return
+            if agents.installed(name, entry, self.environ, folder=self.folder) is not None:
+                continue
+            try:
+                agents.install(name, entry, self.folder)
+                self.note("downloaded the current copy of %s" % name)
+            except agents.AgentUnavailable as refused:
+                self.note("could not download the current copy of %s: %s" % (name, refused))
+            except Exception as problem:
+                self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
+
     def _reload_one(self, entry):
         lane = entry["lane"]
         mine = None

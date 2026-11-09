@@ -72,6 +72,13 @@ this test:
             facilitator command takes the mark from that file, and puts it on
             no listen call or confirmation
   nine      nine projects' agents listen at once, and each answers its card
+  chosen    a start that names no agent never tries one setup's answers say no
+            to; the operator, when it starts, downloads the current copy of each
+            agent answered yes whose pin is missing; a board with no answers that
+            has run agents before is told which the person is signed in to, and
+            that is recorded, with nothing asked; one that never has downloads
+            nothing ahead; and a start of one that failed to download tries
+            again
 
     python3 -B -m unittest tests/test_operator_autostart.py -v
 """
@@ -102,6 +109,7 @@ sys.path.insert(0, str(ROOT / "agent_operator"))
 
 import acp  # noqa: E402
 import agent_operator  # noqa: E402
+import agents  # noqa: E402
 import board as wire  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
@@ -475,6 +483,119 @@ class NotFound(unittest.TestCase):
                         acp.AcpClosed("the agent's program ended (exit 1)"), ValueError("other")):
             with self.subTest(problem=str(problem)):
                 self.assertFalse(acp.not_found(problem))
+
+
+class Chosen(unittest.TestCase):
+    """Setup's answers, and the copies the operator finishes, with a stand-in for the download."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="autostart-chosen-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.package = self.root / "package"
+        self.package.mkdir()
+        (self.root / "operator").mkdir()
+        (self.package / "package.json").write_text("{}")
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3}')
+        entry = {"node": 22, "package": str(self.package), "program": "node_modules/x/index.js"}
+        self.table = {"claude": dict(entry, label="Claude Code"), "codex": dict(entry, label="Codex")}
+        self.notes, self.fetched, self.fail = [], [], False
+        self.lanes = lanes.Lanes(self.root / "operator", "http://127.0.0.1:9", self.root / "agent.key",
+                                 table=self.table, home=str(self.root), note=self.notes.append)
+
+        def fake(source, target, machine=None, registry=None, seconds=0):
+            self.fetched.append(Path(target).parent.name)
+            if self.fail:
+                raise agents.fetch.FetchError("it was cut off")
+            (Path(target) / "node_modules/x").mkdir(parents=True)
+            (Path(target) / "node_modules/x/index.js").write_text("//")
+
+        patch = mock.patch.object(agents.fetch, "install_pin", side_effect=fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def answer(self, claude, codex):
+        agents.write_chosen(self.root / "operator", {"claude": claude, "codex": codex})
+
+    def test_a_start_that_names_no_agent_never_tries_one_answered_no(self):
+        self.answer(False, True)
+        tried = []
+
+        def refuse(name, *args, **kwargs):
+            tried.append(name)
+            raise agents.AgentUnavailable("%s cannot start" % name, "sign-in")
+
+        with mock.patch.object(agents, "launch_from", side_effect=refuse):
+            with self.assertRaisesRegex(lanes.Refusal, r"^codex cannot start$"):
+                self.lanes.start("work", "", "", "", str(self.root), "Work")
+        self.assertEqual(tried, ["codex"])
+
+    def test_the_operator_downloads_the_missing_copy_of_each_agent_answered_yes(self):
+        self.answer(True, False)
+        self.lanes.finish_installs().join(20)
+        self.assertEqual(self.fetched, ["claude"])
+        self.assertEqual(self.notes, ["downloaded the current copy of claude"])
+        self.fetched.clear()
+        self.lanes.finish_installs().join(20)       # already there: nothing more
+        self.assertEqual(self.fetched, [])
+
+    def test_with_no_answers_and_no_agent_ever_run_nothing_is_downloaded_ahead(self):
+        self.lanes.finish_installs().join(20)
+        self.assertEqual((self.fetched, self.notes), ([], []))
+
+    def test_with_no_answers_and_agents_run_before_the_signed_in_ones_are_recorded_and_nothing_is_asked(self):
+        self.table["claude"]["claude_code"] = "node_modules/x/claude"
+        self.table["codex"]["codex_native"] = "node_modules/x/codex"
+        self.lanes.record.put({"lane": "old", "state": "off", "working": []})       # it has run agents
+
+        def claude(entry, where):
+            return Path(where) / "node_modules/x/claude"
+
+        def codex(entry, where):
+            return Path(where) / "node_modules/x/codex"
+
+        with mock.patch.object(agents, "read_sign_in", return_value=None), \
+                mock.patch.object(agents, "read_codex_sign_in",
+                                  return_value="Codex is not signed in on this machine."), \
+                mock.patch.object(agents, "claude_code", side_effect=claude), \
+                mock.patch.object(agents, "codex_native", side_effect=codex):
+            self.lanes.finish_installs().join(20)
+        self.assertEqual(agents.chosen(self.root / "operator"), {"claude": True, "codex": False})
+        self.assertEqual(self.notes[0], "recorded the agents this person is signed in to: claude")
+        self.assertEqual(sorted(set(self.fetched)), ["claude", "codex"])   # codex's copy was downloaded to ask it
+
+    def test_setup_answering_meanwhile_is_not_overwritten(self):
+        self.lanes.record.put({"lane": "old", "state": "off", "working": []})
+        with mock.patch.object(agents, "detect", side_effect=lambda *a, **k: (
+                agents.write_chosen(self.root / "operator", {"claude": False, "codex": True}),
+                {"claude": True, "codex": True})[1]):
+            self.lanes.finish_installs().join(20)
+        self.assertEqual(agents.chosen(self.root / "operator"), {"claude": False, "codex": True})
+
+    def test_a_download_that_fails_is_logged_and_the_next_start_tries_again(self):
+        self.answer(True, True)
+        self.fail = True
+        self.lanes.finish_installs().join(20)
+        self.assertEqual(self.fetched, ["claude", "codex"])
+        self.assertEqual(self.notes, ["could not download the current copy of claude: Facilitator's copy of Claude "
+                                      "Code could not be downloaded: it was cut off.",
+                                      "could not download the current copy of codex: Facilitator's copy of Codex "
+                                      "could not be downloaded: it was cut off."])
+        self.fail = False
+        self.fetched.clear()
+        where = agents.install("claude", self.table["claude"], self.root / "operator")       # what a start does
+        self.assertEqual(self.fetched, ["claude"])
+        self.assertTrue((where / "node_modules/x/index.js").is_file())
+
+    def test_the_operator_starts_the_downloads_when_it_runs(self):
+        self.answer(True, False)
+        stop = threading.Event()
+        rec = {"mac": True, "home": str(self.root), "board": "http://127.0.0.1:9", "key": "k"}
+        with mock.patch.object(agent_operator, "take_lock", return_value=os.open(os.devnull, os.O_RDONLY)), \
+                mock.patch.object(agent_operator, "poll_loop",
+                                    side_effect=lambda *a: until(lambda: self.fetched == ["claude"], 20) and 0), \
+                mock.patch.object(agent_operator, "write_state"), mock.patch.object(agent_operator, "note"):
+            agent_operator.run(rec, lanes=self.lanes, stopping=stop)
+        self.assertEqual(self.fetched, ["claude"])
 
 
 class StoodDown(unittest.TestCase):
