@@ -3195,6 +3195,17 @@ def _terminal_on_lane(ow: str) -> bool:
 # Each also says whether the board trusts the lane's folder (trusted, see
 # "folder trust"): its own record, or Claude Code's, which is read outside the
 # lock (_wanted_now). The operator starts no agent in a folder that is not.
+#
+# None of this is on yet: while agents in a terminal still work lanes, no lane
+# is wanted (AUTOSTART), so the operator starts no agent by itself and never
+# takes a lane from an agent in a terminal that stopped listening for a while
+# (the facilitator skill's inspect and wait back off a lane with any listener,
+# the operator's own agent included). For the same reason a lane whose last
+# listener was the operator's agent is not kept alive for it (_operator_holds).
+# AUTOSTART goes on when starting agents by hand is retired. A test's copy of
+# the board (FACILITATOR_TEST_PORT set) turns it on with
+# FACILITATOR_TEST_AUTOSTART=1, which app/tests/scratch_board.py sets.
+AUTOSTART = bool(os.environ.get("FACILITATOR_TEST_PORT")) and os.environ.get("FACILITATOR_TEST_AUTOSTART") == "1"
 WANTED_LOOK = 1.0   # seconds between looks for a lane that became wanted with no change to the board
 
 
@@ -3202,7 +3213,7 @@ def _wanted_lanes() -> list:
     """[{lane, folder, project, since, trusted}] for each lane wanted now, in
     lane order, trusted as the board's own record says. Callers hold _lock."""
     since = _state.get("autostart_since")
-    if not isinstance(since, (int, float)) or not _state["inbox"]:
+    if not AUTOSTART or not isinstance(since, (int, float)) or not _state["inbox"]:
         return []
     now = time.monotonic()
     queued = set(_state["inbox"])
@@ -6670,8 +6681,9 @@ def _operator_holds(ow: str, connected: bool) -> bool:
     itself on the lane's next card: the lane's last listener carried the
     operator's mark and this Mac's operator is connected now. Such a lane is
     not offline when its agent is only off (agents that go off after a quiet
-    time, app/agent_operator/lanes.py). Callers hold _lock."""
-    return connected and _state.get("listeners", {}).get(ow) == "operator" and not _lane_server(ow)
+    time, app/agent_operator/lanes.py). Never while AUTOSTART is off, since
+    nothing would start it. Callers hold _lock."""
+    return AUTOSTART and connected and _state.get("listeners", {}).get(ow) == "operator" and not _lane_server(ow)
 
 
 def _operator_connected() -> bool:
