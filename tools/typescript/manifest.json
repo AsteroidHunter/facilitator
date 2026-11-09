@@ -253,6 +253,10 @@
       "output": "desktop/electron/scripts/fetch-electron.mjs"
     },
     {
+      "source": "desktop/electron/ts/scripts/kinds.mts",
+      "output": "desktop/electron/scripts/kinds.mjs"
+    },
+    {
       "source": "desktop/electron/ts/scripts/program.mts",
       "output": "desktop/electron/scripts/program.mjs"
     },
@@ -263,6 +267,10 @@
     {
       "source": "desktop/electron/ts/scripts/python.mts",
       "output": "desktop/electron/scripts/python.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/release.mts",
+      "output": "desktop/electron/scripts/release.mjs"
     },
     {
       "source": "desktop/electron/ts/scripts/run-tests.mts",
