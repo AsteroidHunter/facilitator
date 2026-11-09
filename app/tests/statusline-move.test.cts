@@ -18,11 +18,11 @@ const OLDER: Record<string, StatuslineOlderInstall> = require("./fixtures/older-
 const folders: string[] = [];
 after(async () => { for (const dir of folders) await fs.rm(dir, { recursive: true, force: true }); });
 
-async function fixture() {
+async function fixture(repoName = "repo") {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "facilitator-statusline-move-")));
   folders.push(dir);
   const home = path.join(dir, "home");
-  const repo = path.join(dir, "repo");
+  const repo = path.join(dir, repoName);
   const app = path.join(repo, "app");
   await fs.mkdir(path.join(home, ".claude"), { recursive: true });
   await fs.mkdir(path.join(repo, "data"), { recursive: true });
@@ -286,4 +286,29 @@ test("a settings file that is a link stays a link, and the target is fixed", asy
   await fix(f);
   assert.equal((await fs.lstat(f.settings)).isSymbolicLink(), true);
   assert.equal(await read(target), text.split(f.old).join(f.now));
+});
+
+// a command goes through the shell as Claude Code runs it, from a folder with a space
+async function runs(f: Awaited<ReturnType<typeof fixture>>, command: string) {
+  const input = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 33, resets_at: 4102444800 } } });
+  const shown = spawnSync("sh", ["-c", command], { input, encoding: "utf8", env: f.env });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(JSON.parse(await read(path.join(f.repo, "data", "claude-limits.json"))).five_hour.used_percentage, 33);
+}
+
+test("a move into a folder with a space quotes the script path, so the rewritten command still runs", async () => {
+  for (const [name, wrap] of [["bare", ""], ["single quoted", "'"], ["double quoted", '"']]) {
+    const f = await fixture("Application Support");
+    const command = `python3 ${wrap}${f.old}${wrap} --x`;
+    await fs.writeFile(f.settings, JSON.stringify({ statusLine: { type: "command", command } }, null, 2) + "\n");
+    await fs.writeFile(f.record, JSON.stringify({ version: 1, settings: f.settings, script: f.old, created: false, original: null, entry: { type: "command", command } }));
+    await fix(f);
+    const after = JSON.parse(await read(f.settings)).statusLine.command;
+    const record = JSON.parse(await read(f.record));
+    assert.equal(record.entry.command, after, name);
+    assert.ok(after.includes(wrap ? `${wrap}${f.now}${wrap}` : `'${f.now}'`), `${name}: ${after}`);
+    await runs(f, after);
+    await uninstall(f);
+    assert.equal(await exists(f.record), false, name);
+  }
 });
