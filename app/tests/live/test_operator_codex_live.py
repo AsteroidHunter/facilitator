@@ -7,9 +7,9 @@ everything it started is gone.
 
 The start goes the way the Mac app's operator goes, with PATH set to the app
 guard's fixed PATH (desktop/shared/board_guard.py, FIXED_PATH): Node 22 is found
-by the operator's own lookup, the package is installed with that Node's own npm
-(npm ci --ignore-scripts, nothing run by hand), with npm's cache and logs in the
-scratch operator folder, the install is checked to hold Codex's own binary for
+by the operator's own lookup, the package is downloaded from the npm registry by
+fetch.py (no npm, nothing run by hand) into the scratch operator folder, the
+install is checked to hold Codex's own binary for
 this machine (an optional package with no install script), and the sign-in
 (`codex login status`, ChatGPT only) is read before any prompt.
 
@@ -92,9 +92,9 @@ class Owner:
 
 def guard_environment():
     """This process's environment as the app's guard gives it to the operator:
-    PATH is the guard's fixed one, and no Node or agents folder is named."""
+    PATH is the guard's fixed one, and no Node is named."""
     fixed = re.search(r'^FIXED_PATH = "([^"]+)"$', GUARD.read_text(), re.M).group(1)
-    environ = {k: v for k, v in os.environ.items() if k not in ("FACILITATOR_NODE", "FACILITATOR_AGENTS_DIR")}
+    environ = {k: v for k, v in os.environ.items() if k != "FACILITATOR_NODE"}
     environ["PATH"] = fixed
     return environ
 
@@ -164,14 +164,15 @@ class CodexLive(unittest.TestCase):
         print("installed by the operator in %.1f s" % (time.monotonic() - installing))
         self.assertEqual(argv[1], str(installed / entry["program"]))
         self.assertEqual((installed / agents.STAMP).read_text().strip(), pinned)
-        for kept in (agents.NPM_CACHE, agents.NPM_LOGS):
-            self.assertTrue((operator_folder / "agents" / kept).is_dir(), "npm's %s is not in the operator folder" % kept)
+        for left in agents.OLD_NPM_FOLDERS:
+            self.assertFalse((operator_folder / "agents" / left).exists(), "npm's %s was made" % left)
         binaries = list((installed / "node_modules" / "@openai").glob("codex-*/vendor/*/bin/codex"))
         self.assertTrue(binaries, "the install holds no Codex binary for %s" % agents.platform_names())
-        codex = agents.codex_cli(entry, installed)
-        key = "%s %s" % (argv[0], codex)
-        self.assertIn(key, agents._signed_in, "the sign-in was not read before the start")
-        self.assertIsNone(agents._signed_in[key][1])
+        codex = agents.codex_native(entry, installed)
+        self.assertIsNotNone(codex, "the install holds no Codex program for %s" % agents.platform_names())
+        self.assertIn(str(codex), agents._signed_in, "the sign-in was not read before the start")
+        self.assertIsNone(agents._signed_in[str(codex)][1])
+        self.assertEqual(env["CODEX_PATH"], str(codex))
         self.assertEqual((env["INITIAL_AGENT_MODE"], env["NO_BROWSER"]), ("agent", "1"))
         signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
 

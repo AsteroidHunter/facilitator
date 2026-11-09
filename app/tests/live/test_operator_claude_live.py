@@ -7,9 +7,8 @@ Before that, the start goes the way the Mac app's operator goes, with PATH set t
 the app guard's fixed PATH (desktop/shared/board_guard.py, FIXED_PATH), which
 holds no keg-only Homebrew Node: Node 22 is found by the operator's own lookup,
 the pinned ACP program is installed by the operator into a scratch operator
-folder (npm ci --ignore-scripts with that Node's own npm, nothing run by hand),
-into the folder of its pin, with npm's cache and logs in that operator folder,
-the install is checked to hold the SDK's own Claude Code for this machine (an
+folder (downloaded from the npm registry by fetch.py, with no npm and nothing run
+by hand), into the folder of its pin, the install is checked to hold the SDK's own Claude Code for this machine (an
 optional package with no install script), and the sign-in is read from that
 Claude Code before any prompt.
 
@@ -41,9 +40,8 @@ Haiku before the prompt is sent. The turn's token use is printed.
 Whatever happens, it ends the agent's process group, stops the board, deletes
 the scratch folder, and deletes Claude Code's transcript folder for the
 scratch project (named from the scratch folder, checked to hold its unique
-part). Nothing else under ~/.claude is touched. npm's cache and logs are in the
-scratch operator folder, so they go with it and nothing is written under
-~/.npm. The whole test has 180 seconds after the install, which has its own
+part). Nothing else under ~/.claude is touched. The download is in the scratch
+operator folder, so it goes with it. The whole test has 180 seconds after the install, which has its own
 limit (agents.INSTALL_SECONDS).
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
@@ -93,9 +91,9 @@ class Owner:
 
 def guard_environment():
     """This process's environment as the app's guard gives it to the operator:
-    PATH is the guard's fixed one, and no Node or agents folder is named."""
+    PATH is the guard's fixed one, and no Node is named."""
     fixed = re.search(r'^FIXED_PATH = "([^"]+)"$', GUARD.read_text(), re.M).group(1)
-    environ = {k: v for k, v in os.environ.items() if k not in ("FACILITATOR_NODE", "FACILITATOR_AGENTS_DIR")}
+    environ = {k: v for k, v in os.environ.items() if k != "FACILITATOR_NODE"}
     environ["PATH"] = fixed
     return environ
 
@@ -148,8 +146,7 @@ class ClaudeLive(unittest.TestCase):
 
         # -- the operator's start, up to the program: Node found on the guard's PATH, the
         # program installed into the scratch operator folder, the sign-in read. The pinned
-        # package files are copied to a scratch checkout, so a checkout where npm ci was run
-        # by hand (which the operator would use) is not used here.
+        # package files are copied to a scratch checkout.
         entry = agents.KNOWN["claude"]
         checkout = root / "checkout"
         package = checkout / entry["package"]
@@ -170,8 +167,8 @@ class ClaudeLive(unittest.TestCase):
         print("installed by the operator in %.1f s" % (time.monotonic() - installing))
         self.assertEqual(argv[1], str(installed / entry["program"]))
         self.assertEqual((installed / agents.STAMP).read_text().strip(), pinned)
-        for kept in (agents.NPM_CACHE, agents.NPM_LOGS):
-            self.assertTrue((operator_folder / "agents" / kept).is_dir(), "npm's %s is not in the operator folder" % kept)
+        for left in agents.OLD_NPM_FOLDERS:
+            self.assertFalse((operator_folder / "agents" / left).exists(), "npm's %s was made" % left)
         claude = agents.claude_code(entry, installed)
         self.assertIsNotNone(claude, "the install holds no Claude Code for %s" % agents.platform_names())
         self.assertIn(str(claude), agents._signed_in, "the sign-in was not read before the start")

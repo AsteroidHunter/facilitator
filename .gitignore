@@ -7,11 +7,6 @@
 # the packages only the tests need, installed by ./install.sh --dev
 /app/tests/node_modules/
 
-# the ACP programs the operator starts, each pinned in its own folder; the
-# operator uses one installed here by hand with npm ci, and otherwise installs
-# its own copy into data/operator/agents
-/app/agent_operator/agents/*/node_modules/
-
 # a lane whose folder is this checkout keeps its panel and navigator notes here
 /facilitator-internal/
 /facilitator-wiki/

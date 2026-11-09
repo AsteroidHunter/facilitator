@@ -698,6 +698,10 @@ class Version(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.root), True)
         self.folder = self.root / "operator"
         self.folder.mkdir(mode=0o700)
+        # both agents answered no: the operator has nothing to detect or download, and never
+        # asks a real Claude Code or Codex for anything
+        (self.folder / "agents").mkdir(mode=0o700)
+        (self.folder / "agents" / "chosen.json").write_text('{"claude": false, "codex": false}\n')
         port = free_pair()
         self.assertNotEqual(port, 8877)
         (self.folder / "mac.json").write_text(json.dumps({"board": "http://127.0.0.1:%d" % port,
