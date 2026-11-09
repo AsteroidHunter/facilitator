@@ -544,7 +544,18 @@ Endpoints:
                                second file
   GET  /auth/check          -> bridge session status and password setup status
   POST /auth/login          -> JSON {password}; sets a persistent HttpOnly cookie
+  POST /auth/app-login      -> JSON {password}, from the native phone app (phone/)
+                               only, so refused with any Origin, Cookie or
+                               Sec-Fetch- header; the same check, limits and
+                               answers as /auth/login, but {token}, the session
+                               itself, in the body and no cookie. The app sends
+                               it on every request as Authorization: Bearer
+                               <token>, through the same gate and sessions
   POST /auth/logout         -> invalidates that session and clears its cookie
+                               (a bearer's session, with no cookie to clear)
+  GET  /app/hello           -> {version, api, title}: what the native phone app
+                               checks first, the board's version, APP_API (the
+                               shape of what the app reads) and the board title
   GET  /m-manifest.json, /m-sw.js, /m-icon-<size>.png, /m-splash-squid.png, /m-splash.js
                             -> what makes the phone page installable: its web
                                app manifest, its service worker (network
@@ -15391,6 +15402,22 @@ def _reading_version() -> str | None:
     return _board_version()
 
 
+# The shape of what the native phone app reads from this board, named on
+# /app/hello so the app can say when the board is too old or too new for it.
+# Bump it whenever anything the app reads changes shape (a field it reads
+# renamed, removed or retyped, a route it calls changed), and change the app
+# in phone/ in the same merge.
+APP_API = 1
+
+
+def _get_app_hello(q: Query, _):
+    """What the native phone app asks first: the board's version, the shape of
+    what it reads (APP_API) and the board's title, as /m/state names it."""
+    with _lock:
+        title = _state.get("title", "facilitator")
+    return 200, {"version": _reading_version(), "api": APP_API, "title": title}
+
+
 def _update_reading() -> dict | None:
     """What /state says of the update: {running: true} while one runs, {offer,
     version} while a newer version waits for the person's yes, None otherwise:
@@ -16486,6 +16513,7 @@ ROUTES = [
     # stateful all the same: the route takes its reading through
     # _run_state_request itself, so the compression runs outside the lock
     Route("/m/state", _endpoint(_get_phone_state), methods=["GET"]),
+    Route("/app/hello", _endpoint(_get_app_hello), methods=["GET"]),
     Route("/op", _endpoint(_get_op), methods=["GET"]),
     Route("/worktrees", _endpoint(_get_worktrees), methods=["GET"]),
     Route("/unread", _endpoint(_get_unread), methods=["GET"]),
