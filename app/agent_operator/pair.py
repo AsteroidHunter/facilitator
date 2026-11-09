@@ -11,7 +11,9 @@ the one the Mac printed. It asks for the pairing code printed with that line,
 trades it at the board's agent door for this server's own key, checks the
 files that come with the key against FILES_SHA256, puts the skill, the runbook
 and the docs in ~/.facilitator/skill and the operator in
-~/.facilitator/operator, links the skill where Claude Code and Codex look for
+~/.facilitator/operator (keeping the Node and the agent copies an earlier pairing
+downloaded there, and noting which agents the Mac's setup chose, in
+agents/chosen.json), links the skill where Claude Code and Codex look for
 skills (never over anything else), stops the link program of an earlier
 pairing (scripts/link.py) and removes it, and starts this server's operator
 (agent_operator.py), which connects out to the board and keeps trying while
@@ -41,6 +43,8 @@ TOP_NAME = ".facilitator"
 SKILL_LINK = Path(".agents") / "skills" / "facilitator"
 OPERATOR_DIR = "app/agent_operator/"   # where the board's checkout keeps the operator's files
 OPERATOR_NAME = "operator"             # its folder in ~/.facilitator
+AGENT_NAMES = "app/agent_names.py"     # the board's rule for a model's class, which lanes.py reads: put flat beside it
+PIN_NAME = re.compile(r"[0-9a-f]{16}")  # an agent's installed copy, agents/<agent>/<first 16 hex digits of its lockfile's SHA-256>
 CONNECT_WAIT = 15      # seconds the operator is given to reach the board before this says so
 # the shape of the keys the board makes, as onboard.py checks a lane's key:
 # a server key of any other shape is refused before anything is written
@@ -141,11 +145,40 @@ def trade(board, code):
         stop("The board refused: " + (said or {}).get("error", "status " + str(status)) + ".")
     if (not isinstance(said, dict) or not isinstance(said.get("key"), str) or not isinstance(said.get("server"), str)
             or not isinstance(said.get("name"), str) or not isinstance(said.get("files"), dict)
-            or not KEY_SHAPE.fullmatch(said["key"])):
+            or not KEY_SHAPE.fullmatch(said["key"]) or not chosen_shape(said.get("agents"))):
         stop("The board's answer could not be read; nothing was changed here.")
     if hashlib.sha256(json.dumps(said["files"], sort_keys=True).encode()).hexdigest() != FILES_SHA256:
         stop("The files that came back did not match the ones on your Mac, so nothing was changed here.")
     return said
+
+
+def chosen_shape(agents):
+    """The agents the Mac's setup chose, {"claude": bool, "codex": bool}, or None when
+    it never asked: the only two shapes this takes."""
+    return agents is None or (isinstance(agents, dict) and set(agents) == {"claude", "codex"}
+                              and all(isinstance(v, bool) for v in agents.values()))
+
+
+def keep_installed(held, fresh):
+    """What an earlier pairing downloaded and the new operator folder can use as it
+    is: the Node folder, and each agent's installed copies (a folder named for the
+    first 16 hex digits of its lockfile's SHA-256), moved into the new folder, so
+    pairing again does not download them again. Each is read by its own stamp
+    before it is used, so a copy that does not match is never started."""
+    def plain(path):
+        return path.is_dir() and not path.is_symlink()
+    if plain(held / "node"):
+        os.rename(str(held / "node"), str(fresh / "node"))
+    kinds = held / "agents"
+    if not plain(kinds):
+        return
+    for kind in sorted(kinds.iterdir()):
+        if not plain(kind):
+            continue
+        for pin in sorted(kind.iterdir()):
+            if PIN_NAME.fullmatch(pin.name) and plain(pin):
+                (fresh / "agents" / kind.name).mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.rename(str(pin), str(fresh / "agents" / kind.name / pin.name))
 
 
 def safe_rel(rel):
@@ -170,6 +203,8 @@ def put_skill(top, said, board):
             stop("The board sent a file this setup does not take; nothing was changed here.")
         if rel.startswith(OPERATOR_DIR):
             path = op_new / rel[len(OPERATOR_DIR):]
+        elif rel == AGENT_NAMES:
+            path = op_new / "agent_names.py"
         else:
             path = new / rel
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -178,6 +213,11 @@ def put_skill(top, said, board):
     for tmp in (new, op_new):
         tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
         private_write(tmp / "remote.json", json.dumps(remote, indent=1) + "\n")
+    if said.get("agents") is not None:
+        (op_new / "agents").mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_write(op_new / "agents" / "chosen.json", json.dumps(said["agents"], sort_keys=True) + "\n")
+    if operator.is_dir() and not operator.is_symlink():
+        keep_installed(operator, op_new)
     for held, fresh, aside in ((skill, new, old), (operator, op_new, op_old)):
         shutil.rmtree(str(aside), ignore_errors=True)
         if held.exists() or held.is_symlink():
@@ -289,9 +329,11 @@ def main(argv):
     private_dir(top)
     private_dir(top / "agents")
     retire_old_link(top)
+    # the new key first: an operator of an earlier pairing that is still polling reads it at its
+    # next poll, rather than being refused for its old one and clearing out what is put here next
+    private_write(top / "server.key", said["key"] + "\n")
     skill = put_skill(top, said, board)
     drop_old_link(top)
-    private_write(top / "server.key", said["key"] + "\n")
     # what an earlier version, which reached servers over ssh, left here
     for stale in ("join.key", "board.sock"):
         try:
@@ -311,6 +353,8 @@ def main(argv):
     else:
         say("⚠ Not connected to your board yet; it keeps trying.")
         say("  To see how it is doing: python3 " + str(script) + " status")
+    say("Node 22 and the agent copies you chose on your Mac are downloading in the background.")
+    say("To see how far they are: python3 " + str(script) + " status")
     say()
     say("Next: on the board, choose Open a new folder and pick " + said["name"] + " under Machines.")
     say("Then start Claude Code or Codex in that folder here and ask it to onboard.")

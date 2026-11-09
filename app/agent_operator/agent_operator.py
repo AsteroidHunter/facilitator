@@ -56,6 +56,17 @@ then looks for no Node, and starts no agent while the app is closed. With no
 host named it starts none at all, on no Node of the Mac's: the lanes wait,
 with nothing posted, until a host is named (lanes.py).
 
+On a server, the first start after pairing also downloads, in the background and
+without holding up the poll, the pinned Node 22 (fetch.install_node: only from
+nodejs.org, checked against the SHA-256 pinned in node.json before it is
+unpacked) into node/ here, and then Facilitator's copy of each agent the Mac's
+setup chose (agents/chosen.json, which pairing writes), through the same installer
+the Mac uses (agents.install), into agents/. How far each one is, and why one
+failed, goes in operator.state ("downloads") and is what `status` says. A start
+finds what is done and downloads only what is missing. When the board no longer
+knows this server's key (the server was forgotten), node/ and agents/ are removed.
+FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
+
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
 lock that keeps it to one (operator.lock), what it last heard (operator.state)
@@ -68,8 +79,10 @@ import os
 import re
 import secrets
 import signal
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -84,6 +97,8 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
+DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|"codex": {"state": ..., "why": ...}}
+STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 VERSION = "15"                  # sent in each poll; the board keeps it with the server
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
@@ -150,12 +165,79 @@ def note(rec, words):
 
 
 def write_state(rec, connected, refused=False):
+    state = {"connected": connected, "refused": refused, "since": round(time.time()), "pid": os.getpid(),
+             "version": VERSION}
+    with STATE_LOCK:
+        if DOWNLOADS:
+            state["downloads"] = {k: dict(v) for k, v in DOWNLOADS.items()}
+        try:
+            private_write(files(rec)["state"], json.dumps(state) + "\n")
+        except OSError:
+            pass
+
+
+def progress(rec, what, state, why=None):
+    """A download's state ("downloading", "ready" or "failed", with the reason) in
+    operator.state, beside what the poll wrote there."""
+    with STATE_LOCK:
+        DOWNLOADS[what] = {"state": state} if why is None else {"state": state, "why": why}
+        try:
+            held = json.loads(files(rec)["state"].read_text())
+        except (OSError, ValueError):
+            held = {}
+        held = held if isinstance(held, dict) else {}
+        held["downloads"] = {k: dict(v) for k, v in DOWNLOADS.items()}
+        try:
+            private_write(files(rec)["state"], json.dumps(held) + "\n")
+        except OSError:
+            pass
+
+
+def download(rec, folder=None, base=None):
+    """On a server: the pinned Node, and then our copy of each agent the Mac's setup
+    chose, into this operator's own folder. One at a time, each marked in the state as
+    it goes; a failure is recorded with its reason and stops nothing else. Done what is
+    already there. Returns when all is done or has failed."""
+    folder = folder or HERE
     try:
-        private_write(files(rec)["state"], json.dumps({"connected": connected, "refused": refused,
-                                                       "since": round(time.time()), "pid": os.getpid(),
-                                                       "version": VERSION}) + "\n")
-    except OSError:
-        pass
+        import agents
+        import fetch
+    except ImportError:
+        note(rec, "the operator's download files are missing here: pair this server again")
+        return
+    try:
+        progress(rec, "node", "downloading")
+        fetch.install_node(folder, base=base)
+        progress(rec, "node", "ready")
+    except fetch.FetchError as problem:
+        progress(rec, "node", "failed", str(problem))
+        note(rec, "Node could not be downloaded: " + str(problem))
+    said = agents.chosen(folder)
+    for name in agents.CHOICE:
+        if not said or not said[name]:
+            continue
+        entry = agents.KNOWN[name]
+        label = agents.copy_of(entry["label"])
+        try:
+            if agents.installed(name, entry, folder=folder) is None:
+                progress(rec, name, "downloading")
+                agents.install(name, entry, folder)
+            progress(rec, name, "ready")
+        except agents.AgentUnavailable as problem:
+            first = str(problem).splitlines()[0] if str(problem) else label + " could not be downloaded."
+            progress(rec, name, "failed", first)
+            note(rec, first)
+
+
+def remove_downloads(folder=None):
+    """node/ and agents/ of this operator's folder, removed (the server was forgotten)."""
+    folder = folder or HERE
+    for name in ("node", "agents"):
+        path = folder / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(str(path), ignore_errors=True)
 
 
 def read_state(rec):
@@ -242,6 +324,9 @@ def run(rec, lanes=None, stopping=None):
             return 1
         if mac:
             write_state(rec, False)  # says which version runs, for a start that may replace it
+        if not mac and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
+            # in the background: the poll below must not wait for a download
+            threading.Thread(target=download, args=(rec,), name="downloads", daemon=True).start()
         if mac and lanes is None:
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
@@ -320,6 +405,10 @@ def poll_loop(rec, mac, lanes, stopping):
                 trouble("the board turned away this operator's proof; trying again", refused=True)
                 continue
             note(rec, "the board no longer knows this server's key: pair this server again")
+            if read_key(rec) == key:
+                # forgotten, not paired again (a new pairing has written another key by now)
+                remove_downloads()
+                DOWNLOADS.clear()
             write_state(rec, False, refused=True)
             return 1
         if status != 200 or not isinstance(said, dict):
@@ -473,6 +562,19 @@ def status(rec):
         print("✓ Connected to your board, since " + since + ".")
     else:
         print("⚠ Not connected to your board right now; it keeps trying.")
+    if not rec.get("mac") and st.get("pid") == pid:
+        down = st.get("downloads") if isinstance(st.get("downloads"), dict) else {}
+        for what, label in (("node", "Node 22"), ("claude", "Facilitator's copy of Claude Code"),
+                            ("codex", "Facilitator's copy of Codex")):
+            got = down.get(what)
+            if not isinstance(got, dict):
+                continue
+            if got.get("state") == "ready":
+                print("✓ " + label + " is downloaded.")
+            elif got.get("state") == "failed":
+                print("⚠ " + label + " could not be downloaded: " + str(got.get("why", "")))
+            else:
+                print("… " + label + " is downloading.")
     return 0
 
 

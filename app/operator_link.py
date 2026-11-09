@@ -8,8 +8,11 @@ runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup) and runs it only when its
 SHA-256 is the one the line carries. The program asks for the pairing code at
 the terminal and trades it for the server's own key (POST /remote/pair),
-which also hands it the skill, the runbook and the docs, kept only when their
-SHA-256 is the one written in the program (setup_program). From then on the
+which also hands it the skill, the runbook, the docs and the operator's files
+(the modules that run agents, the pinned Node release's file and each agent's
+pinned package files among them), kept only when their SHA-256 is the one written
+in the program (setup_program), and the agents the person chose at setup on this
+Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
 owner's account there) connects out to the door and holds a short poll (POST
 /remote/link): the board hands it the folder picker's questions about that
@@ -88,7 +91,16 @@ SETUP = "app/agent_operator/pair.py"
 FILES_LINE = b'\nFILES_SHA256 = ""\n'
 # the operator's own files, which the setup program puts in ~/.facilitator/operator
 OPERATOR_DIR = "app/agent_operator/"
-OPERATOR_FILES = (OPERATOR_DIR + "agent_operator.py", OPERATOR_DIR + "board.py", OPERATOR_DIR + "folders.py", SETUP)
+# lanes.py also reads the board's own rule for a model's class from agent_names.py, which the
+# setup program puts beside the operator's files on a server (AGENT_NAMES)
+AGENT_NAMES = "app/agent_names.py"
+# with them, every module lanes.py imports, and what the agent copies are installed from: the
+# pinned Node release, and each agent's pinned package.json and package-lock.json (never an
+# .npmrc, which only a builder's own npm reads when a lockfile is made again)
+OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
+    "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
+    "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
+    "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
           "app/RUNBOOK.md") + OPERATOR_FILES
@@ -480,6 +492,21 @@ def bundle(clone: Path) -> dict:
     return files
 
 
+def chosen_agents(data: Path):
+    """The agents the person chose at setup on this Mac, {"claude": bool, "codex": bool}
+    (data/operator/agents/chosen.json), or None when setup never asked or the record is
+    odd. A pairing hands it to the server, which downloads our copies of those same
+    agents and no others."""
+    try:
+        said = json.loads((Path(data) / "operator" / "agents" / "chosen.json").read_text())
+    except (OSError, ValueError):
+        return None
+    names = ("claude", "codex")
+    if not isinstance(said, dict) or not all(isinstance(said.get(n), bool) for n in names):
+        return None
+    return {n: said[n] for n in names}
+
+
 def files_digest(files: dict) -> str:
     """The SHA-256 of a pairing's files as the setup program works it out on
     the server from the files it is sent: of their JSON with sorted keys."""
@@ -770,7 +797,8 @@ class Remote:
 
     def pair(self, typed: str, asked) -> tuple:
         """A server trading a pairing code for its own key: (200, {server,
-        name, key, files}), or a refusal in plain words. The code goes with
+        name, key, files, agents}), or a refusal in plain words. agents is what the
+        person chose for this Mac at setup, or None. The code goes with
         its first right use; a wrong one counts towards PAIR_TRIES. The
         server's name is the code's, given on the Mac; the host name the
         server sends is not read, and a name already paired is that server,
@@ -809,7 +837,8 @@ class Remote:
             self.store.save_servers([s for s in servers if s["id"] != sid] + [rec])
         self.reload()
         self.note("remotepaired", server=short(sid), again=same is not None)
-        return 200, {"server": sid, "name": name, "key": key, "files": bundle(self.clone)}
+        return 200, {"server": sid, "name": name, "key": key, "files": bundle(self.clone),
+                     "agents": chosen_agents(self.data)}
 
     def setup_program(self) -> bytes:
         return setup_program(self.clone)

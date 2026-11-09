@@ -92,7 +92,9 @@ When none can start, a refusal naming the reasons, or one, when they all need
 the Node that is missing.
 
 Node is the first of these whose major version is at least the entry's node:
-FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
+on a paired server, the Node it downloaded at pairing (fetch.install_node, in the
+operator folder's node/, only when its stamp says it came from the pinned
+tarball); FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
 /usr/local/opt/node@22/bin/node, the newest ~/.nvm/versions/node/v22.*/bin/node,
 /opt/homebrew/bin/node, /usr/local/bin/node, then each node on PATH. The fixed
 places come before PATH because the Mac app starts the operator with a short
@@ -255,14 +257,19 @@ def _version_key(path):
     return tuple(int(n) for n in found.groups()) if found else (0, 0, 0)
 
 
-def node_places(environ=None, root=None):
+def node_places(environ=None, root=None, node_from=None):
     """Every node to try, in order, each once. root stands for / in the fixed
     places (a test passes a scratch tree); the home folder is the environment's
-    HOME."""
+    HOME. node_from is the operator folder of a paired server, whose own
+    downloaded Node (fetch.node_program) comes before all the others."""
     env = os.environ if environ is None else environ
     top = Path(root) if root is not None else Path("/")
     home = env.get("HOME") or os.path.expanduser("~")
     places = []
+    if node_from is not None:
+        own = fetch.node_program(node_from)
+        if own is not None:
+            places.append(str(own))
     named = (env.get("FACILITATOR_NODE") or "").strip()
     if named:
         places.append(named)
@@ -293,11 +300,11 @@ def node_major(node):
     return int(found.group(1)) if found else None
 
 
-def find_node(floor, environ=None, root=None):
+def find_node(floor, environ=None, root=None, node_from=None):
     """(the path of the first node whose major version is at least floor, or
     None; what was seen of the others, a list of (path, major or None))."""
     seen = []
-    for place in node_places(environ, root):
+    for place in node_places(environ, root, node_from):
         if not (os.path.isfile(place) and os.access(place, os.X_OK)):
             continue
         major = node_major(place)
@@ -606,7 +613,7 @@ def _ask_codex_sign_in(program, environ, seconds):
 
 # ---- starting -------------------------------------------------------------------------
 
-def launch(name, table=None, environ=None, base=None, folder=None, root=None):
+def launch(name, table=None, environ=None, base=None, folder=None, root=None, node_from=None):
     """What it takes to start the agent called name: (argv, extra environment).
     folder is the operator's own folder, which an npm package is installed into
     when it is not installed yet; base is where the table's relative paths start
@@ -615,18 +622,19 @@ def launch(name, table=None, environ=None, base=None, folder=None, root=None):
     words, when the name is not in the table, Node is missing or too old, the
     program is not installed and cannot be, Claude Code is not signed in with a
     Claude plan, or Codex is not signed in with ChatGPT."""
-    argv, env, _ = launch_from(name, table, environ, base, folder, root)
+    argv, env, _ = launch_from(name, table, environ, base, folder, root, node_from=node_from)
     return argv, env
 
 
-def launch_from(name, table=None, environ=None, base=None, folder=None, root=None, host=False):
+def launch_from(name, table=None, environ=None, base=None, folder=None, root=None, host=False, node_from=None):
     """launch's (argv, extra environment) and the folder the program is
     started from: the folder its package is installed in, or None for a
     program that is not an npm package. The operator keeps that folder while
     the agent runs, so tidy leaves it alone. host: the Mac app's agent host runs
     the program, on its own Node, from that folder: no Node is looked for, and
     argv names the program alone (the host goes by the agent's name and the
-    folder, never by argv)."""
+    folder, never by argv). node_from: a paired server's operator folder, whose
+    downloaded Node is tried first."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -635,7 +643,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     argv, extra = [], {}
     node = where = None
     if entry.get("node") and not host:
-        node, seen = find_node(entry["node"], environ, root)
+        node, seen = find_node(entry["node"], environ, root, node_from)
         if node is None:
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)

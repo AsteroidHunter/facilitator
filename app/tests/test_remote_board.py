@@ -195,7 +195,8 @@ class ServerEndToEnd(unittest.TestCase):
         cls.logs = cls.root / "logs"
         cls.env = {**os.environ, "HOME": str(cls.mac_home), "FACILITATOR_TEST_PORT": str(cls.port),
                    "FACILITATOR_TEST_AGENT_PORT": str(cls.door), "FACILITATOR_LOG_DIR": str(cls.logs),
-                   "PYTHONDONTWRITEBYTECODE": "1"}
+                   "PYTHONDONTWRITEBYTECODE": "1",
+                   "FACILITATOR_TEST_NO_DOWNLOADS": "1"}
         cls.board = subprocess.Popen([sys.executable, "-B", str(cls.outer / "app" / "server.py")],
                                      cwd=cls.outer / "app", env=cls.env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -403,9 +404,15 @@ class ServerEndToEnd(unittest.TestCase):
         for rel in ("skill/.agents/skills/facilitator/SKILL.md", "skill/.agents/skills/facilitator/scripts/onboard.py",
                     "skill/.agents/skills/facilitator/scripts/onboard",
                     "operator/agent_operator.py", "operator/board.py", "operator/folders.py", "operator/remote.json",
+                    "operator/acp.py", "operator/agents.py", "operator/cards.py", "operator/lanes.py", "operator/fetch.py",
+                    "operator/node.json", "operator/agent_names.py", "operator/agents/claude/package.json",
+                    "operator/agents/claude/package-lock.json", "operator/agents/codex/package.json",
+                    "operator/agents/codex/package-lock.json",
                     "skill/.agents/skills/facilitator/scripts/magic.py", "skill/app/RUNBOOK.md",
                     "skill/docs/README.md", "skill/docs/servers.md", "skill/remote.json"):
             self.assertTrue((top / rel).is_file(), rel)
+        self.assertFalse((top / "operator" / "agents" / "claude" / ".npmrc").exists())
+        self.assertIn("Node 22 and the agent copies you chose on your Mac are downloading in the background.", shown)
         self.assertEqual(self.mode(top / "skill/.agents/skills/facilitator/scripts/onboard"), 0o700)
         self.assertEqual(json.loads((top / "skill" / "remote.json").read_text())["board"], door)
         for link in (self.home / ".agents" / "skills" / "facilitator", self.home / ".claude" / "skills" / "facilitator"):

@@ -88,7 +88,8 @@ class MagicFromAServer(unittest.TestCase):
         cls.logs = cls.root / "logs"
         cls.env = {**os.environ, "HOME": str(cls.mac_home), "FACILITATOR_TEST_PORT": str(cls.port),
                    "FACILITATOR_TEST_AGENT_PORT": str(cls.door), "FACILITATOR_LOG_DIR": str(cls.logs),
-                   "PYTHONDONTWRITEBYTECODE": "1"}
+                   "PYTHONDONTWRITEBYTECODE": "1",
+                   "FACILITATOR_TEST_NO_DOWNLOADS": "1"}
         cls.board = subprocess.Popen([sys.executable, "-B", str(cls.outer / "app" / "server.py")],
                                      cwd=cls.outer / "app", env=cls.env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

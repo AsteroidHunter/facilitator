@@ -27,9 +27,21 @@ No bin link is made and no script is run.
 registry is the address a package must resolve under. Production never sets it,
 so only the npm registry is used; a test passes the address of its own server.
 
+A server also downloads Node (install_node): the pinned release in node.json, only
+from https://nodejs.org/dist/v<version>/node-v<version>-<system>-<chip>.tar.gz for
+this machine, with a size cap and a time limit. Its SHA-256, which node.json
+holds for each system and chip, is checked before anything is unpacked, and a file
+that does not match is deleted. Node's tarball holds symbolic links inside it
+(bin/npm, bin/npx and bin/corepack point into lib/), so a link is kept only when it
+resolves inside the Node folder; a link that leaves it, a hard link, a device file,
+an absolute path and a path with .. are refused, and nothing is left behind. It is
+unpacked into <operator folder>/node/v<version>, never onto PATH and apart from any
+Node already on the machine. No fallback: no other address, no other version.
+
 Runs on python3 3.7 and newer, standard library only."""
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -48,6 +60,14 @@ SECONDS = 600                       # for one tarball, from the request to the l
 MAX_TARBALL = 400 * 1024 * 1024     # bytes of one tarball
 MAX_UNPACKED = 1500 * 1024 * 1024   # bytes of files one tarball unpacks to
 CHUNK = 1024 * 256
+NODE_HOST = "https://nodejs.org/dist/"
+NODE_FILE = "node.json"             # beside this file: the pinned release and its SHA-256 for each system and chip
+NODE_STAMP = "installed-node.sha256"    # in a Node folder, written last: the SHA-256 of the tarball it came from
+NODE_LOCK = "install.lock"          # in the node folder
+MAX_NODE_TARBALL = 150 * 1024 * 1024     # bytes of Node's tarball
+MAX_NODE_UNPACKED = 900 * 1024 * 1024    # bytes of files it unpacks to
+NODE_VERSION = re.compile(r"22\.\d+\.\d+")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 
 
@@ -262,3 +282,204 @@ def _clear(path):
             os.unlink(str(path))
     except OSError:
         pass
+
+
+# ---- Node ------------------------------------------------------------------------------
+
+def node_pin(source=None):
+    """(version, {system-chip: SHA-256}) from node.json, which sits beside this file
+    unless source names another. FetchError when it cannot be read or is not a Node 22
+    release with a SHA-256 for each machine."""
+    path = Path(source) if source else Path(__file__).resolve().parent / NODE_FILE
+    try:
+        said = json.loads(path.read_text())
+    except (OSError, ValueError):
+        raise FetchError("the pinned Node release could not be read")
+    version = said.get("version") if isinstance(said, dict) else None
+    sums = said.get("sha256") if isinstance(said, dict) else None
+    if not isinstance(version, str) or not NODE_VERSION.fullmatch(version) or not isinstance(sums, dict) \
+            or not sums or not all(isinstance(v, str) and SHA256.fullmatch(v) for v in sums.values()):
+        raise FetchError("the pinned Node release is not a Node 22 version with a SHA-256 for each machine")
+    return version, sums
+
+
+def node_folder(operator, version):
+    """Where Node's release `version` is unpacked: <operator folder>/node/v<version>."""
+    return Path(operator) / "node" / ("v" + version)
+
+
+def node_program(operator, machine=None, pin=None):
+    """The pinned Node's own program, <operator folder>/node/v<version>/bin/node, when
+    the stamp says it was unpacked from the tarball whose SHA-256 is pinned for this
+    machine, else None. Nothing else counts."""
+    try:
+        version, sums = pin or node_pin()
+    except FetchError:
+        return None
+    system, chip = machine or this_machine()
+    wanted = sums.get("%s-%s" % (system, chip))
+    folder = node_folder(operator, version)
+    try:
+        said = (folder / NODE_STAMP).read_text().strip()
+    except OSError:
+        return None
+    program = folder / "bin" / "node"
+    return program if wanted and said == wanted and program.is_file() and not program.is_symlink() else None
+
+
+def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
+    """Download the pinned Node into <operator folder>/node/v<version> and return its
+    program. base is the address the file must be under; production never sets it, so
+    only https://nodejs.org/dist/ is used, and a test passes the address of its own
+    server. One install at a time. Raises FetchError, with a plain reason, and leaves
+    no unpacked file behind, when the machine has no pinned SHA-256, the download fails
+    or goes over its size or time, the SHA-256 does not match (the file is deleted), or
+    the tarball holds anything refused above."""
+    version, sums = pin or node_pin()
+    system, chip = machine or this_machine()
+    name = "%s-%s" % (system, chip)
+    wanted = sums.get(name)
+    if not wanted:
+        raise FetchError("Node has no pinned download for %s" % name)
+    already = node_program(operator, (system, chip), (version, sums))
+    if already is not None:
+        return already
+    room = Path(operator) / "node"
+    try:
+        room.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(str(room), 0o700)
+        lock = os.open(str(room / NODE_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as problem:
+        raise FetchError("%s cannot be written (%s)" % (room, problem.strerror or type(problem).__name__))
+    tmp = None
+    try:
+        ends = time.monotonic() + seconds + 60
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > ends:
+                    raise FetchError("another Node download is still running")
+                time.sleep(0.2)
+        already = node_program(operator, (system, chip), (version, sums))
+        if already is not None:
+            return already      # finished by an install that held the lock first
+        tarname = "node-v%s-%s.tar.gz" % (version, name)
+        url = (base or NODE_HOST).rstrip("/") + "/v%s/%s" % (version, tarname)
+        tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=str(room)))
+        tarball = tmp / "node.tar.gz"
+        got = _download_node(url, tarball, seconds)
+        if got != wanted:
+            try:
+                tarball.unlink()
+            except OSError:
+                pass
+            raise FetchError("the Node download did not match its pinned SHA-256, so it was deleted and nothing was unpacked")
+        out = tmp / "unpacked"
+        out.mkdir(mode=0o755)
+        _unpack_node(tarball, out, "node-v%s-%s" % (version, name))
+        if not (out / "bin" / "node").is_file():
+            raise FetchError("the Node download holds no bin/node")
+        final = node_folder(operator, version)
+        shutil.rmtree(str(final), ignore_errors=True)
+        os.rename(str(out), str(final))
+        stamp = final / (NODE_STAMP + ".tmp")
+        fd = os.open(str(stamp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(wanted + "\n")
+        os.replace(str(stamp), str(final / NODE_STAMP))
+        for old in room.glob("v*"):     # a release the pin has moved past
+            if old.name != final.name and old.is_dir() and not old.is_symlink():
+                shutil.rmtree(str(old), ignore_errors=True)
+        return final / "bin" / "node"
+    finally:
+        if tmp is not None:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+        os.close(lock)
+
+
+def _download_node(url, path, seconds):
+    """Node's tarball saved at path; its SHA-256 digest (hex)."""
+    ends = time.monotonic() + seconds
+    opener = urllib.request.build_opener(_NoRedirect)
+    sha = hashlib.sha256()
+    size = 0
+    try:
+        with opener.open(urllib.request.Request(url, headers={"User-Agent": "facilitator-fetch"}),
+                         timeout=min(seconds, 60)) as answer, open(str(path), "wb") as out:
+            while True:
+                chunk = answer.read(CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_NODE_TARBALL:
+                    raise FetchError("the Node download is larger than the %d MB allowed" % (MAX_NODE_TARBALL // (1024 * 1024)))
+                if time.monotonic() > ends:
+                    raise FetchError("the Node download did not finish within %d seconds" % seconds)
+                sha.update(chunk)
+                out.write(chunk)
+    except urllib.error.HTTPError as problem:
+        problem.close()
+        raise FetchError("Node could not be downloaded (the server said %s)" % problem.code)
+    except (urllib.error.URLError, OSError, ValueError) as problem:
+        reason = getattr(problem, "reason", problem)
+        raise FetchError("Node could not be downloaded (%s)" % (getattr(reason, "strerror", None)
+                                                               or type(reason).__name__))
+    return sha.hexdigest()
+
+
+def _unpack_node(tarball, where, top):
+    """Node's tarball under where, its one top folder (top) dropped. Files, folders and
+    symbolic links only; a link stays only when it resolves inside where."""
+    total = 0
+    links = []
+    try:
+        with tarfile.open(str(tarball), "r:gz") as tar:
+            for member in tar:
+                parts = [p for p in member.name.split("/") if p not in ("", ".")]
+                if member.name.startswith("/") or ".." in parts or "\0" in member.name:
+                    raise FetchError("the Node download holds a path that leaves its folder: %s" % member.name[:80])
+                if not parts:
+                    continue
+                if parts[0] != top:
+                    raise FetchError("the Node download holds a path outside %s: %s" % (top, member.name[:80]))
+                parts = parts[1:]
+                if not parts:
+                    continue
+                dest = where.joinpath(*parts)
+                if not _inside(dest.parent, where):
+                    raise FetchError("the Node download holds a path that leaves its folder: %s" % member.name[:80])
+                if member.isdir():
+                    dest.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    continue
+                dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                if not _inside(dest.parent, where):
+                    raise FetchError("the Node download holds a path that leaves its folder: %s" % member.name[:80])
+                if member.issym():
+                    if member.linkname.startswith("/") or "\0" in member.linkname \
+                            or not _inside(os.path.normpath(os.path.join(str(dest.parent), member.linkname)), where):
+                        raise FetchError("the Node download holds a link that points outside its folder: %s" % member.name[:80])
+                    _clear(dest)
+                    os.symlink(member.linkname, str(dest))
+                    links.append((dest, member.name))
+                elif member.isreg():
+                    total += member.size
+                    if total > MAX_NODE_UNPACKED:
+                        raise FetchError("the Node download unpacks to more than %d MB" % (MAX_NODE_UNPACKED // (1024 * 1024)))
+                    _clear(dest)
+                    mode = 0o755 if member.mode & 0o111 else 0o644
+                    fd = os.open(str(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                    with os.fdopen(fd, "wb") as out:
+                        shutil.copyfileobj(tar.extractfile(member), out)
+                    os.chmod(str(dest), mode)
+                else:
+                    raise FetchError("the Node download holds something that is not a file, a folder or a link: %s"
+                                     % member.name[:80])
+    except (tarfile.TarError, EOFError, OSError, UnicodeError) as problem:
+        raise FetchError("the Node download could not be unpacked (%s)" % (getattr(problem, "strerror", None)
+                                                                          or type(problem).__name__))
+    for link, name in links:
+        # a link read through other links ends where the files say, not where its words say
+        if not _inside(os.path.realpath(str(link)), where):
+            raise FetchError("the Node download holds a link that points outside its folder: %s" % name[:80])

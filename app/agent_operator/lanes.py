@@ -342,8 +342,12 @@ The first card for you follows. Answer it by these rules."""
 
 def _load_agent_names():
     """The board's own rule for a model's class (agent_names.py, beside this
-    folder), read from its file, so this folder needs nothing on the import path."""
-    spec = importlib.util.spec_from_file_location("facilitator_agent_names", str(HERE.parent / "agent_names.py"))
+    folder, or in it on a paired server, where pairing puts it), read from its
+    file, so this folder needs nothing on the import path."""
+    path = HERE / "agent_names.py"
+    if not path.is_file():
+        path = HERE.parent / "agent_names.py"
+    spec = importlib.util.spec_from_file_location("facilitator_agent_names", str(path))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
