@@ -89,16 +89,16 @@ test("each chip's files are named from the release feed, and the update file is 
   assert.equal(feed.repository, "AsteroidHunter/facilitator");
   const arm = releaseNames("0.4.60", "arm64");
   assert.deepEqual(arm, {
-    tag: "v0.4.60", diskImage: "Facilitator-0.4.60-apple-silicon.dmg", zip: "Facilitator-darwin-arm64-0.4.60.zip",
+    tag: "v0.4.60", diskImage: "Facilitator-0.4.60.dmg", zip: "Facilitator-darwin-arm64.zip",
     updateFile: "Facilitator-darwin-arm64.json",
-    zipUrl: "https://github.com/AsteroidHunter/facilitator/releases/download/v0.4.60/Facilitator-darwin-arm64-0.4.60.zip",
-    updateUrl: "https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator-darwin-arm64.json",
+    zipUrl: "https://github.com/AsteroidHunter/facilitator/releases/download/updates/Facilitator-darwin-arm64.zip",
+    updateUrl: "https://github.com/AsteroidHunter/facilitator/releases/download/updates/Facilitator-darwin-arm64.json",
   });
   const intel = releaseNames("0.4.60", "x64");
   assert.equal(intel.diskImage, "Facilitator-0.4.60-intel.dmg");
-  assert.equal(intel.zip, "Facilitator-darwin-x64-0.4.60.zip");
+  assert.equal(intel.zip, "Facilitator-darwin-x64.zip");
   assert.equal(intel.updateFile, "Facilitator-darwin-x64.json");
-  assert.equal(intel.updateUrl, "https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator-darwin-x64.json");
+  assert.equal(intel.updateUrl, "https://github.com/AsteroidHunter/facilitator/releases/download/updates/Facilitator-darwin-x64.json");
   // the version must be the plain major.minor.patch Squirrel compares
   for (const odd of ["0.4", "v0.4.60", "0.4.60-beta", ""]) assert.throws(() => releaseNames(odd, "arm64"), /not a release version/);
   assert.throws(() => releaseNames("1.2.3", "arm64", { ...feed, zip: "{unknown}.zip" }), /names \{unknown\}/);
@@ -155,8 +155,8 @@ test("the steps run in Apple's order with stand-in commands, each printing one l
   const { runRelease } = await import(RELEASE_MODULE);
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), "release-steps-"));
   const job = { arch: "arm64", version: "0.4.60", app: path.join(dist, "Facilitator.app"), dist,
-                            diskImage: path.join(dist, "Facilitator-0.4.60-apple-silicon.dmg"),
-                            zip: path.join(dist, "Facilitator-darwin-arm64-0.4.60.zip"),
+                            diskImage: path.join(dist, "Facilitator-0.4.60.dmg"),
+                            zip: path.join(dist, "Facilitator-darwin-arm64.zip"),
                             updateFile: path.join(dist, "Facilitator-darwin-arm64.json"), pubDate: "2026-11-08T12:00:00.000Z" };
   try {
     const cases: [Asked, Notary, string[], boolean][] = [
@@ -183,7 +183,7 @@ test("the steps run in Apple's order with stand-in commands, each printing one l
       assert.equal(update.currentRelease, "0.4.60");
       assert.equal(update.releases[0].updateTo.pub_date, job.pubDate);
       assert.deepEqual((lines[10].files as { name: string }[]).map(file => file.name),
-                       ["Facilitator-0.4.60-apple-silicon.dmg", "Facilitator-darwin-arm64-0.4.60.zip", "Facilitator-darwin-arm64.json"]);
+                       ["Facilitator-0.4.60.dmg", "Facilitator-darwin-arm64.zip", "Facilitator-darwin-arm64.json"]);
     }
   } finally {
     fs.rmSync(dist, { recursive: true, force: true });
@@ -241,7 +241,7 @@ test("the disk image background is the pale ground and one grey arrow between th
 
 test("the disk image holds the app on the left and the link to Applications on the right, in a window the background fills", async () => {
   const { diskImageSettings, DISK_IMAGE } = await import(RELEASE_MODULE);
-  const settings = diskImageSettings("/nowhere/Facilitator.app", "/out/Facilitator-0.4.60-apple-silicon.dmg", "/staging/background.png");
+  const settings = diskImageSettings("/nowhere/Facilitator.app", "/out/Facilitator-0.4.60.dmg", "/staging/background.png");
   assert.equal(settings.volume_name, "Facilitator");
   assert.deepEqual(settings.files, [["/nowhere/Facilitator.app", "Facilitator.app"]]);
   assert.deepEqual(settings.symlinks, { Applications: "/Applications" });

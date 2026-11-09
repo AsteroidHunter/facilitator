@@ -141,18 +141,19 @@ interface ReleaseStep {
 }
 
 // the release feed (app/release-feed.json): the repository the release files are
-// published in, the release's tag, each chip's word in a disk image's name, the file
-// name patterns and the two addresses a file is fetched from ({version}, {arch},
-// {chip}, {repository}, {tag} and {file} filled in)
+// published in, a version's release tag, the tag of the one release that holds the
+// updater's files, each chip's ending in a disk image's name, the file name patterns
+// and the address an updater file is fetched from ({version}, {arch}, {suffix},
+// {repository}, {tag}, {update_tag} and {file} filled in)
 interface ReleaseFeed {
   repository: string;
   tag: string;
-  chips: Record<Chip, string>;
+  update_tag: string;
+  suffixes: Record<Chip, string>;
   disk_image: string;
   zip: string;
   update_file: string;
-  latest: string;
-  download: string;
+  update_address: string;
 }
 
 // what a release runs for each of its steps (release.mjs, runRelease): the commands

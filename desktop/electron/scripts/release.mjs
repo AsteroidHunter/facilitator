@@ -164,17 +164,18 @@ function fill(pattern, values) {
 }
 
 // the names of a version's files for a chip, its tag, and the two addresses the app's
-// updater reads: the zip on the version's own release, and the update file on the
-// newest release
+// updater reads: the zip and the update file, both on the one release tagged "updates"
+// (kept apart from the releases people download from, so a fixed address finds them)
 export function releaseNames(version, arch, feed = readFeed()) {
   if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) throw new Error(`${version} is not a release version (major.minor.patch)`);
-  const values = { version, arch, chip: feed.chips[arch], repository: feed.repository };
+  const values = { version, arch, suffix: feed.suffixes[arch], repository: feed.repository,
+                                     update_tag: feed.update_tag };
   const tag = fill(feed.tag, values);
   const diskImage = fill(feed.disk_image, values);
   const zip = fill(feed.zip, values);
   const updateFile = fill(feed.update_file, values);
-  return { tag, diskImage, zip, updateFile, zipUrl: fill(feed.download, { ...values, tag, file: zip }),
-           updateUrl: fill(feed.latest, { ...values, tag, file: updateFile }) };
+  return { tag, diskImage, zip, updateFile, zipUrl: fill(feed.update_address, { ...values, file: zip }),
+           updateUrl: fill(feed.update_address, { ...values, file: updateFile }) };
 }
 
 // the update file, in Squirrel.Mac's static JSON form: it reads the release whose
