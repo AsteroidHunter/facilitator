@@ -83,6 +83,8 @@ test("the four answers: yes and no, no and yes, both yes each go on and name the
       assert.doesNotMatch(text, /(Claude Code|Codex) found\./, "the old check for an installed agent is gone");
       assert.match(text, /\n2\. Python\n/);
       assert.ok(text.indexOf("✓ Packages installed.") < text.indexOf("is ready."), "the download comes after the Python step:\n" + text);
+      for (const name of ready) assert.ok(text.includes(`\r⠋ Downloading Facilitator's copy of ${name}\r✓ Facilitator's copy of ${name} is ready.\n`), `${answers} ${name} turns its spinner line into the tick line:\n${text}`);
+      assert.doesNotMatch(text, /Downloading Facilitator's copy of [A-Za-z ]+\.\n/, "no second, plain line");
     });
   }
 });
@@ -102,8 +104,8 @@ test("input that ends before a key stops setup before anything is changed", asyn
     for (const input of ["", "y"]) {
       const { code, text } = await f.piped([], { input });
       assert.equal(code, 1, text);
-      assert.ok(text.includes("⚠ No answer was read.\n\nRun ./install.sh again in a terminal. Nothing was changed.\n"), text);
-      assert.doesNotMatch(text, /2\. Python/);
+      assert.ok(text.includes("⚠ No answer was read. Nothing was changed.\n"), text);
+      assert.doesNotMatch(text, /2\. Python|install\.sh again|in a terminal/);
     }
     assert.deepEqual(await f.calls(), []);
     await assertNothingChanged(f);
@@ -114,7 +116,9 @@ test("a download that cannot finish stops setup with its reason, and the copies 
   await using({ download: "fails" }, async f => {
     const { code, text } = await f.piped([], { answers: "yy" });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n"), text);
+    assert.doesNotMatch(text, /⠋|\r/, "a pipe gets no spinner and no carriage return");
     assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
     assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex y"]);
   });
@@ -126,6 +130,23 @@ test("a yes that is not signed in stops setup with the line the check gives", as
     assert.equal(code, 1, text);
     assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then run setup again.\n"), text);
     assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+  });
+});
+
+test("piped, each download shows a plain Downloading line then its ready line: no spinner frame, no carriage return", async () => {
+  await using({}, async f => {
+    const { code, text } = await f.piped([], { answers: "yy" });
+    assert.equal(code, 0, text);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n✓ Facilitator's copy of Claude Code is ready.\nDownloading Facilitator's copy of Codex.\n✓ Facilitator's copy of Codex is ready.\n\n3. Mobile app\n"), text);
+    assert.doesNotMatch(text, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|\r/);
+  });
+});
+
+test("on a terminal a failed download clears its spinner line and shows the failure line", async () => {
+  await using({ download: "fails" }, async f => {
+    const { code, text } = await f.terminal([], [], { answers: "yn" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("\r⠋ Downloading Facilitator's copy of Claude Code\r⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
   });
 });
 
@@ -158,7 +179,7 @@ test("a full run with no phone client makes the private environment and the comm
       + "✓ uv found.\n"), text);
     assert.doesNotMatch(text, /runs this setup|only the tests need|--dev/, "a line about the setup's Python or about --dev was printed:\n" + text);
     assert.ok(text.includes("✓ uv found.\n✓ Python 3.14.10 environment ready.\n✓ Packages installed.\n"
-      + "Downloading Facilitator's copy of Claude Code.\n✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
+      + "\r⠋ Downloading Facilitator's copy of Claude Code\r✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
     assert.doesNotMatch(text, /Setting up|Installing the packages|Board settings created|Starting board created/,
       "a line between the two ready lines was printed:\n" + text);
     assert.doesNotMatch(text, /fake uv|Board installed|Config lives beside|Environment created|Packages synced|Wrote run\.config/,
