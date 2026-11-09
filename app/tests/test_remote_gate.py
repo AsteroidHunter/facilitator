@@ -20,6 +20,11 @@ answered by the gate, or refused.
   operator  the key the server's operator joins for reaches the routes marked
             as the operator's, lets its lane's claim go and reads its lane's
             cards, which the gate answers itself
+  seal      the operator's poll and join prove themselves with its operator key
+            over a challenge good once, for its own server alone, and never
+            with the server's key as a bearer; every answer to a call that
+            names its server is sealed with that key, the gate's refusals
+            among them; a server forgotten a moment ago is told so, sealed
   join      the server's key gives the lane its path names a fresh key, a
             wrong one is 401, a lane with a listener or a held card gets no
             key, and a join sees only its own server's lanes; a ready join
@@ -41,10 +46,12 @@ import importlib.util
 import json
 import logging
 import os
+import secrets
 import shutil
 import socket
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -90,10 +97,12 @@ class Seen:
         await send({"type": "http.response.body", "body": json.dumps({"reached": self.name}).encode()})
 
 
-def call(app, method, path, query="", key=None, body=b"", door=True, raw=False):
+def call(app, method, path, query="", key=None, body=b"", door=True, raw=False, headers=None, full=False):
+    named = headers
     headers = [(b"host", b"100.101.102.103:8870")]
     if key is not None:
         headers.append((b"authorization", b"Bearer " + key.encode()))
+    headers += [(k.lower().encode(), v.encode()) for k, v in (named or {}).items()]
     scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(),
              "headers": headers,
              "server": operator_link.SERVER_MARK if door else ("127.0.0.1", server.PORT)}
@@ -112,6 +121,8 @@ def call(app, method, path, query="", key=None, body=b"", door=True, raw=False):
     asyncio.run(app(scope, receive, send))
     status = sent[0]["status"]
     data = b"".join(m.get("body", b"") for m in sent[1:])
+    if full:
+        return status, data, {k.decode().lower(): v.decode() for k, v in sent[0].get("headers") or []}
     if raw:
         return status, data
     return status, json.loads(data) if data else None
@@ -122,11 +133,13 @@ class Gate(unittest.TestCase):
         self.data = Path(tempfile.mkdtemp(prefix="rg-", dir="/tmp"))
         self.server_key = operator_link.new_key()
         self.other_key = operator_link.new_key()
+        # farm is paired with its operator's key; lab is a server paired before there was one
+        self.farm_secret = secrets.token_hex(32)
         operator_link.Store(self.data).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
              "key": operator_link.digest(self.server_key)},
             {"id": "farm", "name": "farm", "home": "/home/you", "top": "/home/you",
-             "key": operator_link.digest(self.other_key)}])
+             "key": operator_link.digest(self.other_key), "operator_key": self.farm_secret}])
         server._remote = operator_link.Remote(self.data, CLONE)
         server._remote.reload()
         server._state = {
@@ -137,7 +150,8 @@ class Gate(unittest.TestCase):
                 {"id": "crops", "name": "crops", "dir": "/home/you/demo", "server": "farm"},
                 {"id": "mine", "name": "mine", "dir": "/Users/you/mine"}],
             "boxes": [{"id": "m1", "owner": "demo"}, {"id": "m2", "owner": "notes"},
-                      {"id": "m3", "owner": "mine"}, {"id": "m4", "owner": "facilitator"}],
+                      {"id": "m3", "owner": "mine"}, {"id": "m4", "owner": "facilitator"},
+                      {"id": "m5", "owner": "crops"}],
             "busy": {"demo": None, "notes": None, "crops": None, "mine": None, "facilitator": None},
             "ack": {},
         }
@@ -145,6 +159,7 @@ class Gate(unittest.TestCase):
             server._register_owner(lane)
             server._waiters[lane] = 0
             server._last_wait[lane] = 0.0
+        server._terminal_heard.clear()      # an agent's join counts it a listener in a terminal from then on
         self.outer = Seen("guards")
         self.routes = Seen("routes")
         self.gate = operator_link.RemoteGate(self.outer, server._RemoteBoard(), routes=self.routes)
@@ -208,24 +223,159 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab"})
         self.assertEqual(self.outer.scopes, [])   # never through the Mac's guard or the phone's gate
 
+    def proving(self, path, asked, sid="farm", secret=None, proof=None):
+        """A call of the server's operator that proves itself, as board.door_post
+        makes it: first with no proof, for a challenge, then proven over it (a
+        poll holds for no time). (status, answer, nonce, raw answer, headers,
+        challenge, raw body) of the second."""
+        from agent_operator import board as wire
+        secret = secret or self.farm_secret
+        raw = json.dumps(asked).encode()
+        query = "hold=0" if path == "/remote/link" else ""
+        target = path + ("?" + query if query else "")
+        nonce = wire.new_nonce()
+        status, data, head = call(self.gate, "POST", path, query, body=raw, full=True,
+                                  headers={wire.SERVER_HEADER: sid, wire.NONCE_HEADER: nonce})
+        self.assertEqual(status, 401, data)
+        challenge = json.loads(data)["challenge"]
+        nonce = wire.new_nonce()
+        proof = proof or wire.door_proof(secret, challenge, nonce, "POST", target, raw)
+        status, data, head = call(self.gate, "POST", path, query, body=raw, full=True,
+                                  headers={wire.SERVER_HEADER: sid, wire.NONCE_HEADER: nonce,
+                                           wire.PROOF_HEADER: challenge + " " + proof})
+        return status, json.loads(data), nonce, data, head, challenge, raw
+
+    def sealed(self, nonce, method, target, status, data, head, secret=None):
+        from agent_operator import board as wire
+        return wire.sealed(secret or self.farm_secret, nonce, method, target, status, data,
+                           head.get("x-facilitator-seal"))
+
     def test_the_servers_operators_key_reaches_the_routes_marked_its_own(self):
-        said = self.join({"board": "demo", "operator": True})[1]
-        self.assertEqual(said["status"], "ready")
-        self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=said["key"]))
-        self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab", "operator": True})
+        status, said, nonce, data, head, _, _ = self.proving("/remote/join", {"board": "crops", "operator": True})
+        self.assertEqual((status, said["status"]), (200, "ready"))
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/join", status, data, head))
+        self.assertTrue(self.reached("GET", "/wait", "owner=crops", key=said["key"]))
+        self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
+                         {"lane": "crops", "server": "farm", "operator": True})
         # it lets its lane's claim go, by the card, and reads its lane's cards, which the gate answers itself
-        self.assertTrue(self.reached("POST", "/release", "box=m1", key=said["key"]))
-        self.assertEqual(call(self.gate, "POST", "/release", "box=m2", key=said["key"])[0], 403)
+        self.assertTrue(self.reached("POST", "/release", "box=m5", key=said["key"]))
+        self.assertEqual(call(self.gate, "POST", "/release", "box=m1", key=said["key"])[0], 403)
         before = len(self.routes.scopes)
         asked = []
         reading = staticmethod(lambda lane: asked.append(lane) or {"busy": {lane: None}, "boxes": []})
         with mock.patch.object(server._RemoteBoard, "lane_cards", reading):
             status, cards = call(self.gate, "GET", "/remote/cards", key=said["key"])
-        self.assertEqual((status, cards, asked), (200, {"busy": {"demo": None}, "boxes": []}, ["demo"]))
+        self.assertEqual((status, cards, asked), (200, {"busy": {"crops": None}, "boxes": []}, ["crops"]))
         self.assertEqual(len(self.routes.scopes), before)
         # an agent's key that joined from a terminal reaches them unmarked
         self.assertTrue(self.reached("GET", "/wait", "owner=notes", key=self.notes))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "notes", "server": "lab"})
+
+    # -- seal
+    def test_the_operator_proves_itself_and_never_with_the_servers_key(self):
+        from agent_operator import board as wire
+        poll = json.dumps({"answers": [], "version": str(operator_link.AGENTS_VERSION)}).encode()
+        # the server's key as a bearer opens neither the poll nor an operator's join of a server whose
+        # operator has a key of its own; an agent's join with it still works
+        self.assertEqual(call(self.gate, "POST", "/remote/link", "hold=0", key=self.other_key, body=poll)[0], 403)
+        refused = call(self.gate, "POST", "/remote/join", key=self.other_key,
+                       body=json.dumps({"board": "crops", "operator": True}).encode())
+        self.assertEqual(refused[0], 403)
+        self.assertNotIn("key", refused[1])
+        self.assertEqual(call(self.gate, "POST", "/remote/join", key=self.other_key,
+                              body=json.dumps({"board": "crops"}).encode())[1]["status"], "ready")
+        # a proven poll is answered, sealed, with the next challenge
+        status, said, nonce, data, head, challenge, raw = self.proving("/remote/link", {"answers": [], "version": "17"})
+        self.assertEqual(status, 200, said)
+        self.assertTrue(operator_link.CHALLENGE_SHAPE.fullmatch(said["challenge"]))
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/link?hold=0", status, data, head))
+        self.assertFalse(self.sealed(nonce, "POST", "/remote/link?hold=0", status, data, head, secret="f" * 64))
+        self.assertTrue(server._remote.starts_agents("farm"))
+        # the same call made again, challenge and proof and all, is refused: a challenge is good once
+        again = call(self.gate, "POST", "/remote/link", "hold=0", body=raw, full=True,
+                     headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce,
+                              wire.PROOF_HEADER: challenge + " " + wire.door_proof(
+                                  self.farm_secret, challenge, nonce, "POST", "/remote/link?hold=0", raw)})
+        self.assertEqual(again[0], 401)
+        # a wrong proof, a proof made with another key, and a challenge made for another server are refused
+        for proof in ("0" * 64, None):
+            with self.subTest(proof=proof):
+                got = self.proving("/remote/join", {"board": "crops", "operator": True},
+                                   secret=None if proof else "f" * 64, proof=proof)
+                self.assertEqual(got[0], 401)
+                self.assertNotIn("key", got[1])
+        made_for_lab = server._remote.mac_challenge("lab")
+        nonce = wire.new_nonce()
+        body = json.dumps({"board": "crops", "operator": True}).encode()
+        got = call(self.gate, "POST", "/remote/join", body=body, headers={
+            wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce, wire.PROOF_HEADER: made_for_lab + " " + wire.door_proof(
+                self.farm_secret, made_for_lab, nonce, "POST", "/remote/join", body)})
+        self.assertEqual(got[0], 401)
+        # lab has no operator key: nothing proves itself for it
+        self.assertEqual(call(self.gate, "POST", "/remote/link", "hold=0", body=poll,
+                              headers={wire.SERVER_HEADER: "lab", wire.NONCE_HEADER: wire.new_nonce()})[0], 401)
+
+    def test_every_answer_to_a_call_naming_the_server_is_sealed(self):
+        from agent_operator import board as wire
+        key = self.proving("/remote/join", {"board": "crops", "operator": True})[1]["key"]
+        for method, path, query, used, status in (
+                ("GET", "/wait", "owner=crops", key, 200),           # a route's own answer
+                ("GET", "/remote/lane", "", key, 200),               # the gate's own
+                ("GET", "/wait", "owner=demo", key, 403),            # another lane
+                ("GET", "/state", "", key, 403),                     # not an agent's
+                ("GET", "/wait", "owner=crops", "made-up-key", 401)):  # a key the board no longer takes
+            with self.subTest(path=path, status=status):
+                nonce = wire.new_nonce()
+                got = call(self.gate, method, path, query, key=used, full=True,
+                           headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce})
+                self.assertEqual(got[0], status)
+                target = path + ("?" + query if query else "")
+                self.assertTrue(self.sealed(nonce, method, target, got[0], got[1], got[2]))
+                # bound to its call: not good for another nonce or another path
+                self.assertFalse(self.sealed(wire.new_nonce(), method, target, got[0], got[1], got[2]))
+                self.assertFalse(self.sealed(nonce, method, target + "x", got[0], got[1], got[2]))
+        # a lane's key named with another server is not taken
+        nonce = wire.new_nonce()
+        got = call(self.gate, "GET", "/wait", "owner=crops", key=key, full=True,
+                   headers={wire.SERVER_HEADER: "lab", wire.NONCE_HEADER: nonce})
+        self.assertEqual(got[0], 401)
+        # with no nonce, nothing is sealed
+        got = call(self.gate, "GET", "/remote/lane", key=key, full=True, headers={wire.SERVER_HEADER: "farm"})
+        self.assertEqual(got[0], 200)
+        self.assertNotIn("x-facilitator-seal", got[2])
+
+    def test_a_forgotten_server_is_told_so_sealed_until_it_is_paired_again(self):
+        from agent_operator import board as wire
+
+        def asked():
+            nonce = wire.new_nonce()
+            got = call(self.gate, "POST", "/remote/link", body=b"{}", full=True,
+                       headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce})
+            return got[0], json.loads(got[1]), self.sealed(nonce, "POST", "/remote/link", *got)
+
+        self.assertTrue(server._remote.forget_server("farm"))
+        self.assertEqual(asked(), (401, {"error": "this server was forgotten: pair it again", "forgotten": True}, True))
+        kept = json.loads((self.data / "remote" / "forgotten.json").read_text())
+        self.assertEqual(kept, {"servers": {"farm": self.farm_secret}})
+        self.assertEqual(os.stat(self.data / "remote" / "forgotten.json").st_mode & 0o077, 0)
+        # after the board restarts too
+        server._remote.stop()
+        server._remote = operator_link.Remote(self.data, CLONE)
+        server._remote.reload()
+        self.assertEqual(asked()[1].get("forgotten"), True)
+        # a server forgotten with no operator key of its own is not kept
+        self.assertTrue(server._remote.forget_server("lab"))
+        self.assertEqual(json.loads((self.data / "remote" / "forgotten.json").read_text())["servers"],
+                         {"farm": self.farm_secret})
+        # paired again, it is a server again: its new key proves it, the old one is over
+        code = server._remote.new_code("farm")
+        status, paired = server._remote.pair(code, {"home": "/home/you", "top": "/home/you"})
+        self.assertEqual((status, paired["server"]), (200, "farm"))
+        self.assertEqual(json.loads((self.data / "remote" / "forgotten.json").read_text())["servers"], {})
+        status, said, nonce, data, head, _, _ = self.proving("/remote/link", {"answers": []},
+                                                             secret=paired["operator_key"])
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("forgotten", said)
 
     def test_a_missing_wrong_or_replaced_key_is_refused(self):
         self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo")[0], 401)
@@ -471,6 +621,8 @@ class Gate(unittest.TestCase):
             call(self.gate, "POST", "/remote/pair", key="MADE-UPCO-DEXX", body=body)
             paired = call(self.gate, "POST", "/remote/pair", key=code, body=body)[1]
             call(self.gate, "POST", "/remote/link", "hold=0", key=paired["key"], body=b'{"answers": []}')
+            self.proving("/remote/join", {"board": "crops", "operator": True})
+            self.proving("/remote/join", {"board": "crops", "operator": True}, secret="f" * 64)
             server._remote.status()
         finally:
             log.removeHandler(handler)
@@ -482,7 +634,8 @@ class Gate(unittest.TestCase):
         self.assertIn("remotejoin", text)
         self.assertIn("remotepaired", text)
         for secret in (self.server_key, self.other_key, self.demo, self.notes, said["key"], paired["key"],
-                       "made-up-key", "made-up-server-key", code, code.replace("-", ""), "MADE-UPCO-DEXX"):
+                       "made-up-key", "made-up-server-key", code, code.replace("-", ""), "MADE-UPCO-DEXX",
+                       self.farm_secret, paired["operator_key"]):
             self.assertNotIn(secret, text)
             self.assertNotIn(operator_link.digest(secret), text)
 

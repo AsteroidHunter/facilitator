@@ -399,9 +399,12 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertIn("Connected to your board.", shown)
         top = self.home / ".facilitator"
         server_key = (top / "server.key").read_text().strip()
+        operator_key = (top / "operator.key").read_text().strip()
+        self.assertRegex(operator_key, r"^[0-9a-f]{64}$")
         self.assertNotIn(server_key, shown + paired.stdout)
-        self.assertEqual((self.mode(top), self.mode(top / "server.key"), self.mode(top / "agents")),
-                         (0o700, 0o600, 0o700))
+        self.assertNotIn(operator_key, shown + paired.stdout)
+        self.assertEqual((self.mode(top), self.mode(top / "server.key"), self.mode(top / "operator.key"),
+                          self.mode(top / "agents")), (0o700, 0o600, 0o600, 0o700))
         for rel in ("skill/.agents/skills/facilitator/SKILL.md", "skill/.agents/skills/facilitator/scripts/onboard.py",
                     "skill/.agents/skills/facilitator/scripts/onboard",
                     "operator/agent_operator.py", "operator/board.py", "operator/folders.py", "operator/remote.json",
@@ -540,10 +543,10 @@ class ServerEndToEnd(unittest.TestCase):
         text = "".join(p.read_text(errors="replace") for p in self.logs.glob("*") if p.is_file())
         self.assertIn("remotepaired", text)
         self.assertIn("remotelink", text)
-        for secret in (server_key, agent_key, code, code.replace("-", "")):
+        for secret in (server_key, operator_key, agent_key, code, code.replace("-", "")):
             self.assertNotIn(secret, text)
         link_log = (top / "operator.log").read_text()
-        for secret in (server_key, agent_key, str(self.relay.port)):
+        for secret in (server_key, operator_key, agent_key, str(self.relay.port)):
             self.assertNotIn(secret, link_log)
 
 

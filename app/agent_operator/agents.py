@@ -151,6 +151,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -244,11 +245,15 @@ _signed_in_lock = threading.Lock()
 class AgentUnavailable(Exception):
     """The agent cannot be started here; the message says why, in plain words.
     kind: "node" (no Node new enough), "install" (the package could not be
-    installed), "sign-in" (not signed in the one way allowed), or None."""
+    installed), "sign-in" (not signed in the one way allowed), or None.
+    programs: for a sign-in, the program whose sign-in was read, {"claude" or
+    "codex": its path}, which a paired server's card names its fix by
+    (server_words)."""
 
-    def __init__(self, message, kind=None):
+    def __init__(self, message, kind=None, programs=None):
         super().__init__(message)
         self.kind = kind
+        self.programs = dict(programs or {})
 
 
 # ---- Node ---------------------------------------------------------------------------
@@ -631,22 +636,39 @@ def _ask_codex_sign_in(program, environ, seconds):
 
 
 # the sign-in refusals' fixes and their place, as a paired server's operator words them for a
-# card (server_words): the person signs in on that server, not on the Mac the card is read on
+# card (server_words): the person signs in on that server, not on the Mac the card is read on,
+# and with Facilitator's own copy there, named by its path, since that copy is on no PATH there
+# and the person may have no claude or codex of their own on it
 CLAUDE_FIX = "Sign in with a Claude plan: run claude auth login."
 CODEX_FIX = "Sign in with ChatGPT: run codex login."
-CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run claude auth login."
-CODEX_FIX_ON = "Log in to %s and sign in there with ChatGPT: run codex login."
+CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run %s auth login."
+CODEX_FIX_ON = "Log in to %s and sign in there with ChatGPT: run %s login."
 HERE_WORDS = "on this machine"
 
 
-def server_words(text, name):
+def typed_path(path):
+    """A program's path as the person types it in a shell on that machine: ~
+    for this account's home, and quoted where the shell would read it otherwise."""
+    text = str(path)
+    home = os.path.expanduser("~").rstrip("/")
+    if home and text.startswith(home + "/"):
+        return "~/" + shlex.quote(text[len(home) + 1:])
+    return shlex.quote(text)
+
+
+def server_words(text, name, programs=None):
     """A refusal's words as a paired server's card says them, name being the
-    server's name on the board: "on this machine" names the server, each
-    sign-in's fix says to log in there, and the server's own Node lines name
-    it. Every other word is the Mac's."""
+    server's name on the board and programs the refusal's (AgentUnavailable):
+    "on this machine" names the server, each sign-in's fix says to log in there
+    and run Facilitator's copy that refused, by its path, and the server's own
+    Node lines name it. Every other word is the Mac's."""
     name = str(name or "").strip() or NODE_SERVER
-    return (text.replace(CLAUDE_FIX, CLAUDE_FIX_ON % name).replace(CODEX_FIX, CODEX_FIX_ON % name)
-            .replace(HERE_WORDS, "on " + name).replace(NODE_SERVER, name))
+    programs = programs or {}
+    if programs.get("claude"):
+        text = text.replace(CLAUDE_FIX, CLAUDE_FIX_ON % (name, typed_path(programs["claude"])))
+    if programs.get("codex"):
+        text = text.replace(CODEX_FIX, CODEX_FIX_ON % (name, typed_path(programs["codex"])))
+    return text.replace(HERE_WORDS, "on " + name).replace(NODE_SERVER, name)
 
 
 # ---- starting -------------------------------------------------------------------------
@@ -702,7 +724,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
                                        % (label, " or ".join(platform_names())))
             why = read_sign_in(claude, environ)
             if why is not None:
-                raise AgentUnavailable(why, "sign-in")
+                raise AgentUnavailable(why, "sign-in", {"claude": str(claude)})
         if entry.get("codex_native"):
             codex = codex_native(entry, where)
             if codex is None:
@@ -710,7 +732,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
                                        % (label, " or ".join(platform_names())))
             why = read_codex_sign_in(codex, environ)
             if why is not None:
-                raise AgentUnavailable(why, "sign-in")
+                raise AgentUnavailable(why, "sign-in", {"codex": str(codex)})
             # codex-acp starts process.execPath with codex.js unless CODEX_PATH names the program,
             # which under the Mac app's own Node is the app's helper; the two MANAGED variables are
             # the ones bin/codex.js itself sets for an npm install. Never from the environment.
@@ -871,7 +893,10 @@ def choose(table=None, environ=None, base=None, folder=None, root=None, host=Fal
             raise AgentUnavailable(_server_node(seen), "node")
         raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,
                                         several=True), "node")
+    programs = {}
+    for _, _, refused in reasons:
+        programs.update(refused.programs)
     raise AgentUnavailable("\n".join([NEITHER % (", ".join(labels[:-1]), labels[-1])]
                                      + [NEITHER_REASON % refused for _, _, refused in reasons]),
-                           kinds.pop() if len(kinds) == 1 else None)
+                           kinds.pop() if len(kinds) == 1 else None, programs)
 

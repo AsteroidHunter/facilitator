@@ -3,8 +3,8 @@
 
 A process of the owner's own account on this server, started by the setup
 program (pair.py) and by the agent's helper whenever it is not running. It
-connects out to the board's agent door over the tailnet with this server's key
-and holds a short poll there (board.py); on a poll the board hands it the
+connects out to the board's agent door over the tailnet and holds a short poll
+there (board.py); on a poll the board hands it the
 folder picker's questions about this server, and the next poll carries the
 answers back (folders.py). It answers three questions and no others: a
 folder's subfolders, a new folder, and a folder's real path with its
@@ -14,7 +14,11 @@ picker. On a server it runs no command and reads no file but the few git keeps
 to say where a repository is. While the board cannot be reached it tries again,
 sooner at first and then every 15 seconds; nothing else on this server
 depends on it. Each poll also tells the board which version of the operator
-this is.
+this is. It sends no key: while this server's Tailscale is down or logged out,
+its calls for the Mac's tailnet address go out by the server's own route, to
+whoever holds that address there. It proves it holds operator.key, the key
+pairing wrote for it and the board keeps, and acts on no answer that does not
+carry the board's seal made with that key, as on the Mac (board.door_post).
 
     python3 agent_operator.py start     run in the background, one per account
     python3 agent_operator.py stop      stop it
@@ -59,8 +63,9 @@ A server's operator of this version starts the agents of that server's
 projects the same way (lanes.py, on a paired server): the answer to its poll at
 the agent door names the server's wanted lanes, the board sending them only to
 an operator of a version that starts agents (VERSION, which each poll carries);
-it joins each one with the server's key and works it with the lane's own key
-(door.py, keys in lanes/ here), and starts each agent's program itself, on the
+it joins each one with a join that proves itself and works it with the lane's
+own key (door.py, keys in lanes/ here), every answer sealed, and starts each
+agent's program itself, on the
 Node it downloaded (below) and no other. Its record is agents.json here. While
 its downloads still run no agent starts, with nothing posted; a start refused
 for want of Node starts them again. It writes no limits file.
@@ -72,15 +77,17 @@ unpacked) into node/ here, and then Facilitator's copy of each agent the Mac's
 setup chose (agents/chosen.json, which pairing writes), through the same installer
 the Mac uses (agents.install), into agents/. How far each one is, and why one
 failed, goes in operator.state ("downloads") and is what `status` says. A start
-finds what is done and downloads only what is missing. When the board no longer
-knows this server's key (the server was forgotten), node/, agents/ and lanes/ are
-removed.
+finds what is done and downloads only what is missing. When the board says, in an
+answer it sealed, that it forgot this server, the agents are ended and then node/,
+agents/ and lanes/ are removed.
 FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
-in ~/.facilitator, for this account alone: the server's key (server.key), the
-lock that keeps it to one (operator.lock), what it last heard (operator.state)
-and a short log (operator.log), which never holds a key or an address. Runs on
+in ~/.facilitator, for this account alone: the key it shares with the board
+(operator.key, which pairing writes; the server's own key, server.key, is for
+agents in a terminal there, and this never reads it), the lock that keeps it to
+one (operator.lock), what it last heard (operator.state) and a short log
+(operator.log), which never holds a key or an address. Runs on
 python3 3.7 and newer, standard library only."""
 
 import fcntl
@@ -99,7 +106,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, post,  # noqa: E402
+from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, door_post,  # noqa: E402
                    read_secret, sealed_post)
 from folders import OPS, answer  # noqa: E402
 
@@ -125,7 +132,7 @@ STOP_WAIT = 15                 # seconds a stop waits for the operator to end, a
 
 def record():
     """On a server: remote.json beside this program, {server, name, board, home},
-    home being ~/.facilitator. On the Mac (--folder): mac.json in that folder,
+    server being its id on the board and home ~/.facilitator. On the Mac (--folder): mac.json in that folder,
     {board, key[, agent_host]}, made by the facilitator command, as {board, home,
     key, mac, agent_host}: agent_host is the socket of the app's agent host, from
     mac.json, else from FACILITATOR_AGENT_HOST, else None (no app: the operator
@@ -145,7 +152,8 @@ def record():
             host = os.environ.get("FACILITATOR_AGENT_HOST") or None
             host = host if host and host.startswith("/") else None
         return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True, "agent_host": host}
-    if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/"):
+    if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/") \
+            or not isinstance(rec.get("server"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", rec["server"]):
         return None
     return rec
 
@@ -302,10 +310,13 @@ def server_lanes(rec):
     except ImportError:
         note(rec, "the files that run agents are missing here: pair this server again")
         return None
-    door = door_module.Door(rec["board"], files(rec)["key"], HERE, note=lambda words: note(rec, words))
+    door = door_module.Door(rec["board"], rec["server"], files(rec)["secret"], HERE,
+                            note=lambda words: note(rec, words))
     fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
+    # host: never the Mac app's agent host, whatever FACILITATOR_AGENT_HOST says here; the operator starts
+    # the programs itself, on the downloaded Node
     return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
-                              node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
+                              host=lambda: None, node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
                               node_failed=node_failed, fetch=fetch_again)
 
 
@@ -404,28 +415,22 @@ def make_secret(path):
     return key
 
 
-def read_key(rec):
-    try:
-        return files(rec)["key"].read_text().strip()
-    except OSError:
-        return ""
-
-
 def run(rec, lanes=None, stopping=None):
-    """The operator itself. On a server it ends when the board refuses its key; on
-    the Mac it never does: it keeps trying, and acts only on answers the board
-    sealed. It also holds the agents it starts (lanes.Lanes, on a server
-    server_lanes), which are ended when it ends. lanes and stopping are for a
-    test that runs it in a thread of its own: its own Lanes, and an event that
-    ends it."""
+    """The operator itself. On a server it ends when the board says, in an answer
+    it sealed, that it forgot this server; on the Mac it never does: it keeps
+    trying. On both it acts only on answers the board sealed. It also holds the
+    agents it starts (lanes.Lanes, on a server server_lanes), which are ended
+    when it ends, before a forgotten server's downloads are removed. lanes and
+    stopping are for a test that runs it in a thread of its own: its own Lanes,
+    and an event that ends it."""
     mac = bool(rec.get("mac"))
     lock = take_lock(rec)
     if lock is None:
         print("Already running for this account.")
         return 0
     try:
-        if not mac and not read_key(rec):
-            note(rec, "no server key here: pair this server again")
+        if not mac and not read_secret(files(rec)["secret"]):
+            note(rec, "no operator key here: pair this server again")
             write_state(rec, False, refused=True)
             return 1
         if mac:
@@ -445,20 +450,28 @@ def run(rec, lanes=None, stopping=None):
                 # the chosen agents' copies a new pin or a cut-off download left missing; on a server the
                 # downloads below do this
                 lanes.finish_installs()
+        forgotten = threading.Event()
         try:
-            return poll_loop(rec, mac, lanes, stopping)
+            return poll_loop(rec, mac, lanes, stopping, forgotten)
         finally:
             if lanes is not None:
                 lanes.close_all()
+            if forgotten.is_set():
+                # the agents are ended first, above, so none works on with what they run on removed under it
+                remove_downloads()
+                DOWNLOADS.clear()
     finally:
         os.close(lock)
 
 
-def poll_loop(rec, mac, lanes, stopping):
+def poll_loop(rec, mac, lanes, stopping, forgotten=None):
+    """Polls until stopping is set, or on a server until the board says, sealed,
+    that it forgot this server: forgotten is then set (when given), and 1 is
+    returned, for run to remove the downloads once the agents are ended."""
     LIVE["rec"] = rec
     note(rec, "started")
     connected, tries, answers = None, 0, []
-    challenge, again = None, False     # on the Mac: what the next poll proves itself over
+    challenge, again = None, False     # what the next poll proves itself over
     downloads_started = False    # on a server: the downloads start once, at the first answer that proves its key
 
     def trouble(words, refused=False):
@@ -481,9 +494,10 @@ def poll_loop(rec, mac, lanes, stopping):
                 trouble("the operator's key could not be read or made; trying again")
                 continue
         else:
-            key = read_key(rec)
+            # the key shared with the board, read afresh: pairing again writes a new one
+            key = read_secret(files(rec)["secret"])
             if not key:
-                trouble("no agent key to read yet; trying again")
+                trouble("no operator key to read yet; trying again")
                 continue
         target = "/operator/poll" if mac else "/remote/link"
         body = {"answers": answers, "version": VERSION}
@@ -491,35 +505,37 @@ def poll_loop(rec, mac, lanes, stopping):
             if mac:
                 status, said, proven = sealed_post(rec["board"], target, key, challenge, body, HOLD + SLACK)
             else:
-                status, said = post(rec["board"].rstrip("/") + target, key, body, HOLD + SLACK)
+                status, said, proven = door_post(rec["board"], target, rec["server"], key, challenge, body,
+                                                 HOLD + SLACK)
         except Unreachable as problem:
             trouble("the board cannot be reached (" + str(problem) + "); trying again")
             continue
-        if mac:
-            # nothing in an answer the board did not seal is acted on: a program
-            # that took the board's port while the board was down cannot make
-            # this do anything
-            if not proven:
-                trouble("an answer on the board's port could not be checked as your board's, "
-                        "so nothing in it was done; trying again")
-                continue
-            given = said.get("challenge") if isinstance(said, dict) else None
-            challenge = given if isinstance(given, str) and CHALLENGE_SHAPE.fullmatch(given) else None
-            if status == 401 and challenge is not None and not again:
-                again = True     # the board's first challenge, since it started or since this was away
-                continue
-            again = False
+        # nothing in an answer the board did not seal is acted on: a program that took the board's port
+        # while the board was down, or, on a server whose Tailscale is down, whoever holds the Mac's tailnet
+        # address on its network, cannot make this do anything
+        if not proven:
+            trouble(("an answer on the board's port could not be checked as your board's, " if mac else
+                     "an answer at the board's address could not be checked as your board's, ")
+                    + "so nothing in it was done; trying again")
+            continue
+        given = said.get("challenge") if isinstance(said, dict) else None
+        challenge = given if isinstance(given, str) and CHALLENGE_SHAPE.fullmatch(given) else None
+        if status == 401 and challenge is not None and not again:
+            again = True     # the board's first challenge, since it started or since this was away
+            continue
+        again = False
         if status == 401:
-            if mac:
-                trouble("the board turned away this operator's proof; trying again", refused=True)
-                continue
-            note(rec, "the board no longer knows this server's key: pair this server again")
-            if read_key(rec) == key:
-                # forgotten, not paired again (a new pairing has written another key by now)
-                remove_downloads()
-                DOWNLOADS.clear()
-            write_state(rec, False, refused=True)
-            return 1
+            if not mac and isinstance(said, dict) and said.get("forgotten") is True:
+                note(rec, "the board no longer knows this server: pair this server again")
+                if read_secret(files(rec)["secret"]) == key and forgotten is not None:
+                    # forgotten, not paired again (a new pairing has written another key by now): the
+                    # download stops between items, and run removes what it brought once the agents end
+                    FORGOTTEN.set()
+                    forgotten.set()
+                write_state(rec, False, refused=True)
+                return 1
+            trouble("the board turned away this operator's proof; trying again", refused=True)
+            continue
         if status != 200 or not isinstance(said, dict):
             trouble("the board answered a poll with " + str(status) + "; trying again")
             continue
@@ -540,8 +556,7 @@ def poll_loop(rec, mac, lanes, stopping):
             if found is not None:
                 answers.append(found)
         if lanes is not None:
-            # the projects whose agent is to start by itself: on the Mac in an answer the board sealed alone,
-            # on a server in the door's answer to the server's key
+            # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0
 

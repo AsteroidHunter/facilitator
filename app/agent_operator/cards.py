@@ -101,7 +101,9 @@ header, never through a proxy, which would be handed the key. Given the file
 of the key the operator shares with the board (seal_file), each call carries a
 new nonce and its answer must carry the board's seal (board.py): one that does
 not is a BoardError, so no card a program on the board's port made up while
-the board was down is handed to an agent.
+the board was down is handed to an agent. On a paired server the same holds at
+the agent door (door.py), where whoever holds the Mac's tailnet address while
+the server's Tailscale is down could answer.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -194,12 +196,14 @@ class Board:
     (door.py). base and key_file may each be a function returning the current
     one, for a board that can move to another port or make a new key while the
     operator runs. seal_file, when given, is the file of the key the operator
-    shares with the board: every answer must then carry the board's seal."""
+    shares with the board: every answer must then carry the board's seal.
+    headers are sent with every call besides (on a server, its id)."""
 
-    def __init__(self, base, key_file, seal_file=None):
+    def __init__(self, base, key_file, seal_file=None, headers=None):
         self._base = base
         self._key_file = key_file
         self._seal_file = seal_file
+        self._headers = dict(headers or {})
         self._calls = set()
         self._lock = threading.Lock()
         self.aborted = False
@@ -222,7 +226,7 @@ class Board:
         base = self._base() if callable(self._base) else self._base
         where = urllib.parse.urlsplit(base)
         path = route + ("?" + urllib.parse.urlencode(query) if query else "")
-        headers = {"Authorization": "Bearer " + self._key()}
+        headers = {**self._headers, "Authorization": "Bearer " + self._key()}
         secret = nonce = None
         if self._seal_file is not None:
             secret = read_secret(self._seal_file)

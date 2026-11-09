@@ -410,11 +410,12 @@ class Refusal(Exception):
     step that refused it: agents.AgentUnavailable's kinds ("node", "install",
     "sign-in"), "folder", "stopped" for a program that did not get as far as
     listening, or None. gone: the agent no longer knows the conversation it was
-    to pick up."""
+    to pick up. programs: a sign-in's programs (agents.AgentUnavailable)."""
 
-    def __init__(self, message, kind=None, gone=False):
+    def __init__(self, message, kind=None, gone=False, programs=None):
         super().__init__(message)
         self.kind, self.gone = kind, gone
+        self.programs = dict(programs or {})
 
 
 def private_write(path, text):
@@ -853,7 +854,7 @@ class Orchestrator:
                                                   folder=self.owner.folder, host=self.hosted is not None,
                                                   node_from=getattr(self.owner, "node_from", None))
         except agents.AgentUnavailable as refused:
-            raise Refusal(str(refused), refused.kind)
+            raise Refusal(str(refused), refused.kind, programs=refused.programs)
         self.program_folder = str(where) if where is not None else None
         self.launched = True
         return argv, {**env, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
@@ -1866,7 +1867,8 @@ class Lanes:
     is installed into folder's agents/ the first time it is needed (agents.py).
     host is the socket of the Mac app's agent host that runs the agents, or a
     function giving it now (None when the operator starts them itself); left
-    out, FACILITATOR_AGENT_HOST in environ names it (host_socket). need_host is
+    out, FACILITATOR_AGENT_HOST in environ names it (host_socket). A server's
+    operator gives a function that names none, so it never reads that. need_host is
     the Mac operator's: with no host named, no agent starts, and none is brought
     back, and nothing is posted, until one is (a test and a server's operator
     start the programs themselves).
@@ -2286,7 +2288,8 @@ class Lanes:
                         again = bool(self._fetch())
                     except Exception as problem:
                         self.note("could not start the downloads again: %s" % type(problem).__name__)
-        out = Refusal(agents.server_words(text, self.machine), refused.kind, refused.gone)
+        out = Refusal(agents.server_words(text, self.machine, refused.programs), refused.kind, refused.gone,
+                      refused.programs)
         out.again = again
         return out
 
@@ -2451,7 +2454,7 @@ class Lanes:
                 agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
                                       host=self.host_socket() is not None, node_from=self.node_from)
             except agents.AgentUnavailable as refused:
-                raise Refusal(str(refused), refused.kind)
+                raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
             raise Refusal("this operator does not know an agent called %s" % json.dumps(agent[:40]))
         if len(model) > MODEL_MAX or _control(model):

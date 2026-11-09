@@ -563,17 +563,17 @@ class Operator(unittest.TestCase):
         (self.folder / "agents" / "claude" / "package.json").write_text("{}")
 
     def run_refused(self, key_after=None):
-        """run() on a server whose key the board refuses, without its download."""
+        """run() on a server the board says, sealed, it forgot, without its download."""
         top = Path(self.rec["home"])
-        (top / "server.key").write_text("old-key\n")
+        (top / "operator.key").write_text("a1" * 32 + "\n")
         self.populate()
 
-        def refuse(url, key, body, seconds):
+        def refuse(base, target, server, secret, challenge, body, seconds):
             if key_after:
-                (top / "server.key").write_text(key_after + "\n")
-            return 401, {"error": "no"}
+                (top / "operator.key").write_text(key_after + "\n")
+            return 401, {"error": "this server was forgotten: pair it again", "forgotten": True}, True
 
-        with mock.patch.object(agent_operator, "post", refuse), mock.patch.object(agent_operator, "download"):
+        with mock.patch.object(agent_operator, "door_post", refuse), mock.patch.object(agent_operator, "download"):
             self.assertEqual(agent_operator.run(self.rec), 1)
 
     def test_a_forgotten_server_waits_for_a_running_install_and_the_download_stops(self):
@@ -641,13 +641,13 @@ class Operator(unittest.TestCase):
         self.assertTrue(self.folder.is_dir())
 
     def test_a_server_paired_again_does_not(self):
-        self.run_refused(key_after="new-key")
+        self.run_refused(key_after="b2" * 32)
         self.assertTrue((self.folder / "node" / "v22.1.1").is_dir())
         self.assertTrue((self.folder / "agents" / "claude" / self.CURRENT_PIN).is_dir())
 
     def test_the_poll_does_not_wait_for_the_download(self):
         top = Path(self.rec["home"])
-        (top / "server.key").write_text("key\n")
+        (top / "operator.key").write_text("a1" * 32 + "\n")
         release = threading.Event()
         started = threading.Event()
 
@@ -657,22 +657,22 @@ class Operator(unittest.TestCase):
 
         polls = []
 
-        def poll(url, key, body, seconds):
+        def poll(base, target, server, secret, challenge, body, seconds):
             polls.append(time.monotonic())
-            return (200, {}) if len(polls) == 1 else (401, {})
+            return (200, {}, True) if len(polls) == 1 else (401, {"error": "this server was forgotten: pair it again", "forgotten": True}, True)
 
         self.addCleanup(release.set)
-        with mock.patch.object(agent_operator, "post", poll), mock.patch.object(agent_operator, "download", slow):
+        with mock.patch.object(agent_operator, "door_post", poll), mock.patch.object(agent_operator, "download", slow):
             began = time.monotonic()
             self.assertEqual(agent_operator.run(self.rec), 1)
         self.assertTrue(started.wait(5))
         self.assertLess(time.monotonic() - began, 5)
-        self.assertEqual(len(polls), 2)     # the first answer proved the key and started the download
+        self.assertEqual(len(polls), 2)     # the first sealed answer started the download
 
     def test_a_refused_key_never_starts_the_download(self):
         top = Path(self.rec["home"])
-        (top / "server.key").write_text("key\n")
-        with mock.patch.object(agent_operator, "post", lambda *a, **k: (401, {"error": "no"})), \
+        (top / "operator.key").write_text("a1" * 32 + "\n")
+        with mock.patch.object(agent_operator, "door_post", lambda *a, **k: (401, {"error": "this server was forgotten: pair it again", "forgotten": True}, True)), \
                 mock.patch.object(agent_operator, "download") as download:
             self.assertEqual(agent_operator.run(self.rec), 1)
         time.sleep(0.2)
@@ -706,9 +706,9 @@ class Operator(unittest.TestCase):
 
     def test_the_test_switch_keeps_an_operator_off_the_network(self):
         top = Path(self.rec["home"])
-        (top / "server.key").write_text("key\n")
+        (top / "operator.key").write_text("a1" * 32 + "\n")
         with mock.patch.dict(os.environ, {"FACILITATOR_TEST_NO_DOWNLOADS": "1"}), \
-                mock.patch.object(agent_operator, "post", lambda *a, **k: (401, {})), \
+                mock.patch.object(agent_operator, "door_post", lambda *a, **k: (401, {"error": "this server was forgotten: pair it again", "forgotten": True}, True)), \
                 mock.patch.object(agent_operator, "download") as download:
             agent_operator.run(self.rec)
         download.assert_not_called()

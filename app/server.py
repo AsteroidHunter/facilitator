@@ -1214,25 +1214,29 @@ Endpoints:
                                read. Local only; the code is kept as its hash
                                and never written to the log
   POST /remote/forget?server=S -> the server off this board, its lanes' keys
-                               with it. {ok}. Local only
+                               with it, its operator key kept in
+                               data/remote/forgotten.json to seal the answer
+                               that tells its operator so. {ok}. Local only
   The folder picker lists each server beside this Mac (see /machines, /dirs
   and /mkdir). /state carries remote: {servers: {id: {name, up, faded[,
   outdated]}}}, and the phone's live section the same on every reading:
   faded once a server has gone unheard FADE_AFTER (30) seconds, which is when
   the pages fade that server's projects, and outdated (only when true) while
-  the server's operator, by its last poll, is too old to start agents, which
-  is when the pages say to pair it again. A request through the door is
-  decided by RemoteGate before anything here sees it: GET /remote/setup is
-  the setup program, with the SHA-256 of a pairing's files written in
-  (operator_link.setup_program), POST /remote/pair trades a code for the
-  server's key, POST
-  /remote/link is the link's poll, answered {asks, wanted} for an operator
-  that starts agents (operator_link.AGENTS_VERSION and later), wanted being
-  that server's lanes whose agent it starts by itself, as /operator/poll's,
-  and {asks} for an older one, POST /remote/join with the server's key
-  gives an agent its lane's key and the first word of the profile's name
-  (none for no name), and {"operator": true} in its body gives the server's
-  operator a key marked its own, GET /remote/lane answers that lane's busy
+  agents start by themselves (AUTOSTART) and the server's operator, by its
+  last poll, starts none, which is when the pages say to pair it again. A
+  request through the door is decided by RemoteGate before anything here
+  sees it: GET /remote/setup is the setup program, with the SHA-256 of a
+  pairing's files written in (operator_link.setup_program), POST
+  /remote/pair trades a code for the server's key and its operator's key,
+  POST /remote/link is the link's poll: the server's operator proves it with
+  its operator key, sending no key, and is answered {asks, challenge}, sealed,
+  with wanted too once its version starts agents (operator_link.AGENTS_VERSION
+  and later), wanted being that server's lanes whose agent it starts by
+  itself, as /operator/poll's; a link of before the proofs sends the server's
+  key and is answered {asks}. POST /remote/join with the server's key gives an agent its
+  lane's key and the first word of the profile's name (none for no name), and
+  the same join proven by the server's operator gives it a key marked its
+  own, in a sealed answer, GET /remote/lane answers that lane's busy
   and listening state, GET /remote/cards that lane's cards as the operator
   reads them, and the agent routes answer for that lane alone
   GET  /fresh?owner=O[&held=1] -> while O's agent holds a card: any messages that
@@ -3112,9 +3116,11 @@ def _lane_in_touch(ow: str) -> bool:
 #
 # When a listener without the mark was last on each lane, on _lane_now's clock
 # (_terminal_heard): when its /wait began and ended, when it posted on one of the
-# lane's cards, as the board's own alive window counts it, and when a claim
+# lane's cards, as the board's own alive window counts it, when a claim
 # handed to it was taken back after 15 minutes, since it worked that card until
-# then. A lane not heard since the board started counts from the start when the
+# then, and, for an agent in a terminal on a paired server, when its join got the
+# lane's key (_RemoteBoard.agent_joined), since its first listen may come after
+# the next card. A lane not heard since the board started counts from the start when the
 # last listener the board saved for it (listeners, in the state) was one in a
 # terminal, so an agent in a terminal that reconnects after a restart is waited
 # for; a lane from before the board saved that counts so when anything ever
@@ -6706,7 +6712,7 @@ def _operator_holds(ow: str, connected: bool) -> bool:
     server = _lane_server(ow)
     if not server:
         return connected
-    return _remote is not None and _remote.is_up(server) and operator_link.runs_agents(_remote.version_of(server))
+    return _remote is not None and _remote.is_up(server) and _remote.starts_agents(server)
 
 
 def _operator_connected() -> bool:
@@ -13947,6 +13953,16 @@ class _RemoteBoard:
     wanted = staticmethod(_wanted_now)
 
     @staticmethod
+    def agent_joined(lane: str) -> None:
+        """An agent's own join, from a terminal on a server, got the lane's key:
+        it counts as a listener in a terminal from now, so the server's operator
+        keeps off the lane (_remote_operator_join, _wanted_lanes) until it has
+        been gone TERMINAL_WINDOW, as an agent in a terminal on this Mac is
+        counted from its first listen."""
+        with _lock:
+            _terminal_seen(lane)
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -17496,7 +17512,8 @@ def main() -> None:
     # are opened once the board runs (BoardServer.startup), on this Mac's
     # tailnet addresses as Tailscale says them, and on nothing else
     if operator_link is not None:
-        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
+        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields),
+                                       autostart=lambda: AUTOSTART)
         if DOOR_PORT is not None:
             _door = operator_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
                                      needed=_remote.needs_door)

@@ -6,7 +6,9 @@ only when it is the shape of the board's keys.
             and one with a space each stop with the line that nothing was
             changed, before anything is written here, and are never printed
   kept      a key as the board makes them is kept in ~/.facilitator/server.key
-            for the account alone, as before
+            for the account alone, as before, and the operator's key beside it
+            in operator.key; an answer with no operator key, or one of another
+            shape, stops with the same line and writes nothing
   moved     a server set up by the old pairing, its link program running from
             the skill with its link.* files, is moved over by pairing again:
             the old program is stopped and removed with its files, and the
@@ -98,6 +100,7 @@ def filled(files=FILES):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     key = None
+    operator_key = "0123456789abcdef" * 4
     seen = []
     files = FILES
     program = b""
@@ -115,7 +118,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         Handler.seen.append((self.command, self.path, self.headers.get("authorization")))
-        raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": Handler.files}).encode()
+        raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": Handler.files,
+                          **({"operator_key": Handler.operator_key} if Handler.operator_key is not None else {})}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(raw)))
@@ -137,6 +141,7 @@ class ServerKey(unittest.TestCase):
         self.door = f"http://127.0.0.1:{self.board.server_address[1]}"
         threading.Thread(target=self.board.serve_forever, daemon=True).start()
         Handler.key, Handler.seen, Handler.files, Handler.program = None, [], FILES, b""
+        Handler.operator_key = "0123456789abcdef" * 4
 
     def tearDown(self):
         self.board.shutdown()
@@ -189,7 +194,21 @@ class ServerKey(unittest.TestCase):
         self.assertEqual(held.read_text(), Handler.key + "\n")
         self.assertEqual(stat.S_IMODE(os.stat(held).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(held.parent).st_mode), 0o700)
+        shared = self.home / ".facilitator" / "operator.key"
+        self.assertEqual(shared.read_text(), Handler.operator_key + "\n")
+        self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o600)
+        self.assertNotIn(Handler.operator_key, r.stdout + r.stderr)
         self.assertEqual(Handler.seen, [("POST", "/remote/pair", "Bearer CODE-1234")])
+
+    def test_an_answer_with_no_operator_key_this_server_can_use_writes_nothing(self):
+        Handler.key = secrets.token_urlsafe(32)
+        for bad in (None, "", "0123" * 15, "G" * 64, "0" * 64 + "\n", 64):
+            with self.subTest(operator_key=bad):
+                Handler.operator_key = bad
+                r = self.pair()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.strip().splitlines()[-1], UNREADABLE)
+                self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
 
     def test_files_that_are_not_the_ones_the_program_names_write_nothing(self):
         Handler.key = secrets.token_urlsafe(32)

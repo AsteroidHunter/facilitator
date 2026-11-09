@@ -10,18 +10,25 @@ folder for the server's account and a stand-in for the board's agent door.
             refused, and nothing it carries is run
   operator  it connects out, answers the board's questions on the next poll,
             keeps trying while the board is away and connects again when it is
-            back; it stops when the board refuses its key; a proxy in the
-            account's settings is never used; its log holds no key
+            back; it stops when the board says, sealed, that it forgot this
+            server; a proxy in the account's settings is never used; its log
+            holds no key
+  seal      it sends no key: each poll proves it holds the operator key over the
+            board's last challenge, and no key is in any request it sends; an
+            answer with no seal, a seal made with another key, or a sealed
+            answer replayed is acted on in no way, a forgetting among them
   one       start runs one operator in the background, a second start finds it,
             status says so and stop ends it
 
     python3 -B -m unittest tests/test_operator.py
 """
 
+import hmac
 import http.server
 import importlib.util
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -38,6 +45,7 @@ OPERATOR_DIR = CLONE / "app" / "agent_operator"
 OPERATOR = OPERATOR_DIR / "agent_operator.py"
 FOLDERS = OPERATOR_DIR / "folders.py"
 SERVER_KEY = "s-" + "z" * 40
+OPERATOR_KEY = "0123456789abcdef" * 4
 
 
 def load_folders():
@@ -45,6 +53,16 @@ def load_folders():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_wire():
+    spec = importlib.util.spec_from_file_location("board_wire_under_test", OPERATOR_DIR / "board.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+WIRE = load_wire()
 
 
 def until(check, seconds=20.0):
@@ -161,23 +179,50 @@ class Door(http.server.ThreadingHTTPServer):
 
 
 class DoorHandler(http.server.BaseHTTPRequestHandler):
-    """The board's door, as far as an operator sees it: each poll takes the next
-    question off the queue and leaves its answers here."""
+    """The board's door, as far as an operator sees it: a poll that proves it
+    holds OPERATOR_KEY over a challenge handed out here takes the next question
+    off the queue and leaves its answers here, and every answer is sealed with
+    the key over the poll's nonce, as the board seals it. mode stands in for
+    someone else at the board's address, who takes any poll as proven:
+    "unsealed" answers with no seal, "wrong" seals with another key, and
+    "replay" sends again, seal and all, the last sealed answer that carried a
+    question. refuse says the server was forgotten. Every request is kept,
+    head and body, in requests."""
     asks = []
     answers = []
     polls = 0
     versions = []
     refuse = False
+    mode = "board"
+    requests = []
+    issued = set()
+    kept = None
 
     def log_message(self, *args):
         pass
 
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
-        body = json.loads(self.rfile.read(length) or b"{}")
-        if self.path.split("?", 1)[0] != "/remote/link" or self.headers.get("authorization") != "Bearer " + SERVER_KEY \
-                or DoorHandler.refuse:
-            status, payload = 401, {"error": "this server's key is not known: pair it again"}
+        raw = self.rfile.read(length)
+        DoorHandler.requests.append(str(self.headers) + raw.decode("latin-1"))
+        if DoorHandler.mode == "replay" and DoorHandler.kept is not None:
+            self.answer(*DoorHandler.kept)
+            return
+        body = json.loads(raw or b"{}")
+        nonce = self.headers.get("x-facilitator-nonce") or ""
+        challenge, _, proof = (self.headers.get("x-facilitator-operator") or "").partition(" ")
+        proven = DoorHandler.mode != "board" or (
+            self.path.split("?", 1)[0] == "/remote/link" and self.headers.get("x-facilitator-server") == "lab"
+            and challenge in DoorHandler.issued and not self.headers.get("authorization")
+            and hmac.compare_digest(WIRE.door_proof(OPERATOR_KEY, challenge, nonce, "POST", self.path, raw), proof))
+        DoorHandler.issued.discard(challenge)
+        fresh = "%d.%s.%s" % (int(time.time()), secrets.token_hex(16), secrets.token_hex(16))
+        DoorHandler.issued.add(fresh)
+        asks = []
+        if DoorHandler.refuse:
+            status, payload = 401, {"error": "this server was forgotten: pair it again", "forgotten": True}
+        elif not proven:
+            status, payload = 401, {"error": "this server's operator did not prove itself", "challenge": fresh}
         else:
             DoorHandler.polls += 1
             DoorHandler.versions.append(body.get("version"))
@@ -186,13 +231,22 @@ class DoorHandler(http.server.BaseHTTPRequestHandler):
             del DoorHandler.asks[:1]
             if not asks:
                 time.sleep(0.2)
-            status, payload = 200, {"asks": asks}
-        raw = json.dumps(payload).encode()
+            status, payload = 200, {"asks": asks, "challenge": fresh}
+        out = json.dumps(payload).encode()
+        key = "f" * 64 if DoorHandler.mode == "wrong" else OPERATOR_KEY
+        seal = None if DoorHandler.mode == "unsealed" else WIRE.answer_seal(key, nonce, "POST", self.path, status, out)
+        if asks and DoorHandler.mode == "board":
+            DoorHandler.kept = (status, out, seal)
+        self.answer(status, out, seal)
+
+    def answer(self, status, out, seal):
         self.send_response(status)
         self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(raw)))
+        self.send_header("content-length", str(len(out)))
+        if seal is not None:
+            self.send_header("x-facilitator-seal", seal)
         self.end_headers()
-        self.wfile.write(raw)
+        self.wfile.write(out)
 
 
 class Running(unittest.TestCase):
@@ -213,8 +267,10 @@ class Running(unittest.TestCase):
         (folder / "remote.json").write_text(json.dumps({
             "server": "lab", "name": "lab", "home": str(self.top), "board": f"http://127.0.0.1:{self.port}"}))
         (self.top / "server.key").write_text(SERVER_KEY + "\n")
+        (self.top / "operator.key").write_text(OPERATOR_KEY + "\n")
         DoorHandler.asks, DoorHandler.answers, DoorHandler.polls, DoorHandler.refuse = [], [], 0, False
-        DoorHandler.versions = []
+        DoorHandler.versions, DoorHandler.mode, DoorHandler.requests, DoorHandler.kept = [], "board", [], None
+        DoorHandler.issued = set()
         self.door = None
         self.env = {**os.environ, "HOME": str(self.home), "http_proxy": "http://127.0.0.1:9",
                     "HTTP_PROXY": "http://127.0.0.1:9", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -270,8 +326,57 @@ class Running(unittest.TestCase):
         log = (self.top / "operator.log").read_text()
         self.assertIn("connected to the board", log)
         self.assertIn("pair this server again", log)
-        self.assertNotIn(SERVER_KEY, log)
-        self.assertNotIn(str(self.port), log)
+        for secret in (SERVER_KEY, OPERATOR_KEY, str(self.port)):
+            self.assertNotIn(secret, log)
+        # no key went out with any call
+        self.assertTrue(DoorHandler.requests)
+        for request in DoorHandler.requests:
+            self.assertNotIn(SERVER_KEY, request)
+            self.assertNotIn(OPERATOR_KEY, request)
+            self.assertNotIn("authorization", request.lower())
+
+    def test_an_answer_it_cannot_check_is_not_acted_on(self):
+        for mode in ("unsealed", "wrong"):
+            with self.subTest(mode=mode):
+                DoorHandler.mode, DoorHandler.refuse, DoorHandler.answers = mode, False, []
+                DoorHandler.asks = [{"id": "a1", "op": "mkdir", "args": ["", "made-by-" + mode]}]
+                self.open_door()
+                self.assertEqual(self.operator("start").returncode, 0)
+                self.assertTrue(until(lambda: len(DoorHandler.requests) >= 2, 20), "the operator did not call")
+                time.sleep(2)
+                self.assertFalse((self.home / ("made-by-" + mode)).exists(), "a question nobody sealed was answered")
+                self.assertEqual(DoorHandler.answers, [])
+                self.assertFalse(self.state().get("connected"))
+                # a forgetting nobody sealed ends nothing
+                DoorHandler.refuse = True
+                n = len(DoorHandler.requests)
+                self.assertTrue(until(lambda: len(DoorHandler.requests) > n + 1, 40), "the operator stopped calling")
+                self.assertFalse(self.state().get("refused"))
+                self.assertIn("Not connected to your board right now", self.operator("status").stdout)
+                self.assertIn("could not be checked as your board's", (self.top / "operator.log").read_text())
+                self.operator("stop")
+                self.close_door()
+                DoorHandler.requests, DoorHandler.asks = [], []
+
+    def test_a_sealed_answer_sent_again_is_not_acted_on(self):
+        DoorHandler.asks = [{"id": "a1", "op": "mkdir", "args": ["", "made-once"]}]
+        self.open_door()
+        self.assertEqual(self.operator("start").returncode, 0)
+        self.assertTrue(until(lambda: DoorHandler.answers, 20), "the answer did not come back")
+        self.assertEqual([a["id"] for a in DoorHandler.answers], ["a1"])
+        self.assertTrue((self.home / "made-once").is_dir())
+        (self.home / "made-once").rmdir()
+        # someone at the board's address sends that sealed answer again, to every call
+        DoorHandler.mode = "replay"
+        n = len(DoorHandler.requests)
+        self.assertTrue(until(lambda: len(DoorHandler.requests) > n + 2, 40), "the operator stopped calling")
+        self.assertFalse((self.home / "made-once").exists(), "a replayed question was answered again")
+        self.assertFalse(self.state().get("connected"))
+        # and the board itself, back, is answered as before
+        DoorHandler.mode, DoorHandler.answers = "board", []
+        DoorHandler.asks = [{"id": "a2", "op": "dirs", "args": ["", ""]}]
+        self.assertTrue(until(lambda: DoorHandler.answers, 40), "the operator did not come back to the board")
+        self.assertEqual([a["id"] for a in DoorHandler.answers], ["a2"])
 
     def test_one_operator_per_account(self):
         self.open_door()

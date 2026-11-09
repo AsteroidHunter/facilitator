@@ -7,15 +7,16 @@ server is paired from the server itself: the owner, logged in there by hand,
 runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup) and runs it only when its
 SHA-256 is the one the line carries. The program asks for the pairing code at
-the terminal and trades it for the server's own key (POST /remote/pair),
-which also hands it the skill, the runbook, the docs and the operator's files
+the terminal and trades it for the server's own key and its operator's key
+(POST /remote/pair), which also hands it the skill, the runbook, the docs and the operator's files
 (the modules that run agents, the pinned Node release's file and each agent's
 pinned package files among them), kept only when their SHA-256 is the one written
 in the program (setup_program), and the agents the person chose at setup on this
 Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
 owner's account there) connects out to the door and holds a short poll (POST
-/remote/link): the board hands it the folder picker's questions about that
+/remote/link, which proves itself and sends no key; one of a server paired
+before the operator's key carries the server's key): the board hands it the folder picker's questions about that
 server on one poll and takes the answers on the next, and each poll says which
 version of the operator sent it. The operator answers three questions and
 no others: a folder's subfolders, a new folder, and a folder's real path with
@@ -27,14 +28,15 @@ From AGENTS_VERSION on, a server's operator also starts the agents of that
 server's projects by itself, as this Mac's operator does: the answer to its
 poll names the server's wanted lanes (server.py, agents started by
 themselves), and never to an operator of an earlier version, which has no
-agents to start (runs_agents); the board shows that server as one to pair
-again instead (outdated). The operator joins each wanted lane with the
-server's key, saying it is the operator (operator: true), and works the lane
-with the key that join gives it. That key is marked the operator's in the
-board's record (by), so the board counts its calls as the operator's and not
-an agent's in a terminal, and it is bound to the server's key of the pairing
-that made it (pairing, that key's SHA-256): once the server is paired again it
-opens nothing. A lane's keys a terminal agent joined for are not bound yet,
+agents to start (runs_agents), nor to a poll that does not prove itself (see
+"a paired server's operator: proofs" below); while agents start by themselves
+(autostart) the board shows such a server as one to pair again instead
+(outdated). The operator joins each wanted lane with a join that proves
+itself, and works the lane with the key that join gives it. That key is marked
+the operator's in the board's record (by), so the board counts its calls as
+the operator's and not an agent's in a terminal, and it is bound to the
+server's key of the pairing that made it (pairing, that key's SHA-256): once
+the server is paired again it opens nothing. A lane's keys a terminal agent joined for are not bound yet,
 as before (the record of the 4th of November's security sweep keeps that
 open). The operator's join takes the lane unless an agent in a terminal holds
 it (operator_join), since the claim it finds may be its own from before a
@@ -49,9 +51,10 @@ narrow that to the servers. BoardProtocol marks every connection on it with
 SERVER_MARK, an address no request on the board's own ports can carry, so a
 server's request is never taken for a page or an agent on this Mac, and
 RemoteGate decides every one of them. The Mac keeps the keys' SHA-256 and
-never the keys, and a pairing code only while it lasts, as its SHA-256 too;
-nothing here writes a key, a code or an address to a log, a card, a URL or a
-command line.
+never the keys, but for each server's operator key, which it shares with that
+server's operator to check its proofs and seal the answers to it, and a pairing
+code only while it lasts, as its SHA-256 too; nothing here writes a key, a code
+or an address to a log, a card, a URL or a command line.
 
 Standard library only, and Python 3.9, since the facilitator command imports
 it on the python3 macOS ships."""
@@ -136,6 +139,7 @@ MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
 SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
+SERVER_HEADER = "x-facilitator-server"      # on a paired server's operator's calls: the server's id
 NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
 CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
 CHALLENGE_LIFE = 60.0          # seconds a challenge the board handed out is good for, once
@@ -372,16 +376,22 @@ def _write_private(path: Path, text: str) -> None:
 
 class Store:
     """data/remote/: servers.json, the servers paired with this board, each
-    {id, name, home, top, key, added, paired}, with home the account's home
-    there as the server named it, top the same with its links followed, and
-    key the SHA-256 of the server's own key; and keys.json, {lanes: {lane:
-    {hash, server, ts}}}, the one agent key each server lane has, by its
-    SHA-256. Both for the owner alone."""
+    {id, name, home, top, key, operator_key, added, paired}, with home the
+    account's home there as the server named it, top the same with its links
+    followed, key the SHA-256 of the server's own key, and operator_key the key
+    the board shares with that server's operator (a paired server's operator:
+    proofs, below), which a server paired before it was made has none of; and
+    keys.json, {lanes: {lane: {hash, server, ts}}}, the one agent key each
+    server lane has, by its SHA-256; and forgotten.json, {servers: {id:
+    operator_key}}, the operator key of each server forgotten since it was
+    last paired, with which the board seals the answer that tells its operator
+    so. All for the owner alone."""
 
     def __init__(self, data: Path):
         self.dir = Path(data) / "remote"
         self.servers_file = self.dir / "servers.json"
         self.keys_file = self.dir / "keys.json"
+        self.forgotten_file = self.dir / "forgotten.json"
 
     def servers(self) -> list:
         try:
@@ -393,12 +403,45 @@ class Store:
             if (isinstance(rec, dict) and isinstance(rec.get("id"), str) and LANE_ID.fullmatch(rec["id"])
                     and isinstance(rec.get("name"), str) and 0 < len(rec["name"]) <= NAME_MAX
                     and _place(rec.get("home")) and _place(rec.get("top"))
-                    and isinstance(rec.get("key"), str) and HEX64.fullmatch(rec["key"])):
+                    and isinstance(rec.get("key"), str) and HEX64.fullmatch(rec["key"])
+                    and ("operator_key" not in rec
+                         or (isinstance(rec["operator_key"], str) and HEX64.fullmatch(rec["operator_key"])))):
                 out.append(rec)
         return out
 
     def save_servers(self, servers: list) -> None:
         _write_private(self.servers_file, json.dumps({"servers": servers}, indent=1) + "\n")
+
+    def forgotten(self) -> dict:
+        """{server id: operator key} of the servers forgotten since they were last paired."""
+        try:
+            raw = json.loads(self.forgotten_file.read_text())
+        except (OSError, ValueError):
+            return {}
+        held = raw.get("servers") if isinstance(raw, dict) else None
+        return {k: v for k, v in (held if isinstance(held, dict) else {}).items()
+                if isinstance(k, str) and LANE_ID.fullmatch(k) and isinstance(v, str) and HEX64.fullmatch(v)}
+
+    def save_forgotten(self, held: dict) -> None:
+        _write_private(self.forgotten_file, json.dumps({"servers": held}, indent=1) + "\n")
+
+    def drop_server(self, sid: str) -> bool:
+        """The server sid off servers.json, its operator key, when it has one,
+        kept in forgotten.json. False when no server has that id."""
+        servers = self.servers()
+        gone = next((s for s in servers if s["id"] == sid), None)
+        if gone is None:
+            return False
+        if gone.get("operator_key"):
+            self.save_forgotten({**self.forgotten(), sid: gone["operator_key"]})
+        self.save_servers([s for s in servers if s["id"] != sid])
+        return True
+
+    def paired_again(self, sid: str) -> None:
+        """sid is paired again: no longer one forgotten."""
+        held = self.forgotten()
+        if held.pop(sid, None) is not None:
+            self.save_forgotten(held)
 
     def keys(self) -> dict:
         try:
@@ -487,31 +530,75 @@ class MacSeal:
         if not key:
             await self.app(scope, receive, send)
             return
-        raw_path = scope.get("raw_path") or scope.get("path", "").encode("utf-8")
-        query = scope.get("query_string") or b""
-        target = raw_path.decode("latin-1") + ("?" + query.decode("latin-1") if query else "")
-        method = scope.get("method", "")
-        start, parts = None, []
+        await self.app(scope, receive, _sealing(send, key, nonce, scope.get("method", ""), target_of(scope)))
 
-        async def sealed(message):
-            nonlocal start
-            kind = message.get("type")
-            if kind == "http.response.start":
-                start = message
-                return
-            if kind == "http.response.body" and start is not None:
-                parts.append(message.get("body", b""))
-                if message.get("more_body"):
-                    return
-                body = b"".join(parts)
-                seal = answer_seal(key, nonce, method, target, start["status"], body)
-                await send({**start, "headers": [*(start.get("headers") or []),
-                                                 (SEAL_HEADER.encode(), seal.encode())]})
-                await send({"type": "http.response.body", "body": body})
-                return
-            await send(message)
 
-        await self.app(scope, receive, sealed)
+def target_of(scope) -> str:
+    """The path and query of a request as it was sent, which a seal and a proof cover."""
+    raw_path = scope.get("raw_path") or scope.get("path", "").encode("utf-8")
+    query = scope.get("query_string") or b""
+    return raw_path.decode("latin-1") + ("?" + query.decode("latin-1") if query else "")
+
+
+def _sealing(send, key: str, nonce: str, method: str, target: str):
+    """send, with the board's seal (answer_seal) on the answer it carries: the
+    answer is held until its body is whole, then sent with the seal header."""
+    start, parts = None, []
+
+    async def sealed(message):
+        nonlocal start
+        kind = message.get("type")
+        if kind == "http.response.start":
+            start = message
+            return
+        if kind == "http.response.body" and start is not None:
+            parts.append(message.get("body", b""))
+            if message.get("more_body"):
+                return
+            body = b"".join(parts)
+            seal = answer_seal(key, nonce, method, target, start["status"], body)
+            await send({**start, "headers": [*(start.get("headers") or []),
+                                             (SEAL_HEADER.encode(), seal.encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await send(message)
+
+    return sealed
+
+
+# ---- a paired server's operator: proofs ---------------------------------------------
+# A paired server's operator reaches the board's agent door at the Mac's tailnet
+# address, which, on a server whose Tailscale is down or logged out, its calls
+# reach by the server's own route instead: on a network that uses 100.64.0.0/10
+# itself, whoever holds that address answers them. So, as this Mac's operator
+# does on the board's own port, it sends no key: the board and that server's
+# operator share one, the server's operator key, which the board makes at each
+# pairing, keeps in the server's record (operator_key) and hands to the server
+# once, in the answer to the pairing, and the server keeps in
+# ~/.facilitator/operator.key for its account alone. It is not the server's own
+# key, which agents in a terminal there still send as a bearer to join a lane
+# (onboard.py), and which, sent to whoever answers, would hand them a seal made
+# from it too. Each call of the operator's own names its server (SERVER_HEADER)
+# and carries a nonce new for it. Its poll and its join prove it holds the key:
+# an HMAC over a challenge the board handed it (good once, for that server, and
+# only on the board process that made it), its nonce, the call and the call's
+# body (door_proof); a poll takes its next challenge from the board's last
+# answer, and a call with none is turned away with a new one. The board seals
+# every answer to a call that names a server it shares a key with, and carries a
+# nonce: the poll, the join and the lane's key it gives, and every call made
+# with that lane's key, the lane's cards, its listen and claims among them,
+# whether the gate or a route answers it (answer_seal, as for this Mac's
+# operator). The operator acts on no answer whose seal it cannot check
+# (app/agent_operator/board.py and door.py make the same HMACs). The calls of its
+# lanes still carry the lane's own key as a bearer, as this Mac's operator's
+# calls carry the board's agent key. A server forgotten since it was last paired
+# is told so in a sealed answer (forgotten, made with the key the board keeps for
+# that in forgotten.json), so its operator ends its agents and removes what it
+# downloaded; an answer it cannot check ends nothing.
+
+def door_proof(key: str, challenge: str, nonce: str, method: str, target: str, body: bytes) -> str:
+    """A paired server's operator's proof on one call at the door."""
+    return _mac_of(key, "facilitator-server-operator", challenge, nonce, method, target, _body_digest(body))
 
 
 def bundle(clone: Path) -> dict:
@@ -655,21 +742,29 @@ class Channel:
         self.wakers: set = set()
         self.count = 0
         self.version = None    # the operator's version, as its last poll said
+        self.proven = False    # its last poll proved itself (a paired server's operator: proofs)
         self.nudged = False    # its held poll is to go home now (Remote.nudge_mac)
 
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
 
-    def outdated(self) -> bool:
-        """Its operator, as its last poll since the board started said, is of a
-        version that starts no agents (runs_agents): it is to be paired again.
-        Not known before it has polled."""
-        return self.heard and not runs_agents(self.version)
+    def starts(self) -> bool:
+        """Whether its operator, by its last poll, starts agents: of a version
+        that does (runs_agents), in a poll that proved itself."""
+        return self.proven and runs_agents(self.version)
 
-    def state(self, now: float) -> dict:
+    def outdated(self) -> bool:
+        """Its operator, as its last poll since the board started said, starts
+        no agents (starts): it is to be paired again. Not known before it has
+        polled."""
+        return self.heard and not self.starts()
+
+    def state(self, now: float, autostart: bool = False) -> dict:
+        """What the pages read of it; outdated only while agents start by
+        themselves (autostart), since until then an older operator misses nothing."""
         up = self.up(now)
         return {"name": self.rec["name"], "up": up, "faded": (not up) and now - self.seen >= FADE_AFTER,
-                **({"outdated": True} if self.outdated() else {})}
+                **({"outdated": True} if autostart and self.outdated() else {})}
 
 
 class Remote:
@@ -677,8 +772,11 @@ class Remote:
     waiting, the agents' keys, and the questions the board asks a server's
     link. One per board, made at its start; the gate and the routes ask it."""
 
-    def __init__(self, data: Path, clone: Path | None = None, note=None):
+    def __init__(self, data: Path, clone: Path | None = None, note=None, autostart=False):
         self.data = Path(data)
+        # whether agents start by themselves (server.py's AUTOSTART), or a function saying so now: only
+        # then is a server whose operator starts none shown as one to pair again
+        self._autostart = autostart if callable(autostart) else (lambda: bool(autostart))
         self.clone = Path(clone) if clone is not None else self.data.parent
         self.store = Store(self.data)
         self.note = note or (lambda *a, **k: None)
@@ -690,7 +788,10 @@ class Remote:
         self.mac = Channel({"id": "this", "name": "This Mac"}, self.started)
         # what marks this process's challenges, so one from an earlier board is never good
         self._mac_mark = secrets.token_bytes(32)
-        self._mac_used: dict = {}      # challenge -> when it was used
+        self._mac_used: dict = {}      # challenge -> when it was used, this Mac's and the servers' alike
+        # the operator key of each server forgotten since it was last paired (Store.forgotten), so the
+        # answer saying it was forgotten is sealed
+        self._forgotten: dict = self.store.forgotten()
         self._codes: dict = {}         # code digest -> {name, ends}
         self._wrong: list = []         # when each wrong code of the last minute came
         self._forgot_until = 0.0       # the door stays open for a forgotten server's operator till then
@@ -757,11 +858,12 @@ class Remote:
         """{id: {name, up, faded}} for every server, what the pages draw. A
         change of up is written to the log here, where it is first seen."""
         now = time.time() if now is None else now
+        autostart = bool(self._autostart())
         flips = []
         with self._lock:
             out = {}
             for sid, ch in self.channels.items():
-                out[sid] = ch.state(now)
+                out[sid] = ch.state(now, autostart)
                 if ch.shown is not None and ch.shown != out[sid]["up"]:
                     flips.append((sid, out[sid]["up"]))
                 ch.shown = out[sid]["up"]
@@ -776,7 +878,7 @@ class Remote:
         with self._lock:
             return [{"id": sid, "name": ch.rec["name"], "up": shown[sid]["up"], "faded": shown[sid]["faded"],
                      "heard": round(ch.seen) if ch.heard else None, "paired": ch.rec.get("paired"),
-                     "outdated": ch.outdated()}
+                     "outdated": bool(shown[sid].get("outdated"))}
                     for sid, ch in sorted(self.channels.items())]
 
     def machines(self) -> list:
@@ -796,13 +898,13 @@ class Remote:
 
     def forget_server(self, sid: str) -> bool:
         """The server off this board: its record, its lanes' keys and its
-        channel. Its own files on the server stay for the owner to remove."""
-        servers = self.store.servers()
-        if not any(s["id"] == sid for s in servers):
+        channel; its operator key is kept (Store.drop_server), so the answer
+        that tells its operator it was forgotten is sealed."""
+        if not self.store.drop_server(sid):
             return False
-        self.store.save_servers([s for s in servers if s["id"] != sid])
         with self._lock:
             self._forgot_until = time.monotonic() + FORGOT_OPEN
+            self._forgotten = self.store.forgotten()
         self.reload()
         self.note("remoteforgot", server=short(sid))
         return True
@@ -838,7 +940,9 @@ class Remote:
 
     def pair(self, typed: str, asked) -> tuple:
         """A server trading a pairing code for its own key: (200, {server,
-        name, key, files, agents}), or a refusal in plain words. agents is what the
+        name, key, operator_key, files, agents}), or a refusal in plain words.
+        operator_key is the key its operator and the board share, new with each
+        pairing (a paired server's operator: proofs); agents is what the
         person chose for this Mac at setup, or None. The code goes with
         its first right use; a wrong one counts towards PAIR_TRIES. The
         server's name is the code's, given on the Mac; the host name the
@@ -862,6 +966,7 @@ class Remote:
                                       "run facilitator remote pair --name NAME on the Mac for a new one"}
         name = entry["name"]
         key = new_key()
+        operator_key = secrets.token_hex(32)
         with self._lock:
             servers = self.store.servers()
             same = next((s for s in servers if s["name"].casefold() == name.casefold()), None)
@@ -873,13 +978,15 @@ class Remote:
                 while sid in taken:
                     sid, n = f"{base[:90]}-{n}", n + 1
             rec = {"id": sid, "name": name, "home": home.rstrip("/") or "/", "top": top.rstrip("/") or "/",
-                   "key": digest(key), "added": (same or {}).get("added") or round(time.time()),
-                   "paired": round(time.time())}
+                   "key": digest(key), "operator_key": operator_key,
+                   "added": (same or {}).get("added") or round(time.time()), "paired": round(time.time())}
             self.store.save_servers([s for s in servers if s["id"] != sid] + [rec])
+            self.store.paired_again(sid)
+            self._forgotten.pop(sid, None)
         self.reload()
         self.note("remotepaired", server=short(sid), again=same is not None)
-        return 200, {"server": sid, "name": name, "key": key, "files": bundle(self.clone),
-                     "agents": chosen_agents(self.data)}
+        return 200, {"server": sid, "name": name, "key": key, "operator_key": operator_key,
+                     "files": bundle(self.clone), "agents": chosen_agents(self.data)}
 
     def setup_program(self) -> bytes:
         return setup_program(self.clone)
@@ -920,45 +1027,74 @@ class Remote:
             ch = self.channels.get(sid)
             return ch.version if ch is not None else None
 
-    async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
-        """One poll of a server's operator (see _poll). None for a server the
-        board does not know."""
+    async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None,
+                   proven: bool = False):
+        """One poll of a server's operator (see _poll); proven when it proved
+        itself. None for a server the board does not know."""
         with self._lock:
             ch = self.channels.get(sid)
         if ch is None:
             return None
-        return await self._poll(ch, answers, gone, hold, version)
+        return await self._poll(ch, answers, gone, hold, version, proven)
 
     async def poll_mac(self, answers, gone: asyncio.Event, hold: float = HOLD, version=None):
         """One poll of this Mac's operator, the same poll as a server's."""
-        return await self._poll(self.mac, answers, gone, hold, version)
+        return await self._poll(self.mac, answers, gone, hold, version, True)
 
     def mac_key(self):
         """The key this Mac's operator and the board share (mac_key), or None."""
         return mac_key(self.data)
 
-    def mac_challenge(self) -> str:
-        """A challenge for this Mac's operator's next poll: when it was made, a
-        random part, and this process's mark on both."""
-        made = "%d.%s" % (int(time.monotonic()), secrets.token_hex(16))
-        return made + "." + hmac.new(self._mac_mark, made.encode(), hashlib.sha256).hexdigest()[:32]
+    def operator_key(self, sid: str) -> tuple:
+        """(the key the server's operator and the board share, whether the
+        server was forgotten): for a server paired with one, its record's; for
+        one forgotten since it was last paired, the one it had, and True; else
+        (None, False)."""
+        with self._lock:
+            rec = self.records.get(sid)
+            if rec is not None:
+                return rec.get("operator_key"), False
+            held = self._forgotten.get(sid)
+        return (held, True) if held is not None else (None, False)
 
-    def mac_live(self, said: str, nonce: str) -> bool:
+    def _mark(self, made: str, sid: str) -> str:
+        text = made if not sid else sid + "\n" + made
+        return hmac.new(self._mac_mark, text.encode(), hashlib.sha256).hexdigest()[:32]
+
+    def mac_challenge(self, sid: str = "") -> str:
+        """A challenge for the next poll of this Mac's operator, or with sid of
+        that server's operator's next call: when it was made, a random part, and
+        this process's mark on both and on the server it is for."""
+        made = "%d.%s" % (int(time.monotonic()), secrets.token_hex(16))
+        return made + "." + self._mark(made, sid)
+
+    def mac_live(self, said: str, nonce: str, sid: str = "") -> bool:
         """Whether a poll's proof header, "CHALLENGE PROOF", and its nonce are of
-        the right shape, with a challenge this process handed out under
-        CHALLENGE_LIFE seconds ago and not used yet: looked at before the poll's
-        body is read, so a poll with none is turned away unread."""
+        the right shape, with a challenge this process handed out for this Mac's
+        operator, or with sid for that server's, under CHALLENGE_LIFE seconds ago
+        and not used yet: looked at before the call's body is read, so a call
+        with none is turned away unread."""
         challenge, _, proof = (said or "").partition(" ")
         if not CHALLENGE_SHAPE.fullmatch(challenge) or not HEX64.fullmatch(proof) \
                 or not NONCE_SHAPE.fullmatch(nonce or ""):
             return False
         made, _, mark = challenge.rpartition(".")
-        if not hmac.compare_digest(mark, hmac.new(self._mac_mark, made.encode(), hashlib.sha256).hexdigest()[:32]):
+        if not hmac.compare_digest(mark, self._mark(made, sid)):
             return False
         if not 0 <= time.monotonic() - int(made.partition(".")[0]) <= CHALLENGE_LIFE:
             return False
         with self._lock:
             return challenge not in self._mac_used
+
+    def _use(self, challenge: str) -> bool:
+        """The challenge used up; False when it was already."""
+        now = time.monotonic()
+        with self._lock:
+            self._mac_used = {c: t for c, t in self._mac_used.items() if now - t <= CHALLENGE_LIFE + 1}
+            if challenge in self._mac_used:
+                return False
+            self._mac_used[challenge] = now
+        return True
 
     def mac_proven(self, said: str, nonce: str, body: bytes) -> bool:
         """Whether a poll proves it is this Mac's operator: its challenge is live
@@ -971,13 +1107,21 @@ class Remote:
         key = self.mac_key()
         if not key or not hmac.compare_digest(poll_proof(key, challenge, nonce, body), proof):
             return False
-        now = time.monotonic()
-        with self._lock:
-            self._mac_used = {c: t for c, t in self._mac_used.items() if now - t <= CHALLENGE_LIFE + 1}
-            if challenge in self._mac_used:
-                return False
-            self._mac_used[challenge] = now
-        return True
+        return self._use(challenge)
+
+    def server_proven(self, sid: str, said: str, nonce: str, method: str, target: str, body: bytes) -> bool:
+        """Whether a call proves it is the operator of the server sid: its
+        challenge is live for that server (mac_live) and PROOF is door_proof
+        over the challenge, the nonce, the call and the body, made with the
+        server's operator key. The challenge is used up by a call that proves
+        itself, so a call made again is refused."""
+        if not self.mac_live(said, nonce, sid):
+            return False
+        challenge, _, proof = said.partition(" ")
+        key, gone = self.operator_key(sid)
+        if not key or gone or not hmac.compare_digest(door_proof(key, challenge, nonce, method, target, body), proof):
+            return False
+        return self._use(challenge)
 
     def nudge_mac(self) -> None:
         """Something the answer to this Mac's operator's poll carries besides
@@ -1001,7 +1145,13 @@ class Remote:
         connected now: the ones whose wanted lanes the board looks for."""
         now = time.time()
         with self._lock:
-            return sorted(sid for sid, ch in self.channels.items() if ch.up(now) and runs_agents(ch.version))
+            return sorted(sid for sid, ch in self.channels.items() if ch.up(now) and ch.starts())
+
+    def starts_agents(self, sid: str) -> bool:
+        """Whether the server's operator, by its last poll, starts agents (Channel.starts)."""
+        with self._lock:
+            ch = self.channels.get(sid)
+            return bool(ch and ch.starts())
 
     def mac_operator(self, now: float | None = None) -> dict:
         """What the machines list says of this Mac's operator: whether it is
@@ -1010,17 +1160,18 @@ class Remote:
         with self._lock:
             return {"connected": self.mac.up(now), "version": self.mac.version}
 
-    async def _poll(self, ch: Channel, answers, gone: asyncio.Event, hold: float, version):
+    async def _poll(self, ch: Channel, answers, gone: asyncio.Event, hold: float, version, proven: bool = False):
         """One poll of a server's operator, on the board's loop: its answers are
         handed in, then it waits up to hold seconds for questions and takes
         away up to ASKS_MAX of them. Answers the questions, or [] when none
-        came."""
+        came. proven: the poll proved itself, which the channel keeps."""
         loop = asyncio.get_running_loop()
         ev = asyncio.Event()
         with self._lock:
             self._deliver(ch, answers)
             if isinstance(version, str) and VERSION_SHAPE.fullmatch(version):
                 ch.version = version
+            ch.proven = bool(proven)
             ch.held += 1
             ch.seen = time.time()
             ch.heard = True
@@ -1316,11 +1467,14 @@ class RemoteGate:
     server's operator may not take the lane), board.lane_cards(lane) (the
     lane's own cards, as the operator reads them) and board.wanted(server id)
     (that server's wanted lanes), each taking the board's lock itself, and
-    board.log(kind, **fields). A line names a route and a reason, never a
-    key, a code or an address. A request made with the key of a server's
-    operator reaches the routes marked so (operator, in facilitator.remote),
-    which the board counts as the operator's and not an agent's in a
-    terminal."""
+    board.log(kind, **fields), and board.agent_joined(lane) (an agent's own
+    join, from a terminal there, got the lane's key). A line names a route and
+    a reason, never a key, a code or an address. A request made with the key of
+    a server's operator reaches the routes marked so (operator, in
+    facilitator.remote), which the board counts as the operator's and not an
+    agent's in a terminal. A request that names a server the board shares an
+    operator key with, and carries a nonce, gets its answer sealed with that
+    key, whoever gives it (a paired server's operator: proofs)."""
 
     def __init__(self, app, board, routes=None):
         self.app = app
@@ -1360,6 +1514,20 @@ class RemoteGate:
             await _reply(send, 503, {"error": "this board keeps no servers"})
             return
         key = _bearer(scope)
+        # a call of a paired server's operator names its server: every answer to it is sealed with that
+        # server's operator key, and one forgotten a moment ago is told so in a sealed answer
+        named = header_of(scope, SERVER_HEADER)
+        nonce = header_of(scope, NONCE_HEADER)
+        sealing = None
+        if named:
+            sealing, gone = remote.operator_key(named) if LANE_ID.fullmatch(named) and NONCE_SHAPE.fullmatch(nonce) \
+                else (None, False)
+            if sealing:
+                send = _sealing(send, sealing, nonce, method, target_of(scope))
+            if gone:
+                self._refuse_note(path, "forgotten")
+                await _reply(send, 401, {"error": "this server was forgotten: pair it again", "forgotten": True})
+                return
         if (method, path) == ("GET", "/remote/setup"):
             # the setup program alone needs no key: it is the skill's own
             # code, the same for everyone, and holds nothing of the board's
@@ -1374,18 +1542,38 @@ class RemoteGate:
             await self._pair(receive, send, remote, key)
             return
         if (method, path) in (("POST", "/remote/link"), ("POST", "/remote/join")):
+            if named:
+                # the server's operator, proving itself with no key sent
+                rec = remote.server(named) if sealing else None
+                if rec is None:
+                    self._refuse_note(path, "key")
+                    await _reply(send, 401, {"error": "this server's key is not known: pair it again"})
+                    return
+                await self._proven(scope, receive, send, remote, rec, path)
+                return
             rec = remote.server_of_key(key)
             if rec is None:
                 self._refuse_note(path, "key")
                 await _reply(send, 401, {"error": "this server's key is not known: pair it again"})
                 return
             if path == "/remote/link":
+                if rec.get("operator_key"):
+                    # this server's operator proves itself; its key sent as a bearer is someone else's poll
+                    self._refuse_note(path, "bearer")
+                    await _reply(send, 403, {"error": "this server's operator proves itself and never sends its key"})
+                    return
                 await self._link(scope, receive, send, remote, rec)
             else:
-                await self._join(receive, send, remote, rec)
+                raw = await _read_body(receive, JOIN_BODY_MAX)
+                asked = _json(raw)
+                if isinstance(asked, dict) and asked.get("operator") is True:
+                    self._refuse_note(path, "bearer")
+                    await _reply(send, 403, {"error": "the operator's join proves itself and never sends the server's key"})
+                    return
+                await self._join(asked, send, remote, rec, operator=False)
             return
         held = remote.lane_entry(key)
-        if held is None:
+        if held is None or (named and held[1] != named):
             self._refuse_note(path, "key")
             await _reply(send, 401, {"error": "this key is not known: join again"})
             return
@@ -1425,20 +1613,56 @@ class RemoteGate:
         await _reply(send, status, answer)
 
     async def _link(self, scope, receive, send, remote, rec):
+        """The poll of a server's operator of before the proofs, with the
+        server's key as a bearer: answered its questions, and never wanted."""
         async def poll(answers, gone, hold, version):
             return await remote.poll(rec["id"], answers, gone, hold, version)
+        await serve_poll(scope, receive, send, poll, "this server's key is not known: pair it again")
 
-        async def found():
-            # the lanes whose agent the server's operator is to start, only for one that starts agents:
-            # the version its poll just sent says so
-            if not runs_agents(remote.version_of(rec["id"])):
-                return {}
-            return {"wanted": await self._in_thread(self.board.wanted, rec["id"])}
-        await serve_poll(scope, receive, send, poll, "this server's key is not known: pair it again", found=found)
+    async def _proven(self, scope, receive, send, remote, rec, path):
+        """A call of the server's operator that proves itself (a paired
+        server's operator: proofs): its poll, answered with the server's
+        wanted lanes once its version starts agents, or its join, which is the
+        operator's. One with no live challenge is turned away with a new one
+        before its body is read, and one whose proof does not check with a new
+        one too; the answer is sealed (__call__)."""
+        sid = rec["id"]
+        said = header_of(scope, PROOF_HEADER)
+        nonce = header_of(scope, NONCE_HEADER)
+        method, target = scope.get("method", ""), target_of(scope)
+        refusal = "this server's operator did not prove itself"
 
-    async def _join(self, receive, send, remote, rec):
+        def challenge():
+            return {"challenge": remote.mac_challenge(sid)}
+
+        if path == "/remote/link":
+            async def poll(answers, gone, hold, version):
+                return await remote.poll(sid, answers, gone, hold, version, proven=True)
+
+            async def found():
+                # the lanes whose agent the server's operator is to start, only for one that starts agents:
+                # the version its poll just sent says so
+                if not remote.starts_agents(sid):
+                    return {}
+                return {"wanted": await self._in_thread(self.board.wanted, sid)}
+            await serve_poll(scope, receive, send, poll, refusal,
+                             screen=lambda: remote.mac_live(said, nonce, sid),
+                             proven=lambda raw: remote.server_proven(sid, said, nonce, method, target, raw),
+                             extra=challenge, found=found)
+            return
+        if not remote.mac_live(said, nonce, sid):
+            await _reply(send, 401, {"error": refusal, **challenge()})
+            return
         raw = await _read_body(receive, JOIN_BODY_MAX)
-        asked = _json(raw)
+        if raw is None or not remote.server_proven(sid, said, nonce, method, target, raw):
+            self._refuse_note(path, "proof")
+            await _reply(send, 401, {"error": refusal, **challenge()})
+            return
+        await self._join(_json(raw), send, remote, rec, operator=True)
+
+    async def _join(self, asked, send, remote, rec, operator: bool):
+        """A join: the agent's own, with the server's key (operator False), or
+        the server's operator's, proven (operator True)."""
         if not isinstance(asked, dict):
             await _reply(send, 400, {"error": "a join names a path or a board"})
             return
@@ -1452,7 +1676,6 @@ class RemoteGate:
                                      "available": sorted(p["id"] for p in projects)})
             return
         lane = matches[0]
-        operator = asked.get("operator") is True
         presence = await self._in_thread(self.board.presence, lane)
         # the server's operator takes its lane unless an agent in a terminal holds it: a claim it finds is
         # its own from before a restart or a pairing again (operator_join); an agent's join keeps away
@@ -1464,6 +1687,10 @@ class RemoteGate:
             answer["box"] = presence.get("busy")
         if status == "ready":
             answer["key"] = remote.mint(lane, rec["id"], operator=operator)
+            if not operator:
+                # an agent in a terminal there has the lane now, before its first listen: the server's
+                # operator keeps away from it for the board's 15 minutes, as on this Mac
+                await self._in_thread(self.board.agent_joined, lane)
             # the first word of the name in the owner's profile, the one
             # thing of it an agent here is given, and none for no name
             name = await self._in_thread(self.board.first_name)

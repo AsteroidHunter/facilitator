@@ -9,15 +9,19 @@ gate in this process (server.py is loaded, never run):
   wanted    a card waiting on a server's project makes its lane wanted for that
             server alone, trusted by the board's record kept for that server and
             never by Claude Code's record on the Mac; never for this Mac
-  gate      an operator of version AGENTS_VERSION or later is answered with its
-            server's wanted lanes; an older one, or one that sends no version, is
-            never sent wanted, and shows as one to pair again (outdated) in the
-            servers' list and in the pages' reading
-  keys      the operator's join gives a key marked as its own and bound to the
-            pairing: its /wait counts as the operator's and never as an agent's
-            in a terminal, and pairing the server again ends it; the operator's
-            join takes a claim handed to an operator's listen, and keeps away
-            from an agent in a terminal; an agent's own join keeps the old rule
+  gate      an operator of version AGENTS_VERSION or later whose poll proves
+            itself is answered with its server's wanted lanes, sealed; an older
+            one, one that sends no version, or a poll with the server's key as a
+            bearer, is never sent wanted, and while agents start by themselves
+            (AUTOSTART) shows as one to pair again (outdated) in the servers'
+            list and in the pages' reading, and never while they do not
+  keys      the operator's join proves itself, never with the server's key, and
+            gives a key marked as its own and bound to the pairing: its /wait
+            counts as the operator's and never as an agent's in a terminal, and
+            pairing the server again ends it and its operator key; the
+            operator's join takes a claim handed to an operator's listen, and
+            keeps away from an agent in a terminal, counted from that agent's
+            join; an agent's own join keeps the old rule
   claim     a /wait through the door that names its claim's receipt keeps the
             claim past the board's 15 minutes, as on the Mac
   cards     the lane's own cards through the door in /state's shape, nothing of
@@ -31,11 +35,17 @@ The operator's side, with no board:
             server's own words (drafts), never the Mac's brew line, and choose
             passes the same rule on
   words     a start's refusal names the server, and a sign-in's fix says to log in
-            there; a start refused for want of Node starts the downloads again
+            there and run Facilitator's copy by its path; a start refused for want
+            of Node starts the downloads again
   wiring    the server's lanes go through the door, on the operator folder's Node,
-            with no limits file; pairing again keeps the record of the agents but
-            not the lanes' keys; forgetting removes the keys; magic.py finds the
-            operator's lane keys
+            never the Mac app's agent host, with no limits file; pairing again
+            keeps the record of the agents but not the lanes' keys; forgetting
+            ends the agents first and then removes the keys and downloads;
+            magic.py finds the operator's lane keys
+  seal      an answer at the board's address with no seal, a seal made with
+            another key, or a sealed answer sent again, wanted lanes and a
+            forgetting among them, does nothing, and no request carries a key
+            of the server's
 
 End to end, against a scratch copy of the board with its agent door on loopback,
 a relay standing in for the tailnet that can drop, a scratch home for the server,
@@ -55,6 +65,8 @@ failing node first on PATH:
             text, and the number picks it
   trust     a card on a project whose folder the board does not trust starts no
             agent and gets nothing posted
+  keys      neither the server's key nor its operator key is in any byte the
+            server's side sent through the relay
 
 Nothing here runs the person's claude, codex or node, touches ~/.claude, ~/.codex
 or ~/.facilitator, or reaches the internet.
@@ -64,9 +76,11 @@ or ~/.facilitator, or reaches the internet.
 
 import asyncio
 import hashlib
+import http.server
 import importlib.util
 import json
 import os
+import secrets
 import shutil
 import socket
 import stat
@@ -91,6 +105,7 @@ sys.path.insert(0, str(OPERATOR))
 
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
+import board as wire  # noqa: E402
 import cards  # noqa: E402
 import door  # noqa: E402
 import fetch  # noqa: E402
@@ -141,18 +156,21 @@ PAGE_WRITE = {"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fe
               "user-agent": "Mozilla/5.0 (Macintosh) Chrome/141", "origin": "http://127.0.0.1:%d" % S.PORT}
 
 
-def door_scope(method, path, query="", key=None):
+def door_scope(method, path, query="", key=None, headers=None):
     head = [(b"host", b"100.101.102.103:8870")]
     if key is not None:
         head.append((b"authorization", b"Bearer " + key.encode()))
+    head += [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
     return {"type": "http", "method": method, "path": path, "query_string": query.encode(),
             "http_version": "1.1", "scheme": "http", "client": ("100.101.102.104", 50000),
             "server": operator_link.SERVER_MARK, "root_path": "", "headers": head}
 
 
-async def through(app, method, path, query="", key=None, body=b"", until_set=None, page=False):
+async def through(app, method, path, query="", key=None, body=b"", until_set=None, page=False, headers=None,
+                  full=False):
     """One request through the agent door, or with page as the board's own page
-    on its own port: (status, answer)."""
+    on its own port: (status, answer), or with full (status, the raw answer,
+    its headers)."""
     sent = []
     given = [False]
 
@@ -167,10 +185,13 @@ async def through(app, method, path, query="", key=None, body=b"", until_set=Non
     async def send(message):
         sent.append(message)
 
-    await app(board_scope(method, path, query, PAGE_WRITE) if page else door_scope(method, path, query, key),
+    await app(board_scope(method, path, query, PAGE_WRITE) if page else door_scope(method, path, query, key, headers),
               receive, send)
     status = next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
     data = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    if full:
+        head = next((m.get("headers") or [] for m in sent if m["type"] == "http.response.start"), [])
+        return status, data, {k.decode().lower(): v.decode() for k, v in head}
     try:
         return status, json.loads(data) if data else None
     except ValueError:
@@ -222,13 +243,15 @@ class Board(unittest.TestCase):
         self.data = self.dir / "data"
         self.data.mkdir()
         self.server_key, self.farm_key = operator_link.new_key(), operator_link.new_key()
+        # lab paired with its operator's key, farm before there was one
+        self.secret = secrets.token_hex(32)
         operator_link.Store(self.data).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": operator_link.digest(self.server_key)},
+             "key": operator_link.digest(self.server_key), "operator_key": self.secret},
             {"id": "farm", "name": "farm", "home": "/home/you", "top": "/home/you",
              "key": operator_link.digest(self.farm_key)}])
         self.remote_was = S._remote
-        S._remote = operator_link.Remote(self.data, CLONE)
+        S._remote = operator_link.Remote(self.data, CLONE, autostart=lambda: S.AUTOSTART)
         S._remote.reload()
         self.app = S.build_app()
         self.gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
@@ -253,10 +276,43 @@ class Board(unittest.TestCase):
         S._typed_at.clear()     # past the person's typing hold
 
     def poll(self, key, version, hold="0"):
+        """A poll of before the proofs, with the server's key as a bearer."""
         body = json.dumps({"answers": [], **({"version": version} if version is not None else {})}).encode()
         return self.run_(through(self.gate, "POST", "/remote/link", "hold=" + hold, key=key, body=body))
 
+    async def proving(self, path, asked, sid="lab", secret=None, query="", until_set=None):
+        """A call of the server's operator that proves itself, as board.door_post
+        makes it: one with no proof, turned away with a challenge in a sealed
+        answer, then the call proven over it. (status, answer, nonce, the raw
+        answer, its headers) of the second, its seal checked as the operator
+        checks it."""
+        secret = secret or self.secret
+        raw = json.dumps(asked).encode()
+        target = path + ("?" + query if query else "")
+        nonce = wire.new_nonce()
+        status, data, head = await through(self.gate, "POST", path, query, body=raw, full=True,
+                                           headers={wire.SERVER_HEADER: sid, wire.NONCE_HEADER: nonce})
+        self.assertEqual(status, 401, data)
+        self.assertTrue(wire.sealed(secret, nonce, "POST", target, status, data, head.get("x-facilitator-seal")))
+        challenge = json.loads(data)["challenge"]
+        nonce = wire.new_nonce()
+        proof = wire.door_proof(secret, challenge, nonce, "POST", target, raw)
+        status, data, head = await through(self.gate, "POST", path, query, body=raw, full=True, until_set=until_set,
+                                           headers={wire.SERVER_HEADER: sid, wire.NONCE_HEADER: nonce,
+                                                    wire.PROOF_HEADER: challenge + " " + proof})
+        self.assertTrue(wire.sealed(secret, nonce, "POST", target, status, data, head.get("x-facilitator-seal")),
+                        "the board's answer to the operator carried no seal of its own")
+        return status, json.loads(data), nonce, data, head
+
+    def proven_poll(self, version, hold="0", sid="lab", secret=None):
+        body = {"answers": [], **({"version": version} if version is not None else {})}
+        return self.run_(self.proving("/remote/link", body, sid, secret, "hold=" + hold))[:2]
+
     def join(self, body, key=None):
+        """A join: the server's operator's, proven, when the body says it is the
+        operator's, else an agent's own, with the server's key."""
+        if body.get("operator") is True and key is None:
+            return self.run_(self.proving("/remote/join", body))[:2]
         return self.run_(through(self.gate, "POST", "/remote/join", key=key or self.server_key,
                                  body=json.dumps(body).encode()))
 
@@ -300,21 +356,37 @@ class Board(unittest.TestCase):
         self.say("m1")
         for version in (None, "15", "16", "x17", "1.7"):
             with self.subTest(version=version):
-                status, said = self.poll(self.server_key, version)
+                status, said = self.proven_poll(version)
                 self.assertEqual(status, 200, said)
                 self.assertNotIn("wanted", said)
                 self.assertTrue(S._remote.status()["lab"]["outdated"])
                 listed = next(s for s in S._remote.listing() if s["id"] == "lab")
                 self.assertTrue(listed["outdated"])
-        status, said = self.poll(self.server_key, str(operator_link.AGENTS_VERSION))
+        status, said = self.proven_poll(str(operator_link.AGENTS_VERSION))
         self.assertEqual([w["lane"] for w in said["wanted"]], ["demo"])
         self.assertNotIn("outdated", S._remote.status()["lab"])
         self.assertFalse(next(s for s in S._remote.listing() if s["id"] == "lab")["outdated"])
-        # the other server's operator is sent its own lanes, never lab's
+        # a poll with the server's key as a bearer, of a server paired before its operator had a key of its
+        # own, is never sent wanted, whatever version it says, and that server is to be paired again
+        self.say("m2")
         status, said = self.poll(self.farm_key, "18")
-        self.assertEqual([w["lane"] for w in said["wanted"]], [])
-        # both heard just now, and both start agents: the board looks for their wanted lanes
-        self.assertEqual(S._remote.agents_on(), ["farm", "lab"])
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("wanted", said)
+        self.assertTrue(S._remote.status()["farm"]["outdated"])
+        self.assertEqual(S._remote.agents_on(), ["lab"])
+
+    def test_the_pair_again_notice_waits_for_agents_to_start_by_themselves(self):
+        self.autostart.stop()       # tearDown's stop then finds it stopped already
+        self.assertFalse(S.AUTOSTART)
+        for version in ("15", "16"):
+            with self.subTest(version=version):
+                self.assertEqual(self.proven_poll(version)[0], 200)
+                self.assertNotIn("outdated", S._remote.status()["lab"])
+                self.assertFalse(next(s for s in S._remote.listing() if s["id"] == "lab")["outdated"])
+        self.assertEqual(self.poll(self.farm_key, "16")[0], 200)
+        self.assertNotIn("outdated", S._remote.status()["farm"])
+        # the pages' reading, the board's and the phone's alike, says nothing of it either
+        self.assertNotIn("outdated", json.dumps(S._remote_reading()))
 
     def test_a_server_not_heard_since_the_board_started_is_not_called_outdated(self):
         self.assertNotIn("outdated", S._remote.status()["lab"])
@@ -322,6 +394,10 @@ class Board(unittest.TestCase):
 
     # -- keys
     def test_the_operators_key_is_its_own_and_counts_as_the_operators(self):
+        # the operator's join proves itself: with the server's key as a bearer it gives nothing
+        refused = self.join({"board": "demo", "operator": True}, key=self.server_key)
+        self.assertEqual(refused[0], 403)
+        self.assertNotIn("key", refused[1])
         status, said = self.join({"board": "demo", "operator": True})
         self.assertEqual((status, said["status"], said["owner"]), (200, "ready", "demo"))
         entry = json.loads((self.data / "remote" / "keys.json").read_text())["lanes"]["demo"]
@@ -338,6 +414,12 @@ class Board(unittest.TestCase):
         self.assertEqual(mine["status"], "ready")
         self.assertEqual(S._remote.lane_entry(mine["key"]), ("demo", "lab", False))
         self.assertIsNone(S._remote.lane_entry(said["key"]), "the operator's key outlived a newer join")
+        # from its join on, before its first listen: the operator's next join keeps away from it
+        with S._lock:
+            self.assertTrue(S._terminal_on_lane("demo"))
+        S._last_wait["demo"] = 0.0
+        self.assertEqual(self.join({"board": "demo", "operator": True})[1]["status"], "listener_present")
+        self.assertEqual(S._remote.lane_entry(mine["key"]), ("demo", "lab", False))
         self.assertEqual(self.listen(mine["key"]), (200, {"idle": True}))
         self.assertEqual(S._state["listeners"]["demo"], "terminal")
         with S._lock:
@@ -351,8 +433,16 @@ class Board(unittest.TestCase):
         self.assertEqual((status, paired["server"]), (200, "lab"))
         self.assertIsNone(S._remote.lane_entry(said["key"]))
         self.assertEqual(self.listen(said["key"]), (401, {"error": "this key is not known: join again"}))
-        # the operator joins again with the new server key, and works the lane with the new lane key
-        again = self.join({"board": "demo", "operator": True}, key=paired["key"])[1]
+        # the old operator key proves nothing now; the operator joins again with the new one, and works
+        # the lane with the new lane key
+        self.assertNotEqual(paired["operator_key"], self.secret)
+        nonce = wire.new_nonce()
+        refused = self.run_(through(self.gate, "POST", "/remote/join", body=b'{"board": "demo"}', full=True,
+                                    headers={wire.SERVER_HEADER: "lab", wire.NONCE_HEADER: nonce}))
+        self.assertFalse(wire.sealed(self.secret, nonce, "POST", "/remote/join", refused[0], refused[1],
+                                     refused[2].get("x-facilitator-seal")))
+        self.secret = paired["operator_key"]
+        again = self.join({"board": "demo", "operator": True})[1]
         self.assertEqual(again["status"], "ready")
         self.assertEqual(self.listen(again["key"])[0], 200)
 
@@ -413,7 +503,7 @@ class Board(unittest.TestCase):
         self.assertEqual(next(b for b in said["boxes"] if b["id"] == "m1")["pendingTexts"], ["the person's words"])
         self.assertEqual(self.run_(through(self.gate, "GET", "/state", key=key))[0], 403)
         # the door's reading stands in for /state on the operator's own calls
-        api = door.Door("http://board", Path("/nowhere"), self.dir).board("demo")
+        api = door.Door("http://board", "lab", Path("/nowhere"), self.dir).board("demo")
         self.assertEqual(door.READINGS[("GET", "/state")], "/remote/cards")
         self.assertIsInstance(api, cards.Board)
 
@@ -430,7 +520,7 @@ class Board(unittest.TestCase):
             self.assertFalse(S._terminal_on_lane("demo"))
 
     def test_the_lanes_operator_holds_it_while_its_agent_is_off(self):
-        self.poll(self.server_key, str(operator_link.AGENTS_VERSION), hold="0")
+        self.proven_poll(str(operator_link.AGENTS_VERSION), hold="0")
         S._state["listeners"]["demo"] = "operator"
         with S._remote._lock:
             S._remote.channels["lab"].seen = time.time() - 2 * operator_link.GRACE     # its poll ended a while ago
@@ -439,9 +529,8 @@ class Board(unittest.TestCase):
 
         async def held():
             stays = asyncio.Event()
-            body = json.dumps({"answers": [], "version": str(operator_link.AGENTS_VERSION)}).encode()
-            polling = asyncio.ensure_future(through(self.gate, "POST", "/remote/link", "hold=5", key=self.server_key,
-                                                    body=body, until_set=stays))
+            body = {"answers": [], "version": str(operator_link.AGENTS_VERSION)}
+            polling = asyncio.ensure_future(self.proving("/remote/link", body, query="hold=5", until_set=stays))
             while not S._remote.is_up("lab"):
                 await asyncio.sleep(0.01)
             with S._lock:
@@ -521,8 +610,8 @@ class Operator(unittest.TestCase):
 
     def test_a_refusal_names_the_server_and_a_missing_node_downloads_again(self):
         fetched = []
-        mine = lanes.Lanes(self.folder, None, None, table=self.table, door=door.Door("http://127.0.0.1:9",
-                           self.top / "server.key", self.folder), node_from=self.folder, machine="lab",
+        mine = lanes.Lanes(self.folder, None, None, table=self.table, door=door.Door("http://127.0.0.1:9", "lab",
+                           self.top / "operator.key", self.folder), node_from=self.folder, machine="lab",
                            node_failed=lambda: "the Node download did not match its pinned SHA-256, so it was deleted",
                            fetch=lambda: fetched.append(1) or True)
         out = mine._on_server(lanes.Refusal(agents.NODE_NOT_DOWNLOADED, "node"))
@@ -530,27 +619,62 @@ class Operator(unittest.TestCase):
                                    "SHA-256, so it was deleted.")
         self.assertTrue(out.again)
         self.assertEqual(fetched, [1])
-        signed = mine._on_server(lanes.Refusal("Claude Code is not signed in on this machine. Sign in with a Claude "
-                                               "plan: run claude auth login.", "sign-in"))
+        # a sign-in's fix names Facilitator's own copy there by its path, since it is on no PATH there
+        claude = self.folder / "agents" / "claude" / "0123456789abcdef" / "node_modules" / "claude"
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            signed = mine._on_server(lanes.Refusal("Claude Code is not signed in on this machine. Sign in with a "
+                                                   "Claude plan: run claude auth login.", "sign-in",
+                                                   programs={"claude": str(claude)}))
+            codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT: run "
+                                                  "codex login.", "sign-in", programs={"codex": "/opt/my tools/codex"}))
         self.assertEqual(str(signed), "Claude Code is not signed in on lab. Log in to lab and sign in there with a "
-                                      "Claude plan: run claude auth login.")
+                                      "Claude plan: run ~/.facilitator/operator/agents/claude/0123456789abcdef/"
+                                      "node_modules/claude auth login.")
         self.assertFalse(getattr(signed, "again", False))
-        codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT: run codex "
-                                              "login.", "sign-in"))
         self.assertEqual(str(codex), "Codex is not signed in on lab. Log in to lab and sign in there with ChatGPT: run "
-                                     "codex login.")
+                                     "'/opt/my tools/codex' login.")
         self.assertEqual(fetched, [1])
         # on the Mac nothing changes
         mac = lanes.Lanes(self.folder, "http://127.0.0.1:9", self.folder / "agent.key", table=self.table)
         same = lanes.Refusal("Claude Code is not signed in on this machine.", "sign-in")
         self.assertIs(mac._on_server(same), same)
 
+    def test_a_sign_in_refusal_carries_the_copy_it_read(self):
+        where = self.folder / "agents" / "pin"
+        claude, codex = where / "claude", where / "codex"
+        entries = {"claude": {"label": "Claude Code", "package": "x", "program": "index.js", "claude_code": "claude",
+                              "node": 22},
+                   "codex": {"label": "Codex", "package": "x", "program": "index.js", "codex_native": "codex",
+                             "node": 22}}
+        with mock.patch.object(agents, "find_node", lambda *a, **k: ("/bin/node-stand-in", [])), \
+                mock.patch.object(agents, "installed", lambda *a, **k: where), \
+                mock.patch.object(agents, "claude_code", lambda e, w: claude), \
+                mock.patch.object(agents, "codex_native", lambda e, w: codex), \
+                mock.patch.object(agents, "read_sign_in", lambda p, env=None: "Not signed in. " + agents.CLAUDE_FIX), \
+                mock.patch.object(agents, "read_codex_sign_in", lambda p, env=None: "Not signed in. " + agents.CODEX_FIX):
+            with self.assertRaises(agents.AgentUnavailable) as refused:
+                agents.launch_from("claude", entries, folder=self.folder)
+            with self.assertRaises(agents.AgentUnavailable) as both:
+                agents.choose(entries, folder=self.folder)
+        self.assertEqual((refused.exception.kind, refused.exception.programs), ("sign-in", {"claude": str(claude)}))
+        self.assertEqual(both.exception.programs, {"claude": str(claude), "codex": str(codex)})
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            said = agents.server_words(str(both.exception), "lab", both.exception.programs)
+        self.assertIn("run ~/.facilitator/operator/agents/pin/claude auth login.", said)
+        self.assertIn("run ~/.facilitator/operator/agents/pin/codex login.", said)
+        self.assertNotIn("run claude", said)
+        self.assertNotIn("run codex", said)
+
     # -- wiring
     def test_the_servers_lanes_go_through_the_door_on_its_own_node(self):
-        (self.top / "server.key").write_text("k" * 43 + "\n")
+        (self.top / "operator.key").write_text("f" * 64 + "\n")
         mine = agent_operator.server_lanes(self.rec)
         self.assertIsInstance(mine.door, door.Door)
         self.assertEqual((mine.door.base, mine.door.room), ("http://127.0.0.1:9", self.folder / "lanes"))
+        self.assertEqual((mine.door.server, mine.door.secret_file), ("lab", self.top / "operator.key"))
+        # never the Mac app's agent host, whatever the environment says here
+        with mock.patch.dict(os.environ, {"FACILITATOR_AGENT_HOST": str(self.dir / "agent-host.sock")}):
+            self.assertIsNone(mine.host_socket())
         self.assertEqual((mine.node_from, mine.machine, mine.limits_file, mine.need_host),
                          (str(self.folder), "lab", None, False))
         self.assertEqual(mine.folder, self.folder)
@@ -562,25 +686,30 @@ class Operator(unittest.TestCase):
         self.assertNotIsInstance(mac.board_for("demo"), door.DoorBoard)
 
     def test_the_door_joins_once_and_again_when_its_key_is_refused(self):
-        (self.top / "server.key").write_text("server-key-" + "s" * 32 + "\n")
+        (self.top / "operator.key").write_text("e" * 64 + "\n")
         keys = iter(["a" * 43, "b" * 43])
         joins, calls = [], []
 
-        def post(url, key, body, seconds):
-            joins.append((url, key, body))
-            return 200, {"status": "ready", "owner": "demo", "server": "lab", "key": next(keys), "name": "Ada Lovelace"}
+        def proven_post(base, target, server, secret, body, seconds):
+            joins.append((base, target, server, secret, body))
+            return 200, {"status": "ready", "owner": "demo", "server": "lab", "key": next(keys),
+                         "name": "Ada Lovelace"}, True
 
         def call(self_, method, route, query=None, body=None, timeout=30):
-            calls.append((route, self_._key()))
+            calls.append((route, self_._key(), self_._seal_file, self_._headers))
             return (401, None) if len(calls) == 2 else (200, {"ok": True})
 
-        gate = door.Door("http://100.64.0.1:8870", self.top / "server.key", self.folder)
-        with mock.patch.object(door, "post", post), mock.patch.object(cards.Board, "call", call):
+        gate = door.Door("http://100.64.0.1:8870", "lab", self.top / "operator.key", self.folder)
+        with mock.patch.object(door, "proven_post", proven_post), mock.patch.object(cards.Board, "call", call):
             api = gate.board("demo")
             self.assertEqual(api.call("GET", "/state"), (200, {"ok": True}))
             self.assertEqual(api.call("POST", "/reply", {"box": "m1"}), (200, {"ok": True}))
-        self.assertEqual(joins, [("http://100.64.0.1:8870/remote/join", "server-key-" + "s" * 32,
+        self.assertEqual(joins, [("http://100.64.0.1:8870", "/remote/join", "lab", "e" * 64,
                                   {"board": "demo", "operator": True})] * 2)
+        # every lane call is sealed with the operator's key and names the server
+        self.assertEqual({(c[2], json.dumps(c[3])) for c in calls},
+                         {(self.top / "operator.key", json.dumps({wire.SERVER_HEADER: "lab"}))})
+        calls[:] = [c[:2] for c in calls]
         self.assertEqual(calls, [("/remote/cards", "a" * 43), ("/reply", "a" * 43), ("/reply", "b" * 43)])
         room = self.folder / "lanes"
         self.assertEqual(stat.S_IMODE(room.stat().st_mode), 0o700)
@@ -592,20 +721,152 @@ class Operator(unittest.TestCase):
         self.assertEqual(json.loads((room / "demo.json").read_text()), {"name": "Ada"})
 
     def test_a_lane_a_terminal_agent_holds_gives_no_key_and_the_listen_stands_down(self):
-        (self.top / "server.key").write_text("server-key\n")
-        gate = door.Door("http://100.64.0.1:8870", self.top / "server.key", self.folder)
-        with mock.patch.object(door, "post", lambda *a: (200, {"status": "listener_present", "owner": "demo"})):
+        (self.top / "operator.key").write_text("e" * 64 + "\n")
+        gate = door.Door("http://100.64.0.1:8870", "lab", self.top / "operator.key", self.folder)
+        with mock.patch.object(door, "proven_post",
+                               lambda *a: (200, {"status": "listener_present", "owner": "demo"}, True)):
             with self.assertRaises(cards.TerminalOnLane):
                 cards.take_card(gate.board("demo"), "demo", "opus", 1)
             with self.assertRaises(cards.BoardError):
                 cards.holding(gate.board("demo"), "demo")
-        with mock.patch.object(door, "post", lambda *a: (401, {"error": "no"})):
+        with mock.patch.object(door, "proven_post", lambda *a: (401, {"error": "no"}, True)):
             with self.assertRaises(cards.BoardError):
                 gate.join("demo")
+        # an answer whose seal does not check gives no key, whatever it says
+        with mock.patch.object(door, "proven_post", lambda *a: (200, None, False)):
+            with self.assertRaises(cards.BoardError) as unchecked:
+                gate.join("demo")
+        self.assertIn("could not be checked", str(unchecked.exception))
         self.assertFalse((self.folder / "lanes").exists())
         for bad in ("", "../x", "A"):
             with self.assertRaises(cards.BoardError):
                 gate.join(bad)
+
+    def impostor(self, secret):
+        """A stand-in for whatever answers at the board's address: it answers
+        every poll with a wanted lane, or with forget a forgetting, sealed as
+        mode says: "board" as the board seals it, "unsealed" with no seal,
+        "wrong" with another key, "replay" with the last answer "board" gave.
+        (the record of a server polling it, its mode holder, every request it heard)."""
+        wanted = [{"lane": "demo", "folder": str(self.dir), "project": "Demo", "since": 1, "trusted": True}]
+        heard, kept = [], {}
+
+        class Impostor(http.server.BaseHTTPRequestHandler):
+            mode, forget = "unsealed", False
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+                heard.append(str(self.headers) + raw.decode("latin-1"))
+                nonce = self.headers.get("x-facilitator-nonce") or ""
+                if Impostor.mode == "replay":
+                    status, out, seal = kept["answer"]
+                else:
+                    status, out = 200, json.dumps({"asks": [], "wanted": wanted}).encode()
+                    if Impostor.forget:
+                        status, out = 401, json.dumps({"error": "forgotten", "forgotten": True}).encode()
+                    key = "f" * 64 if Impostor.mode == "wrong" else secret
+                    seal = None if Impostor.mode == "unsealed" else wire.answer_seal(key, nonce, "POST", self.path,
+                                                                                     status, out)
+                    if Impostor.mode == "board":
+                        kept["answer"] = (status, out, seal)
+                self.send_response(status)
+                self.send_header("content-length", str(len(out)))
+                if seal is not None:
+                    self.send_header("x-facilitator-seal", seal)
+                self.end_headers()
+                self.wfile.write(out)
+
+        door_ = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Impostor)
+        threading.Thread(target=door_.serve_forever, daemon=True).start()
+        self.addCleanup(door_.server_close)
+        self.addCleanup(door_.shutdown)
+        quiet = mock.patch.dict(os.environ, {"FACILITATOR_TEST_NO_DOWNLOADS": "1"})
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        return {**self.rec, "board": "http://127.0.0.1:%d" % door_.server_address[1]}, Impostor, heard, wanted
+
+    def test_an_answer_nobody_sealed_for_this_poll_does_nothing(self):
+        """Someone else at the board's address while this server's Tailscale is
+        down: whatever it answers, wanted lanes and a forgetting among them, the
+        operator starts nothing, removes nothing and sends no key."""
+        secret = "a1" * 32
+        (self.top / "operator.key").write_text(secret + "\n")
+        (self.top / "server.key").write_text("server-key-" + "s" * 32 + "\n")
+        (self.folder / "node").mkdir()
+        rec, impostor, heard, wanted = self.impostor(secret)
+
+        class Wanting:
+            def __init__(self):
+                self.wanted = []
+
+            def want(self, lanes_):
+                self.wanted.append(lanes_)
+
+        def poll_for(mode, forget, seconds):
+            impostor.mode, impostor.forget = mode, forget
+            mine, stopping, forgotten = Wanting(), threading.Event(), threading.Event()
+            done = []
+            with mock.patch.object(agent_operator, "BACKOFF", (0.2,)):
+                thread = threading.Thread(target=lambda: done.append(
+                    agent_operator.poll_loop(rec, False, mine, stopping, forgotten)), daemon=True)
+                thread.start()
+                time.sleep(seconds)
+                stopping.set()
+                thread.join(10)
+            return mine.wanted, forgotten.is_set(), done
+
+        for mode in ("unsealed", "wrong"):
+            for forget in (False, True):
+                with self.subTest(mode=mode, forget=forget):
+                    self.assertEqual(poll_for(mode, forget, 1.0), ([], False, [0]))
+        # the board's own answer, sealed for the poll it answers, is acted on, and that same answer sent
+        # again is not
+        got, _, _ = poll_for("board", False, 0.5)
+        self.assertTrue(got and got[0] == wanted)
+        self.assertEqual(poll_for("replay", False, 1.0), ([], False, [0]))
+        self.assertTrue((self.folder / "node").is_dir(), "something nobody sealed removed the downloads")
+        self.assertIn("could not be checked as your board's", (self.top / "operator.log").read_text())
+        # a forgetting the board sealed ends the loop, to remove what was downloaded
+        self.assertEqual(poll_for("board", True, 1.0), ([], True, [1]))
+        self.assertTrue(heard)
+        for request in heard:
+            self.assertNotIn(secret, request)
+            self.assertNotIn("server-key-", request)
+            self.assertNotIn("authorization", request.lower())
+            self.assertIn("x-facilitator-server: lab", request.lower())
+
+    def test_a_forgotten_server_ends_its_agents_before_it_removes_their_files(self):
+        self.addCleanup(agent_operator.FORGOTTEN.clear)
+        secret = "b2" * 32
+        (self.top / "operator.key").write_text(secret + "\n")
+        for name in ("node", "agents", "lanes"):
+            (self.folder / name).mkdir()
+        rec, impostor, _, _ = self.impostor(secret)
+        impostor.mode, impostor.forget = "board", True
+        order = []
+
+        class Agents:
+            def reload(self):
+                pass
+
+            def want(self, wanted):
+                pass
+
+            def close_all(self):
+                order.append(("closed", (self_.folder / "node").is_dir()))
+
+        self_ = self
+        removing = agent_operator.remove_downloads
+        with mock.patch.object(agent_operator, "remove_downloads",
+                               lambda *a: order.append(("removed", None)) or removing(*a)):
+            self.assertEqual(agent_operator.run(rec, Agents(), threading.Event()), 1)
+        self.assertEqual(order, [("closed", True), ("removed", None)])
+        for name in ("node", "agents", "lanes"):
+            self.assertFalse((self.folder / name).exists(), name)
+        self.assertTrue(json.loads((self.top / "operator.state").read_text())["refused"])
 
     def test_pairing_again_keeps_the_record_and_drops_the_lanes_keys(self):
         held, fresh = self.dir / "held", self.dir / "fresh"
@@ -658,6 +919,7 @@ class Relay:
 
     def __init__(self, target):
         self.target = target
+        self.sent = bytearray()     # every byte the server's side sent on, for a test to look through
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind(("127.0.0.1", 0))
@@ -685,15 +947,18 @@ class Relay:
                 continue
             with self.lock:
                 self.held += [near, far]
-            for a, b in ((near, far), (far, near)):
-                threading.Thread(target=self._pump, args=(a, b), daemon=True).start()
+            for a, b, kept in ((near, far, True), (far, near, False)):
+                threading.Thread(target=self._pump, args=(a, b, kept), daemon=True).start()
 
-    def _pump(self, a, b):
+    def _pump(self, a, b, kept=False):
         try:
             while True:
                 data = a.recv(65536)
                 if not data:
                     break
+                if kept:
+                    with self.lock:
+                        self.sent += data
                 b.sendall(data)
         except OSError:
             pass
@@ -753,7 +1018,7 @@ class EndToEnd(unittest.TestCase):
             cls.door_url = "http://127.0.0.1:%d" % cls.relay.port
             # the server: a home of its own, paired as pair.py pairs it, with its operator's folder
             cls.home = cls.root / "server"
-            for name in ("demo", "talk", "asks", "doubt"):
+            for name in ("demo", "talk", "asks", "doubt", "keys"):
                 (cls.home / name).mkdir(parents=True)
             cls.top = cls.home / ".facilitator"
             cls.folder = cls.top / "operator"
@@ -764,6 +1029,8 @@ class EndToEnd(unittest.TestCase):
                                            {"host": "x", "home": str(cls.home), "top": str(cls.home)})
             assert status == 200, paired
             (cls.top / "server.key").write_text(paired["key"] + "\n")
+            (cls.top / "operator.key").write_text(paired["operator_key"] + "\n")
+            cls.keys = (paired["key"], paired["operator_key"])
             (cls.folder / "agents" / "chosen.json").write_text(json.dumps({"claude": True, "codex": False}))
             cls.node_log = cls.root / "node-ran.log"
             stamped_node(cls.folder, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo v22.23.4; exit 0; fi\n'
@@ -965,6 +1232,19 @@ class EndToEnd(unittest.TestCase):
                                 "Reply with a number, or write what to do instead.", self.log())
         self.say(card, "1")
         self.assertTrue(self.reply_of(card, 60, other_than=asked).startswith("Picked allow. "), self.log())
+
+    def test_the_servers_keys_never_go_out_with_its_operators_calls(self):
+        lane = self.project("keys")
+        card = self.card(lane, "Keys", "is anything sent in the clear")
+        self.assertEqual(self.reply_of(card), "ECHO: is anything sent in the clear", self.log())
+        with self.relay.lock:
+            sent = bytes(self.relay.sent)
+        # the operator's poll, its join and its lane's calls all went through, and named the server
+        for call in (b"POST /remote/link", b"POST /remote/join", b"GET /wait?", b"POST /reply?"):
+            self.assertIn(call, sent)
+        self.assertIn(b"x-facilitator-server: lab", sent.lower())
+        for key in self.keys:
+            self.assertNotIn(key.encode(), sent, "a key of the server's went out on the wire")
 
     def test_an_untrusted_folder_starts_nothing(self):
         (self.home / "loose").mkdir(exist_ok=True)

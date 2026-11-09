@@ -2746,8 +2746,9 @@ def remote_remove(named):
     status, said = board_call("POST", "/remote/forget?" + urlencode({"server": hit["id"]}))
     if status is None:
         # the board is down, so the file is the only record, and the board
-        # drops that server's keys when it starts
-        store.save_servers([s for s in servers if s is not hit])
+        # drops that server's keys when it starts; the server's operator is
+        # told it was forgotten, in an answer the board seals, once it polls
+        store.drop_server(hit["id"])
         ok(f"Removed {hit['name']}. It can no longer reach this board.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:

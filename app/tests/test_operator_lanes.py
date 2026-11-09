@@ -245,6 +245,8 @@ class Lanes(unittest.TestCase):
     def test_a_second_start_for_the_same_project_is_refused(self):
         lane = self.lane("twice")
         self.running(lane)
+        # the agent runs as soon as it listens, a moment before the first card reaches it
+        self.assertTrue(until(self.prompts_seen, 30), "the first card never reached the agent")
         with self.assertRaisesRegex(lanes.Refusal, r"^this project already has an agent\. Stop it first\.$"):
             self.start(lane)
         self.assertEqual(len(self.prompts_seen()), 1)

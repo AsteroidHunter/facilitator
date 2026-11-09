@@ -11,7 +11,8 @@ board is in test_remote_board.py.
             at pair, and changes nothing
   list      no servers, servers read from the file while the board is down, and
             a server whose operator starts no agents, said to be paired again
-  remove    an unknown server is refused; a known one is forgotten in the file
+  remove    an unknown server is refused; a known one is forgotten in the file,
+            its operator key, when it has one, kept in forgotten.json
             while the board is down
   help      names pair, list and remove
   installer install.sh on a Linux server stops at its Chrome step and points
@@ -171,6 +172,15 @@ class RemoteCommand(unittest.TestCase):
         self.assertEqual([s["id"] for s in self.servers()], ["farm"])
         self.assertIn("Removed lab.", said)
         self.assertIn("The board is not running; it starts without that server.", said)
+        # a server whose operator has a key of its own keeps it in forgotten.json, so the board, once it
+        # runs, tells that operator in a sealed answer that it was forgotten
+        servers = self.servers()
+        servers[0]["operator_key"] = "0123456789abcdef" * 4
+        operator_link.Store(self.data).save_servers(servers)
+        code, said = self.cli("remote", "remove", "farm")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.servers(), [])
+        self.assertEqual(operator_link.Store(self.data).forgotten(), {"farm": "0123456789abcdef" * 4})
 
     def test_help(self):
         code, said = self.cli("remote", "--help")

@@ -181,12 +181,17 @@ class Fade(unittest.TestCase):
         self.assertTrue(ch.state(1030.0)["faded"])
         # a poll held is up, however long (its operator one that starts agents, so not to be paired again)
         ch.heard, ch.held, ch.seen, ch.version = True, 1, 2000.0, str(operator_link.AGENTS_VERSION)
-        self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
-        # a link of before the operator, or an operator too old to start agents, is to be paired again
-        for old in (None, str(operator_link.AGENTS_VERSION - 1)):
-            ch.version = old
-            self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False, "outdated": True})
-        ch.version = str(operator_link.AGENTS_VERSION)
+        ch.proven = True
+        self.assertEqual(ch.state(2100.0, True), {"name": "lab", "up": True, "faded": False})
+        # a link of before the operator, an operator too old to start agents, or one whose poll did not
+        # prove itself, is to be paired again, while agents start by themselves; until then nothing says so
+        for old, proven in ((None, True), (str(operator_link.AGENTS_VERSION - 1), True),
+                            (str(operator_link.AGENTS_VERSION), False)):
+            ch.version, ch.proven = old, proven
+            self.assertEqual(ch.state(2100.0, True), {"name": "lab", "up": True, "faded": False, "outdated": True})
+            self.assertEqual(ch.state(2100.0, False), {"name": "lab", "up": True, "faded": False})
+            self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
+        ch.version, ch.proven = str(operator_link.AGENTS_VERSION), True
         # one that ended is up for GRACE more, then down, then faded at 30
         ch.held, ch.seen = 0, 3000.0
         self.assertTrue(ch.state(3000.0 + operator_link.GRACE - 0.1)["up"])

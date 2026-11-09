@@ -8,7 +8,8 @@ The owner runs it here, logged in to this server by hand, with the line
 
 where CHECK runs this program only when its SHA-256 is the SHA256 after it,
 the one the Mac printed. It asks for the pairing code printed with that line,
-trades it at the board's agent door for this server's own key, checks the
+trades it at the board's agent door for this server's own key and the key its
+operator shares with the board (operator.key), checks the
 files that come with the key against FILES_SHA256, puts the skill, the runbook
 and the docs in ~/.facilitator/skill and the operator in
 ~/.facilitator/operator (keeping the Node and the agent copies an earlier pairing
@@ -49,6 +50,8 @@ CONNECT_WAIT = 15      # seconds the operator is given to reach the board before
 # the shape of the keys the board makes, as onboard.py checks a lane's key:
 # a server key of any other shape is refused before anything is written
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{20,100}")
+# the shape of the key this server's operator shares with the board (operator.key)
+OPERATOR_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 
 # no proxy, ever: a proxy named in this account's settings would be handed
 # the pairing code and the key that comes back
@@ -145,7 +148,8 @@ def trade(board, code):
         stop("The board refused: " + (said or {}).get("error", "status " + str(status)) + ".")
     if (not isinstance(said, dict) or not isinstance(said.get("key"), str) or not isinstance(said.get("server"), str)
             or not isinstance(said.get("name"), str) or not isinstance(said.get("files"), dict)
-            or not KEY_SHAPE.fullmatch(said["key"]) or not chosen_shape(said.get("agents"))):
+            or not KEY_SHAPE.fullmatch(said["key"]) or not isinstance(said.get("operator_key"), str)
+            or not OPERATOR_KEY_SHAPE.fullmatch(said["operator_key"]) or not chosen_shape(said.get("agents"))):
         stop("The board's answer could not be read; nothing was changed here.")
     if hashlib.sha256(json.dumps(said["files"], sort_keys=True).encode()).hexdigest() != FILES_SHA256:
         stop("The files that came back did not match the ones on your Mac, so nothing was changed here.")
@@ -340,9 +344,12 @@ def main(argv):
     private_dir(top)
     private_dir(top / "agents")
     retire_old_link(top)
-    # the new key first: an operator of an earlier pairing that is still polling reads it at its
-    # next poll, rather than being refused for its old one and clearing out what is put here next
+    # the new keys first: an operator of an earlier pairing that is still polling reads them at its
+    # next poll, rather than being refused for its old one and clearing out what is put here next.
+    # server.key is for agents in a terminal here; operator.key, which the operator proves it holds
+    # and never sends, is the operator's
     private_write(top / "server.key", said["key"] + "\n")
+    private_write(top / "operator.key", said["operator_key"] + "\n")
     skill = put_skill(top, said, board)
     drop_old_link(top)
     # what an earlier version, which reached servers over ssh, left here

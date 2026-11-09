@@ -4,11 +4,12 @@ the agent door, each lane with a key of its own.
 The operator on a server works each wanted lane (lanes.py) through the door
 the server's operator already polls (remote.json's board), never through a
 proxy, with that lane's own key as a bearer header. It has the key from the
-board: it joins the lane with the server's key (POST /remote/join, naming the
-lane and saying it is the operator, {"board": lane, "operator": true}), and the
-board makes a key for that lane alone, marked as the operator's and bound to
-this pairing (app/operator_link.py), which ends the lane's earlier key. The
-board's door answers only that lane's routes with it. The key is kept in
+board: it joins the lane with a join that proves it holds the key it shares
+with the board (operator.key in ~/.facilitator, board.proven_post) and sends
+no key (POST /remote/join, naming the lane, {"board": lane, "operator": true}),
+and the board makes a key for that lane alone, marked as the operator's and
+bound to this pairing (app/operator_link.py), which ends the lane's earlier
+key. The board's door answers only that lane's routes with it. The key is kept in
 lanes/<lane>.key in the operator's folder, with a curl config beside it,
 lanes/<lane>.curl, that carries the key, sends the runbook's curl lines on to
 the door and never through a proxy, as onboard.py keeps a joined agent's
@@ -21,23 +22,28 @@ key that is not marked its own. The agents the operator starts on a server find
 these files through onboard.py's inspect, which reads the lane from LANE_ENV
 (FACILITATOR_OPERATOR_LANE, set for each one), and magic.py.
 
-A key the board no longer takes (401: a terminal agent joined the lane since,
-the server was paired again, or the board lost its record) is replaced by
-joining again once, under a lock for the lane, so the threads of one lane join
-once between them; the call is then made again with the new key, which is safe
-since a 401 is the door's answer before the request reaches any route. A join
-the board answers with no key because an agent in a terminal holds the lane
-raises LaneTaken, which the listen takes as an agent in a terminal on the lane
-(cards.take_card) and every other call as the board being out of reach for
-now. A join refused for the server's key is the server being forgotten, which
+Every call names this server (SERVER_HEADER) and carries a nonce new for it,
+and every answer, the join's and the lane's calls' alike, must carry the
+board's seal for that call, made with the key the two share: an answer whose
+seal does not check is a BoardError, and nothing in it is acted on, so whoever
+answers in the board's place while this server's Tailscale is down or logged
+out can hand an agent no card and the operator no key.
+
+A key the board no longer takes (401, sealed: a terminal agent joined the lane
+since, the server was paired again, or the board lost its record) is replaced
+by joining again once, under a lock for the lane, so the threads of one lane
+join once between them; the call is then made again with the new key, which is
+safe since a 401 is the door's answer before the request reaches any route. A
+join the board answers with no key because an agent in a terminal holds the
+lane raises LaneTaken, which the listen takes as an agent in a terminal on the
+lane (cards.take_card) and every other call as the board being out of reach
+for now. A join refused for this server is the server being forgotten, which
 the operator's own poll finds and acts on.
 
 Pairing the server again puts a new operator folder here, without lanes/, and
 forgetting it removes lanes/ (agent_operator.remove_downloads). The board's
 state is read through the door for the lane alone (GET /remote/cards, in the
-shape the operator reads /state in on the Mac), and nothing the board answers
-through the door carries a seal: the door's tailnet address and the lane's key
-are what the two sides go by, as for a joined agent.
+shape the operator reads /state in on the Mac).
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -49,7 +55,7 @@ import urllib.parse
 from pathlib import Path
 
 import cards
-from board import Unreachable, post
+from board import SERVER_HEADER, Unreachable, proven_post, read_secret
 
 LANES_DIR = "lanes"                     # in the operator's folder
 LANE_ENV = "FACILITATOR_OPERATOR_LANE"  # the lane an agent the operator started on a server works
@@ -80,17 +86,19 @@ def private_write(path, text):
 class Door:
     """The lanes' keys of a server's operator.
 
-        door = Door(base, server_key_file, folder)
+        door = Door(base, server, secret_file, folder)
         board = door.board(lane)        # a cards.Board for the lane, through the door
 
-    base is the door's address (remote.json's board), server_key_file the file
-    of the server's own key (server.key), folder the operator's folder, where
-    lanes/ is kept. note, when given, writes a line to the operator's log;
+    base is the door's address (remote.json's board), server this server's id
+    on the board (remote.json's server), secret_file the file of the key the
+    operator shares with the board (operator.key), folder the operator's folder,
+    where lanes/ is kept. note, when given, writes a line to the operator's log;
     nothing it writes holds a key or an address."""
 
-    def __init__(self, base, server_key_file, folder, note=None):
+    def __init__(self, base, server, secret_file, folder, note=None):
         self.base = str(base).rstrip("/")
-        self.server_key_file = Path(server_key_file)
+        self.server = str(server)
+        self.secret_file = Path(secret_file)
         self.room = Path(folder) / LANES_DIR
         self._note = note
         self._lock = threading.Lock()
@@ -135,13 +143,6 @@ class Door:
         private_write(self.curl_file(lane), "\n".join(lines) + "\n")
         private_write(self.name_file(lane), json.dumps({"name": name}) + "\n")
 
-    def forget(self, lane):
-        for path in (self.key_file(lane), self.curl_file(lane), self.name_file(lane)):
-            try:
-                path.unlink()
-            except OSError:
-                pass
-
     # -- joining
     def _lane_lock(self, lane):
         with self._lock:
@@ -149,29 +150,29 @@ class Door:
 
     def join(self, lane, stale=None):
         """The lane's key: the one kept here, unless it is stale (the key the
-        board just refused), else a new one the board gives the operator's join.
-        Raises LaneTaken when an agent in a terminal holds the lane, and
-        cards.BoardError when the board cannot be reached, refuses the server's
-        key or answers anything else."""
+        board just refused), else a new one the board gives the operator's join,
+        in an answer whose seal checks. Raises LaneTaken when an agent in a
+        terminal holds the lane, and cards.BoardError when the board cannot be
+        reached, its answer does not carry its seal, it does not know this
+        server or it answers anything else."""
         if not LANE.fullmatch(lane or ""):
             raise cards.BoardError("that is not a lane")
         with self._lane_lock(lane):
             held = self.key(lane)
             if held is not None and held != stale:
                 return held     # another call of the lane's joined meanwhile, or nothing was stale
+            secret = read_secret(self.secret_file)
+            if not secret:
+                raise cards.BoardError("this server has no operator key: pair it again")
             try:
-                server_key = self.server_key_file.read_text().strip()
-            except OSError:
-                raise cards.BoardError("this server has no key: pair it again")
-            if not server_key:
-                raise cards.BoardError("this server has no key: pair it again")
-            try:
-                status, said = post(self.base + "/remote/join", server_key, {"board": lane, "operator": True},
-                                    JOIN_SECONDS)
+                status, said, proven = proven_post(self.base, "/remote/join", self.server, secret,
+                                                   {"board": lane, "operator": True}, JOIN_SECONDS)
             except Unreachable as problem:
                 raise cards.BoardError("the board did not answer the join (%s)" % problem)
+            if not proven:
+                raise cards.BoardError("the answer to the join could not be checked as your board's")
             if status == 401:
-                raise cards.BoardError("the board does not know this server's key")
+                raise cards.BoardError("the board does not know this server")
             if status != 200 or not isinstance(said, dict) or not isinstance(said.get("status"), str):
                 raise cards.BoardError("the board answered the join with %s" % status)
             found = said["status"]
@@ -199,10 +200,12 @@ class Door:
 class DoorBoard(cards.Board):
     """cards.Board for one lane through the agent door: the lane's own key,
     joined for when there is none, joined for again once when the door turns it
-    down; no seal; GET /state read as the lane's own cards."""
+    down; every call naming this server, and every answer sealed with the key
+    the operator shares with the board; GET /state read as the lane's own cards."""
 
     def __init__(self, door, lane):
-        super().__init__(door.base, lambda: door.key_file(lane))
+        super().__init__(door.base, lambda: door.key_file(lane), door.secret_file,
+                         headers={SERVER_HEADER: door.server})
         self.door, self.lane = door, lane
 
     def call(self, method, route, query=None, body=None, timeout=30):
