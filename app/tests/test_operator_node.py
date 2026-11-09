@@ -255,12 +255,46 @@ class Install(Nodes):
         self.install()
         self.assertFalse(left.exists())
 
+    def test_a_leftover_is_removed_even_when_node_is_already_there(self):
+        self.serve(tarball())
+        self.install()
+        left = self.operator / "node" / ".fetch-old"
+        (left / "unpacked").mkdir(parents=True)
+        self.install()
+        self.assertFalse(left.exists())
+        self.assertEqual(self.asked, [self.path])
+
+    def test_a_leftover_stays_while_another_install_holds_the_lock(self):
+        self.serve(tarball())
+        self.install()
+        left = self.operator / "node" / ".fetch-old"
+        left.mkdir()
+        lock = os.open(str(self.operator / "node" / fetch.NODE_LOCK), os.O_RDWR)
+        self.addCleanup(os.close, lock)
+        fetch.fcntl.flock(lock, fetch.fcntl.LOCK_EX)
+        self.install()
+        self.assertTrue(left.exists())
+
+    def test_a_disk_error_making_the_unpack_folder_is_a_fetch_error(self):
+        tar = self.dir / "x.tar.gz"
+        tar.write_bytes(tarball())
+        with mock.patch.object(Path, "mkdir", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(fetch.FetchError, "could not be unpacked"):
+                fetch._unpack("pkg", tar, self.dir / "where", self.dir)
+
+    def test_node_reasons_do_not_repeat_the_word_node(self):
+        self.serve(tarball())
+        self.served.clear()
+        with self.assertRaises(fetch.FetchError) as got:
+            self.install()
+        self.assertEqual(str(got.exception), "the server said 404")
+
     def test_a_disk_error_is_a_fetch_error(self):
         self.serve(tarball())
         with mock.patch.object(fetch.tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")):
-            self.refused("cannot be written|could not be written")
+            self.refused("cannot be written")
         with mock.patch.object(fetch.os, "rename", side_effect=OSError(28, "No space left on device")):
-            self.refused("could not be written")
+            self.refused("cannot be written")
         self.nothing_left()
 
     def test_install_pin_turns_a_disk_error_into_a_fetch_error_and_clears_its_leftovers(self):
@@ -308,7 +342,7 @@ class Refused(Nodes):
         self.served[self.path] = whole[:len(whole) // 2]    # the answer promises all of it, sends half, then ends
         self.short = len(whole) - len(whole[:len(whole) // 2])
         with mock.patch.object(fetch, "_unpack_node") as unpack:
-            self.refused("did not match its pinned SHA-256|could not be downloaded")
+            self.refused("did not match its pinned SHA-256|connection failed")
         unpack.assert_not_called()
         self.nothing_left()
 
@@ -321,7 +355,7 @@ class Refused(Nodes):
     def test_a_download_past_its_time_is_refused(self):
         self.serve(tarball())
         self.sleep = 3
-        self.refused("could not be downloaded", seconds=1)
+        self.refused("connection failed", seconds=1)
         self.nothing_left()
 
     def test_unpacked_files_past_their_size_are_refused(self):
@@ -431,6 +465,8 @@ class Operator(unittest.TestCase):
         self.rec = {"server": "lab", "name": "lab", "board": "http://127.0.0.1:9", "home": str(self.dir / ".facilitator")}
         self.addCleanup(agent_operator.DOWNLOADS.clear)
         agent_operator.DOWNLOADS.clear()
+        self.addCleanup(agent_operator.FORGOTTEN.clear)
+        agent_operator.FORGOTTEN.clear()
         patch = mock.patch.object(agent_operator, "HERE", self.folder)
         patch.start()
         self.addCleanup(patch.stop)
@@ -535,6 +571,64 @@ class Operator(unittest.TestCase):
 
         with mock.patch.object(agent_operator, "post", refuse), mock.patch.object(agent_operator, "download"):
             self.assertEqual(agent_operator.run(self.rec), 1)
+
+    def test_a_forgotten_server_waits_for_a_running_install_and_the_download_stops(self):
+        self.chosen(True, True)
+        self.populate()
+        self.addCleanup(agent_operator.FORGOTTEN.clear)
+        lock = os.open(str(self.folder / "node" / "install.lock"), os.O_RDWR | os.O_CREAT)
+        agent_operator.fcntl.flock(lock, agent_operator.fcntl.LOCK_EX)
+        done = threading.Event()
+        threading.Thread(target=lambda: (agent_operator.remove_downloads(), done.set()), daemon=True).start()
+        time.sleep(0.6)
+        self.assertFalse(done.is_set())
+        self.assertTrue((self.folder / "node" / "v22.1.1").is_dir())
+        os.close(lock)
+        self.assertTrue(done.wait(5))
+        self.assertFalse((self.folder / "node").exists())
+        self.assertFalse((self.folder / "agents").exists())
+        with mock.patch.object(fetch, "install_node") as node, mock.patch.object(agents, "install") as install:
+            agent_operator.download(self.rec)
+        node.assert_not_called()
+        install.assert_not_called()
+
+    def test_a_download_stops_between_items_once_the_server_is_forgotten(self):
+        self.chosen(True, True)
+        self.addCleanup(agent_operator.FORGOTTEN.clear)
+        agent_operator.FORGOTTEN.clear()
+        order = []
+
+        def node(*a, **k):
+            order.append("node")
+            agent_operator.FORGOTTEN.set()
+
+        with mock.patch.object(fetch, "install_node", node), \
+                mock.patch.object(agents, "install", lambda name, *a, **k: order.append(name)):
+            agent_operator.download(self.rec)
+        self.assertEqual(order, ["node"])
+
+    def test_status_says_node_is_downloaded_when_it_is_on_disk_before_the_first_poll(self):
+        version, sums = fetch.node_pin()
+        home = self.folder / "node" / ("v" + version)
+        (home / "bin").mkdir(parents=True)
+        (home / "bin" / "node").write_text("#!/bin/sh\n")
+        (home / fetch.NODE_STAMP).write_text(sums["%s-%s" % fetch.this_machine()] + "\n")
+        agent_operator.write_state(self.rec, False)
+        lock = agent_operator.take_lock(self.rec)
+        self.addCleanup(os.close, lock)
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            agent_operator.status(self.rec)
+        self.assertIn("✓ Node 22 is downloaded.", out.getvalue())
+        self.assertNotIn("not downloaded yet", out.getvalue())
+
+    def test_status_says_why_node_failed_in_one_sentence(self):
+        agent_operator.write_state(self.rec, True)
+        agent_operator.progress(self.rec, "node", "failed", "the server said 404")
+        lock = agent_operator.take_lock(self.rec)
+        self.addCleanup(os.close, lock)
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            agent_operator.status(self.rec)
+        self.assertIn("⚠ Node 22 could not be downloaded: the server said 404.\n", out.getvalue())
 
     def test_a_forgotten_server_loses_node_and_agents(self):
         self.run_refused()

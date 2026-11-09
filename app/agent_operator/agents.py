@@ -91,10 +91,11 @@ then, or when the person is signed in to neither, both are tried (unanswered).
 When none can start, a refusal naming the reasons, or one, when they all need
 the Node that is missing.
 
-Node is the first of these whose major version is at least the entry's node:
-on a paired server, the Node it downloaded at pairing (fetch.install_node, in the
-operator folder's node/, only when its stamp says it came from the pinned
-tarball); FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
+On a paired server the only Node is the one it downloaded (fetch.install_node, in
+the operator folder's node/, only when its stamp says it came from the pinned
+tarball); none of the places below are tried, and none at all until it is there.
+On the Mac, Node is the first of these whose major version is at least the entry's
+node: FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
 /usr/local/opt/node@22/bin/node, the newest ~/.nvm/versions/node/v22.*/bin/node,
 /opt/homebrew/bin/node, /usr/local/bin/node, then each node on PATH. The fixed
 places come before PATH because the Mac app starts the operator with a short
