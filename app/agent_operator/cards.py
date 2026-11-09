@@ -183,12 +183,18 @@ class TerminalOnLane(Exception):
     is on the lane, which keeps it: the operator's agent stands down there."""
 
 
+class LaneTaken(BoardError):
+    """On a paired server: the board gave the operator no key for the lane,
+    since an agent in a terminal there holds it (door.py). The listen takes it
+    as TerminalOnLane; any other call, as the board out of reach for now."""
+
+
 class Board:
-    """The board on its own port. base and key_file may each be a function
-    returning the current one, for a board that can move to another port or
-    make a new key while the operator runs. seal_file, when given, is the file
-    of the key the operator shares with the board: every answer must then carry
-    the board's seal."""
+    """The board on its own port, or on a paired server its agent door
+    (door.py). base and key_file may each be a function returning the current
+    one, for a board that can move to another port or make a new key while the
+    operator runs. seal_file, when given, is the file of the key the operator
+    shares with the board: every answer must then carry the board's seal."""
 
     def __init__(self, base, key_file, seal_file=None):
         self._base = base
@@ -225,7 +231,10 @@ class Board:
             nonce = headers[NONCE_HEADER] = new_nonce()
         # http.client never reads a proxy from the environment: one named in this
         # account's settings would be handed the key
-        conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=timeout)
+        if where.scheme == "https":
+            conn = http.client.HTTPSConnection(where.hostname, where.port or 443, timeout=timeout)
+        else:
+            conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=timeout)
         with self._lock:
             self._calls.add(conn)
         try:
@@ -566,7 +575,10 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
-    status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
+    try:
+        status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
+    except LaneTaken:
+        raise TerminalOnLane("an agent in a terminal holds the lane")
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
     if claim.get("terminal") is True and not claim.get("box"):

@@ -283,6 +283,25 @@ recorded off. Once the host answers again, the agents left running are brought
 back as at a reload, and the cards their turns were on are handed to them
 again; the others start on their next card or reminder.
 
+On a paired server the server's operator runs the same lanes for that server's
+projects, which the board names in its answer to that operator's poll at the
+agent door, with the same rules for trust, defaults, modes, requests, blocked
+steps, the quiet time, reloads and the replies for a start that failed. What
+differs: each lane's calls go through the door with the lane's own key, which
+the operator gets by joining the lane with the server's key (door.py), with no
+seal, and a listen call there is DOOR_WAIT_SECONDS long; the agents' programs
+are started as child processes on the Node the server downloaded and no other
+(node_from), and while the server's downloads still run nothing starts and
+nothing is posted; a start refused for want of that Node starts the downloads
+again; the replies for a start that failed name the server where the Mac's
+say this machine, and a sign-in's fix says to log in there
+(agents.server_words); each agent is started with the lane as well
+(door.LANE_ENV), by which onboard.py's inspect names the key file the operator
+keeps for it; an agent in a terminal on the server that holds the lane, so the
+board gives the operator no key for it, counts as one on the lane
+(cards.LaneTaken), as the board's own answer does on the Mac; and no limits
+file is written.
+
 Runs on python3 3.7 and newer, standard library only."""
 
 import importlib.util
@@ -309,6 +328,8 @@ NAME_MAX = 100 + 1 + CLASS_MAX + 1 + 15 + 1     # an agent's name for a lane of 
 MODEL_MAX = 64
 PROJECT_MAX = 80
 WAIT_SECONDS = 120              # one listen call
+DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agent door, short as onboard.py's, so a
+                                # call a tailnet drop cut off is gone from the board before a card is handed to it
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
@@ -559,7 +580,7 @@ class Orchestrator:
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.hosted = None              # the socket of the app's agent host that runs its program, or None
-        self.api = cards.Board(owner.base, owner.key_file, owner.seal_file)
+        self.api = owner.board_for(lane)
         self.stopping = threading.Event()
         self.standing_down = threading.Event()  # an agent in a terminal is on the lane: no more cards are taken
         self._fail_lock = threading.Lock()
@@ -826,12 +847,13 @@ class Orchestrator:
             raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
-                                                  folder=self.owner.folder, host=self.hosted is not None)
+                                                  folder=self.owner.folder, host=self.hosted is not None,
+                                                  node_from=self.owner.node_from)
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind)
         self.program_folder = str(where) if where is not None else None
         self.launched = True
-        return argv, {**env, MARK_ENV: "1"}
+        return argv, {**env, MARK_ENV: "1", **self.owner.lane_env(self.lane)}
 
     # -- the lane
     def _take_up_again(self):
@@ -918,7 +940,7 @@ class Orchestrator:
                 self.stopping.wait(1)
                 continue
             try:
-                claim = cards.take_card(self.api, self.lane, self.word, WAIT_SECONDS, keep=keep)
+                claim = cards.take_card(self.api, self.lane, self.word, self.owner.wait_seconds, keep=keep)
                 fails = 0
             except cards.TerminalOnLane:
                 kept_at = time.monotonic()
@@ -948,7 +970,7 @@ class Orchestrator:
             going = self._off_now
             self._claiming = not going
         if going:
-            api = cards.Board(self.owner.base, self.owner.key_file, self.owner.seal_file)
+            api = self.owner.board_for(self.lane)
             try:
                 cards.release(api, claim["box"], claim.get("ack"))
             except (cards.Refused, cards.BoardError):
@@ -1843,10 +1865,23 @@ class Lanes:
     out, FACILITATOR_AGENT_HOST in environ names it (host_socket). need_host is
     the Mac operator's: with no host named, no agent starts, and none is brought
     back, and nothing is posted, until one is (a test and a server's operator
-    start the programs themselves)."""
+    start the programs themselves).
+
+    On a paired server (see the top of this file) door is the door.Door that
+    gives each lane its own key at the agent door, in place of base, key_file
+    and seal_file; node_from is the operator's folder, whose downloaded Node is
+    the only one the agents run on; machine is the server's name on the board,
+    which the replies for a start that failed name it by (agents.server_words);
+    waiting a function saying whether the server's downloads are still running,
+    while which no agent starts or is brought back, with nothing posted;
+    node_failed a function giving why the last download of Node failed, or
+    None; and fetch a function that starts the downloads again, which a start
+    refused for want of Node calls, so the next message tries with what it
+    brings."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
-                 seal_file=None, agent=None, model=None, host=None, need_host=False, limits_file=None):
+                 seal_file=None, agent=None, model=None, host=None, need_host=False, limits_file=None,
+                 door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -1869,6 +1904,14 @@ class Lanes:
         self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
         self._host_away = False         # the app's agent host did not answer, or went while agents ran
         self._host_said = False         # the log says it does not answer, until it answers again
+        self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
+        self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
+        self.machine = machine          # on a paired server: its name on the board
+        self.wait_seconds = DOOR_WAIT_SECONDS if door is not None else WAIT_SECONDS
+        self._waiting = waiting         # on a paired server: whether its downloads still run
+        self._node_failed = node_failed
+        self._fetch = fetch
+        self._wait_said = False         # the log says the downloads hold the starts up, until they are done
 
     def note(self, words):
         if self._note is not None:
@@ -1876,6 +1919,24 @@ class Lanes:
                 self._note(words)
             except Exception:
                 pass
+
+    # -- the board
+    def board_for(self, lane):
+        """The board as the calls for a lane's agent reach it: on the Mac its own
+        port, with the board's agent key and the seal; on a paired server the
+        agent door, with the lane's own key (door.py)."""
+        if self.door is not None:
+            return self.door.board(lane)
+        return cards.Board(self.base, self.key_file, self.seal_file)
+
+    def lane_env(self, lane):
+        """What a lane's agent program is started with besides the operator's
+        mark: on a paired server, the lane, by which onboard.py's inspect names
+        the key file the operator keeps for it (door.LANE_ENV)."""
+        if self.door is None:
+            return {}
+        import door as door_module
+        return {door_module.LANE_ENV: lane}
 
     # -- the Mac app's agent host
     def host_socket(self):
@@ -1903,10 +1964,24 @@ class Lanes:
         their programs itself; with the app's agent host, while it answers. The
         first time it answers after it was away, the agents left running in the
         record are brought back (_reload). The log says once that it does not
-        answer, and once that it answers again."""
+        answer, and once that it answers again. On a paired server, the same
+        while its downloads still run: nothing starts, nothing is posted, and
+        once they are done the agents left running are brought back."""
+        if self._waiting is not None and self._waiting():
+            with self._lock:
+                told, self._host_away, self._wait_said = self._wait_said, True, True
+            if not told:
+                self.note("Node or an agent copy is still downloading on this server, so no agent starts or is "
+                          "brought back until that is done")
+            return False
         path = self.host_socket()
         if path is None:
             if not self.need_host:
+                with self._lock:
+                    back, self._host_away, self._wait_said = self._host_away, False, False
+                if back:
+                    self.note("the downloads on this server are done; agents whose turns were cut off are brought back")
+                    self._reload()
                 return True
             # no host is named: as for one that does not answer, nothing starts and the lanes wait
             with self._lock:
@@ -2143,6 +2218,7 @@ class Lanes:
                     self.host_lost()
                     self.note("did not start an agent (lane %s): the Facilitator app's agent host is away" % lane)
                     return
+                refused = self._on_server(refused)
                 self.note("did not start an agent (lane %s): %s" % (lane, " ".join(str(refused).split())))
                 with self._lock:
                     self._held_off[lane] = since if since is not None else now()
@@ -2197,6 +2273,30 @@ class Lanes:
                   % (entry["agent"], lane, entry["session"], mine.reloaded_by))
         return True
 
+    def _on_server(self, refused):
+        """A start's refusal as a paired server's card says it (none of this on
+        the Mac): its words name the server (agents.server_words); a Node that is
+        not there because its download failed says why; and a refusal for want of
+        Node starts the downloads again, so the next message or reminder tries
+        again with what they bring, and its reply says so."""
+        if self.door is None:
+            return refused
+        text = str(refused)
+        again = False
+        if refused.kind == "node":
+            failed = self._node_failed() if self._node_failed is not None else None
+            if text == agents.NODE_NOT_DOWNLOADED and failed:
+                text = agents.NODE_FAILED % (agents.NODE_SERVER, str(failed).rstrip("."))
+            if text == agents.NODE_NOT_DOWNLOADED or text.startswith(agents.NODE_FAILED.split("%s")[0]):
+                if self._fetch is not None:
+                    try:
+                        again = bool(self._fetch())
+                    except Exception as problem:
+                        self.note("could not start the downloads again: %s" % type(problem).__name__)
+        out = Refusal(agents.server_words(text, self.machine), refused.kind, refused.gone)
+        out.again = again
+        return out
+
     def _answer_refusal(self, lane, refused):
         """A start that failed answers the lane's next card itself: the card is
         taken (a listen call naming no agent, and its confirmation) and
@@ -2204,7 +2304,7 @@ class Lanes:
         when no card comes within REFUSAL_WAIT, or when an agent in a terminal
         is on the lane, which keeps its cards; when the board turns each reply
         down, the claim is let go with nothing posted."""
-        api = cards.Board(self.base, self.key_file, self.seal_file)
+        api = self.board_for(lane)
         try:
             try:
                 claim = cards.take_card(api, lane, "", REFUSAL_WAIT)
@@ -2215,7 +2315,8 @@ class Lanes:
             if claim is None:
                 self.note("no card waited to answer with why the agent did not start (lane %s)" % lane)
                 return
-            for text in cards.start_failed_texts(str(refused), refused.kind in AGAIN_KINDS):
+            again = refused.kind in AGAIN_KINDS or getattr(refused, "again", False)
+            for text in cards.start_failed_texts(str(refused), again):
                 try:
                     if cards.let_go(api, lane, claim["box"], text, claim.get("ack")):
                         self.note("answered a card with why the agent did not start (lane %s)" % lane)
@@ -2254,7 +2355,7 @@ class Lanes:
         card, receipt = hand.card, hand.claim.get("ack")
         reply = hand.turns[-1].last_message() if hand.turns else ""
         texts = _answer_texts(reply, list(hand.taken) + cards.steps_of(hand.turns))
-        api = cards.Board(self.base, self.key_file, self.seal_file)
+        api = self.board_for(lane)
         fails = 0
         while fails < GIVE_UP_TRIES and not self._closing.is_set():
             try:
@@ -2355,7 +2456,7 @@ class Lanes:
         if not agent:
             try:
                 agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                      host=self.host_socket() is not None)
+                                      host=self.host_socket() is not None, node_from=self.node_from)
             except agents.AgentUnavailable as refused:
                 raise Refusal(str(refused), refused.kind)
         if agent not in self.table:

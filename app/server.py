@@ -1205,18 +1205,25 @@ Endpoints:
   POST /remote/forget?server=S -> the server off this board, its lanes' keys
                                with it. {ok}. Local only
   The folder picker lists each server beside this Mac (see /machines, /dirs
-  and /mkdir). /state carries remote: {servers: {id: {name, up, faded}}},
-  and the phone's live section the same on every reading: faded once a
-  server has gone unheard FADE_AFTER (30) seconds, which is when the pages
-  fade that server's projects. A request through the door is decided by
-  RemoteGate before anything here sees it: GET /remote/setup is the setup
-  program, with the SHA-256 of a pairing's files written in
+  and /mkdir). /state carries remote: {servers: {id: {name, up, faded[,
+  outdated]}}}, and the phone's live section the same on every reading:
+  faded once a server has gone unheard FADE_AFTER (30) seconds, which is when
+  the pages fade that server's projects, and outdated (only when true) while
+  the server's operator, by its last poll, is too old to start agents, which
+  is when the pages say to pair it again. A request through the door is
+  decided by RemoteGate before anything here sees it: GET /remote/setup is
+  the setup program, with the SHA-256 of a pairing's files written in
   (operator_link.setup_program), POST /remote/pair trades a code for the
   server's key, POST
-  /remote/link is the link's poll, POST /remote/join with the server's key
+  /remote/link is the link's poll, answered {asks, wanted} for an operator
+  that starts agents (operator_link.AGENTS_VERSION and later), wanted being
+  that server's lanes whose agent it starts by itself, as /operator/poll's,
+  and {asks} for an older one, POST /remote/join with the server's key
   gives an agent its lane's key and the first word of the profile's name
-  (none for no name), GET /remote/lane answers that lane's busy
-  and listening state, and the agent routes answer for that lane alone
+  (none for no name), and {"operator": true} in its body gives the server's
+  operator a key marked its own, GET /remote/lane answers that lane's busy
+  and listening state, GET /remote/cards that lane's cards as the operator
+  reads them, and the agent routes answer for that lane alone
   GET  /fresh?owner=O[&held=1] -> while O's agent holds a card: any messages that
                                landed on that card after the claim, handed over
                                and folded into the claim, so the one reply
@@ -3179,17 +3186,23 @@ def _terminal_on_lane(ow: str) -> bool:
 # Each names the lane's folder, its project's name and since, the time the
 # newest of what waits came: when a start fails, the operator answers a card
 # itself with the reason and starts nothing more there until something newer
-# comes. A server's project is never wanted. The operator's held poll is woken
-# when a lane becomes wanted (_wanted_watch), so a start begins at once.
-# Each also says whether the board trusts the lane's folder (trusted, see
-# "folder trust"): its own record, or Claude Code's, which is read outside the
-# lock (_wanted_now). The operator starts no agent in a folder that is not.
+# comes. A lane of a project on one of the owner's servers is wanted by the
+# same rule, and named to that server's operator alone, in the answer to its
+# poll at the agent door, once its operator is of a version that starts agents
+# (operator_link.runs_agents); this Mac's operator is never named one. The
+# operator's held poll is woken when a lane becomes wanted (_wanted_watch), so
+# a start begins at once. Each also says whether the board trusts the lane's
+# folder (trusted, see "folder trust"): its own record, or, for a folder on this
+# Mac, Claude Code's, which is read outside the lock (_wanted_now); a server's
+# folder is trusted by the board's record alone, kept for that server. The
+# operator starts no agent in a folder that is not.
 WANTED_LOOK = 1.0   # seconds between looks for a lane that became wanted with no change to the board
 
 
-def _wanted_lanes() -> list:
+def _wanted_lanes(server: str = "") -> list:
     """[{lane, folder, project, since, trusted}] for each lane wanted now, in
-    lane order, trusted as the board's own record says. Callers hold _lock."""
+    lane order, trusted as the board's own record says, for the projects of
+    this Mac, or of the paired server named server. Callers hold _lock."""
     since = _state.get("autostart_since")
     if not isinstance(since, (int, float)) or not _state["inbox"]:
         return []
@@ -3209,23 +3222,26 @@ def _wanted_lanes() -> list:
     names = {p.get("id"): p.get("name") for p in _state.get("projects", []) if isinstance(p, dict)}
     out = []
     for ow in sorted(newest):
-        if ow not in OWNERS or _lane_server(ow) or not folders.get(ow) or newest[ow] <= since:
+        if ow not in OWNERS or (_lane_server(ow) or "") != server or not folders.get(ow) or newest[ow] <= since:
             continue
         if _state["busy"].get(ow) is not None or _waiters.get(ow, 0) > 0 or _terminal_on_lane(ow):
             continue
         out.append({"lane": ow, "folder": str(folders[ow]), "project": str(names.get(ow) or ow),
-                    "since": newest[ow], "trusted": _trusted_by_board("", str(folders[ow]))})
+                    "since": newest[ow], "trusted": _trusted_by_board(server, str(folders[ow]))})
     return out
 
 
-def _wanted_now() -> list:
-    """The wanted lanes, a folder the board's record does not trust looked up
-    in Claude Code's own record, outside the lock."""
+def _wanted_now(server: str = "") -> list:
+    """The wanted lanes of this Mac, a folder the board's record does not trust
+    looked up in Claude Code's own record, outside the lock; or those of the
+    paired server named server, by the board's record alone, since Claude
+    Code's record on this Mac says nothing of a folder there."""
     with _lock:
-        wanted = _wanted_lanes()
-    for w in wanted:
-        if not w["trusted"]:
-            w["trusted"] = _claude_trusts(w["folder"])
+        wanted = _wanted_lanes(server)
+    if not server:
+        for w in wanted:
+            if not w["trusted"]:
+                w["trusted"] = _claude_trusts(w["folder"])
     return wanted
 
 
@@ -6657,10 +6673,17 @@ def _phone_box(b: dict) -> dict:
 def _operator_holds(ow: str, connected: bool) -> bool:
     """Whether the lane's agent is the operator's, which it starts again by
     itself on the lane's next card: the lane's last listener carried the
-    operator's mark and this Mac's operator is connected now. Such a lane is
-    not offline when its agent is only off (agents that go off after a quiet
-    time, app/agent_operator/lanes.py). Callers hold _lock."""
-    return connected and _state.get("listeners", {}).get(ow) == "operator" and not _lane_server(ow)
+    operator's mark and the lane's operator is connected now: this Mac's
+    (connected), or for a lane on a paired server, that server's, when it
+    starts agents. Such a lane is not offline when its agent is only off
+    (agents that go off after a quiet time, app/agent_operator/lanes.py).
+    Callers hold _lock."""
+    if _state.get("listeners", {}).get(ow) != "operator":
+        return False
+    server = _lane_server(ow)
+    if not server:
+        return connected
+    return _remote is not None and _remote.is_up(server) and operator_link.runs_agents(_remote.version_of(server))
 
 
 def _operator_connected() -> bool:
@@ -13857,11 +13880,48 @@ def _remote_box_lane(bid: str) -> str | None:
         return b.get("owner", "facilitator") if b else None
 
 
+def _remote_operator_join(lane: str) -> str:
+    """Whether a server's operator may take its lane now: ready, unless an agent
+    in a terminal holds it, as a listener within TERMINAL_WINDOW
+    (listener_present) or by a claim handed to one (claim_held). A claim handed
+    to an operator's listen is the operator's own from before a restart or a
+    pairing again, and the new key takes it over."""
+    with _lock:
+        if _terminal_on_lane(lane):
+            return "listener_present"
+        busy = _state["busy"].get(lane)
+        rec = (_state.get("ack") or {}).get(lane) or {}
+        if busy is not None and rec.get("by") != "operator":
+            return "claim_held"
+        return "ready"
+
+
+# what a server's operator reads of each of its lane's cards (GET /remote/cards), as
+# lanes.py and cards.py read them off /state on this Mac, and nothing more
+LANE_CARD_FIELDS = ("id", "owner", "title", "pendingTexts", "pendingBy", "pendingStates", "queuePos",
+                    "done", "docked", "parked")
+
+
+def _remote_lane_cards(lane: str) -> dict:
+    """{busy: {lane: the card the lane holds, or None}, boxes: [the lane's cards,
+    each with LANE_CARD_FIELDS alone]}: the board's state as a server's operator
+    reads it for one lane, in /state's shape, with nothing of any other lane."""
+    with _lock:
+        _sweep_clocks()
+        reading = _ui_state()
+        return {"busy": {lane: _state["busy"].get(lane)},
+                "boxes": [{k: b[k] for k in LANE_CARD_FIELDS if k in b}
+                          for b in reading["boxes"] if b.get("owner") == lane]}
+
+
 class _RemoteBoard:
     """What RemoteGate asks of the board, each in its own short hold of the lock."""
     projects = staticmethod(_remote_projects)
     presence = staticmethod(_remote_presence)
     box_lane = staticmethod(_remote_box_lane)
+    operator_join = staticmethod(_remote_operator_join)
+    lane_cards = staticmethod(_remote_lane_cards)
+    wanted = staticmethod(_wanted_now)
 
     @staticmethod
     def first_name():
@@ -13921,24 +13981,30 @@ async def _wanted_answer() -> dict:
 
 async def _wanted_watch() -> None:
     """Wake this Mac's operator's held poll when a lane becomes wanted, so its
-    answer names the lane at once. It looks at every change to the board, and
-    every WANTED_LOOK seconds besides, since a card passed over for typing comes
-    off its hold, and a listener in a terminal's window runs out, with no change
-    to say so. Runs for as long as the board's loop does."""
+    answer names the lane at once, and the held poll of the operator of a
+    paired server that starts agents when one of that server's lanes does. It
+    looks at every change to the board, and every WANTED_LOOK seconds besides,
+    since a card passed over for typing comes off its hold, and a listener in a
+    terminal's window runs out, with no change to say so. Runs for as long as
+    the board's loop does."""
     gone = asyncio.Event()
-    told: set = set()
+    told: dict = {}
     while not _STOPPING.is_set():
         seen = _change_version
         remote = _remote
         if remote is not None:
-            try:
-                now = {w["lane"] for w in await run_in_threadpool(_wanted_now)}
-            except Exception as e:
-                _error("wantedfail", reason=type(e).__name__)
-                now = told
-            if now - told:
-                remote.nudge_mac()
-            told = now
+            for machine in ["", *remote.agents_on()]:
+                try:
+                    now = {w["lane"] for w in await run_in_threadpool(_wanted_now, machine)}
+                except Exception as e:
+                    _error("wantedfail", reason=type(e).__name__)
+                    now = told.get(machine, set())
+                if now - told.get(machine, set()):
+                    if machine:
+                        remote.nudge(machine)
+                    else:
+                        remote.nudge_mac()
+                told[machine] = now
         await _changed(seen, WANTED_LOOK, gone)
 
 
@@ -15643,9 +15709,13 @@ def _query(scope: dict) -> Query:
     q.remote_lane = door.get("lane") if isinstance(door, dict) else None
     # this Mac's operator's mark (see a listener in a terminal on the lane): its
     # nonce, on an agent's request on the board's own port. A copy of the board
-    # without operator_link.py keeps no operator, so nothing carries it there
-    q.operator = bool(q.agent and door is None and operator_link is not None and operator_link.NONCE_SHAPE.fullmatch(
-        operator_link.header_of(scope, operator_link.NONCE_HEADER)))
+    # without operator_link.py keeps no operator, so nothing carries it there.
+    # Through the agent door the mark is the key: one the server's operator
+    # joined the lane for, which RemoteGate says so of (operator)
+    q.operator = bool(q.agent and (
+        (door is None and operator_link is not None and operator_link.NONCE_SHAPE.fullmatch(
+            operator_link.header_of(scope, operator_link.NONCE_HEADER)))
+        or (isinstance(door, dict) and door.get("operator") is True)))
     return q
 
 

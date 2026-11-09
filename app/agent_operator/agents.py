@@ -314,6 +314,25 @@ def find_node(floor, environ=None, root=None, node_from=None):
 
 
 NODE_FIX = "Install Node %s: run brew install node@%s."     # Homebrew's node@N is among the places looked in
+# on a paired server, whose agents run only on the Node it downloaded (node_from): that Node not
+# there yet, its download failed (the server's operator fills in the reason, lanes.py), and the
+# Node there that does not run. NODE_SERVER in the last two is the server's name, filled in the same
+# way (server_words), so the Mac's words for a Node of the Mac's never reach a server's card
+NODE_NOT_DOWNLOADED = "Node 22 is not downloaded yet."
+NODE_FAILED = "Node 22 could not be downloaded on %s: %s."
+NODE_DOES_NOT_RUN = "The Node 22 Facilitator downloaded on %s does not run there (%s), so no agent can start on %s."
+NODE_SERVER = "this server"
+
+
+def _server_node(seen):
+    """The refusal for no Node on a paired server: not downloaded yet, or, when
+    the downloaded one is there, why it does not run (it gave no version, or an
+    older one than it should)."""
+    if not seen:
+        return NODE_NOT_DOWNLOADED
+    major = seen[0][1]
+    why = "it did not say its version" if major is None else "it says it is Node %d" % major
+    return NODE_DOES_NOT_RUN % (NODE_SERVER, why, NODE_SERVER)
 
 
 def _no_node(label, floor, seen, several=False):
@@ -610,6 +629,25 @@ def _ask_codex_sign_in(program, environ, seconds):
     return "Codex's sign-in could not be read: its answer was not one it gives."
 
 
+# the sign-in refusals' fixes and their place, as a paired server's operator words them for a
+# card (server_words): the person signs in on that server, not on the Mac the card is read on
+CLAUDE_FIX = "Sign in with a Claude plan: run claude auth login."
+CODEX_FIX = "Sign in with ChatGPT: run codex login."
+CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run claude auth login."
+CODEX_FIX_ON = "Log in to %s and sign in there with ChatGPT: run codex login."
+HERE_WORDS = "on this machine"
+
+
+def server_words(text, name):
+    """A refusal's words as a paired server's card says them, name being the
+    server's name on the board: "on this machine" names the server, each
+    sign-in's fix says to log in there, and the server's own Node lines name
+    it. Every other word is the Mac's."""
+    name = str(name or "").strip() or NODE_SERVER
+    return (text.replace(CLAUDE_FIX, CLAUDE_FIX_ON % name).replace(CODEX_FIX, CODEX_FIX_ON % name)
+            .replace(HERE_WORDS, "on " + name).replace(NODE_SERVER, name))
+
+
 # ---- starting -------------------------------------------------------------------------
 
 def launch(name, table=None, environ=None, base=None, folder=None, root=None, node_from=None):
@@ -643,8 +681,9 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     node = where = None
     if entry.get("node") and not host:
         node, seen = find_node(entry["node"], environ, root, node_from)
-        if node is None and node_from is not None and not seen:
-            raise AgentUnavailable("Node 22 is not downloaded yet.", "node")
+        if node is None and node_from is not None:
+            # never the Mac's words, which name a Node a server never uses
+            raise AgentUnavailable(_server_node(seen), "node")
         if node is None:
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
@@ -802,18 +841,19 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
-def choose(table=None, environ=None, base=None, folder=None, root=None, host=False):
+def choose(table=None, environ=None, base=None, folder=None, root=None, host=False, node_from=None):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
-    installed yet and reads its sign-in; host as there). Raises AgentUnavailable naming each
-    one's reason, one to a line, when none can; when no Node new enough for
-    any of them is found, that one reason, naming them all. Its kind is the
-    reasons' when they are all of one kind."""
+    installed yet and reads its sign-in; host and node_from as there). Raises
+    AgentUnavailable naming each one's reason, one to a line, when none can;
+    when no Node new enough for any of them is found, that one reason, naming
+    them all (on a paired server, the one reason its own Node gives). Its kind
+    is the reasons' when they are all of one kind."""
     known = KNOWN if table is None else table
     reasons = []
     for name in wanted_names(known, folder):
         try:
-            launch_from(name, known, environ, base, folder, root, host)
+            launch_from(name, known, environ, base, folder, root, host, node_from=node_from)
             return name
         except AgentUnavailable as refused:
             reasons.append((name, known[name].get("label") or name, refused))
@@ -825,7 +865,9 @@ def choose(table=None, environ=None, base=None, folder=None, root=None, host=Fal
     kinds = {refused.kind for _, _, refused in reasons}
     if kinds == {"node"}:
         floor = max(known[name]["node"] for name, _, _ in reasons)
-        _, seen = find_node(floor, environ, root)
+        _, seen = find_node(floor, environ, root, node_from)
+        if node_from is not None:
+            raise AgentUnavailable(_server_node(seen), "node")
         raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,
                                         several=True), "node")
     raise AgentUnavailable("\n".join([NEITHER % (", ".join(labels[:-1]), labels[-1])]

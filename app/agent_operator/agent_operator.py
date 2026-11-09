@@ -47,14 +47,23 @@ with no agent on the lane (wanted), and it starts each one's agent, or picks
 its conversation up again (lanes.py). It keeps its record of them in agents.json
 in that folder, and ends them when it ends. When it starts again it brings back
 the agents the record says were running, with their conversations, and hands a
-card cut off mid-turn to its agent again (lanes.py). A server's operator starts
-none. When the board belongs to a Facilitator app, the app runs the agents'
+card cut off mid-turn to its agent again (lanes.py). When the board belongs to a Facilitator app, the app runs the agents'
 programs on its own Node, through its agent host's socket, which mac.json names
 (agent_host, written by the facilitator command whenever the board's app runs
 agents) and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator
 then looks for no Node, and starts no agent while the app is closed. With no
 host named it starts none at all, on no Node of the Mac's: the lanes wait,
 with nothing posted, until a host is named (lanes.py).
+
+A server's operator of this version starts the agents of that server's
+projects the same way (lanes.py, on a paired server): the answer to its poll at
+the agent door names the server's wanted lanes, the board sending them only to
+an operator of a version that starts agents (VERSION, which each poll carries);
+it joins each one with the server's key and works it with the lane's own key
+(door.py, keys in lanes/ here), and starts each agent's program itself, on the
+Node it downloaded (below) and no other. Its record is agents.json here. While
+its downloads still run no agent starts, with nothing posted; a start refused
+for want of Node starts them again. It writes no limits file.
 
 On a server, the first start after pairing also downloads, in the background and
 without holding up the poll, the pinned Node 22 (fetch.install_node: only from
@@ -64,7 +73,8 @@ setup chose (agents/chosen.json, which pairing writes), through the same install
 the Mac uses (agents.install), into agents/. How far each one is, and why one
 failed, goes in operator.state ("downloads") and is what `status` says. A start
 finds what is done and downloads only what is missing. When the board no longer
-knows this server's key (the server was forgotten), node/ and agents/ are removed.
+knows this server's key (the server was forgotten), node/, agents/ and lanes/ are
+removed.
 FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
@@ -99,7 +109,10 @@ FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
 DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|"codex": {"state": ..., "why": ...}}
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
-VERSION = "15"                  # sent in each poll; the board keeps it with the server
+DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
+DOWNLOADER_LOCK = threading.Lock()
+VERSION = "17"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+                                # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -237,10 +250,64 @@ def download(rec, folder=None, base=None):
             note(rec, first)
 
 
+def start_downloads(rec):
+    """On a server: download() on a thread of its own, unless one runs already.
+    True when a download runs now; False when this machine has no pinned Node
+    to download, which no new try would change."""
+    try:
+        import fetch
+        _, sums = fetch.node_pin()
+        if "%s-%s" % fetch.this_machine() not in sums:
+            return False
+    except Exception:
+        return False
+    with DOWNLOADER_LOCK:
+        running = DOWNLOADER["thread"]
+        if running is not None and running.is_alive():
+            return True
+        thread = threading.Thread(target=download, args=(rec,), name="downloads", daemon=True)
+        DOWNLOADER["thread"] = thread
+        thread.start()
+    return True
+
+
+def downloading():
+    """Whether the server's downloads are running now."""
+    with DOWNLOADER_LOCK:
+        running = DOWNLOADER["thread"]
+    return running is not None and running.is_alive()
+
+
+def node_failed():
+    """Why the last download of Node failed here, or None when it did not, or
+    has not run."""
+    with STATE_LOCK:
+        got = dict(DOWNLOADS.get("node") or {})
+    return got.get("why") if got.get("state") == "failed" else None
+
+
+def server_lanes(rec):
+    """On a server: the lanes of its projects (lanes.Lanes, through the agent
+    door, on the downloaded Node), or None when this operator folder is one an
+    earlier pairing put here without the files that run agents."""
+    try:
+        import door as door_module
+        import lanes as lanes_module
+    except ImportError:
+        note(rec, "the files that run agents are missing here: pair this server again")
+        return None
+    door = door_module.Door(rec["board"], files(rec)["key"], HERE, note=lambda words: note(rec, words))
+    fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
+    return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
+                              node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
+                              node_failed=node_failed, fetch=fetch_again)
+
+
 def remove_downloads(folder=None):
-    """node/ and agents/ of this operator's folder, removed (the server was forgotten)."""
+    """node/, agents/ and lanes/ of this operator's folder, removed (the server
+    was forgotten)."""
     folder = folder or HERE
-    for name in ("node", "agents"):
+    for name in ("node", "agents", "lanes"):
         path = folder / name
         if path.is_symlink():
             path.unlink()
@@ -317,9 +384,10 @@ def read_key(rec):
 def run(rec, lanes=None, stopping=None):
     """The operator itself. On a server it ends when the board refuses its key; on
     the Mac it never does: it keeps trying, and acts only on answers the board
-    sealed. On the Mac it also holds the agents it starts
-    (lanes.Lanes), which are ended when it ends. lanes and stopping are for a test
-    that runs it in a thread of its own: its own Lanes, and an event that ends it."""
+    sealed. It also holds the agents it starts (lanes.Lanes, on a server
+    server_lanes), which are ended when it ends. lanes and stopping are for a
+    test that runs it in a thread of its own: its own Lanes, and an event that
+    ends it."""
     mac = bool(rec.get("mac"))
     lock = take_lock(rec)
     if lock is None:
@@ -338,10 +406,15 @@ def run(rec, lanes=None, stopping=None):
                                        note=lambda words: note(LIVE["rec"], words),
                                        host=lambda: LIVE["rec"].get("agent_host"), need_host=True,
                                        limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+        if not mac and lanes is None:
+            lanes = server_lanes(rec)
         LIVE["rec"] = rec
         if lanes is not None:
             lanes.reload()     # the agents the record says were running, brought back on threads of their own
-            lanes.finish_installs()     # the chosen agents' copies a new pin or a cut-off download left missing
+            if mac:
+                # the chosen agents' copies a new pin or a cut-off download left missing; on a server the
+                # downloads below do this
+                lanes.finish_installs()
         try:
             return poll_loop(rec, mac, lanes, stopping)
         finally:
@@ -356,7 +429,7 @@ def poll_loop(rec, mac, lanes, stopping):
     note(rec, "started")
     connected, tries, answers = None, 0, []
     challenge, again = None, False     # on the Mac: what the next poll proves itself over
-    downloading = False    # on a server: the downloads start once, at the first answer that proves its key
+    downloads_started = False    # on a server: the downloads start once, at the first answer that proves its key
 
     def trouble(words, refused=False):
         nonlocal connected, answers, tries, challenge, again
@@ -421,10 +494,10 @@ def poll_loop(rec, mac, lanes, stopping):
             trouble("the board answered a poll with " + str(status) + "; trying again")
             continue
         tries = 0
-        if not mac and not downloading and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
-            downloading = True
+        if not mac and not downloads_started and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
+            downloads_started = True
             # in the background: the poll must not wait for a download
-            threading.Thread(target=download, args=(rec,), name="downloads", daemon=True).start()
+            start_downloads(rec)
         if connected is not True:
             note(rec, "connected to the board")
             write_state(rec, True)
@@ -435,8 +508,9 @@ def poll_loop(rec, mac, lanes, stopping):
             found = answer(ask)
             if found is not None:
                 answers.append(found)
-        if mac and lanes is not None:
-            # the projects whose agent is to start by itself: in an answer the board sealed alone
+        if lanes is not None:
+            # the projects whose agent is to start by itself: on the Mac in an answer the board sealed alone,
+            # on a server in the door's answer to the server's key
             lanes.want(said.get("wanted"))
     return 0
 

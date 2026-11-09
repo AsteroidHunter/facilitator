@@ -23,6 +23,25 @@ its repository, all fenced to the account's home. Agents there join their
 project with the server's key (POST /remote/join), which gives each one a key
 of its own for its lane, and then work that lane's cards through the door.
 
+From AGENTS_VERSION on, a server's operator also starts the agents of that
+server's projects by itself, as this Mac's operator does: the answer to its
+poll names the server's wanted lanes (server.py, agents started by
+themselves), and never to an operator of an earlier version, which has no
+agents to start (runs_agents); the board shows that server as one to pair
+again instead (outdated). The operator joins each wanted lane with the
+server's key, saying it is the operator (operator: true), and works the lane
+with the key that join gives it. That key is marked the operator's in the
+board's record (by), so the board counts its calls as the operator's and not
+an agent's in a terminal, and it is bound to the server's key of the pairing
+that made it (pairing, that key's SHA-256): once the server is paired again it
+opens nothing. A lane's keys a terminal agent joined for are not bound yet,
+as before (the record of the 4th of November's security sweep keeps that
+open). The operator's join takes the lane unless an agent in a terminal holds
+it (operator_join), since the claim it finds may be its own from before a
+restart or a pairing again. Through the door the operator reads its own
+lane's cards (GET /remote/cards, answered here) where on this Mac it reads the
+board's whole state, and lets a claim go with POST /release.
+
 The door is a listener bound only to this Mac's own Tailscale addresses
 (tailnet_addresses, listen_door), so only machines on the owner's tailnet can
 reach it, never the open internet, and the tailnet's own access rules can
@@ -99,12 +118,15 @@ AGENT_NAMES = "app/agent_names.py"
 # .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-    "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
+    "door.py", "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
           "app/RUNBOOK.md") + OPERATOR_FILES
 VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
+# the first version of the operator that starts the agents of its server's projects: an
+# earlier one is never sent wanted, and its server is shown as one to pair again
+AGENTS_VERSION = 17
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 # this Mac's operator and the board prove themselves to each other with a key the
@@ -146,7 +168,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # (the board lets a follow-up set through here wait on the lane's cards alone),
 # and reads its lane's reminder history (/schedules/history, which names a card
 # or the lane and is handed the lane, so it answers that lane's events alone,
-# a card deleted for good included)
+# a card deleted for good included). The server's operator lets a claim go
+# with nothing posted (/release, by the card), as this Mac's does, and reads
+# its own lane's cards (/remote/cards, "cards", which the door answers itself)
+# where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
@@ -157,9 +182,9 @@ AGENT_ROUTES = {
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
-    ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box",
+    ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("GET", "/schedules/all"): "owner", ("GET", "/schedules/history"): "own",
-    ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own",
+    ("GET", "/remote/lane"): "lane", ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself
 DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join"})
@@ -181,6 +206,14 @@ def new_key() -> str:
 
 def digest(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()
+
+
+def runs_agents(version) -> bool:
+    """Whether a server's operator of this version, as its poll said it, starts
+    the agents of its server's projects (AGENTS_VERSION or later). None, for an
+    operator that sent no version or a link program from before the operator,
+    does not."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= AGENTS_VERSION
 
 
 def short(text: str) -> str:
@@ -627,9 +660,16 @@ class Channel:
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
 
+    def outdated(self) -> bool:
+        """Its operator, as its last poll since the board started said, is of a
+        version that starts no agents (runs_agents): it is to be paired again.
+        Not known before it has polled."""
+        return self.heard and not runs_agents(self.version)
+
     def state(self, now: float) -> dict:
         up = self.up(now)
-        return {"name": self.rec["name"], "up": up, "faded": (not up) and now - self.seen >= FADE_AFTER}
+        return {"name": self.rec["name"], "up": up, "faded": (not up) and now - self.seen >= FADE_AFTER,
+                **({"outdated": True} if self.outdated() else {})}
 
 
 class Remote:
@@ -735,7 +775,8 @@ class Remote:
         shown = self.status(now)
         with self._lock:
             return [{"id": sid, "name": ch.rec["name"], "up": shown[sid]["up"], "faded": shown[sid]["faded"],
-                     "heard": round(ch.seen) if ch.heard else None, "paired": ch.rec.get("paired")}
+                     "heard": round(ch.seen) if ch.heard else None, "paired": ch.rec.get("paired"),
+                     "outdated": ch.outdated()}
                     for sid, ch in sorted(self.channels.items())]
 
     def machines(self) -> list:
@@ -947,6 +988,21 @@ class Remote:
             self.mac.nudged = True
             self._wake(self.mac)
 
+    def nudge(self, sid: str) -> None:
+        """The same for a server's operator: one of its lanes became wanted."""
+        with self._lock:
+            ch = self.channels.get(sid)
+            if ch is not None:
+                ch.nudged = True
+                self._wake(ch)
+
+    def agents_on(self) -> list:
+        """The servers whose operator, by its last poll, starts agents and is
+        connected now: the ones whose wanted lanes the board looks for."""
+        now = time.time()
+        with self._lock:
+            return sorted(sid for sid, ch in self.channels.items() if ch.up(now) and runs_agents(ch.version))
+
     def mac_operator(self, now: float | None = None) -> dict:
         """What the machines list says of this Mac's operator: whether it is
         connected and which version it last sent."""
@@ -1054,26 +1110,44 @@ class Remote:
         return (200, kept) if kept is not None else (400, {"error": "the server's answer could not be read"})
 
     # -- the agents' keys
-    def mint(self, lane: str, sid: str) -> str:
-        """A new key for the lane, which ends the lane's earlier one."""
+    def mint(self, lane: str, sid: str, operator: bool = False) -> str:
+        """A new key for the lane, which ends the lane's earlier one. operator:
+        it is for the server's operator, which the record marks (by), and it is
+        bound to the server's key of this pairing (pairing, that key's SHA-256),
+        so pairing the server again ends it (lane_entry)."""
         key = new_key()
         with self._lock:
-            self._keys[lane] = {"hash": digest(key), "server": sid, "ts": round(time.time())}
+            entry = {"hash": digest(key), "server": sid, "ts": round(time.time())}
+            if operator:
+                rec = self.records.get(sid) or {}
+                entry.update(by="operator", pairing=rec.get("key") or "")
+            self._keys[lane] = entry
             self.store.save_keys(self._keys)
         return key
 
-    def lane_of(self, key: str):
-        """(lane, server id) for an agent key, or None."""
+    def lane_entry(self, key: str):
+        """(lane, server id, whether it is the server's operator's key) for an
+        agent key, or None: for a key of no lane, of a server the board no longer
+        knows, or bound to a pairing of its server that a later one replaced."""
         if not key:
             return None
         h = digest(key)
         with self._lock:
             items = list(self._keys.items())
-            known = set(self.records)
+            records = dict(self.records)
         for lane, v in items:
-            if hmac.compare_digest(v["hash"], h) and v["server"] in known:
-                return lane, v["server"]
+            if hmac.compare_digest(v["hash"], h) and v["server"] in records:
+                bound = v.get("pairing")
+                if bound is not None and not (isinstance(bound, str) and bound
+                                              and hmac.compare_digest(bound, records[v["server"]]["key"])):
+                    return None
+                return lane, v["server"], v.get("by") == "operator"
         return None
+
+    def lane_of(self, key: str):
+        """(lane, server id) for an agent key, or None (lane_entry)."""
+        found = self.lane_entry(key)
+        return found[:2] if found is not None else None
 
     def forget(self, lane: str) -> None:
         with self._lock:
@@ -1237,10 +1311,16 @@ class RemoteGate:
 
     board is the server's side of it: board.remote (the Remote, or None when
     the board keeps no servers), board.projects(server id), board.presence
-    (lane), board.box_lane(box) and board.first_name() (the first word of the
-    profile's name, or None), each taking the board's lock itself, and
+    (lane), board.box_lane(box), board.first_name() (the first word of the
+    profile's name, or None), board.operator_join(lane) (ready, or why the
+    server's operator may not take the lane), board.lane_cards(lane) (the
+    lane's own cards, as the operator reads them) and board.wanted(server id)
+    (that server's wanted lanes), each taking the board's lock itself, and
     board.log(kind, **fields). A line names a route and a reason, never a
-    key, a code or an address."""
+    key, a code or an address. A request made with the key of a server's
+    operator reaches the routes marked so (operator, in facilitator.remote),
+    which the board counts as the operator's and not an agent's in a
+    terminal."""
 
     def __init__(self, app, board, routes=None):
         self.app = app
@@ -1304,12 +1384,12 @@ class RemoteGate:
             else:
                 await self._join(receive, send, remote, rec)
             return
-        held = remote.lane_of(key)
+        held = remote.lane_entry(key)
         if held is None:
             self._refuse_note(path, "key")
             await _reply(send, 401, {"error": "this key is not known: join again"})
             return
-        lane, sid = held
+        lane, sid, by_operator = held
         rule = AGENT_ROUTES.get((method, path))
         if rule is None:
             self._refuse_note(path, "route")
@@ -1319,6 +1399,9 @@ class RemoteGate:
         if rule == "lane":
             presence = await self._in_thread(self.board.presence, lane)
             await _reply(send, 200, {"owner": lane, "server": sid, **presence})
+            return
+        if rule == "cards":
+            await _reply(send, 200, await self._in_thread(self.board.lane_cards, lane))
             return
         if rule == "own":
             ok = True   # the route reads the lane it is handed and nothing else
@@ -1331,7 +1414,8 @@ class RemoteGate:
             self._refuse_note(path, "lane")
             await _reply(send, 403, {"error": "this key is for another project"})
             return
-        await self.routes({**scope, "facilitator.remote": {"lane": lane, "server": sid}}, receive, send)
+        door = {"lane": lane, "server": sid, **({"operator": True} if by_operator else {})}
+        await self.routes({**scope, "facilitator.remote": door}, receive, send)
 
     async def _pair(self, receive, send, remote, typed):
         raw = await _read_body(receive, PAIR_BODY_MAX)
@@ -1343,7 +1427,14 @@ class RemoteGate:
     async def _link(self, scope, receive, send, remote, rec):
         async def poll(answers, gone, hold, version):
             return await remote.poll(rec["id"], answers, gone, hold, version)
-        await serve_poll(scope, receive, send, poll, "this server's key is not known: pair it again")
+
+        async def found():
+            # the lanes whose agent the server's operator is to start, only for one that starts agents:
+            # the version its poll just sent says so
+            if not runs_agents(remote.version_of(rec["id"])):
+                return {}
+            return {"wanted": await self._in_thread(self.board.wanted, rec["id"])}
+        await serve_poll(scope, receive, send, poll, "this server's key is not known: pair it again", found=found)
 
     async def _join(self, receive, send, remote, rec):
         raw = await _read_body(receive, JOIN_BODY_MAX)
@@ -1361,14 +1452,18 @@ class RemoteGate:
                                      "available": sorted(p["id"] for p in projects)})
             return
         lane = matches[0]
+        operator = asked.get("operator") is True
         presence = await self._in_thread(self.board.presence, lane)
-        status = presence_status(presence)
-        self.board.log("remotejoin", server=short(rec["id"]), status=status)
+        # the server's operator takes its lane unless an agent in a terminal holds it: a claim it finds is
+        # its own from before a restart or a pairing again (operator_join); an agent's join keeps away
+        # from any listener or claim, as before
+        status = await self._in_thread(self.board.operator_join, lane) if operator else presence_status(presence)
+        self.board.log("remotejoin", server=short(rec["id"]), status=status, operator=operator or None)
         answer = {"status": status, "owner": lane, "server": rec["name"]}
         if status == "claim_held":
             answer["box"] = presence.get("busy")
         if status == "ready":
-            answer["key"] = remote.mint(lane, rec["id"])
+            answer["key"] = remote.mint(lane, rec["id"], operator=operator)
             # the first word of the name in the owner's profile, the one
             # thing of it an agent here is given, and none for no name
             name = await self._in_thread(self.board.first_name)
