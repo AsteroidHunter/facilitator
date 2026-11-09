@@ -270,7 +270,11 @@ operator before it held and nobody handed over again is left to the board's
 
 In the Mac app, the app's agent host runs each agent's program, on the app's own
 Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
-only while the app is open. While the host does not answer, no agent starts or
+only while the app is open. On the Mac no agent runs anywhere else: with no host
+named (a board with no app, or with an app built before the app ran agents) the
+operator starts none on a Node of the Mac's (Lanes need_host), and a waiting
+card is answered with the start-failure reply saying to install the current
+app (cards.START_NO_APP); the next message after that tries again. While the host does not answer, no agent starts or
 is brought back, and nothing is posted on any card: the lanes that wait go on
 waiting. An agent that the host's going ended (the app quit, crashed, or is
 between its old and new copy) has not failed: nothing is posted and no failure
@@ -308,8 +312,9 @@ PROJECT_MAX = 80
 WAIT_SECONDS = 120              # one listen call
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
-AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
+AGAIN_KINDS = ("install", "stopped", "app")     # failed starts whose reply says the next message tries again
 HOST_KIND = "host"              # a start the app's agent host could not make, being away: nothing is posted
+APP_KIND = "app"                # a start on a Mac whose app names no agent host: cards.START_NO_APP is posted
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
@@ -679,9 +684,9 @@ class Orchestrator:
         if refused is not None:
             if self.client is not None:
                 self.client.close()
-            # one the app's agent host could not bring back, being away, stays in the record as it
-            # was, for when the host answers again
-            if not self.stopping.is_set() and refused.kind != HOST_KIND:
+            # one the app's agent host could not bring back, being away or not there at all, stays in
+            # the record as it was, for when the host answers
+            if not self.stopping.is_set() and refused.kind not in (HOST_KIND, APP_KIND):
                 self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
             raise refused
         if entry.get("introduced") is False:
@@ -813,6 +818,8 @@ class Orchestrator:
         The environment carries MARK_ENV, so the agent's own calls to the board
         carry the operator's mark (see the top of this file)."""
         self.hosted = self.owner.host_socket()
+        if self.hosted is None and self.owner.need_host:
+            raise Refusal(cards.START_NO_APP, APP_KIND)
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
                                                   folder=self.owner.folder, host=self.hosted is not None)
@@ -1829,10 +1836,13 @@ class Lanes:
     is installed into folder's agents/ the first time it is needed (agents.py).
     host is the socket of the Mac app's agent host that runs the agents, or a
     function giving it now (None when the operator starts them itself); left
-    out, FACILITATOR_AGENT_HOST in environ names it (host_socket)."""
+    out, FACILITATOR_AGENT_HOST in environ names it (host_socket). need_host is
+    the Mac operator's: with no host named, no agent starts, and none is brought
+    back, until one is (a test and a server's operator start the programs
+    themselves)."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
-                 seal_file=None, agent=None, model=None, host=None):
+                 seal_file=None, agent=None, model=None, host=None, need_host=False):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -1851,6 +1861,7 @@ class Lanes:
         self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
         self._host = host
+        self.need_host = need_host
         self._host_away = False         # the app's agent host did not answer, or went while agents ran
         self._host_said = False         # the log says it does not answer, until it answers again
 
@@ -1890,6 +1901,11 @@ class Lanes:
         answer, and once that it answers again."""
         path = self.host_socket()
         if path is None:
+            if self.need_host:
+                # starts go on, each refused with the card's reply (APP_KIND); the agents the
+                # record holds are brought back once a host is named and answers
+                with self._lock:
+                    self._host_away = True
             return True
         if acp.host_answers(path):
             with self._lock:
@@ -1912,6 +1928,12 @@ class Lanes:
         here is left alone. While the app's agent host does not answer, nothing
         is brought back yet (_host_ready). Returns the threads, which a test can
         join."""
+        if self.need_host and self.host_socket() is None:
+            with self._lock:
+                self._host_away = True
+            self.note("no Facilitator app with an agent host is named for this board, so no agent starts or is "
+                      "brought back until one is")
+            return []
         if not self._host_ready():
             return []
         return self._reload()
@@ -1999,7 +2021,7 @@ class Lanes:
             try:
                 mine.reload(self.table, entry, top)
             except Refusal as refused:
-                if refused.kind == HOST_KIND:
+                if refused.kind in (HOST_KIND, APP_KIND):
                     self.host_lost()
                     self.note("did not reload an agent (lane %s): the Facilitator app's agent host is away; it is "
                               "brought back once the host answers" % lane)
@@ -2326,6 +2348,8 @@ class Lanes:
         """The start itself, for a lane marked starting by the caller, in its
         fenced folder real. The lane is running here before the caller lets the
         mark go, so it is never taken for neither."""
+        if self.need_host and self.host_socket() is None:
+            raise Refusal(cards.START_NO_APP, APP_KIND)
         if not agent:
             try:
                 agent = agents.choose(self.table, environ=self.environ, folder=self.folder,

@@ -50,9 +50,11 @@ the agents the record says were running, with their conversations, and hands a
 card cut off mid-turn to its agent again (lanes.py). A server's operator starts
 none. When the board belongs to a Facilitator app, the app runs the agents'
 programs on its own Node, through its agent host's socket, which mac.json names
-(agent_host, written by the facilitator command whenever the board has an app)
-and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator then
-looks for no Node, and starts no agent while the app is closed (lanes.py).
+(agent_host, written by the facilitator command whenever the board's app runs
+agents) and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator
+then looks for no Node, and starts no agent while the app is closed. With no
+host named it starts none at all, on no Node of the Mac's, and a waiting card
+is told to install the current app (lanes.py).
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the
@@ -244,7 +246,7 @@ def run(rec, lanes=None, stopping=None):
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
                                        note=lambda words: note(LIVE["rec"], words),
-                                       host=lambda: LIVE["rec"].get("agent_host"))
+                                       host=lambda: LIVE["rec"].get("agent_host"), need_host=True)
         LIVE["rec"] = rec
         if lanes is not None:
             lanes.reload()     # the agents the record says were running, brought back on threads of their own

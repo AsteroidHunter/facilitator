@@ -13,6 +13,9 @@ of ports in a /tmp folder, never 8877.
   gone      a host that does not answer refuses the start as away (HostGone); the
             host going mid-turn ends the turn with the client told the host went, as
             does the app's quit; a program that ends on its own is not taken for that
+  no app    on a Mac whose app names no host no agent starts, on no Node of the
+            Mac's: a waiting card is told to install the current app, and once the
+            app names its host the next message starts the agent through it
   lanes     an agent the host's going cut off mid-turn is not failed: nothing is
             posted, the record keeps its card, and no agent starts while the host is
             away, a wanted lane included; once the host answers again the agent is
@@ -366,8 +369,43 @@ class HostLanes(unittest.TestCase):
         return card
 
     def entry(self, lane):
-        record = json.loads((self.folder / "agents.json").read_text())["agents"]
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())["agents"] if path.exists() else []
         return next((e for e in record if e["lane"] == lane), None)
+
+    def test_a_mac_with_no_app_host_starts_no_agent_and_the_card_says_why(self):
+        named = {"socket": None}
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=self.table, home=str(self.allowed),
+                           note=self.notes.append, host=lambda: named["socket"], need_host=True,
+                           environ={"PATH": "", "HOME": os.environ["HOME"]}, agent="fake", model="haiku")
+        self.addCleanup(mine.close_all)
+        self.assertEqual(mine.reload(), [])
+        self.assertTrue(any("no Facilitator app with an agent host" in n for n in self.notes), self.notes)
+        lane, folder = self.lane("no-app")
+        card = self.say(lane, "First", "first words")
+        wanted = [{"lane": lane, "folder": str(folder), "project": "No app", "since": time.time(), "trusted": True}]
+        for thread in mine.want(wanted):
+            thread.join(30)
+        reply = until(lambda: self.board.card(card).get("reply"), 30)
+        # the start-failure reply, and not the Node line: no Node of the Mac's is looked for
+        self.assertEqual(reply, cards.start_failed_texts(cards.START_NO_APP, True)[0])
+        self.assertTrue(reply.endswith(cards.START_AGAIN))
+        self.assertEqual(self.host.requests, [])
+        self.assertFalse(self.prompts.exists(), "no agent program ran")
+        self.assertIsNone(self.entry(lane))
+        with self.assertRaises(lanes.Refusal) as got:
+            mine.start(lane, "fake", "helper", "haiku", str(folder), "No app")
+        self.assertEqual(got.exception.kind, lanes.APP_KIND)
+        # the current app is installed, and names its host: the next message starts the agent through it
+        named["socket"] = str(self.socket)
+        self.board.say(card, "second words")
+        wanted[0]["since"] = time.time()
+        threads = mine.want(wanted)
+        self.assertEqual(len(threads), 1, self.notes)
+        threads[0].join(40)
+        self.assertEqual(until(lambda: self.board.card(card).get("reply") == "ECHO: second words", 40), True,
+                         self.board.card(card).get("reply"))
+        self.assertEqual(len(self.host.requests), 1)
 
     def test_a_turn_the_hosts_going_cut_off_waits_for_the_app_and_is_answered_then(self):
         lane, folder = self.lane("host-cut")
