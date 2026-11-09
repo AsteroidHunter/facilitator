@@ -367,14 +367,27 @@ class Client(FakeAgent):
         client.prompt("hello there")
         return json.loads(self.path.read_text()) if self.path.exists() else None
 
-    FIVE = {"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.38, "resetsAt": 1788992400}
-    WEEK = {"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.1, "resetsAt": 1789592400}
+    @staticmethod
+    def info(five=None, week=None):
+        """A rate_limit_info as Claude Code sends it: the windows only under unifiedWindows."""
+        windows = {}
+        if five is not None:
+            windows["five_hour"] = five
+        if week is not None:
+            windows["seven_day"] = week
+        return {"status": "allowed", "unifiedWindows": windows}
+
+    F5 = {"utilization": 0.38, "resetsAt": 1788992400}
+    F7 = {"utilization": 0.1, "resetsAt": 1789592400}
+    FIVE = info.__func__(F5)          # one window
+    WEEK = info.__func__(None, F7)
+    BOTH = info.__func__(F5, F7)
 
     def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_status_lines_shape(self):
         # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
         # resetsAt is in seconds (1788992400 is September 2026), the status line's units are
         # used_percentage from 0 to 100 and resets_at in seconds
-        self.assertEqual(self.limits(self.FIVE, self.WEEK), {
+        self.assertEqual(self.limits(self.BOTH), {
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
             "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
@@ -385,21 +398,64 @@ class Client(FakeAgent):
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
 
     def test_the_other_window_is_kept_when_one_updates(self):
-        self.assertEqual(self.limits(self.FIVE, self.WEEK)["seven_day"]["used_percentage"], 10)
-        newer = dict(self.FIVE, utilization=0.5)
+        self.assertEqual(self.limits(self.BOTH)["seven_day"]["used_percentage"], 10)
+        newer = self.info(dict(self.F5, utilization=0.5))
         self.assertEqual(self.limits(newer), {
             "five_hour": {"used_percentage": 50, "resets_at": 1788992400},
             "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
 
-    def test_other_types_and_malformed_values_write_nothing(self):
-        bad = [dict(self.FIVE, rateLimitType="seven_day_opus"), dict(self.FIVE, rateLimitType="overage"),
-               dict(self.FIVE, rateLimitType=None), dict(self.FIVE, utilization="0.4"),
-               dict(self.FIVE, utilization=True), dict(self.FIVE, utilization=38), dict(self.FIVE, utilization=-0.1),
-               dict(self.FIVE, resetsAt="soon"), {"status": "allowed"}, "five_hour", None]
+    def test_both_windows_are_written_from_a_record_with_no_top_level_utilization(self):
+        info = self.info(self.F5, self.F7)
+        self.assertNotIn("utilization", info)
+        self.assertEqual(self.limits(info), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_the_top_level_fields_alone_write_nothing(self):
+        old = {"status": "allowed_warning", "rateLimitType": "five_hour", "utilization": 0.38, "resetsAt": 1788992400}
+        self.assertIsNone(self.limits(old))
+
+    def test_a_window_with_missing_or_out_of_range_values_is_left_alone(self):
+        self.assertEqual(self.limits(self.BOTH), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        broken = self.info({"utilization": 1.5, "resetsAt": 1}, {"resetsAt": 2})
+        self.assertEqual(self.limits(broken), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        mixed = self.info({"utilization": 0.5, "resetsAt": 1788999999}, {"utilization": -0.1, "resetsAt": 3})
+        self.assertEqual(self.limits(mixed), {
+            "five_hour": {"used_percentage": 50, "resets_at": 1788999999},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_malformed_values_write_nothing(self):
+        bad_windows = [{"utilization": "0.4", "resetsAt": 1}, {"utilization": True, "resetsAt": 1},
+                       {"utilization": 38, "resetsAt": 1}, {"utilization": -0.1, "resetsAt": 1},
+                       {"utilization": 0.4, "resetsAt": "soon"}, {"utilization": float("nan"), "resetsAt": 1},
+                       {"resetsAt": 1}, {"utilization": 0.4}, "x", None]
+        bad = [self.info(w, w) for w in bad_windows] + [
+            {"status": "allowed"}, {"unifiedWindows": "x"}, {"unifiedWindows": {"overage": self.F5}}, "five_hour", None]
         self.assertIsNone(self.limits(*bad))
         for meta in ({"_claude/rateLimit": ["five_hour"]}, {"_claude/rateLimit": 5}, {"other": 1}, "text", None):
-            self.assertIsNone(acp.limit_window({"sessionUpdate": "usage_update", "_meta": meta}))
-        self.assertIsNone(acp.limit_window({"sessionUpdate": "usage_update"}))
+            self.assertEqual(acp.limit_window({"sessionUpdate": "usage_update", "_meta": meta}), {})
+        self.assertEqual(acp.limit_window({"sessionUpdate": "usage_update"}), {})
+
+    def test_the_temporary_file_has_a_unique_name_and_is_removed_on_failure(self):
+        names = []
+        real = os.replace
+        def spy(src, dst):
+            names.append(os.path.basename(src))
+            return real(src, dst)
+        path = self.dir / "claude-limits.json"
+        update = {"sessionUpdate": "usage_update", "_meta": {"_claude/rateLimit": self.BOTH}}
+        with mock.patch.object(os, "replace", spy):
+            acp.write_limit(str(path), update)
+            acp.write_limit(str(path), update)
+        self.assertEqual(len(set(names)), 2)
+        self.assertNotIn("claude-limits.json.tmp", names)
+        with mock.patch.object(os, "replace", side_effect=OSError("no")):
+            self.assertFalse(acp.write_limit(str(path), update))
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
 
     def test_a_file_with_nonsense_in_it_is_replaced_and_one_window_of_it_that_is_there_is_kept(self):
         path = self.dir / "claude-limits.json"

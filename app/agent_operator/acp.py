@@ -138,9 +138,11 @@ CLOSE_SECONDS = 5       # how long session/close may take
 # does not take notices)
 AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
-# "_claude/rateLimit" (the SDK's SDKRateLimitInfo): rateLimitType, utilization (a fraction,
-# 0 to 1) and resetsAt (seconds since 1970). The home page's box reads them as the status
-# line gives them: used_percentage from 0 to 100 and resets_at in seconds.
+# "_claude/rateLimit" (the SDK's SDKRateLimitInfo). Every ordinary event holds both windows
+# under unifiedWindows.five_hour and unifiedWindows.seven_day, each {utilization (a fraction,
+# 0 to 1), resetsAt (seconds since 1970)}; the top-level utilization is there only while
+# Claude Code warns about one window, so it is not read. The home page's box reads them as
+# the status line gives them: used_percentage from 0 to 100 and resets_at in seconds.
 RATE_LIMIT_META = "_claude/rateLimit"
 LIMIT_WINDOWS = ("five_hour", "seven_day")
 _limits_lock = threading.Lock()
@@ -408,29 +410,35 @@ def _finite(value):
 
 
 def limit_window(update):
-    """(window name, {"used_percentage", "resets_at"}) from a usage_update that
-    carries a five hour or seven day limit, else None. A value that is not a
-    number, a utilization outside 0 to 1 or a type of any other kind is not one."""
+    """{window name: {"used_percentage", "resets_at"}} for each of the five hour and
+    seven day limits a usage_update carries in unifiedWindows, empty when it carries
+    none. A window whose utilization is not a number from 0 to 1 or whose resetsAt
+    is not a number is left out."""
     meta = update.get("_meta") if isinstance(update, dict) else None
     info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
-    if not isinstance(info, dict) or info.get("rateLimitType") not in LIMIT_WINDOWS:
-        return None
-    used, resets = info.get("utilization"), info.get("resetsAt")
-    if not _finite(used) or not 0 <= used <= 1 or not _finite(resets):
-        return None
-    return info["rateLimitType"], {"used_percentage": round(used * 100, 4), "resets_at": resets}
+    windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    found = {}
+    if not isinstance(windows, dict):
+        return found
+    for name in LIMIT_WINDOWS:
+        window = windows.get(name)
+        if not isinstance(window, dict):
+            continue
+        used, resets = window.get("utilization"), window.get("resetsAt")
+        if _finite(used) and 0 <= used <= 1 and _finite(resets):
+            found[name] = {"used_percentage": round(used * 100, 4), "resets_at": resets}
+    return found
 
 
 def write_limit(path, update):
-    """Keep the limit window a usage_update carries in the limits file (the board's
-    data/claude-limits.json, as claude-statusline.py writes it): only that window is
+    """Keep the limit windows a usage_update carries in the limits file (the board's
+    data/claude-limits.json, as claude-statusline.py writes it): only those windows are
     replaced, the other stays, and the file is written whole, mode 600, and moved
     into place. Anything else the update holds is left alone, and so is a file
     that cannot be written."""
     found = limit_window(update)
-    if found is None or not path:
+    if not found or not path:
         return False
-    name, window = found
     path = str(path)
     with _limits_lock:
         try:
@@ -440,10 +448,10 @@ def write_limit(path, update):
             kept = {}
         windows = {key: kept[key] for key in LIMIT_WINDOWS
                    if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
-        windows[name] = window
-        temp = path + ".tmp"
+        windows.update(found)
+        temp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
         try:
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as out:
                 os.fchmod(fd, 0o600)
                 out.write(json.dumps(windows, separators=(",", ":")))
