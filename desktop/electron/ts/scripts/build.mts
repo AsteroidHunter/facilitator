@@ -44,7 +44,8 @@ const CHECKED = path.join(OUT, "test", "checked.json");
 const OWNER_CHECKED = path.join(OUT, "owner", "checked.json");
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
-const MARK = path.join(WORKTREE, "app", "assets", "m-icon-512.png");
+// the icon's source, as make_icns.py reads it: the phone app's icon, the squid at 90%
+const MARK = path.join(WORKTREE, "app", "assets", "m-icon-phone-512.png");
 // the menu bar item's template images, made from the board's squid (make_tray.py)
 const SQUID = path.join(WORKTREE, "app", "assets", "m-splash-squid.png");
 const TRAY = ["trayTemplate.png", "trayTemplate@2x.png"].map(name => path.join(SHARED, "build", name));
