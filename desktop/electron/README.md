@@ -167,22 +167,26 @@ one JSON line:
    build Apple has not notarized);
 8. the update file, in Squirrel.Mac's static JSON form: `{"currentRelease": V,
    "releases": [{"version": V, "updateTo": {"version", "url", "name": "vV", "notes": "",
-   "pub_date"}}]}`, the URL being the zip on the version's own release.
+   "pub_date"}}]}`, the URL being the chip's zip on the release tagged `updates`.
 
 A missing credential skips its steps with a line saying why; no credential is ever
 printed. The files, for version V:
 
 | File | For |
 | --- | --- |
-| `Facilitator-V-apple-silicon.dmg`, `Facilitator-V-intel.dmg` | people downloading the app |
-| `Facilitator-darwin-arm64-V.zip`, `Facilitator-darwin-x64-V.zip` | the app's updater |
-| `Facilitator-darwin-arm64.json`, `Facilitator-darwin-x64.json` | the update file the updater reads, from the newest release |
+| `Facilitator-V.dmg` (Apple silicon), `Facilitator-V-intel.dmg` (Intel) | people downloading the app, from the version's own release (tag `vV`) |
+| `Facilitator-darwin-arm64.zip`, `Facilitator-darwin-x64.zip` | the app's updater, from the release tagged `updates` |
+| `Facilitator-darwin-arm64.json`, `Facilitator-darwin-x64.json` | the update file the updater reads, from the release tagged `updates` |
 
-The names, the repository (`AsteroidHunter/facilitator`), the tag (`vV`) and the two
-addresses (`.../releases/latest/download/<file>` for the update file,
-`.../releases/download/vV/<file>` for the rest) are in `app/release-feed.json`, with
-`{version}`, `{arch}`, `{chip}`, `{repository}`, `{tag}` and `{file}` to fill in. It sits
-in `app/` so the board, which travels in the app's program copy, reads the same file.
+The zips and the update files keep their names from one version to the next: the
+release tagged `updates` is a pre-release apart from the releases people download
+from, and each release replaces the four files on it, zips first and update files
+last. The names, the repository (`AsteroidHunter/facilitator`), the version's tag
+(`vV`), the tag `updates` and the address the updater's files are fetched from
+(`.../releases/download/updates/<file>`) are in `app/release-feed.json`, with
+`{version}`, `{arch}`, `{suffix}` (empty for Apple silicon, `-intel` for Intel),
+`{repository}`, `{update_tag}` and `{file}` to fill in. It sits in `app/` so the
+board, which travels in the app's program copy, reads the same file.
 
 ### A stand-in identity for tests
 
