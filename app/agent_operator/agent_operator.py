@@ -212,6 +212,10 @@ def download(rec, folder=None, base=None):
     except fetch.FetchError as problem:
         progress(rec, "node", "failed", str(problem))
         note(rec, "Node could not be downloaded: " + str(problem))
+    except Exception as problem:
+        why = str(problem) or type(problem).__name__
+        progress(rec, "node", "failed", why)
+        note(rec, "Node could not be downloaded: " + why)
     said = agents.chosen(folder)
     for name in agents.CHOICE:
         if not said or not said[name]:
@@ -225,6 +229,10 @@ def download(rec, folder=None, base=None):
             progress(rec, name, "ready")
         except agents.AgentUnavailable as problem:
             first = str(problem).splitlines()[0] if str(problem) else label + " could not be downloaded."
+            progress(rec, name, "failed", first)
+            note(rec, first)
+        except Exception as problem:
+            first = label + " could not be downloaded: " + (str(problem).splitlines() or [type(problem).__name__])[0] + "."
             progress(rec, name, "failed", first)
             note(rec, first)
 
@@ -324,9 +332,6 @@ def run(rec, lanes=None, stopping=None):
             return 1
         if mac:
             write_state(rec, False)  # says which version runs, for a start that may replace it
-        if not mac and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
-            # in the background: the poll below must not wait for a download
-            threading.Thread(target=download, args=(rec,), name="downloads", daemon=True).start()
         if mac and lanes is None:
             import lanes as lanes_module   # a server is not given this file
             lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
@@ -351,6 +356,7 @@ def poll_loop(rec, mac, lanes, stopping):
     note(rec, "started")
     connected, tries, answers = None, 0, []
     challenge, again = None, False     # on the Mac: what the next poll proves itself over
+    downloading = False    # on a server: the downloads start once, at the first answer that proves its key
 
     def trouble(words, refused=False):
         nonlocal connected, answers, tries, challenge, again
@@ -415,6 +421,10 @@ def poll_loop(rec, mac, lanes, stopping):
             trouble("the board answered a poll with " + str(status) + "; trying again")
             continue
         tries = 0
+        if not mac and not downloading and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
+            downloading = True
+            # in the background: the poll must not wait for a download
+            threading.Thread(target=download, args=(rec,), name="downloads", daemon=True).start()
         if connected is not True:
             note(rec, "connected to the board")
             write_state(rec, True)
@@ -568,11 +578,16 @@ def status(rec):
                             ("codex", "Facilitator's copy of Codex")):
             got = down.get(what)
             if not isinstance(got, dict):
+                if what == "node":
+                    print("… Node 22 is not downloaded yet.")
                 continue
             if got.get("state") == "ready":
                 print("✓ " + label + " is downloaded.")
             elif got.get("state") == "failed":
-                print("⚠ " + label + " could not be downloaded: " + str(got.get("why", "")))
+                if what == "node":
+                    print("⚠ " + label + " could not be downloaded: " + str(got.get("why", "")))
+                else:
+                    print("⚠ " + str(got.get("why") or label + " could not be downloaded."))
             else:
                 print("… " + label + " is downloading.")
     return 0

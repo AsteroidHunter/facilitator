@@ -161,9 +161,10 @@ def chosen_shape(agents):
 
 def keep_installed(held, fresh):
     """What an earlier pairing downloaded and the new operator folder can use as it
-    is: the Node folder, and each agent's installed copies (a folder named for the
-    first 16 hex digits of its lockfile's SHA-256), moved into the new folder, so
-    pairing again does not download them again. Each is read by its own stamp
+    is: the Node folder, and each agent's installed copy of the pin the new lockfile
+    names (a folder named for the first 16 hex digits of its lockfile's SHA-256),
+    moved into the new folder, so pairing again does not download them again. A copy
+    of a pin the new lockfile has replaced is not kept. Each is read by its own stamp
     before it is used, so a copy that does not match is never started."""
     def plain(path):
         return path.is_dir() and not path.is_symlink()
@@ -175,10 +176,14 @@ def keep_installed(held, fresh):
     for kind in sorted(kinds.iterdir()):
         if not plain(kind):
             continue
-        for pin in sorted(kind.iterdir()):
-            if PIN_NAME.fullmatch(pin.name) and plain(pin):
-                (fresh / "agents" / kind.name).mkdir(mode=0o700, parents=True, exist_ok=True)
-                os.rename(str(pin), str(fresh / "agents" / kind.name / pin.name))
+        try:
+            current = hashlib.sha256((fresh / "agents" / kind.name / "package-lock.json").read_bytes()).hexdigest()[:16]
+        except OSError:
+            continue    # the new files name no pin for it
+        pin = kind / current
+        if plain(pin):
+            (fresh / "agents" / kind.name).mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.rename(str(pin), str(fresh / "agents" / kind.name / current))
 
 
 def safe_rel(rel):

@@ -248,6 +248,34 @@ class Install(Nodes):
         self.assertEqual(sorted(p.name for p in self.operator.iterdir()), ["node"])
 
 
+    def test_a_cut_off_download_s_temp_folder_is_removed_at_the_next_install(self):
+        self.serve(tarball())
+        left = self.operator / "node" / ".fetch-old"
+        (left / "unpacked").mkdir(parents=True)
+        self.install()
+        self.assertFalse(left.exists())
+
+    def test_a_disk_error_is_a_fetch_error(self):
+        self.serve(tarball())
+        with mock.patch.object(fetch.tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")):
+            self.refused("cannot be written|could not be written")
+        with mock.patch.object(fetch.os, "rename", side_effect=OSError(28, "No space left on device")):
+            self.refused("could not be written")
+        self.nothing_left()
+
+    def test_install_pin_turns_a_disk_error_into_a_fetch_error_and_clears_its_leftovers(self):
+        source = self.dir / "src"
+        source.mkdir()
+        target = self.dir / "agents" / "fake" / "0123456789abcdef"
+        left = target.parent / ".fetch-old"
+        left.mkdir(parents=True)
+        with mock.patch.object(fetch, "_plan", return_value=[]), \
+                mock.patch.object(fetch.tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(fetch.FetchError):
+                fetch.install_pin(source, target, MACHINE)
+        self.assertFalse(left.exists())
+
+
 class Refused(Nodes):
     def test_a_wrong_hash_is_refused_before_unpacking_and_deleted(self):
         self.serve(tarball())
@@ -365,7 +393,7 @@ class Unpacking(Nodes):
 
 
 class Lookup(unittest.TestCase):
-    def test_a_servers_own_node_comes_first_and_only_with_its_stamp(self):
+    def test_a_servers_own_node_is_the_only_one_and_only_with_its_stamp(self):
         with tempfile.TemporaryDirectory() as folder:
             operator = Path(folder)
             version, sums = fetch.node_pin()
@@ -374,12 +402,24 @@ class Lookup(unittest.TestCase):
             (home / "bin").mkdir(parents=True)
             (home / "bin" / "node").write_text("#!/bin/sh\n")
             env = {"HOME": folder, "PATH": "/usr/bin", "FACILITATOR_NODE": "/named/node"}
-            self.assertNotIn(str(home / "bin" / "node"), agents.node_places(env, node_from=operator))
+            self.assertEqual(agents.node_places(env, node_from=operator), [])
             (home / fetch.NODE_STAMP).write_text(sums["%s-%s" % machine] + "\n")
             places = agents.node_places(env, node_from=operator)
-            self.assertEqual(places[0], str(home / "bin" / "node"))
-            self.assertEqual(places[1], "/named/node")
+            self.assertEqual(places, [str(home / "bin" / "node")])     # no other Node follows it
             self.assertEqual(agents.node_places(env)[0], "/named/node")     # the Mac's lookup is as it was
+
+
+    def test_a_server_with_no_downloaded_node_starts_no_agent_and_never_falls_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            node = Path(folder) / "bin" / "node"
+            node.parent.mkdir()
+            node.write_text("#!/bin/sh\necho v22.0.0\n")
+            node.chmod(0o755)
+            env = {"HOME": folder, "PATH": str(node.parent), "FACILITATOR_NODE": str(node)}
+            self.assertEqual(agents.find_node(20, env, node_from=Path(folder) / "operator")[0], None)
+            self.assertEqual(agents.find_node(20, env)[0], str(node))     # the Mac's lookup is unchanged
+            with self.assertRaisesRegex(agents.AgentUnavailable, "Node 22 is not downloaded yet."):
+                agents.launch_from("claude", environ=env, folder=Path(folder) / "operator", node_from=Path(folder) / "operator")
 
 
 class Operator(unittest.TestCase):
@@ -474,7 +514,8 @@ class Operator(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("Node 22 is downloaded.", text)
         self.assertIn("Facilitator's copy of Claude Code is downloading.", text)
-        self.assertIn("Facilitator's copy of Codex could not be downloaded: Facilitator's copy of Codex could not be downloaded: x.", text)
+        self.assertIn("⚠ Facilitator's copy of Codex could not be downloaded: x.", text)
+        self.assertNotIn("downloaded: Facilitator's copy", text)
 
     def populate(self):
         (self.folder / "node" / "v22.1.1").mkdir(parents=True)
@@ -520,7 +561,7 @@ class Operator(unittest.TestCase):
 
         def poll(url, key, body, seconds):
             polls.append(time.monotonic())
-            return 401, {}
+            return (200, {}) if len(polls) == 1 else (401, {})
 
         self.addCleanup(release.set)
         with mock.patch.object(agent_operator, "post", poll), mock.patch.object(agent_operator, "download", slow):
@@ -528,7 +569,42 @@ class Operator(unittest.TestCase):
             self.assertEqual(agent_operator.run(self.rec), 1)
         self.assertTrue(started.wait(5))
         self.assertLess(time.monotonic() - began, 5)
-        self.assertEqual(len(polls), 1)
+        self.assertEqual(len(polls), 2)     # the first answer proved the key and started the download
+
+    def test_a_refused_key_never_starts_the_download(self):
+        top = Path(self.rec["home"])
+        (top / "server.key").write_text("key\n")
+        with mock.patch.object(agent_operator, "post", lambda *a, **k: (401, {"error": "no"})), \
+                mock.patch.object(agent_operator, "download") as download:
+            self.assertEqual(agent_operator.run(self.rec), 1)
+        time.sleep(0.2)
+        download.assert_not_called()
+
+    def test_a_disk_error_or_any_other_error_is_recorded_and_stops_nothing(self):
+        self.chosen(True, True)
+
+        def broken(name, entry, folder, *a, **k):
+            if name == "claude":
+                raise RuntimeError("odd")
+
+        def node(*a, **k):
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(fetch, "install_node", node), mock.patch.object(agents, "install", broken):
+            agent_operator.download(self.rec)
+        down = self.state()["downloads"]
+        self.assertEqual(down["node"]["state"], "failed")
+        self.assertEqual(down["claude"]["state"], "failed")
+        self.assertEqual(down["codex"], {"state": "ready"})
+        self.assertNotIn("downloading", json.dumps(down))
+
+    def test_status_says_node_is_not_downloaded_yet_before_any_download(self):
+        agent_operator.write_state(self.rec, True)
+        lock = agent_operator.take_lock(self.rec)
+        self.addCleanup(os.close, lock)
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            agent_operator.status(self.rec)
+        self.assertIn("Node 22 is not downloaded yet.", out.getvalue())
 
     def test_the_test_switch_keeps_an_operator_off_the_network(self):
         top = Path(self.rec["home"])
@@ -541,6 +617,8 @@ class Operator(unittest.TestCase):
 
 
 class Pairing(unittest.TestCase):
+    CURRENT = hashlib.sha256(b"lock\n").hexdigest()[:16]
+
     def test_the_bundle_holds_every_module_lanes_imports_the_pin_and_the_package_files(self):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
@@ -592,12 +670,14 @@ class Pairing(unittest.TestCase):
         top.mkdir()
         files = {"app/agent_operator/agent_operator.py": ["# op\n", 0o700], "app/agent_names.py": ["# names\n", 0o700],
                  "app/agent_operator/agents/claude/package.json": ["{}\n", 0o600],
+                 "app/agent_operator/agents/claude/package-lock.json": ["lock\n", 0o600],
                  ".agents/skills/facilitator/SKILL.md": ["skill\n", 0o600]}
         if held:
             operator = top / "operator"
             (operator / "node" / "v22.1.1" / "bin").mkdir(parents=True)
             (operator / "node" / "v22.1.1" / "bin" / "node").write_text("downloaded")
-            pin = operator / "agents" / "claude" / "0123456789abcdef"
+            (operator / "agents" / "claude" / "fedcba9876543210").mkdir(parents=True)    # a replaced pin
+            pin = operator / "agents" / "claude" / self.CURRENT
             (pin / "node_modules").mkdir(parents=True)
             (pin / "installed-lock.sha256").write_text("x")
             (operator / "agents" / "claude" / "package.json").write_text("old")
@@ -630,7 +710,8 @@ class Pairing(unittest.TestCase):
         top = self.put(held=True, agents_chosen={"claude": True, "codex": True})
         operator = top / "operator"
         self.assertEqual((operator / "node" / "v22.1.1" / "bin" / "node").read_text(), "downloaded")
-        self.assertTrue((operator / "agents" / "claude" / "0123456789abcdef" / "installed-lock.sha256").is_file())
+        self.assertTrue((operator / "agents" / "claude" / self.CURRENT / "installed-lock.sha256").is_file())
+        self.assertFalse((operator / "agents" / "claude" / "fedcba9876543210").exists())     # the replaced pin is not carried
         self.assertEqual((operator / "agents" / "claude" / "package.json").read_text(), "{}\n")     # the new one
         self.assertFalse((operator / "agents" / "claude" / "notapin").exists())     # only pins are kept
         self.assertEqual(json.loads((operator / "agents" / "chosen.json").read_text()), {"claude": True, "codex": True})

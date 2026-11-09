@@ -87,10 +87,15 @@ def install_pin(source, target, machine=None, registry=None, seconds=SECONDS):
     system, chip = machine or this_machine()
     prefix = registry or REGISTRY
     packages = _plan(source, system, chip, prefix)
-    target.mkdir(mode=0o700, parents=True, exist_ok=True)
-    room = target / "node_modules"
-    shutil.rmtree(str(room), ignore_errors=True)    # a cut-off earlier try is started again whole
-    tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=str(target.parent)))
+    try:
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for left in target.parent.glob(".fetch-*"):     # a stopped or killed earlier try's
+            shutil.rmtree(str(left), ignore_errors=True)
+        room = target / "node_modules"
+        shutil.rmtree(str(room), ignore_errors=True)    # a cut-off earlier try is started again whole
+        tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=str(target.parent)))
+    except OSError as problem:
+        raise FetchError("%s cannot be written (%s)" % (target, problem.strerror or type(problem).__name__))
     try:
         for key, entry in packages:
             _one(key, entry, target, tmp, seconds)
@@ -362,6 +367,8 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
                 if time.monotonic() > ends:
                     raise FetchError("another Node download is still running")
                 time.sleep(0.2)
+        for left in room.glob(".fetch-*"):      # a stopped or killed earlier download's
+            shutil.rmtree(str(left), ignore_errors=True)
         already = node_program(operator, (system, chip), (version, sums))
         if already is not None:
             return already      # finished by an install that held the lock first
@@ -393,6 +400,8 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
             if old.name != final.name and old.is_dir() and not old.is_symlink():
                 shutil.rmtree(str(old), ignore_errors=True)
         return final / "bin" / "node"
+    except OSError as problem:
+        raise FetchError("Node could not be written into %s (%s)" % (room, problem.strerror or type(problem).__name__))
     finally:
         if tmp is not None:
             shutil.rmtree(str(tmp), ignore_errors=True)

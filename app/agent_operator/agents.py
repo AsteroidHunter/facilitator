@@ -260,16 +260,15 @@ def _version_key(path):
 def node_places(environ=None, root=None, node_from=None):
     """Every node to try, in order, each once. root stands for / in the fixed
     places (a test passes a scratch tree); the home folder is the environment's
-    HOME. node_from is the operator folder of a paired server, whose own
-    downloaded Node (fetch.node_program) comes before all the others."""
+    HOME. node_from is the operator folder of a paired server: its own downloaded
+    Node (fetch.node_program) is the only one, and none at all until it is there."""
     env = os.environ if environ is None else environ
     top = Path(root) if root is not None else Path("/")
     home = env.get("HOME") or os.path.expanduser("~")
     places = []
     if node_from is not None:
         own = fetch.node_program(node_from)
-        if own is not None:
-            places.append(str(own))
+        return [str(own)] if own is not None else []
     named = (env.get("FACILITATOR_NODE") or "").strip()
     if named:
         places.append(named)
@@ -634,7 +633,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     the program, on its own Node, from that folder: no Node is looked for, and
     argv names the program alone (the host goes by the agent's name and the
     folder, never by argv). node_from: a paired server's operator folder, whose
-    downloaded Node is tried first."""
+    downloaded Node is the only one used."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -644,6 +643,8 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     node = where = None
     if entry.get("node") and not host:
         node, seen = find_node(entry["node"], environ, root, node_from)
+        if node is None and node_from is not None and not seen:
+            raise AgentUnavailable("Node 22 is not downloaded yet.", "node")
         if node is None:
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
