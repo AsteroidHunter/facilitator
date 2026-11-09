@@ -89,8 +89,12 @@ gives in the program's table entry:
   FAKE_ACP_BACKGROUND     "1": a prompt that holds the words "open a call" leaves a tool call
                            in progress after its turn ends, and one that holds "end the call" ends
                            it (a tool_call_update completed) with no prompt open; a prompt that
-                           holds "spawn a process" starts a long sleep in a session of its own, as Claude Code does
-                           and writes {"spawned": pid} to the log
+                           holds "spawn a process" starts a long sleep in a session of its own
+                           within a command's tool call (kind execute), as Claude Code runs a
+                           command in the background, and writes {"spawned": pid} to the log;
+                           one that holds "start a server" starts, with no tool call, a process
+                           that starts a long sleep of its own a second later, as Claude Code
+                           starts an MCP server for the session, and writes {"server": pid}
 
 A prompt that holds the words "say nothing" ends its turn at once, with no message.
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
@@ -296,6 +300,7 @@ def cancel_queued():
 
 
 BLOCKED_IDS = [0]      # tool call ids are unique across turns, as the Claude agent's are
+SPAWN_IDS = [0]
 
 
 def blocked(n, title, shapes):
@@ -527,9 +532,19 @@ def main():
                 if "end the call" in text:
                     update({"sessionUpdate": "tool_call_update", "toolCallId": "tbg", "status": "completed"})
                 if "spawn a process" in text:
+                    SPAWN_IDS[0] += 1
+                    tool = "tsp%d" % SPAWN_IDS[0]
+                    update({"sessionUpdate": "tool_call", "toolCallId": tool, "title": "sleep 300", "kind": "execute",
+                            "status": "in_progress", "_meta": {"claudeCode": {"toolName": "Bash"}}})
                     log({"spawned": subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL,
                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                 start_new_session=True).pid})
+                    update({"sessionUpdate": "tool_call_update", "toolCallId": tool, "status": "completed"})
+                if "start a server" in text:
+                    log({"server": subprocess.Popen(
+                        [sys.executable, "-c", "import subprocess, time; time.sleep(1); "
+                                               "subprocess.Popen(['sleep', '300']); time.sleep(300)"],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid})
             if os.environ.get("FAKE_ACP_BLOCKED_LATER") and "block later" in text:
                 blocked(9, "rm -rf build", "both")
             if os.environ.get("FAKE_ACP_PERMISSION_LATER") and "ask later" in text:

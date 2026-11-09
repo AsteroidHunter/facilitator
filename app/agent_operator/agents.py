@@ -67,11 +67,11 @@ An entry says:
                that ended (lanes.py); left out, nothing, as for the Claude
                agent, which starts a turn of its own for such work
   group_check  True when the agent reports no end of a background shell it
-               started (the Claude agent), so the operator counts a process in
-               the agent's group that was not there when it was ready as work
-               still going, and does not take the agent off while one runs
-               (lanes.py, quiet); left out, only the calls the agent reports
-               are counted
+               started (the Claude agent), so the operator counts a process
+               below the agent that one of its commands started (acp.py,
+               new_processes) as work still going, and does not take the
+               agent off while one runs (lanes.py, quiet); left out, only the
+               calls the agent reports are counted
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found (to run the adapter), the installed package is found or installed, the

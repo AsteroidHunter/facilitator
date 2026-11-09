@@ -544,7 +544,18 @@ Endpoints:
                                second file
   GET  /auth/check          -> bridge session status and password setup status
   POST /auth/login          -> JSON {password}; sets a persistent HttpOnly cookie
+  POST /auth/app-login      -> JSON {password}, from the native phone app (phone/)
+                               only, so refused with any Origin, Cookie or
+                               Sec-Fetch- header; the same check, limits and
+                               answers as /auth/login, but {token}, the session
+                               itself, in the body and no cookie. The app sends
+                               it on every request as Authorization: Bearer
+                               <token>, through the same gate and sessions
   POST /auth/logout         -> invalidates that session and clears its cookie
+                               (a bearer's session, with no cookie to clear)
+  GET  /app/hello           -> {version, api, title}: what the native phone app
+                               checks first, the board's version, APP_API (the
+                               shape of what the app reads) and the board title
   GET  /m-manifest.json, /m-sw.js, /m-icon-<size>.png, /m-splash-squid.png, /m-splash.js
                             -> what makes the phone page installable: its web
                                app manifest, its service worker (network
@@ -3196,6 +3207,17 @@ def _terminal_on_lane(ow: str) -> bool:
 # Mac, Claude Code's, which is read outside the lock (_wanted_now); a server's
 # folder is trusted by the board's record alone, kept for that server. The
 # operator starts no agent in a folder that is not.
+#
+# None of this is on yet: while agents in a terminal still work lanes, no lane
+# is wanted (AUTOSTART), so the operator starts no agent by itself and never
+# takes a lane from an agent in a terminal that stopped listening for a while
+# (the facilitator skill's inspect and wait back off a lane with any listener,
+# the operator's own agent included). For the same reason a lane whose last
+# listener was the operator's agent is not kept alive for it (_operator_holds).
+# AUTOSTART goes on when starting agents by hand is retired. A test's copy of
+# the board (FACILITATOR_TEST_PORT set) turns it on with
+# FACILITATOR_TEST_AUTOSTART=1, which app/tests/scratch_board.py sets.
+AUTOSTART = bool(os.environ.get("FACILITATOR_TEST_PORT")) and os.environ.get("FACILITATOR_TEST_AUTOSTART") == "1"
 WANTED_LOOK = 1.0   # seconds between looks for a lane that became wanted with no change to the board
 
 
@@ -3204,7 +3226,7 @@ def _wanted_lanes(server: str = "") -> list:
     lane order, trusted as the board's own record says, for the projects of
     this Mac, or of the paired server named server. Callers hold _lock."""
     since = _state.get("autostart_since")
-    if not isinstance(since, (int, float)) or not _state["inbox"]:
+    if not AUTOSTART or not isinstance(since, (int, float)) or not _state["inbox"]:
         return []
     now = time.monotonic()
     queued = set(_state["inbox"])
@@ -6677,8 +6699,9 @@ def _operator_holds(ow: str, connected: bool) -> bool:
     (connected), or for a lane on a paired server, that server's, when it
     starts agents. Such a lane is not offline when its agent is only off
     (agents that go off after a quiet time, app/agent_operator/lanes.py).
-    Callers hold _lock."""
-    if _state.get("listeners", {}).get(ow) != "operator":
+    Never while AUTOSTART is off, since nothing would start it. Callers hold
+    _lock."""
+    if not AUTOSTART or _state.get("listeners", {}).get(ow) != "operator":
         return False
     server = _lane_server(ow)
     if not server:
@@ -15457,6 +15480,22 @@ def _reading_version() -> str | None:
     return _board_version()
 
 
+# The shape of what the native phone app reads from this board, named on
+# /app/hello so the app can say when the board is too old or too new for it.
+# Bump it whenever anything the app reads changes shape (a field it reads
+# renamed, removed or retyped, a route it calls changed), and change the app
+# in phone/ in the same merge.
+APP_API = 1
+
+
+def _get_app_hello(q: Query, _):
+    """What the native phone app asks first: the board's version, the shape of
+    what it reads (APP_API) and the board's title, as /m/state names it."""
+    with _lock:
+        title = _state.get("title", "facilitator")
+    return 200, {"version": _reading_version(), "api": APP_API, "title": title}
+
+
 def _update_reading() -> dict | None:
     """What /state says of the update: {running: true} while one runs, {offer,
     version} while a newer version waits for the person's yes, None otherwise:
@@ -16556,6 +16595,7 @@ ROUTES = [
     # stateful all the same: the route takes its reading through
     # _run_state_request itself, so the compression runs outside the lock
     Route("/m/state", _endpoint(_get_phone_state), methods=["GET"]),
+    Route("/app/hello", _endpoint(_get_app_hello), methods=["GET"]),
     Route("/op", _endpoint(_get_op), methods=["GET"]),
     Route("/worktrees", _endpoint(_get_worktrees), methods=["GET"]),
     Route("/unread", _endpoint(_get_unread), methods=["GET"]),

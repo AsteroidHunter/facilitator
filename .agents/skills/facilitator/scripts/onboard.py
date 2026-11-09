@@ -39,6 +39,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -482,7 +483,7 @@ def inspect_remote(args, rec):
             return
         config = save_key(rec, answer["owner"], key)
         named = {"name": name} if name else {}
-        output("ready", owner=answer["owner"], curl=f"-K {config}", base=remote_base(rec),
+        output("ready", owner=answer["owner"], curl=f"-K {shlex.quote(str(config))}", base=remote_base(rec),
                runbook=str(RUNBOOK), **named, **common)
         return
     output(found, **answer, **common)
@@ -650,7 +651,7 @@ def inspect(args):
     # board has made it
     curl = OPERATOR_CURL if operator_agent() and OPERATOR_CURL.is_file() else AGENT_CURL
     if curl.is_file():
-        common.update(curl=f"-K {curl}", base=f"http://127.0.0.1:{port()}")
+        common.update(curl=f"-K {shlex.quote(str(curl))}", base=f"http://127.0.0.1:{port()}")
     # the person's first name goes with the runbook, and none for no name
     name = profile_name()
     if name:

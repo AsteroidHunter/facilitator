@@ -4801,9 +4801,31 @@ def say_move(kind, *words):
 
 
 def old_statusline_pattern(old):
-    """Matches the old script's path as a word of a command, so another
-    checkout's path, or a longer file name after it, is not taken for it."""
-    return re.compile(r"(?<![\w./~-])" + re.escape(str(old)) + r"(?![\w./-])")
+    """Matches the old script's path as a word of a command, bare or inside
+    its own quotes, so another checkout's path, or a longer file name after it,
+    is not taken for it."""
+    plain = re.escape(str(old))
+    forms = [r"(?P<q>['\"])" + plain + r"(?P=q)",
+             r"(?<![\w./~-])" + plain + r"(?![\w./-])"]
+    if shlex.quote(str(old)) != str(old) and "'" in str(old):
+        forms.insert(0, re.escape(shlex.quote(str(old))))
+    return re.compile("|".join(forms))
+
+
+def swap_statusline_path(command, old, new):
+    """command with the old path swapped for the new one, written so the shell
+    reads it as one word whatever the path holds: a path that was quoted keeps
+    its quotes when the new path can sit in them, otherwise it is quoted with
+    shlex.quote. Giving the same path twice quotes a bare path that needs it."""
+    def replacement(found):
+        quote = found.groupdict().get("q")
+        text = str(new)
+        if quote == "'" and "'" not in text:
+            return "'" + text + "'"
+        if quote == '"' and not re.search(r'["\\$`]', text):
+            return '"' + text + '"'
+        return shlex.quote(text)
+    return old_statusline_pattern(old).sub(replacement, command)
 
 
 def rewrite_command_literal(raw, old, new):
@@ -4811,17 +4833,18 @@ def rewrite_command_literal(raw, old, new):
     script's path changed to the new one; None when the command does not run
     the old script. The literal is edited in place when the path is written out
     plainly in it, so everything else in it stays as it was."""
-    pattern = old_statusline_pattern(old)
     command = json.loads(raw)
-    if not isinstance(command, str) or not pattern.search(command):
+    if not isinstance(command, str) or not old_statusline_pattern(old).search(command):
         return None
-    changed = pattern.sub(lambda found: str(new), command)
+    changed = swap_statusline_path(command, old, new)
+    if changed == command:
+        return None
     for ascii_only in (True, False):
         spelled_old = json.dumps(str(old), ensure_ascii=ascii_only)[1:-1]
         spelled_new = json.dumps(str(new), ensure_ascii=ascii_only)[1:-1]
         edited = re.sub(r"(?<![\w./~-])" + re.escape(spelled_old) + r"(?![\w./-])",
                         lambda found: spelled_new, raw)
-        if edited != raw and json.loads(edited) == changed:
+        if shlex.quote(str(new)) == str(new) and edited != raw and json.loads(edited) == changed:
             return edited
     return json.dumps(changed, ensure_ascii=False)
 
@@ -4895,10 +4918,12 @@ def update_statusline_record(old, new):
         if record["script"] != str(old) and not (isinstance(command, str) and pattern.search(command)):
             return
         if isinstance(command, str):
-            entry["command"] = pattern.sub(lambda found: str(new), command)
+            entry["command"] = swap_statusline_path(command, old, new)
         swapped = dict(record, entry=entry)
         if record["script"] == str(old):
             swapped["script"] = str(new)
+        if swapped == record:
+            return
         text = shell_integration.read_settings(Path(record["settings"]))
         whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
         if whole is None or json.loads(text[whole[0]:whole[1]]) != entry:
@@ -4983,7 +5008,7 @@ def statusline_repoint(old, clone):
         command = entry.get("command")
         if isinstance(command, str):
             for a, b in pairs:
-                command = old_statusline_pattern(a).sub(lambda found: str(b), command)
+                command = swap_statusline_path(command, a, b)
             entry["command"] = command
         swapped = dict(record, entry=entry)
         for a, b in pairs[:2]:

@@ -6,6 +6,9 @@ up again, or answers a card with why it could not (lanes.py: Lanes.want).
 The board's rule, driven through the board's own application in this process
 with the lane's clock in the test's hands:
 
+  switch    as the board ships (AUTOSTART off, until starting agents by hand
+            is retired), no lane is wanted and no lane whose last listener was
+            the operator's agent is kept alive for it; the tests below turn it on
   wanted    a card waiting on a project of this Mac makes its lane wanted, with
             its folder, its project's name, when the newest of what waits
             came and whether the board trusts its folder; so does a reminder
@@ -72,6 +75,9 @@ this test:
             facilitator command takes the mark from that file, and puts it on
             no listen call or confirmation
   nine      nine projects' agents listen at once, and each answers its card
+  off       on a scratch board with AUTOSTART off, a card waiting on a project
+            with no agent starts none, the poll wants nothing, and the card
+            stays unanswered
   chosen    a start that names no agent never tries one setup's answers say no
             to; the operator, when it starts, downloads the current copy of each
             agent answered yes whose pin is missing; a board with no answers that
@@ -131,6 +137,7 @@ def _load_server():
 
 
 S = _load_server()
+SHIPPED = S.AUTOSTART       # the switch as this process loaded it, a test's copy of the board or not
 CURL = {"user-agent": "curl/8.7.1", "accept": "*/*"}
 OPERATOR = {**CURL, "x-facilitator-nonce": "0123456789abcdef0123456789abcdef"}
 PAGE_WRITE = {"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
@@ -212,8 +219,11 @@ class Wanted(unittest.TestCase):
             S._trust("", folder, "accepted")
         S._save()
         self.app = S.build_app()
+        self.switch = mock.patch.object(S, "AUTOSTART", True)    # as once starting agents by hand is retired
+        self.switch.start()
 
     def tearDown(self):
+        self.switch.stop()
         self.clock.stop()
         self.paths.stop()
         S._lane_start = self.start
@@ -251,6 +261,21 @@ class Wanted(unittest.TestCase):
             return await ask(self.app, "GET", "/wait", query, headers=headers, until_set=stays)
 
         return self.run_(listen())
+
+    # -- switch
+    @unittest.skipIf(os.environ.get("FACILITATOR_TEST_PORT"), "this process is a test's copy of the board")
+    def test_as_the_board_ships_no_lane_is_wanted_and_no_operator_lane_is_kept_alive(self):
+        self.assertIs(SHIPPED, False)
+        self.say("m1")
+        S._state["listeners"]["other"] = "operator"
+        with mock.patch.object(S, "AUTOSTART", SHIPPED):
+            with S._lock:
+                self.assertEqual(S._wanted_lanes(), [])
+                self.assertFalse(S._operator_holds("other", True))
+            self.assertEqual(S._wanted_now(), [])
+        with S._lock:
+            self.assertEqual([w["lane"] for w in S._wanted_lanes()], ["demo"])
+            self.assertTrue(S._operator_holds("other", True))
 
     # -- wanted
     def test_a_waiting_card_makes_its_lane_wanted_with_its_folder_and_project(self):
@@ -1218,6 +1243,73 @@ class Autostart(unittest.TestCase):
         self.assertTrue(until(lambda: all(self.board.state()["listening"].get(lane) for lane in made), 20),
                         {lane: self.board.state()["listening"].get(lane) for lane in made})
         self.assertEqual(sorted(set(made) & set(self.lanes.running())), sorted(made))
+
+
+class Off(unittest.TestCase):
+    """The operator against a scratch board with AUTOSTART off, as the board ships."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-off-", dir="/tmp")).resolve()
+        cls.board = WindowBoard(cls.root)
+        cls.stopping = None
+        try:
+            with mock.patch.dict(os.environ, {"FACILITATOR_TEST_LOCK": "1", "FACILITATOR_TEST_AUTOSTART": "0"}):
+                cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            cls.prompts = cls.root / "prompts.log"
+            table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
+                              "env": {"FAKE_ACP_PROMPTS": str(cls.prompts)}}}
+            cls.notes = []
+            cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=table,
+                                    home=str(cls.allowed), note=cls.notes.append, agent="fake", model="haiku")
+            agent_operator.FOLDER = cls.folder
+            cls.stopping = threading.Event()
+            cls.thread = threading.Thread(target=agent_operator.run, args=(agent_operator.record(), cls.lanes,
+                                                                         cls.stopping), daemon=True)
+            cls.thread.start()
+            assert until(cls.connected, 30), "the operator did not connect"
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def connected(cls):
+        status, said = cls.board.call("GET", "/machines")
+        return status == 200 and next(m for m in said["machines"] if m["id"] == "this")["operator"].get("connected")
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.stopping is not None:
+            cls.stopping.set()
+            cls.thread.join(30)
+            cls.lanes.close_all()
+        agent_operator.FOLDER = None
+        cls.board.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_a_waiting_card_starts_no_agent_and_the_poll_wants_nothing(self):
+        folder = self.allowed / "paused"
+        folder.mkdir()
+        self.assertEqual(self.board.call("POST", "/trust", str(folder), page=True)[0], 200)
+        status, made = self.board.call("POST", "/project?name=paused", str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        card = self.board.new_card(made["id"], "Waits")
+        self.board.say(card, "an agent in a terminal answers this later")
+        secret = (self.folder / wire.KEY_FILE).read_text().strip()
+        status, said, _ = wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret, None, {"answers": []}, 30)
+        status, said, sealed = wire.sealed_post(self.board.base, "/operator/poll?hold=0", secret, said["challenge"],
+                                                {"answers": [], "version": agent_operator.VERSION}, 30)
+        self.assertEqual((status, sealed, said["wanted"]), (200, True, []))
+        time.sleep(4)       # the operator polled meanwhile, and its held poll is woken by a wanted lane
+        self.assertEqual(self.lanes.running(), [], self.notes)
+        self.assertFalse(self.prompts.exists(), "an agent was started and handed a card")
+        self.assertFalse((self.folder / "agents.json").exists())
+        self.assertFalse(self.board.card(card).get("reply"))
 
 
 if __name__ == "__main__":

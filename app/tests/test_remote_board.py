@@ -42,6 +42,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -466,7 +467,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(joined["base"], "http://board")
         key_file = top / "agents" / "demo.key"
         config = top / "agents" / "demo.curl"
-        self.assertEqual(joined["curl"], f"-K {config}")
+        self.assertEqual(joined["curl"], f"-K {shlex.quote(str(config))}")
         self.assertEqual((self.mode(key_file), self.mode(config)), (0o600, 0o600))
         agent_key = key_file.read_text().strip()
         self.assertNotIn(agent_key, json.dumps(joined))

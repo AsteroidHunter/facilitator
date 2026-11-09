@@ -164,7 +164,8 @@ class Lane(unittest.TestCase):
 
     def test_the_lane_of_the_operators_agent_stays_alive_while_the_operator_is_connected(self):
         """An agent of the operator's that went off after a quiet time is started again by the
-        operator on the lane's next card, so its lane is not offline while that operator polls."""
+        operator on the lane's next card, so its lane is not offline while that operator polls,
+        once agents start by themselves (server.py AUTOSTART)."""
         old = time.time() - 5000
         S._last_wait["facilitator"] = old
         S._last_wait["demo"] = old
@@ -177,6 +178,13 @@ class Lane(unittest.TestCase):
             with mock.patch.object(S, "_remote", stub), S._lock:
                 return S._agents_reading()["facilitator"], S._agents_reading()["demo"], \
                     S._live_section()["agents"]["facilitator"]
+        # with AUTOSTART off, as the board ships, the operator starts no agent by itself, so it holds no lane
+        with mock.patch.object(S, "AUTOSTART", False):
+            mac, _, live = readings(True)
+        self.assertEqual((mac["alive"], mac["operator"], live["alive"]), (False, False, False))
+        switch = mock.patch.object(S, "AUTOSTART", True)    # as once starting agents by hand is retired
+        switch.start()
+        self.addCleanup(switch.stop)
         mac, server, live = readings(True)
         self.assertEqual((mac["alive"], mac["operator"], mac["offrecord"], live["alive"]), (True, True, False, True))
         self.assertEqual((server["alive"], server["operator"]), (False, False))     # a server's lane is not this Mac's
