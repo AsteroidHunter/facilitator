@@ -6,7 +6,9 @@ where the setup program (app/agent_operator/pair.py) put this skill in
 ~/.facilitator/skill with remote.json beside it, this takes the same words
 and sends them to the board's agent door, as the runbook's curl lines go,
 with the key of the lane whose card it names, kept in
-~/.facilitator/agents/<lane>.key since that lane's agent joined. The door
+~/.facilitator/agents/<lane>.key since that lane's agent joined, or, for an
+agent the server's operator started, in ~/.facilitator/operator/lanes/<lane>.key,
+which the operator keeps. The door
 lets a lane's key reach that lane's cards alone. The content is read here,
 so the board is handed bytes and never a path. Prints the board's answer as
 one JSON line, or exits 1 with the board's words; never a key or the
@@ -79,9 +81,11 @@ def remote_record():
 
 
 def lane_keys(rec):
-    """The lane keys this account holds, in their lanes' order."""
+    """The lane keys this account holds, in their lanes' order: those the
+    agents that joined keep, then those this server's operator keeps."""
     out = []
-    for held in sorted((Path(rec["home"]) / "agents").glob("*.key")):
+    top = Path(rec["home"])
+    for held in sorted((top / "agents").glob("*.key")) + sorted((top / "operator" / "lanes").glob("*.key")):
         if not LANE_ID.fullmatch(held.stem):
             continue
         try:

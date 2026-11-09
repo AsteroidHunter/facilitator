@@ -131,11 +131,19 @@ interface LaneAgent {
   operator?: boolean;
 }
 
-// each server's link: whether it is up, and whether its projects are faded (_remote_reading)
+// each server's link: whether it is up, whether its projects are faded, and, only
+// when true, whether its operator is too old to start agents (_remote_reading)
 interface RemoteServer {
   name: string;
   up: boolean;
   faded: boolean;
+  outdated?: boolean;
+}
+// what a project's line says of its server (remoteFaded): faded, or to be paired again
+interface RemoteFade {
+  server: string;
+  name: string;
+  outdated?: boolean;
 }
 interface RemoteReading {
   servers: Record<string, RemoteServer>;

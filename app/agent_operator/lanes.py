@@ -580,7 +580,7 @@ class Orchestrator:
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.hosted = None              # the socket of the app's agent host that runs its program, or None
-        self.api = owner.board_for(lane)
+        self.api = board_of(owner, lane)
         self.stopping = threading.Event()
         self.standing_down = threading.Event()  # an agent in a terminal is on the lane: no more cards are taken
         self._fail_lock = threading.Lock()
@@ -848,12 +848,12 @@ class Orchestrator:
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
                                                   folder=self.owner.folder, host=self.hosted is not None,
-                                                  node_from=self.owner.node_from)
+                                                  node_from=getattr(self.owner, "node_from", None))
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind)
         self.program_folder = str(where) if where is not None else None
         self.launched = True
-        return argv, {**env, MARK_ENV: "1", **self.owner.lane_env(self.lane)}
+        return argv, {**env, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
 
     # -- the lane
     def _take_up_again(self):
@@ -940,7 +940,8 @@ class Orchestrator:
                 self.stopping.wait(1)
                 continue
             try:
-                claim = cards.take_card(self.api, self.lane, self.word, self.owner.wait_seconds, keep=keep)
+                claim = cards.take_card(self.api, self.lane, self.word,
+                                        getattr(self.owner, "wait_seconds", WAIT_SECONDS), keep=keep)
                 fails = 0
             except cards.TerminalOnLane:
                 kept_at = time.monotonic()
@@ -970,7 +971,7 @@ class Orchestrator:
             going = self._off_now
             self._claiming = not going
         if going:
-            api = self.owner.board_for(self.lane)
+            api = board_of(self.owner, self.lane)
             try:
                 cards.release(api, claim["box"], claim.get("ack"))
             except (cards.Refused, cards.BoardError):
@@ -1922,21 +1923,10 @@ class Lanes:
 
     # -- the board
     def board_for(self, lane):
-        """The board as the calls for a lane's agent reach it: on the Mac its own
-        port, with the board's agent key and the seal; on a paired server the
-        agent door, with the lane's own key (door.py)."""
-        if self.door is not None:
-            return self.door.board(lane)
-        return cards.Board(self.base, self.key_file, self.seal_file)
+        return board_of(self, lane)
 
     def lane_env(self, lane):
-        """What a lane's agent program is started with besides the operator's
-        mark: on a paired server, the lane, by which onboard.py's inspect names
-        the key file the operator keeps for it (door.LANE_ENV)."""
-        if self.door is None:
-            return {}
-        import door as door_module
-        return {door_module.LANE_ENV: lane}
+        return lane_env(self, lane)
 
     # -- the Mac app's agent host
     def host_socket(self):
@@ -2535,3 +2525,24 @@ class Lanes:
 
 def _control(text):
     return any(not c.isprintable() for c in text)
+
+
+def board_of(owner, lane):
+    """The board as the calls for a lane's agent reach it, owner being the
+    Lanes that holds the agent: on the Mac its own port, with the board's agent
+    key and the seal; on a paired server (owner.door) the agent door, with the
+    lane's own key (door.py)."""
+    door = getattr(owner, "door", None)
+    if door is not None:
+        return door.board(lane)
+    return cards.Board(owner.base, owner.key_file, owner.seal_file)
+
+
+def lane_env(owner, lane):
+    """What a lane's agent program is started with besides the operator's mark:
+    on a paired server (owner.door), the lane, by which onboard.py's inspect
+    names the key file the operator keeps for it (door.LANE_ENV)."""
+    if getattr(owner, "door", None) is None:
+        return {}
+    import door as door_module
+    return {door_module.LANE_ENV: lane}

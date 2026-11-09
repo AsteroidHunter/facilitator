@@ -10788,17 +10788,26 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
 // link, which the server keeps connected out to the board, is up and whether
 // it has gone unheard long enough that its projects fade (remote.servers[id]
 // .faded, 30 seconds, so a short drop never flashes it). a server the board
-// no longer knows has no link at all and fades at once
+// no longer knows has no link at all and fades at once. a server whose operator
+// is too old to start its projects' agents (remote.servers[id].outdated, only
+// ever true) fades nothing, and its projects say to pair it again
 function remoteServerOf(state: HostState | null, owner: string){
   const p = ((state && state.projects) || []).find(x => x && x.id === owner);
   return p && p.server ? p.server : "";
 }
-// {server, name} while the project's server is faded, null otherwise
-function remoteFaded(state: HostState, owner: string){
+// {server, name} while the project's server is faded, {server, name, outdated:
+// true} while it is connected but to be paired again, null otherwise
+function remoteFaded(state: HostState, owner: string): RemoteFade | null {
   const sid = remoteServerOf(state, owner);
   if (!sid) return null;
   const s = ((state.remote || {}).servers || {})[sid];
-  return s && !s.faded ? null : { server: sid, name: (s && s.name) || sid };
+  if (s && !s.faded) return s.outdated ? { server: sid, name: s.name || sid, outdated: true } : null;
+  return { server: sid, name: (s && s.name) || sid };
+}
+// a server's name as the pairing command on the Mac takes it: a name of plain
+// letters, digits, dots, dashes and underscores as it is, any other in quotes
+function remotePairWord(name: string){
+  return /^[A-Za-z0-9._-]+$/.test(name) ? name : "'" + name.replace(/'/g, "'\\''") + "'";
 }
 // the project a folder the picker chose already is, or null: the same path on
 // the same machine, so a server's /home/you/app is never a folder of this Mac
@@ -10864,9 +10873,11 @@ function lanePlace(state: HostState, owner: string){
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one
 // line saying why. none of it takes the pointer, so the composer still takes
-// typing and sending; what is sent waits on the Mac until the link is back
-function showRemoteFade(faded: { server: string; name: string } | null){
-  document.body.classList.toggle("remotedown", !!faded);
+// typing and sending; what is sent waits on the Mac until the link is back. a
+// server to pair again gets the same line, saying so, and no dimming: its link
+// is up and its cards work as before
+function showRemoteFade(faded: RemoteFade | null){
+  document.body.classList.toggle("remotedown", !!faded && !faded.outdated);
   let note = document.getElementById("remotenote");
   if (!faded){
     if (note) note.hidden = true;
@@ -10878,7 +10889,10 @@ function showRemoteFade(faded: { server: string; name: string } | null){
     note.setAttribute("role", "status");
     document.body.appendChild(note);
   }
-  const words = faded.name + " is not connected. What you send waits here and reaches the agent when the link is back.";
+  const words = faded.outdated
+    ? faded.name + " has to be paired again before its agents start by themselves: on your Mac, run facilitator remote pair --name " +
+      remotePairWord(faded.name) + "."
+    : faded.name + " is not connected. What you send waits here and reaches the agent when the link is back.";
   if (note.textContent !== words) note.textContent = words;
   note.hidden = false;
 }

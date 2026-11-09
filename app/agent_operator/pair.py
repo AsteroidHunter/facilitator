@@ -12,8 +12,9 @@ trades it at the board's agent door for this server's own key, checks the
 files that come with the key against FILES_SHA256, puts the skill, the runbook
 and the docs in ~/.facilitator/skill and the operator in
 ~/.facilitator/operator (keeping the Node and the agent copies an earlier pairing
-downloaded there, and noting which agents the Mac's setup chose, in
-agents/chosen.json), links the skill where Claude Code and Codex look for
+downloaded there and the operator's record of the agents it started, but not the
+lanes' keys it held, which pairing again ends; and noting which agents the Mac's
+setup chose, in agents/chosen.json), links the skill where Claude Code and Codex look for
 skills (never over anything else), stops the link program of an earlier
 pairing (scripts/link.py) and removes it, and starts this server's operator
 (agent_operator.py), which connects out to the board and keeps trying while
@@ -164,11 +165,17 @@ def keep_installed(held, fresh):
     names (a folder named for the first 16 hex digits of its lockfile's SHA-256),
     moved into the new folder, so pairing again does not download them again. A copy
     of a pin the new lockfile has replaced is not kept. Each is read by its own stamp
-    before it is used, so a copy that does not match is never started."""
+    before it is used, so a copy that does not match is never started. The
+    operator's record of the agents it started (agents.json, which holds no key)
+    goes along, so their conversations carry on; the lanes' keys (lanes/) do not,
+    since the board takes them only from the pairing that made them."""
     def plain(path):
         return path.is_dir() and not path.is_symlink()
     if plain(held / "node"):
         os.rename(str(held / "node"), str(fresh / "node"))
+    record = held / "agents.json"
+    if record.is_file() and not record.is_symlink():
+        os.rename(str(record), str(fresh / "agents.json"))
     kinds = held / "agents"
     if not plain(kinds):
         return
@@ -361,9 +368,9 @@ def main(argv):
     say("To see how far they are: python3 " + str(script) + " status")
     say()
     say("Next: on the board, choose Open a new folder and pick " + said["name"] + " under Machines.")
-    say("Then start Claude Code or Codex in that folder here and ask it to onboard.")
+    say("Then write on a card of that project: its agent starts here by itself.")
     say("The connection stays up after you log out. If this server ends every program at logout,")
-    say("it comes back when an agent here onboards, or with: python3 " + str(script) + " start")
+    say("start it again with: python3 " + str(script) + " start")
 
 
 if __name__ == "__main__":

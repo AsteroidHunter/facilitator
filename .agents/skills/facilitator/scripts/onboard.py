@@ -21,7 +21,12 @@ server's operator runs (~/.facilitator/operator/agent_operator.py), then
 joins the lane with the server's key, which gives this agent a key of its own for the lane, kept in
 ~/.facilitator/agents/<lane>.key with a curl config beside it (both for this
 account alone); wait listens with that key, and keeps trying through a drop
-until its own deadline. Runs on python3 3.7 and newer.
+until its own deadline. An agent the server's operator started joins nothing:
+the operator holds the lane's key, marked as its own, and has it listen, so a
+join here would end that key. For such an agent (FACILITATOR_OPERATOR_AGENT=1,
+with its lane in FACILITATOR_OPERATOR_LANE) inspect names the curl config the
+operator keeps for the lane, ~/.facilitator/operator/lanes/<lane>.curl. Runs
+on python3 3.7 and newer.
 
 wait --reply CARD, with the reply on standard input, answers CARD and listens
 again in one command: it reads /fresh first and posts nothing when anything
@@ -51,6 +56,7 @@ AGENT_KEY = REPO / "data" / "agent.key"
 AGENT_CURL = REPO / "data" / "agent.curl"
 OPERATOR_CURL = REPO / "data" / "operator-agent.curl"
 OPERATOR_AGENT = "FACILITATOR_OPERATOR_AGENT"   # set to 1 for the agents the operator starts
+OPERATOR_LANE = "FACILITATOR_OPERATOR_LANE"     # on a server: the lane of an agent the operator started
 REMOTE_FILE = REPO / "remote.json"
 LISTEN_SECONDS = 420
 CLIENT_SLACK = 10
@@ -399,8 +405,33 @@ def save_key(rec, owner, key):
     return config
 
 
+def operator_lane(rec, common):
+    """inspect for an agent this server's operator started: the lane's curl
+    config the operator keeps, never a join of its own (see the top of this
+    file). Answers what inspect prints."""
+    owner = os.environ.get(OPERATOR_LANE, "")
+    if not LANE_ID.fullmatch(owner):
+        return result("project_unknown", detail="the operator that started this agent named no lane", **common)
+    room = Path(rec["home"]) / "operator" / "lanes"
+    config = room / (owner + ".curl")
+    if not config.is_file():
+        return result("key_refused", owner=owner, detail="the operator holds no key for this lane yet: "
+                                                         "try again in a minute", **common)
+    try:
+        said = json.loads((room / (owner + ".json")).read_text())
+    except (OSError, ValueError):
+        said = None
+    name = first_name(said.get("name")) if isinstance(said, dict) else None
+    named = {"name": name} if name else {}
+    return result("ready", owner=owner, curl=f"-K {config}", base=remote_base(rec), runbook=str(RUNBOOK),
+                  **named, **common)
+
+
 def inspect_remote(args, rec):
     common = {"remote": True, "server": rec.get("name", "")}
+    if operator_agent():
+        show(operator_lane(rec, common))
+        return
     if args.board is None:
         if args.path == "":
             output("path_missing", **common)

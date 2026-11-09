@@ -50,6 +50,7 @@ interface RemoteFadeServer {
   name: string;
   up: boolean;
   faded: boolean;
+  outdated?: boolean;
 }
 // the board state remote-fade-unit.test.cts hands card-logic.js (state): each project's
 // folder, the projects, and the servers by id

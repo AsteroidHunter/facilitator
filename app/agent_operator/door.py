@@ -53,7 +53,6 @@ from board import Unreachable, post
 
 LANES_DIR = "lanes"                     # in the operator's folder
 LANE_ENV = "FACILITATOR_OPERATOR_LANE"  # the lane an agent the operator started on a server works
-REMOTE_BASE = "http://board"            # what an agent here writes for the board in its curl lines
 LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 # the shape of the keys the board makes, as onboard.py checks one: a key of any other
 # shape is refused before it is kept, since it goes into a curl config

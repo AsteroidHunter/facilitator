@@ -17,6 +17,9 @@ answered by the gate, or refused.
             code trades for a server key once and a wrong one is 401; the
             link's poll needs the server's key, and an agent's key or none is
             401
+  operator  the key the server's operator joins for reaches the routes marked
+            as the operator's, lets its lane's claim go and reads its lane's
+            cards, which the gate answers itself
   join      the server's key gives the lane its path names a fresh key, a
             wrong one is 401, a lane with a listener or a held card gets no
             key, and a join sees only its own server's lanes; a ready join
@@ -44,6 +47,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
@@ -203,6 +207,25 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=self.demo))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab"})
         self.assertEqual(self.outer.scopes, [])   # never through the Mac's guard or the phone's gate
+
+    def test_the_servers_operators_key_reaches_the_routes_marked_its_own(self):
+        said = self.join({"board": "demo", "operator": True})[1]
+        self.assertEqual(said["status"], "ready")
+        self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=said["key"]))
+        self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab", "operator": True})
+        # it lets its lane's claim go, by the card, and reads its lane's cards, which the gate answers itself
+        self.assertTrue(self.reached("POST", "/release", "box=m1", key=said["key"]))
+        self.assertEqual(call(self.gate, "POST", "/release", "box=m2", key=said["key"])[0], 403)
+        before = len(self.routes.scopes)
+        asked = []
+        reading = staticmethod(lambda lane: asked.append(lane) or {"busy": {lane: None}, "boxes": []})
+        with mock.patch.object(server._RemoteBoard, "lane_cards", reading):
+            status, cards = call(self.gate, "GET", "/remote/cards", key=said["key"])
+        self.assertEqual((status, cards, asked), (200, {"busy": {"demo": None}, "boxes": []}, ["demo"]))
+        self.assertEqual(len(self.routes.scopes), before)
+        # an agent's key that joined from a terminal reaches them unmarked
+        self.assertTrue(self.reached("GET", "/wait", "owner=notes", key=self.notes))
+        self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "notes", "server": "lab"})
 
     def test_a_missing_wrong_or_replaced_key_is_refused(self):
         self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo")[0], 401)

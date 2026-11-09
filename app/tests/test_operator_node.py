@@ -457,6 +457,10 @@ class Lookup(unittest.TestCase):
 
 
 class Operator(unittest.TestCase):
+    # the pin folder of the claude lockfile this checkout pins: the one a start's tidy keeps, since a
+    # server's operator runs the agents' lanes and tidies other pins away when it starts
+    CURRENT_PIN = hashlib.sha256((OPERATOR / "agents" / "claude" / "package-lock.json").read_bytes()).hexdigest()[:16]
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="operator-node-run-")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -555,7 +559,7 @@ class Operator(unittest.TestCase):
 
     def populate(self):
         (self.folder / "node" / "v22.1.1").mkdir(parents=True)
-        (self.folder / "agents" / "claude" / "0123456789abcdef").mkdir(parents=True)
+        (self.folder / "agents" / "claude" / self.CURRENT_PIN).mkdir(parents=True)
         (self.folder / "agents" / "claude" / "package.json").write_text("{}")
 
     def run_refused(self, key_after=None):
@@ -639,7 +643,7 @@ class Operator(unittest.TestCase):
     def test_a_server_paired_again_does_not(self):
         self.run_refused(key_after="new-key")
         self.assertTrue((self.folder / "node" / "v22.1.1").is_dir())
-        self.assertTrue((self.folder / "agents" / "claude" / "0123456789abcdef").is_dir())
+        self.assertTrue((self.folder / "agents" / "claude" / self.CURRENT_PIN).is_dir())
 
     def test_the_poll_does_not_wait_for_the_download(self):
         top = Path(self.rec["home"])
@@ -717,7 +721,7 @@ class Pairing(unittest.TestCase):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
             "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-            "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
+            "door.py", "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
             "agents/codex/package.json", "agents/codex/package-lock.json", "pair.py")} | {"app/agent_names.py"}
         self.assertEqual(got, want)
         self.assertTrue(got <= set(operator_link.BUNDLE))
@@ -726,7 +730,7 @@ class Pairing(unittest.TestCase):
             self.assertTrue((OUTER / rel).is_file(), rel)
         # every module lanes.py, agents.py, cards.py, acp.py and agent_operator.py import is in it
         local = {p.stem for p in OPERATOR.glob("*.py")}
-        for name in ("lanes", "agents", "cards", "acp", "agent_operator", "fetch", "board", "folders"):
+        for name in ("lanes", "agents", "cards", "acp", "agent_operator", "fetch", "board", "folders", "door"):
             text = (OPERATOR / (name + ".py")).read_text()
             for module in re.findall(r"^\s*(?:import|from)\s+(\w+)", text, re.M):
                 if module in local:

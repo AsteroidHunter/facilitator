@@ -2728,6 +2728,9 @@ def remote_list():
         else:
             state = "not connected, " + heard_words(s.get("heard"))
         print(f"{s['name']}  {state}")
+        if running and s.get("outdated"):
+            # its operator is too old to start the agents of its projects (operator_link.runs_agents)
+            print(f"  Pair it again so its agents start by themselves: facilitator remote pair --name {shlex.quote(s['name'])}")
     if running and isinstance(door, dict) and not door.get("open"):
         print("⚠ The board is not listening on the tailnet, so no server can reach it: is Tailscale on?")
 

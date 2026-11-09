@@ -106,6 +106,25 @@ test("the fade is the body's class and one line, and it goes again when the link
   assert.equal(note.hidden, true);
 });
 
+test("a connected server to pair again says so on its projects and fades nothing", () => {
+  const { sandbox, classes, byId } = page();
+  const outdated = state({ lab: { name: "Lab box", up: true, faded: false, outdated: true } });
+  assert.deepEqual({ ...sandbox.remoteFaded(outdated, "far") }, { server: "lab", name: "Lab box", outdated: true });
+  assert.equal(sandbox.remoteFaded(outdated, "near"), null);
+  // a server that is down fades as before, outdated or not
+  assert.deepEqual({ ...sandbox.remoteFaded(state({ lab: { name: "lab", up: false, faded: true, outdated: true } }), "far") },
+                   { server: "lab", name: "lab" });
+  sandbox.showRemoteFade(sandbox.remoteFaded(outdated, "far"));
+  assert.ok(!classes.has("remotedown"));
+  assert.equal(byId.remotenote.hidden, false);
+  assert.equal(byId.remotenote.textContent, "Lab box has to be paired again before its agents start by themselves: " +
+                                            "on your Mac, run facilitator remote pair --name 'Lab box'.");
+  sandbox.showRemoteFade({ server: "lab", name: "lab", outdated: true });
+  assert.match(byId.remotenote.textContent, /run facilitator remote pair --name lab\.$/);
+  sandbox.showRemoteFade(null);
+  assert.equal(byId.remotenote.hidden, true);
+});
+
 test("each page fades by the same rule and its sheet never lets the fade take the pointer", () => {
   for (const name of ["index.html", "m.html"]) {
     const text = fs.readFileSync(path.join(ROOT, name), "utf8");
