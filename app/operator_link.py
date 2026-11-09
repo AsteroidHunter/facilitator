@@ -7,8 +7,9 @@ server is paired from the server itself: the owner, logged in there by hand,
 runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup) and runs it only when its
 SHA-256 is the one the line carries. The program asks for the pairing code at
-the terminal and trades it for the server's own key and its operator's key
-(POST /remote/pair), which also hands it the skill, the runbook, the docs and the operator's files
+the terminal, proves it holds it without sending it, and is answered, sealed
+with the code, the server's own key and its operator's key (POST /remote/pair;
+see "pairing: the code proven, the answer sealed" below), with the skill, the runbook, the docs and the operator's files
 (the modules that run agents, the pinned Node release's file and each agent's
 pinned package files among them), kept only when their SHA-256 is the one written
 in the program (setup_program), and the agents the person chose at setup on this
@@ -62,6 +63,7 @@ it on the python3 macOS ships."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -87,7 +89,7 @@ DOOR_LOOK = 30.0               # seconds between looks at this Mac's tailnet add
 FORGOT_OPEN = 120.0            # seconds the door stays open after the last server is forgotten
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # no 0, 1, I or O to misread
 CODE_LENGTH = 12
-CODE_LIFE = 600.0              # seconds a pairing code lasts
+CODE_LIFE = 600.0              # seconds a pairing code lasts; it is good once
 CODES_HELD = 8                 # pairing codes waiting at once; the oldest goes first
 PAIR_TRIES = 10                # wrong codes in a minute before pairing shuts for the rest of it
 JOIN_BODY_MAX = 4096           # bytes of a join's body
@@ -140,9 +142,13 @@ NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each reque
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
 SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
 SERVER_HEADER = "x-facilitator-server"      # on a paired server's operator's calls: the server's id
+PAIRING_HEADER = "x-facilitator-pairing"    # on a pairing's call: "CHALLENGE PROOF" over the code
 NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
 CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
 CHALLENGE_LIFE = 60.0          # seconds a challenge the board handed out is good for, once
+# what the challenges for a pairing are marked for, in place of a server's id: no id has a colon
+PAIRING = "pairing:"
+PAIR_TARGET = "/remote/pair"
 # the calls of this Mac's operator, and of the agents it started, whose answers the
 # board seals: its poll, and the listen, confirm, check and reply it makes for an agent,
 # the release of a claim whose turn left nothing to post, the read of the board's state
@@ -574,7 +580,8 @@ def _sealing(send, key: str, nonce: str, method: str, target: str):
 # does on the board's own port, it sends no key: the board and that server's
 # operator share one, the server's operator key, which the board makes at each
 # pairing, keeps in the server's record (operator_key) and hands to the server
-# once, in the answer to the pairing, and the server keeps in
+# once, in the answer to the pairing, sealed with the pairing code (pairing: the
+# code proven, the answer sealed, below), and the server keeps in
 # ~/.facilitator/operator.key for its account alone. It is not the server's own
 # key, which agents in a terminal there still send as a bearer to join a lane
 # (onboard.py), and which, sent to whoever answers, would hand them a seal made
@@ -599,6 +606,114 @@ def _sealing(send, key: str, nonce: str, method: str, target: str):
 def door_proof(key: str, challenge: str, nonce: str, method: str, target: str, body: bytes) -> str:
     """A paired server's operator's proof on one call at the door."""
     return _mac_of(key, "facilitator-server-operator", challenge, nonce, method, target, _body_digest(body))
+
+
+# ---- pairing: the code proven, the answer sealed ------------------------------------
+# A server is paired at the same tailnet address, so a pairing run while its
+# Tailscale is down can reach whoever holds that address on the server's own
+# network. So the setup program never sends the code, and takes nothing it
+# cannot open with it. The code's SHA-256 (code_key, which the board keeps while
+# the code lasts, CODE_LIFE, and drops at its first right use) is the key the
+# two share. The program first asks for a challenge (a call with no proof is
+# turned away with one, the same challenges as the operator's, marked for
+# PAIRING), then makes its pairing again with PAIRING_HEADER "CHALLENGE PROOF":
+# PROOF is an HMAC with the code's key over the challenge, its nonce, the call
+# and the body (pairing_proof), and the body carries its half of a key exchange
+# (share, Diffie-Hellman in RFC 3526's 2048-bit group). The board checks the
+# proof against each code waiting, uses the challenge up, spends the code, and
+# answers with the pairing's keys and files sealed (seal_pairing): encrypted and
+# signed with keys made by HKDF from the code's key and the exchange's secret,
+# over the challenge, both nonces and both halves. The exchange keeps the keys
+# from anyone who only listened, even one who later guesses the code; the code
+# keeps them from anyone who answers in the board's place, who would have to
+# guess it within its minutes. Neither python here has an AEAD in its standard
+# library, so the seal is encrypt-then-MAC with HMAC-SHA256 alone: a stream of
+# HMAC-SHA256 in counter mode, then HMAC-SHA256 over the result. pair.py makes
+# the same, and writes nothing unless the seal checks. A setup program from before
+# this, which sends the code as a bearer, is refused, and the code it sent is spent.
+
+# RFC 3526, the 2048-bit MODP group (group 14), generator 2: a safe prime
+DH_P = int(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DD"
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F"
+    "83655D23DCA3AD961C62F356208552BB9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B"
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6955817183995497CEA956AE515D2261898FA0510"
+    "15728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
+DH_G = 2
+SHARE_SHAPE = re.compile(r"[0-9a-f]{512}")
+
+
+def code_key(typed: str) -> bytes:
+    """The key a pairing code makes, the same however it was typed: its SHA-256 (code_digest)."""
+    return bytes.fromhex(code_digest(typed))
+
+
+def pairing_proof(key: bytes, challenge: str, nonce: str, method: str, target: str, body: bytes) -> str:
+    """The setup program's proof that it holds the code whose key this is, on one call."""
+    return hmac.new(key, "\n".join(("facilitator-pairing-proof", challenge, nonce, method, target,
+                                    _body_digest(body))).encode(), hashlib.sha256).hexdigest()
+
+
+def share_of(text):
+    """A half of the key exchange as a pairing carries it, or None: 512 hex digits, not 0, 1 or p - 1."""
+    if not isinstance(text, str) or not SHARE_SHAPE.fullmatch(text):
+        return None
+    value = int(text, 16)
+    return value if 2 <= value <= DH_P - 2 else None
+
+
+def _hkdf(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+    """HKDF-SHA256 (RFC 5869)."""
+    prk = hmac.new(salt, ikm, hashlib.sha256).digest()
+    out, block, n = b"", b"", 1
+    while len(out) < length:
+        block = hmac.new(prk, block + info + bytes([n]), hashlib.sha256).digest()
+        out, n = out + block, n + 1
+    return out[:length]
+
+
+def pairing_keys(key: bytes, secret: int, challenge: str, nonce: str, answer_nonce: str,
+                 server_half: str, board_half: str) -> tuple:
+    """(the stream's key, the seal's key) of one pairing: HKDF over the code's
+    key and the exchange's secret, salted with the challenge, both nonces and
+    both halves of the exchange, the server's first."""
+    salt = "\n".join(("facilitator-pairing", challenge, nonce, answer_nonce, server_half, board_half)).encode()
+    made = _hkdf(key + secret.to_bytes(256, "big"), salt, b"facilitator-pairing-seal", 64)
+    return made[:32], made[32:]
+
+
+def pairing_stream(key: bytes, data: bytes) -> bytes:
+    """data, XORed with a stream of HMAC-SHA256 blocks over a counter: the same
+    call encrypts and decrypts. The key is new with each pairing."""
+    base = hmac.new(key, b"facilitator-pairing-stream", hashlib.sha256)
+    blocks = []
+    for n in range((len(data) + 31) // 32):
+        block = base.copy()
+        block.update(n.to_bytes(8, "big"))
+        blocks.append(block.digest())
+    pad = b"".join(blocks)[:len(data)]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(pad, "big")).to_bytes(len(data), "big")
+
+
+def pairing_seal(key: bytes, method: str, target: str, status: int, sealed: bytes) -> str:
+    return hmac.new(key, "\n".join(("facilitator-pairing-answer", method, target, str(int(status)),
+                                    _body_digest(sealed))).encode(), hashlib.sha256).hexdigest()
+
+
+def seal_pairing(key: bytes, challenge: str, nonce: str, server_half: str, plain: bytes,
+                 target: str = PAIR_TARGET) -> dict:
+    """The answer to a pairing that proved its code, sealed: {share, nonce,
+    sealed, seal}, share being the board's half of the exchange, nonce the
+    board's own, sealed the answer encrypted (base64) and seal the HMAC over it."""
+    mine = 2 + secrets.randbelow((DH_P - 1) // 2 - 2)
+    board_half = "%0512x" % pow(DH_G, mine, DH_P)
+    answer_nonce = secrets.token_hex(16)
+    stream_key, seal_key = pairing_keys(key, pow(int(server_half, 16), mine, DH_P), challenge, nonce, answer_nonce,
+                                        server_half, board_half)
+    sealed = pairing_stream(stream_key, plain)
+    return {"share": board_half, "nonce": answer_nonce, "sealed": base64.b64encode(sealed).decode("ascii"),
+            "seal": pairing_seal(seal_key, "POST", target, 200, sealed)}
 
 
 def bundle(clone: Path) -> dict:
@@ -938,32 +1053,68 @@ class Remote:
             self._codes[code_digest(code)] = {"name": name, "ends": now + CODE_LIFE}
         return code
 
-    def pair(self, typed: str, asked) -> tuple:
-        """A server trading a pairing code for its own key: (200, {server,
-        name, key, operator_key, files, agents}), or a refusal in plain words.
-        operator_key is the key its operator and the board share, new with each
-        pairing (a paired server's operator: proofs); agents is what the
-        person chose for this Mac at setup, or None. The code goes with
-        its first right use; a wrong one counts towards PAIR_TRIES. The
-        server's name is the code's, given on the Mac; the host name the
-        server sends is not read, and a name already paired is that server,
-        paired again with a new key."""
-        if not isinstance(asked, dict):
-            return 400, {"error": "a pairing names the server's home"}
-        home, top = asked.get("home"), asked.get("top")
-        if not _place(home) or not _place(top):
-            return 400, {"error": "a pairing names the server's home"}
+    def pair_challenge(self) -> dict:
+        """The refusal of a pairing with no live challenge, which carries a new one."""
+        return {"error": "the board's challenge ran out before the pairing answered it: run the line again",
+                "challenge": self.mac_challenge(PAIRING)}
+
+    def pair_live(self, said: str, nonce: str) -> bool:
+        """Whether a pairing's PAIRING_HEADER and nonce are of the right shape, over a
+        challenge this process made for a pairing under CHALLENGE_LIFE seconds ago and
+        not used yet (mac_live): looked at before the body is read."""
+        return self.mac_live(said, nonce, PAIRING)
+
+    def spend_code(self, typed: str) -> None:
+        """A code sent in the open, by a setup program from before codes were
+        proven: it is spent, whoever had it."""
+        with self._lock:
+            self._codes.pop(code_digest(typed), None)
+
+    def pair(self, said: str, nonce: str, raw, target: str = PAIR_TARGET) -> tuple:
+        """A server pairing with a code it proves it holds and never sends (pairing:
+        the code proven, the answer sealed): said is its PAIRING_HEADER, "CHALLENGE
+        PROOF", raw the body as sent, {host, home, top, share}, and target the path
+        and query the proof covers. (200, the sealed answer, seal_pairing), which
+        opens, with the code, to {server, name, key, operator_key, files, agents};
+        or a refusal in plain words, a 401 with a new challenge. operator_key is the
+        key its operator and the board share, new with each pairing (a paired
+        server's operator: proofs); agents is what the person chose for this Mac
+        at setup, or None. The challenge goes with any call whose proof is
+        checked, and the code with its first right use; a wrong one counts
+        towards PAIR_TRIES. The server's name is the code's, given on the Mac;
+        the host name the server sends is not read, and a name already paired
+        is that server, paired again with a new key."""
         now = time.monotonic()
         with self._lock:
             self._wrong = [t for t in self._wrong if now - t < 60]
             if len(self._wrong) >= PAIR_TRIES:
                 return 429, {"error": "too many wrong codes: wait a minute, then try again"}
+        if not self.pair_live(said, nonce):
+            return 401, self.pair_challenge()
+        asked = _json(raw) if isinstance(raw, bytes) else None
+        if not isinstance(asked, dict):
+            return 400, {"error": "a pairing names the server's home"}
+        home, top = asked.get("home"), asked.get("top")
+        if not _place(home) or not _place(top):
+            return 400, {"error": "a pairing names the server's home"}
+        if share_of(asked.get("share")) is None:
+            return 400, {"error": "a pairing carries the server's half of the key for its answer"}
+        challenge, _, proof = said.partition(" ")
+        if not self._use(challenge):
+            return 401, self.pair_challenge()
+        with self._lock:
             self._codes = {h: c for h, c in self._codes.items() if c["ends"] > now}
-            entry = self._codes.pop(code_digest(typed), None) if typed else None
-            if entry is None:
+            found = None
+            for held in self._codes:
+                if hmac.compare_digest(pairing_proof(bytes.fromhex(held), challenge, nonce, "POST", target, raw),
+                                       proof):
+                    found = held
+            if found is None:
                 self._wrong.append(now)
                 return 401, {"error": "that code is not known or has run out: "
-                                      "run facilitator remote pair --name NAME on the Mac for a new one"}
+                                      "run facilitator remote pair --name NAME on the Mac for a new one",
+                             "challenge": self.mac_challenge(PAIRING)}
+            entry = self._codes.pop(found)
         name = entry["name"]
         key = new_key()
         operator_key = secrets.token_hex(32)
@@ -985,8 +1136,9 @@ class Remote:
             self._forgotten.pop(sid, None)
         self.reload()
         self.note("remotepaired", server=short(sid), again=same is not None)
-        return 200, {"server": sid, "name": name, "key": key, "operator_key": operator_key,
-                     "files": bundle(self.clone), "agents": chosen_agents(self.data)}
+        plain = json.dumps({"server": sid, "name": name, "key": key, "operator_key": operator_key,
+                            "files": bundle(self.clone), "agents": chosen_agents(self.data)}).encode()
+        return 200, seal_pairing(bytes.fromhex(found), challenge, nonce, asked["share"], plain, target)
 
     def setup_program(self) -> bytes:
         return setup_program(self.clone)
@@ -1539,7 +1691,7 @@ class RemoteGate:
             await _reply(send, 200, text, b"text/x-python; charset=utf-8")
             return
         if (method, path) == ("POST", "/remote/pair"):
-            await self._pair(receive, send, remote, key)
+            await self._pair(scope, receive, send, remote, key)
             return
         if (method, path) in (("POST", "/remote/link"), ("POST", "/remote/join")):
             if named:
@@ -1605,9 +1757,24 @@ class RemoteGate:
         door = {"lane": lane, "server": sid, **({"operator": True} if by_operator else {})}
         await self.routes({**scope, "facilitator.remote": door}, receive, send)
 
-    async def _pair(self, receive, send, remote, typed):
+    async def _pair(self, scope, receive, send, remote, typed):
+        """A pairing (pairing: the code proven, the answer sealed). One that sends a
+        code, as a setup program from before the proofs did, is refused and that
+        code spent, since it went in the open; one with no live challenge is
+        turned away with a new one before its body is read."""
+        if typed:
+            await self._in_thread(remote.spend_code, typed)
+            self._refuse_note("/remote/pair", "bearer")
+            await _reply(send, 403, {"error": "this setup program is older than the board and sent the code "
+                                              "in the open, so that code no longer works: run facilitator "
+                                              "remote pair --name NAME on the Mac and run the new line it prints"})
+            return
+        said, nonce = header_of(scope, PAIRING_HEADER), header_of(scope, NONCE_HEADER)
+        if not remote.pair_live(said, nonce):
+            await _reply(send, 401, remote.pair_challenge())
+            return
         raw = await _read_body(receive, PAIR_BODY_MAX)
-        status, answer = await self._in_thread(remote.pair, typed, _json(raw))
+        status, answer = await self._in_thread(remote.pair, said, nonce, raw, target_of(scope))
         if status != 200:
             self._refuse_note("/remote/pair", "code" if status in (401, 429) else "body")
         await _reply(send, status, answer)

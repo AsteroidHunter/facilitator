@@ -1227,7 +1227,11 @@ Endpoints:
   request through the door is decided by RemoteGate before anything here
   sees it: GET /remote/setup is the setup program, with the SHA-256 of a
   pairing's files written in (operator_link.setup_program), POST
-  /remote/pair trades a code for the server's key and its operator's key,
+  /remote/pair trades a code for the server's key and its operator's key:
+  the setup program proves the code over a challenge it is first answered
+  with (401) and never sends it, and the keys come sealed with the code
+  (operator_link, pairing: the code proven, the answer sealed); a pairing
+  that sends the code as a bearer is refused (403) and the code spent,
   POST /remote/link is the link's poll: the server's operator proves it with
   its operator key, sending no key, and is answered {asks, challenge}, sealed,
   with wanted too once its version starts agents (operator_link.AGENTS_VERSION

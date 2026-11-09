@@ -12,7 +12,8 @@ anywhere: the server side connects out to the door, as on a real server.
             terminal there with the code typed at
             its prompt, fetches the setup program from the door with no key,
             runs it only as the SHA-256 the line carries, checks its files,
-            trades the code for the server's key, puts the skill, the runbook
+            proves the code without sending it and opens the server's key
+            sealed with it, puts the skill, the runbook
             and the docs in ~/.facilitator/skill for the account alone, links
             the skill and starts the link, which connects; the Mac keeps the
             key's hash and never the key; the code works once

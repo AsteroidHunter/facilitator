@@ -14,9 +14,12 @@ answered by the gate, or refused.
             the files, the page's reading of a magic box, the folder routes
             and the Mac's own remote routes among them
   door      the setup program needs no key and is the skill's own; a pairing
-            code trades for a server key once and a wrong one is 401; the
-            link's poll needs the server's key, and an agent's key or none is
-            401
+            code, proven over a challenge it asks for first and never sent,
+            trades for a server key once, in an answer sealed with it, and a
+            wrong one is 401; asking for a challenge is never a wrong code; a
+            setup program that sends the code is refused and the code spent;
+            the link's poll needs the server's key, and an agent's key or none
+            is 401
   operator  the key the server's operator joins for reaches the routes marked
             as the operator's, lets its lane's claim go and reads its lane's
             cards, which the gate answers itself
@@ -59,6 +62,12 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent))
+
+
+# the setup program, as the server runs it, for its half of a pairing
+_spec = importlib.util.spec_from_file_location("pair_under_test", HERE.parent / "agent_operator" / "pair.py")
+PAIR = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PAIR)
 
 
 def setUpModule():
@@ -369,7 +378,7 @@ class Gate(unittest.TestCase):
                          {"farm": self.farm_secret})
         # paired again, it is a server again: its new key proves it, the old one is over
         code = server._remote.new_code("farm")
-        status, paired = server._remote.pair(code, {"home": "/home/you", "top": "/home/you"})
+        status, paired = self.pairing(code, {"home": "/home/you", "top": "/home/you"})
         self.assertEqual((status, paired["server"]), (200, "farm"))
         self.assertEqual(json.loads((self.data / "remote" / "forgotten.json").read_text())["servers"], {})
         status, said, nonce, data, head, _, _ = self.proving("/remote/link", {"answers": []},
@@ -464,16 +473,72 @@ class Gate(unittest.TestCase):
                          (CLONE / operator_link.SETUP).read_bytes())
         self.nothing_behind()
 
+    def pairing(self, code, asked=None, challenge=None):
+        """A pairing through the gate as the setup program makes it: a first call
+        for a challenge, then the proof of the code over it. (status, the answer
+        opened when it is 200, else as given); the answer's bytes in self.heard."""
+        if challenge is None:
+            status, said = call(self.gate, "POST", "/remote/pair")
+            self.assertEqual(status, 401, said)
+            challenge = said["challenge"]
+        nonce = secrets.token_hex(16)
+        mine = 2 + secrets.randbelow((PAIR.DH_P - 1) // 2 - 2)
+        half = "%0512x" % pow(PAIR.DH_G, mine, PAIR.DH_P)
+        raw = json.dumps({**(asked or {"host": "x", "home": "/home/you", "top": "/home/you"}),
+                          "share": half}).encode()
+        proof = PAIR.pairing_proof(PAIR.code_key(code), challenge, nonce, "POST", "/remote/pair", raw)
+        status, data = call(self.gate, "POST", "/remote/pair", body=raw, raw=True,
+                            headers={operator_link.PAIRING_HEADER: challenge + " " + proof,
+                                     operator_link.NONCE_HEADER: nonce})
+        self.heard = data
+        if status != 200:
+            return status, json.loads(data)
+        plain = PAIR.opened(PAIR.code_key(code), mine, challenge, nonce, half, json.loads(data))
+        self.assertIsNotNone(plain, "the answer does not open with the code")
+        return status, json.loads(plain)
+
     def test_a_pairing_code_trades_for_a_server_key_once(self):
         code = server._remote.new_code("bench")
-        body = json.dumps({"host": "x", "home": "/home/you", "top": "/home/you"}).encode()
-        self.assertEqual(call(self.gate, "POST", "/remote/pair", key="WRONG-WRONG-WRNG", body=body)[0], 401)
-        self.assertEqual(call(self.gate, "POST", "/remote/pair", body=body)[0], 401)
-        status, said = call(self.gate, "POST", "/remote/pair", key=code, body=body)
+        self.assertEqual(self.pairing("WRONG-WRONG-WRNG")[0], 401)
+        status, said = self.pairing(code)
         self.assertEqual(status, 200)
         self.assertEqual((said["server"], said["name"]), ("bench", "bench"))
         self.assertEqual(server._remote.server_of_key(said["key"])["id"], "bench")
-        self.assertEqual(call(self.gate, "POST", "/remote/pair", key=code, body=body)[0], 401)
+        for secret in (code, code.replace("-", ""), said["key"], said["operator_key"]):
+            self.assertNotIn(secret.encode(), self.heard)
+        self.assertEqual(self.pairing(code)[0], 401)
+        self.nothing_behind()
+
+    def test_a_pairing_asks_for_its_challenge_first(self):
+        # a call with no proof, or one over a challenge the board did not make, is answered with a
+        # challenge before its body is read; asking for one is no wrong code, however often
+        for _ in range(operator_link.PAIR_TRIES + 2):
+            status, said = call(self.gate, "POST", "/remote/pair", body=b"{")
+            self.assertEqual(status, 401)
+            self.assertRegex(said["challenge"], operator_link.CHALLENGE_SHAPE.pattern)
+            self.assertIn("run the line again", said["error"])
+        made_up = "%d.%s.%s" % (int(time.monotonic()), "a" * 32, "b" * 32)
+        status, said = self.pairing("ANY-CODE", challenge=made_up)
+        self.assertEqual(status, 401)
+        self.assertIn("challenge", said)
+        code = server._remote.new_code("bench")
+        self.assertEqual(self.pairing(code)[0], 200)
+        self.nothing_behind()
+
+    def test_an_old_setup_program_that_sends_the_code_is_refused_and_spends_it(self):
+        code = server._remote.new_code("bench")
+        body = json.dumps({"host": "x", "home": "/home/you", "top": "/home/you"}).encode()
+        status, said = call(self.gate, "POST", "/remote/pair", key=code, body=body)
+        self.assertEqual(status, 403)
+        self.assertEqual(said["error"], "this setup program is older than the board and sent the code in the "
+                                        "open, so that code no longer works: run facilitator remote pair "
+                                        "--name NAME on the Mac and run the new line it prints")
+        self.assertNotIn("key", said)
+        self.assertEqual(server._remote._codes, {})
+        # the code went in the open, so it pairs nothing now, proven or not
+        self.assertEqual(self.pairing(code)[0], 401)
+        self.assertEqual(call(self.gate, "POST", "/remote/pair", key="MADE-UPCO-DEXX", body=body)[0], 403)
+        self.assertEqual(sorted(s["id"] for s in server._remote.store.servers()), ["farm", "lab"])
         self.nothing_behind()
 
     def test_the_board_keeps_the_version_a_poll_carries(self):
@@ -619,7 +684,8 @@ class Gate(unittest.TestCase):
             self.join({"path": "/x"}, key="made-up-server-key")
             body = json.dumps({"host": "x", "home": "/home/you", "top": "/home/you"}).encode()
             call(self.gate, "POST", "/remote/pair", key="MADE-UPCO-DEXX", body=body)
-            paired = call(self.gate, "POST", "/remote/pair", key=code, body=body)[1]
+            self.pairing("MADE-UPCO-DEXY")
+            paired = self.pairing(code)[1]
             call(self.gate, "POST", "/remote/link", "hold=0", key=paired["key"], body=b'{"answers": []}')
             self.proving("/remote/join", {"board": "crops", "operator": True})
             self.proving("/remote/join", {"board": "crops", "operator": True}, secret="f" * 64)

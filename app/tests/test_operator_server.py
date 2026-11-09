@@ -134,6 +134,22 @@ def tearDownModule():
     shutil.rmtree(LOGS, ignore_errors=True)
 
 
+def paired_by(remote, code, asked):
+    """A pairing as the setup program makes it, against the board's Remote: its
+    proof of the code over a challenge, never the code. (status, the answer
+    opened with the code when it is 200, else as given)."""
+    challenge = remote.pair_challenge()["challenge"]
+    nonce = secrets.token_hex(16)
+    mine = 2 + secrets.randbelow((pair.DH_P - 1) // 2 - 2)
+    half = "%0512x" % pow(pair.DH_G, mine, pair.DH_P)
+    raw = json.dumps({**asked, "share": half}).encode()
+    proof = pair.pairing_proof(pair.code_key(code), challenge, nonce, "POST", pair.PAIR_TARGET, raw)
+    status, answer = remote.pair(challenge + " " + proof, nonce, raw)
+    if status != 200:
+        return status, answer
+    return status, json.loads(pair.opened(pair.code_key(code), mine, challenge, nonce, half, answer))
+
+
 def until(check, seconds=20.0):
     ends = time.monotonic() + seconds
     while time.monotonic() < ends:
@@ -429,7 +445,7 @@ class Board(unittest.TestCase):
         said = self.join({"board": "demo", "operator": True})[1]
         self.assertEqual(self.listen(said["key"])[0], 200)
         code = S._remote.new_code("lab")
-        status, paired = S._remote.pair(code, {"home": "/home/you", "top": "/home/you"})
+        status, paired = paired_by(S._remote, code, {"home": "/home/you", "top": "/home/you"})
         self.assertEqual((status, paired["server"]), (200, "lab"))
         self.assertIsNone(S._remote.lane_entry(said["key"]))
         self.assertEqual(self.listen(said["key"]), (401, {"error": "this key is not known: join again"}))
@@ -1025,9 +1041,11 @@ class EndToEnd(unittest.TestCase):
             (cls.folder / "agents").mkdir(parents=True)
             status, made = cls.call("POST", "/remote/pair/new?name=lab", b"")
             assert status == 200, made
-            status, paired = cls.door_call("POST", "/remote/pair", made["code"],
-                                           {"host": "x", "home": str(cls.home), "top": str(cls.home)})
-            assert status == 200, paired
+            # as pair.py pairs: the code proven over a challenge, never sent, and the answer opened with
+            # it, with the SHA-256 of the board's files the door writes in the program
+            with mock.patch.object(pair, "FILES_SHA256", operator_link.files_digest(operator_link.bundle(outer))):
+                paired = pair.pair_with(cls.door_url, made["code"], {"host": "x", "home": str(cls.home),
+                                                                     "top": str(cls.home)})
             (cls.top / "server.key").write_text(paired["key"] + "\n")
             (cls.top / "operator.key").write_text(paired["operator_key"] + "\n")
             cls.keys = (paired["key"], paired["operator_key"])
@@ -1100,18 +1118,6 @@ class EndToEnd(unittest.TestCase):
                 return refused.code, json.load(refused)
         except (OSError, ValueError):
             return None, None
-
-    @classmethod
-    def door_call(cls, method, route, key, body):
-        request = urllib.request.Request(cls.door_url + route, method=method, data=json.dumps(body).encode(),
-                                         headers={"Authorization": "Bearer " + key,
-                                                  "Content-Type": "application/json"})
-        try:
-            with NO_PROXY.open(request, timeout=30) as r:
-                return r.status, json.load(r)
-        except urllib.error.HTTPError as refused:
-            with refused:
-                return refused.code, json.load(refused)
 
     @classmethod
     def online(cls, want=True):

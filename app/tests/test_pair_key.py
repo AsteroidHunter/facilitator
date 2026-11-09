@@ -15,6 +15,16 @@ only when it is the shape of the board's keys.
             operator is put in ~/.facilitator/operator and started
   files     files that are not the ones whose SHA-256 the door wrote in the
             program stop with one line, before anything is written here
+  proof     the code is in no byte the program sends, in any spelling, nor is
+            the SHA-256 the board keeps of it, and no call carries a bearer:
+            the first asks for a challenge, the second proves the code over it
+  sealed    an answer nobody sealed (the keys as plain JSON, to the first call
+            or to the proof), one sealed with another code, one whose sealed
+            bytes or seal were changed, and a sealed answer of an earlier
+            pairing sent again over the same challenge each stop with the line
+            that it did not come from the board, and write nothing
+  listener  what crosses the wire in a pairing that works holds neither key
+            nor the files, and the answer does not open with the code alone
   line      the pairing line runs the program curl fetched only when its
             SHA-256 is the one after it, in sh, bash and zsh: another program
             says so in one line and runs nothing; the right one runs with the
@@ -23,8 +33,10 @@ only when it is the shape of the board's keys.
     python3 -B -m unittest tests/test_pair_key.py
 """
 
+import base64
 import contextlib
 import hashlib
+import hmac
 import http.server
 import importlib.machinery
 import importlib.util
@@ -49,6 +61,10 @@ PAIR = CLONE / "app" / "agent_operator" / "pair.py"
 UNREADABLE = "The board's answer could not be read; nothing was changed here."
 NOT_THE_FILES = "The files that came back did not match the ones on your Mac, so nothing was changed here."
 NOT_THE_PROGRAM = "The setup program did not match the one on your Mac, so nothing was run."
+NOT_SEALED = ("The answer was not sealed with your pairing code, so it did not come from your board,\n"
+              "and nothing was changed here. Check that Tailscale is on here, then run\n"
+              "facilitator remote pair --name NAME on the Mac for a new code and run its line again.")
+CODE = "CODE-1234"
 sys.path.insert(0, str(CLONE / "app"))
 import operator_link  # noqa: E402
 
@@ -98,12 +114,27 @@ def filled(files=FILES):
                         b'\nFILES_SHA256 = "' + operator_link.files_digest(files).encode() + b'"\n', 1)
 
 
+def new_challenge():
+    return "%d.%s.%s" % (int(time.monotonic()), secrets.token_hex(16), secrets.token_hex(16))
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    """The board's door, stood in for with the board's own pairing (operator_link):
+    a call with no proof gets a challenge, a proof of CODE gets the answer
+    sealed with it. answer says how it answers instead: plain, the keys as
+    plain JSON to the proof; plain-first, the same to the first call;
+    other-code, sealed with another code; changed, a byte of the sealed answer
+    changed; reseal, the seal changed; again, the first sealed answer it gave,
+    sent again."""
     key = None
     operator_key = "0123456789abcdef" * 4
     seen = []
+    calls = []
+    sent = []
     files = FILES
     program = b""
+    answer = "sealed"
+    challenge = None
 
     def log_message(self, *args):
         pass
@@ -114,17 +145,102 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(Handler.program)
 
-    def do_POST(self):
-        length = int(self.headers.get("content-length") or 0)
-        self.rfile.read(length)
-        Handler.seen.append((self.command, self.path, self.headers.get("authorization")))
-        raw = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": Handler.files,
-                          **({"operator_key": Handler.operator_key} if Handler.operator_key is not None else {})}).encode()
-        self.send_response(200)
+    def reply(self, status, said):
+        raw = said if isinstance(said, bytes) else json.dumps(said).encode()
+        self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(length)
+        said = self.headers.get(operator_link.PAIRING_HEADER) or ""
+        nonce = self.headers.get(operator_link.NONCE_HEADER) or ""
+        Handler.seen.append((self.command, self.path, self.headers.get("authorization"), bool(said)))
+        Handler.calls.append((said, nonce, body))
+        plain = json.dumps({"server": "lab", "name": "lab", "key": Handler.key, "files": Handler.files,
+                            **({"operator_key": Handler.operator_key} if Handler.operator_key is not None else {})
+                            }).encode()
+        if Handler.answer == "plain-first" or (Handler.answer == "plain" and said):
+            return self.reply(200, plain)
+        if not said:
+            return self.reply(401, {"error": "a challenge", "challenge": Handler.challenge or new_challenge()})
+        challenge, _, proof = said.partition(" ")
+        key = operator_link.code_key(CODE)
+        if not hmac.compare_digest(operator_link.pairing_proof(key, challenge, nonce, "POST", self.path, body), proof):
+            return self.reply(401, {"error": "that code is not known"})
+        if Handler.answer == "again":
+            return self.reply(200, Handler.sent[0])
+        sealer = operator_link.code_key("OTHER-CODE") if Handler.answer == "other-code" else key
+        sealed = operator_link.seal_pairing(sealer, challenge, nonce, json.loads(body)["share"], plain)
+        if Handler.answer == "changed":
+            box = bytearray(base64.b64decode(sealed["sealed"]))
+            box[len(box) // 2] ^= 1
+            sealed["sealed"] = base64.b64encode(bytes(box)).decode()
+        if Handler.answer == "reseal":
+            sealed["seal"] = ("0" if sealed["seal"][0] != "0" else "1") + sealed["seal"][1:]
+        Handler.sent.append(sealed)
+        self.reply(200, sealed)
+
+
+class Wire:
+    """A listener on the wire between the program and the board: forwards
+    every connection and keeps every byte each way."""
+
+    def __init__(self, target_port):
+        self.target = target_port
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(16)
+        self.port = self.listener.getsockname()[1]
+        self.sent, self.answered = bytearray(), bytearray()
+        self.lock = threading.Lock()
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                near, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._carry, args=(near,), daemon=True).start()
+
+    def _carry(self, near):
+        with near, socket.create_connection(("127.0.0.1", self.target), timeout=10) as far:
+            back = threading.Thread(target=self._pump, args=(far, near, self.answered), daemon=True)
+            back.start()
+            self._pump(near, far, self.sent)
+            back.join(10)
+
+    def _pump(self, a, b, kept):
+        try:
+            while True:
+                data = a.recv(65536)
+                if not data:
+                    break
+                with self.lock:
+                    kept.extend(data)
+                b.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def close(self):
+        self.listener.close()
+
+
+def load_pair():
+    spec = importlib.util.spec_from_file_location("pair_under_test", PAIR)
+    pair = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pair)
+    return pair
 
 
 def free_port():
@@ -142,6 +258,7 @@ class ServerKey(unittest.TestCase):
         threading.Thread(target=self.board.serve_forever, daemon=True).start()
         Handler.key, Handler.seen, Handler.files, Handler.program = None, [], FILES, b""
         Handler.operator_key = "0123456789abcdef" * 4
+        Handler.calls, Handler.sent, Handler.answer, Handler.challenge = [], [], "sealed", None
 
     def tearDown(self):
         self.board.shutdown()
@@ -149,25 +266,23 @@ class ServerKey(unittest.TestCase):
         shutil.rmtree(self.home, ignore_errors=True)
         shutil.rmtree(self.work, ignore_errors=True)
 
-    def pair(self):
+    def pair(self, door=None, home=None):
         """The setup program as the door hands it out and the owner runs it,
         the code on standard input since there is no terminal: a session of
         its own has none."""
         program = self.work / "pair.py"
         program.write_bytes(filled())
-        return subprocess.run([sys.executable, "-B", str(program), self.door], input="CODE-1234\n",
-                              env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True,
+        return subprocess.run([sys.executable, "-B", str(program), door or self.door], input=CODE + "\n",
+                              env={**os.environ, "HOME": str(home or self.home)}, capture_output=True, text=True,
                               timeout=60, start_new_session=True)
 
     def test_trade_stops_on_a_key_this_server_cannot_use(self):
-        spec = importlib.util.spec_from_file_location("pair_under_test", PAIR)
-        pair = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(pair)
+        pair = load_pair()
         for kind, bad in BAD_KEYS:
             with self.subTest(key=kind):
                 Handler.key = bad
                 with contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stopped:
-                    pair.trade(self.door, "CODE-1234")
+                    pair.trade(self.door, CODE)
                 self.assertEqual(stopped.exception.code, 1)
                 self.assertEqual(printed.getvalue(), UNREADABLE + "\n")
 
@@ -181,7 +296,7 @@ class ServerKey(unittest.TestCase):
                 self.assertNotIn(bad, r.stdout + r.stderr)
                 self.assertFalse((self.home / ".facilitator" / "server.key").exists())
                 self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
-        self.assertEqual(len(Handler.seen), len(BAD_KEYS))
+        self.assertEqual(len(Handler.seen), 2 * len(BAD_KEYS))
 
     def test_a_key_as_the_board_makes_them_is_kept(self):
         Handler.key = secrets.token_urlsafe(32)
@@ -198,7 +313,8 @@ class ServerKey(unittest.TestCase):
         self.assertEqual(shared.read_text(), Handler.operator_key + "\n")
         self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o600)
         self.assertNotIn(Handler.operator_key, r.stdout + r.stderr)
-        self.assertEqual(Handler.seen, [("POST", "/remote/pair", "Bearer CODE-1234")])
+        # the first call asks for a challenge, the second proves the code over it; neither carries a bearer
+        self.assertEqual(Handler.seen, [("POST", "/remote/pair", None, False), ("POST", "/remote/pair", None, True)])
 
     def test_an_answer_with_no_operator_key_this_server_can_use_writes_nothing(self):
         Handler.key = secrets.token_urlsafe(32)
@@ -220,7 +336,7 @@ class ServerKey(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
         # and the program as it is in the checkout, with no SHA-256 written in, takes none
         Handler.files = FILES
-        unfilled = subprocess.run([sys.executable, "-B", str(PAIR), self.door], input="CODE-1234\n",
+        unfilled = subprocess.run([sys.executable, "-B", str(PAIR), self.door], input=CODE + "\n",
                                   env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True,
                                   timeout=60, start_new_session=True)
         self.assertEqual(unfilled.stdout.strip().splitlines()[-1], NOT_THE_FILES)
@@ -284,6 +400,76 @@ class ServerKey(unittest.TestCase):
             if old.poll() is None:
                 old.kill()
                 old.wait()
+
+
+    # -- the code proven, never sent, and the answer sealed with it
+    def test_the_code_is_in_no_byte_the_program_sends(self):
+        Handler.key = secrets.token_urlsafe(32)
+        wire = Wire(self.board.server_address[1])
+        try:
+            r = self.pair(door=f"http://127.0.0.1:{wire.port}")
+        finally:
+            wire.close()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sent = bytes(wire.sent)
+        self.assertEqual(sent.count(b"POST /remote/pair HTTP/1.1"), 2)
+        key = operator_link.code_key(CODE)
+        for spelling in (CODE, CODE.replace("-", ""), CODE.lower(), CODE.lower().replace("-", ""), key.hex()):
+            with self.subTest(spelling=spelling):
+                self.assertNotIn(spelling.encode(), sent)
+        self.assertNotIn(key, sent)
+        self.assertNotIn(base64.b64encode(key), sent)
+        self.assertNotIn(b"authorization:", sent.lower())
+
+    def test_an_answer_the_board_did_not_seal_writes_nothing(self):
+        Handler.key = secrets.token_urlsafe(32)
+        for how in ("plain", "plain-first", "other-code", "changed", "reseal"):
+            with self.subTest(answer=how):
+                Handler.answer = how
+                r = self.pair()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.strip(), NOT_SEALED)
+                self.assertNotIn(Handler.key, r.stdout + r.stderr)
+                self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_a_sealed_answer_sent_again_writes_nothing(self):
+        Handler.key = secrets.token_urlsafe(32)
+        first = self.work / "first-home"
+        first.mkdir()
+        r = self.pair(home=first)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((first / ".facilitator" / "server.key").read_text(), Handler.key + "\n")
+        # whoever kept that pairing answers the next one: the same challenge, then the same sealed answer
+        Handler.challenge = Handler.calls[1][0].partition(" ")[0]
+        Handler.answer = "again"
+        r = self.pair()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), NOT_SEALED)
+        self.assertEqual(Handler.calls[3][0].partition(" ")[0], Handler.challenge)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_a_listener_on_the_wire_cannot_read_the_keys(self):
+        Handler.key, Handler.operator_key = secrets.token_urlsafe(32), secrets.token_hex(32)
+        wire = Wire(self.board.server_address[1])
+        try:
+            r = self.pair(door=f"http://127.0.0.1:{wire.port}")
+        finally:
+            wire.close()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.home / ".facilitator" / "operator.key").read_text(), Handler.operator_key + "\n")
+        heard = bytes(wire.sent) + bytes(wire.answered)
+        self.assertIn(Handler.sent[-1]["sealed"].encode(), heard)
+        for secret in (Handler.key, Handler.operator_key):
+            self.assertNotIn(secret.encode(), heard)
+            self.assertNotIn(base64.b64encode(secret.encode()), heard)
+        self.assertNotIn(b"operator.state", heard)   # the files went sealed too
+        # and one who learns the code later still cannot open it: the key exchange's secret never crossed
+        pair = load_pair()
+        said, nonce, body = Handler.calls[1]
+        challenge, half = said.partition(" ")[0], json.loads(body)["share"]
+        for guess in (1, 2, secrets.randbelow(operator_link.DH_P)):
+            self.assertIsNone(pair.opened(operator_link.code_key(CODE), guess, challenge, nonce, half,
+                                          Handler.sent[-1]))
 
 
 if __name__ == "__main__":
