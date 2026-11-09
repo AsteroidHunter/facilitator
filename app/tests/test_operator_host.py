@@ -572,8 +572,11 @@ class HostLayout(unittest.TestCase):
             self.assertTrue(socket_path.startswith(os.path.join(temp, "facilitator-")), socket_path)
             self.assertRegex(os.path.basename(os.path.dirname(socket_path)), r"^facilitator-[0-9a-f]{12}$")
             self.assertLessEqual(len(socket_path.encode()), 103)
-            node = os.environ.get("FACILITATOR_TEST_NODE") or shutil.which("node")
-            if node:
+            # the host's own working out, run on a node the test is named (never one looked up on PATH);
+            # desktop/electron/tests/unit/agent-host.test.cts compares the other way, through
+            # FACILITATOR_TEST_PYTHON
+            node = os.environ.get("FACILITATOR_TEST_NODE") or ""
+            if os.path.isabs(node) and os.access(node, os.X_OK):
                 host = HERE.parents[1] / "desktop" / "electron" / "src" / "agent-host.js"
                 said = subprocess.run([node, "-e", "process.stdout.write(require(process.argv[1]).socketFor(process.argv[2]))",
                                        str(host), str(operator)], capture_output=True, text=True, timeout=30)

@@ -196,6 +196,21 @@ test("the socket is made fresh, for this account alone, in a folder of mode 700,
   assert.ok(Buffer.byteLength(named) <= 103);
 });
 
+// the facilitator command's agent_host_socket, run on the python the test is named
+// (FACILITATOR_TEST_PYTHON, never one looked up on PATH), works out the path the host does
+const testPython = process.env.FACILITATOR_TEST_PYTHON || "";
+test("the facilitator command works the socket's path out as the host does",
+  { skip: !(path.isAbsolute(testPython) && fs.existsSync(testPython)) && "FACILITATOR_TEST_PYTHON names no python" }, () => {
+    const cli = path.resolve(__dirname, "..", "..", "..", "..", "app", "facilitator");
+    const code = ["import importlib.machinery, importlib.util, sys", "from pathlib import Path",
+                  "loader = importlib.machinery.SourceFileLoader('facilitator_cli', sys.argv[1])",
+                  "spec = importlib.util.spec_from_loader(loader.name, loader)",
+                  "cli = importlib.util.module_from_spec(spec)", "loader.exec_module(cli)",
+                  "cli.OPERATOR_FOLDER = Path(sys.argv[2])", "sys.stdout.write(cli.agent_host_socket())"].join("\n");
+    const said = cp.spawnSync(testPython, ["-B", "-c", code, cli, operator], { encoding: "utf8", timeout: 30000 });
+    assert.equal(said.stdout, socketFor(operator), said.stderr);
+  });
+
 test("a socket folder others could open, or a path too long for a socket, is not listened on, and the log says why", async () => {
   const open = path.join(scratch, "open");
   fs.mkdirSync(open, { mode: 0o755 });
