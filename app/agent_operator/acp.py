@@ -76,7 +76,17 @@ tool calls seen starting whose end has not come (open_calls, a subagent's and a
 background terminal's included), when the last session/update came (idle_seconds),
 and, for an agent whose background shells it is not told the end of, the
 processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
-new_processes). close_session sends session/close when the agent offers it.
+new_processes) and are its work. A process is work when the one at the head
+of its branch started while one of the agent's commands ran: a tool call of
+kind execute (the Claude agent's Bash) or of a tool in COMMAND_TOOLS, from
+when the call was first seen to its end, COMMAND_SLACK seconds either side.
+A process's head is found by going up from it while the parent is new and is
+not a direct child of the program. So a server Claude Code starts for the
+session after it was ready (an MCP server, which can come up seconds later),
+and everything that server starts at any time, is the agent's own and not
+work; a command left running in the background, and everything below it, is.
+The times of the newest COMMANDS_KEPT commands are kept. close_session sends
+session/close when the agent offers it.
 
 Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
@@ -114,6 +124,9 @@ REVIEW_REASON = "Rationale: "
 REVIEW_SOURCES = ("shell ", "exec ")    # how Codex starts the action of a command, before the command
 ENDED = ("completed", "failed")     # the statuses a tool call ends with
 CLOSE_SECONDS = 5       # how long session/close may take
+COMMAND_TOOLS = ("Monitor",)    # the Claude agent's tools besides Bash (kind execute) that start a process
+COMMAND_SLACK = 2.0     # seconds either side of a command's tool call that a process it started may start in
+COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
 # how the Claude agent's own line saying it put the session in Accept edits in place of
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices)
@@ -142,28 +155,73 @@ def descendant_pids(root):
     """{pid: state} of the processes below the process root, found by parent
     process id from one read of ps (a shell a program starts in a session of its
     own is still its child); None when ps could not be read."""
+    found = processes_below(root)
+    return None if found is None else {pid: seen[1] for pid, seen in found.items()}
+
+
+def processes_below(root):
+    """{pid: (parent pid, state, when it started)} of the processes below the
+    process root, as descendant_pids finds them, when it started being epoch
+    seconds from ps's elapsed time (up to a second late), or None when ps did
+    not say; None when ps could not be read."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,etime="], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
         return None
+    read_at = time.time()
     children = {}
-    states = {}
+    seen = {}
     for line in out.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
             children.setdefault(int(parts[1]), []).append(int(parts[0]))
-            states[int(parts[0])] = parts[2]
+            elapsed = _elapsed(parts[3]) if len(parts) >= 4 else None
+            seen[int(parts[0])] = (int(parts[1]), parts[2], None if elapsed is None else read_at - elapsed)
     found = {}
     waiting = [root]
     while waiting:
         for pid in children.get(waiting.pop(), []):
             if pid not in found and pid != root:
-                found[pid] = states[pid]
+                found[pid] = seen[pid]
                 waiting.append(pid)
     return found
+
+
+def _elapsed(text):
+    """Seconds in ps's elapsed time, [[dd-]hh:]mm:ss, or None."""
+    days, _, clock_part = text.rpartition("-")
+    parts = clock_part.split(":")
+    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts) or (days and not days.isdigit()):
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return seconds + int(days or 0) * 86400
+
+
+def work_below(found, baseline, root, spans):
+    """How many processes in found (processes_below(root)) are work: not in
+    baseline (the pids below root when the agent was ready), not a zombie, and
+    the head of their branch started within one of spans ((from, to) epoch
+    seconds, slack included). A process's head is found by going up from it
+    while the parent is not in baseline and is not a direct child of root (see
+    the top of this file). A start ps did not give counts as within."""
+    def head(pid):
+        for _ in range(len(found)):
+            parent = found[pid][0]
+            if parent not in found or parent in baseline or found[parent][0] == root:
+                break
+            pid = parent
+        return pid
+
+    def within(started):
+        return started is None or any(start <= started <= end for start, end in spans)
+
+    return sum(1 for pid, (_, state, _) in found.items()
+               if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2]))
 
 
 def clean_environment(extra=None, environ=None):
@@ -297,6 +355,14 @@ def auto_blocked(update):
     response = claude.get("toolResponse") if isinstance(claude.get("toolResponse"), dict) else {}
     kind = claude.get("nonExecutionKind")
     return response.get("decisionReasonType") == "classifier" or (isinstance(kind, str) and kind.startswith("automode"))
+
+
+def is_command(update):
+    """Whether a tool call update is of a command, which can leave a process
+    running: kind execute, or a tool in COMMAND_TOOLS (_meta.claudeCode.toolName)."""
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    return update.get("kind") == "execute" or claude.get("toolName") in COMMAND_TOOLS
 
 
 def review_blocked(update):
@@ -498,6 +564,7 @@ class Client:
         self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
         self._seen_at = clock()             # when the last session/update came
         self._baseline = None               # the pids below the program when it was ready
+        self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
 
     # -- the program
     def start(self):
@@ -663,8 +730,9 @@ class Client:
             return step
 
     def _seen(self, update):
-        """An update of the session: the quiet's clock starts again, and a tool
-        call is open from its start to its end (completed or failed)."""
+        """An update of the session: the quiet's clock starts again, a tool
+        call is open from its start to its end (completed or failed), and a
+        command's times are kept (see the top of this file)."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
@@ -677,6 +745,12 @@ class Client:
             elif update.get("sessionUpdate") == "tool_call" or isinstance(status, str):
                 self._open[ident] = True
                 _trim(self._open)
+            command = self._commands.get(ident)
+            if command is None and is_command(update):
+                command = self._commands[ident] = [time.time(), None]
+                _trim(self._commands, COMMANDS_KEPT)
+            if command is not None and status in ENDED and command[1] is None:
+                command[1] = time.time()
 
     def turns_open(self):
         """How many prompts were sent and not ended."""
@@ -701,14 +775,19 @@ class Client:
         self._baseline = descendant_pids(self._proc.pid) if self.pgid else None
 
     def new_processes(self):
-        """How many processes below it that were not there at mark_ready (a
+        """How many processes below it that were not there at mark_ready are
+        its work, as the top of this file says (a
         zombie does not count); None when that cannot be told."""
         if self._baseline is None or not self.pgid:
             return None
-        now = descendant_pids(self._proc.pid)
+        now = processes_below(self._proc.pid)
         if now is None:
             return None
-        return sum(1 for pid, state in now.items() if pid not in self._baseline and not state.startswith("Z"))
+        with self._lock:
+            ends = time.time()
+            spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
+                     for start, end in self._commands.values()]
+        return work_below(now, self._baseline, self._proc.pid, spans)
 
     def close_session(self):
         """Ask the agent to close the session (session/close) when it offers that.
@@ -1086,7 +1165,7 @@ class Client:
         self._proc = None
 
 
-def _trim(kept):
-    """Drop the oldest entries of a dict past CALLS_KEPT."""
-    while len(kept) > CALLS_KEPT:
+def _trim(kept, most=None):
+    """Drop the oldest entries of a dict past most, or past CALLS_KEPT."""
+    while len(kept) > (CALLS_KEPT if most is None else most):
         del kept[next(iter(kept))]
