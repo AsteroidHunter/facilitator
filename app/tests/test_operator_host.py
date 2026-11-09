@@ -2,11 +2,14 @@
 a Python socket server that speaks the host's lines (desktop/electron/ts/agent-host.ts)
 and runs the scripted agent (fixtures/fake_acp_agent.py) as the program, which can
 crash (its connections cut with no end said and its socket gone) or quit (each agent
-ended, with the end said as the app's own). Boards are scratch copies on a free pair
-of ports in a /tmp folder, never 8877.
+ended, with the end said as the app's own). It answers only a start proved with the
+operator's key, and seals its answer with it, as the app's host does. Boards are
+scratch copies on a free pair of ports in a /tmp folder, never 8877.
 
-  client    acp.Client through the host: the start names the agent, its folder, the
-            working folder and the clean environment; a turn is answered, a request
+  client    acp.Client through the host: the start answers the host's challenge
+            with the operator's key and names the agent, its folder, the working
+            folder and the clean environment; an answer without the host's seal
+            is taken as no host; a turn is answered, a request
             for an OK goes and comes back, the standard error's tail is kept, the
             quiet check walks the processes below the pid the host gave, and close
             asks the host to end the program, which it does
@@ -14,8 +17,8 @@ of ports in a /tmp folder, never 8877.
             host going mid-turn ends the turn with the client told the host went, as
             does the app's quit; a program that ends on its own is not taken for that
   no app    on a Mac whose app names no host no agent starts, on no Node of the
-            Mac's: a waiting card is told to install the current app, and once the
-            app names its host the next message starts the agent through it
+            Mac's, and nothing is posted: the card waits, and once the app names
+            its host its agent starts through it and answers it
   lanes     an agent the host's going cut off mid-turn is not failed: nothing is
             posted, the record keeps its card, and no agent starts while the host is
             away, a wanted lane included; once the host answers again the agent is
@@ -55,6 +58,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
 import agent_operator  # noqa: E402
+import board  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
@@ -83,9 +87,10 @@ class StandInHost:
     "closing" when the app's quit ended it) one way, and {"in"} and {"end"} the
     other. programs maps an agent's name to the program run for it."""
 
-    def __init__(self, path, programs):
+    def __init__(self, path, programs, key):
         self.path = str(path)
         self.programs = programs
+        self.key = key              # the operator's key; another stands for a program that is not this board's host
         self.requests = []
         self.children = []
         self.conns = []
@@ -112,12 +117,6 @@ class StandInHost:
 
     def _serve(self, conn):
         reader = conn.makefile("rb")
-        first = reader.readline()
-        if not first:
-            conn.close()
-            return
-        request = json.loads(first)
-        self.requests.append(request)
         lock = threading.Lock()
 
         def send(message):
@@ -127,16 +126,30 @@ class StandInHost:
                 except OSError:
                     pass
 
+        challenge = os.urandom(16).hex()
+        send({"challenge": challenge})
+        first = reader.readline()
+        if not first:
+            conn.close()
+            return
+        request = json.loads(first)
+        nonce = request.get("nonce") or ""
+        if request.get("proof") != acp.host_mac(self.key, "facilitator-agent-host-start", challenge, nonce):
+            send({"refused": "the request did not prove it comes from this board's operator"})
+            conn.close()
+            return
+        self.requests.append(request)
+        seal = acp.host_mac(self.key, "facilitator-agent-host-answer", nonce, challenge)
         argv = self.programs.get(request.get("agent"))
         if argv is None:
-            send({"refused": "it names an agent the app does not run"})
+            send({"refused": "it names an agent the app does not run", "seal": seal})
             conn.close()
             return
         child = subprocess.Popen(argv, cwd=request["cwd"], env=request["env"], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(child)
         self.conns.append(conn)
-        send({"pid": child.pid})
+        send({"pid": child.pid, "seal": seal})
         send({"err": "stand-in host: the agent started\n"})
 
         def out():
@@ -230,13 +243,18 @@ class HostClient(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="op-host-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.socket = self.root / "agent-host.sock"
-        self.host = StandInHost(self.socket, {"fake": [sys.executable, FAKE]})
+        self.key = os.urandom(32).hex()
+        self.host = StandInHost(self.socket, {"fake": [sys.executable, FAKE]}, self.key)
         self.addCleanup(self.host.cleanup)
         self.log = self.root / "fake.log"
 
+    def at(self, agent="fake", folder=None, key=None):
+        return {"socket": str(self.socket), "agent": agent, "folder": folder if folder is not None else str(self.root / "pin"),
+                "key": key or self.key}
+
     def client(self, **env):
         client = acp.Client([], str(self.root), {"FAKE_ACP_LOG": str(self.log), lanes.MARK_ENV: "1", **env},
-                            host={"socket": str(self.socket), "agent": "fake", "folder": str(self.root / "pin")})
+                            host=self.at())
         self.addCleanup(client.close)
         client.start()
         client.initialize()
@@ -247,14 +265,14 @@ class HostClient(unittest.TestCase):
         asked = []
         client = acp.Client([], str(self.root), {"FAKE_ACP_PERMISSION": "both", "FAKE_ACP_BACKGROUND": "1",
                                                  "FAKE_ACP_LOG": str(self.log)},
-                            host={"socket": str(self.socket), "agent": "fake", "folder": str(self.root / "pin")},
-                            on_permission=asked.append)
+                            host=self.at(), on_permission=asked.append)
         self.addCleanup(client.close)
         client.start()
         request = self.host.requests[0]
         self.assertEqual((request["agent"], request["folder"], request["cwd"]), ("fake", str(self.root / "pin"), str(self.root)))
         self.assertEqual(set(request["env"]) - set(acp.KEEP),
                          {"FAKE_ACP_PERMISSION", "FAKE_ACP_BACKGROUND", "FAKE_ACP_LOG"})
+        self.assertNotIn(self.key, json.dumps(request), "the key is never sent")
         self.assertIsNone(client.pgid, "no process group of the client's own")
         client.initialize()
         client.new_session(str(self.root))
@@ -278,7 +296,7 @@ class HostClient(unittest.TestCase):
 
     def test_a_host_that_does_not_answer_refuses_the_start_as_away(self):
         self.host.stop_listening()
-        client = acp.Client([], str(self.root), {}, host={"socket": str(self.socket), "agent": "fake", "folder": ""})
+        client = acp.Client([], str(self.root), {}, host=self.at(folder=""))
         with self.assertRaises(acp.HostGone):
             client.start()
         self.assertFalse(acp.host_answers(self.socket))
@@ -286,10 +304,23 @@ class HostClient(unittest.TestCase):
         self.assertTrue(acp.host_answers(self.socket))
 
     def test_a_refusal_says_the_hosts_reason(self):
-        client = acp.Client([], str(self.root), {}, host={"socket": str(self.socket), "agent": "opencode", "folder": ""})
+        client = acp.Client([], str(self.root), {}, host=self.at(agent="opencode", folder=""))
         with self.assertRaisesRegex(acp.AcpError, "would not start it: it names an agent the app does not run") as got:
             client.start()
         self.assertNotIsInstance(got.exception, acp.HostGone)
+
+    def test_a_program_that_does_not_hold_the_key_is_not_taken_for_the_host(self):
+        # the operator's proof fails with a host of another key, whose refusal carries no seal
+        client = acp.Client([], str(self.root), {}, host=self.at(key=os.urandom(32).hex()))
+        with self.assertRaisesRegex(acp.HostGone, "did not answer as this board's agent host"):
+            client.start()
+        self.assertEqual(self.host.requests, [], "nothing was started")
+        # a host that answers with a seal of another key is not acted on either
+        self.host.cleanup()
+        impostor = StandInHost(self.socket, {"fake": [sys.executable, FAKE]}, os.urandom(32).hex())
+        self.addCleanup(impostor.cleanup)
+        with self.assertRaises(acp.HostGone):
+            acp.Client([], str(self.root), {}, host=self.at()).start()
 
     def test_the_host_going_mid_turn_is_told_apart_from_the_program_ending(self):
         for how in ("crash", "quit"):
@@ -340,7 +371,8 @@ class HostLanes(unittest.TestCase):
         if record.exists():
             record.unlink()
         self.socket = self.folder / "agent-host.sock"
-        self.host = StandInHost(self.socket, {"fake": [sys.executable, FAKE]})
+        self.host = StandInHost(self.socket, {"fake": [sys.executable, FAKE]},
+                                board.read_secret(self.folder / "operator.key"))
         self.addCleanup(self.host.cleanup)
         self.prompts = self.root / ("prompts-%s.log" % self.id().rsplit(".", 1)[-1])
         self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_WAY": "resume"}
@@ -373,38 +405,32 @@ class HostLanes(unittest.TestCase):
         record = json.loads(path.read_text())["agents"] if path.exists() else []
         return next((e for e in record if e["lane"] == lane), None)
 
-    def test_a_mac_with_no_app_host_starts_no_agent_and_the_card_says_why(self):
+    def test_a_mac_with_no_app_host_starts_no_agent_and_the_card_waits(self):
         named = {"socket": None}
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=self.table, home=str(self.allowed),
                            note=self.notes.append, host=lambda: named["socket"], need_host=True,
                            environ={"PATH": "", "HOME": os.environ["HOME"]}, agent="fake", model="haiku")
         self.addCleanup(mine.close_all)
         self.assertEqual(mine.reload(), [])
-        self.assertTrue(any("no Facilitator app with an agent host" in n for n in self.notes), self.notes)
         lane, folder = self.lane("no-app")
         card = self.say(lane, "First", "first words")
         wanted = [{"lane": lane, "folder": str(folder), "project": "No app", "since": time.time(), "trusted": True}]
-        for thread in mine.want(wanted):
-            thread.join(30)
-        reply = until(lambda: self.board.card(card).get("reply"), 30)
-        # the start-failure reply, and not the Node line: no Node of the Mac's is looked for
-        self.assertEqual(reply, cards.start_failed_texts(cards.START_NO_APP, True)[0])
-        self.assertTrue(reply.endswith(cards.START_AGAIN))
+        self.assertEqual(mine.want(wanted), [])
+        with self.assertRaises(lanes.Refusal) as got:
+            mine.start(lane, "fake", "helper", "haiku", str(folder), "No app")
+        self.assertEqual(got.exception.kind, lanes.HOST_KIND)
+        time.sleep(2)
+        self.assertFalse(self.board.card(card).get("reply"), "nothing is posted: the card waits")
         self.assertEqual(self.host.requests, [])
         self.assertFalse(self.prompts.exists(), "no agent program ran")
         self.assertIsNone(self.entry(lane))
-        with self.assertRaises(lanes.Refusal) as got:
-            mine.start(lane, "fake", "helper", "haiku", str(folder), "No app")
-        self.assertEqual(got.exception.kind, lanes.APP_KIND)
-        # the current app is installed, and names its host: the next message starts the agent through it
+        self.assertEqual(sum("no Facilitator app with an agent host" in n for n in self.notes), 1, self.notes)
+        # the current app is opened, and names its host: the waiting card's agent starts through it
         named["socket"] = str(self.socket)
-        self.board.say(card, "second words")
-        wanted[0]["since"] = time.time()
         threads = mine.want(wanted)
         self.assertEqual(len(threads), 1, self.notes)
         threads[0].join(40)
-        self.assertEqual(until(lambda: self.board.card(card).get("reply") == "ECHO: second words", 40), True,
-                         self.board.card(card).get("reply"))
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: first words")
         self.assertEqual(len(self.host.requests), 1)
 
     def test_a_turn_the_hosts_going_cut_off_waits_for_the_app_and_is_answered_then(self):
@@ -505,10 +531,11 @@ class HostLayout(unittest.TestCase):
         data = board / "data"
         operator = data / "operator"
         data.mkdir(parents=True)
-        patches = {"CLONE": board, "DATA": data, "OPERATOR_FOLDER": operator,
-                   "AGENT_HOST_SOCKET": operator / "agent-host.sock", "AGENT_KEY": data / "agent.key",
+        patches = {"CLONE": board, "DATA": data, "OPERATOR_FOLDER": operator, "AGENT_KEY": data / "agent.key",
                    "DESKTOP_APP": data / "desktop-app.json"}
         with mock.patch.multiple(cli, **patches):
+            socket_path = cli.agent_host_socket()
+
             def written():
                 cli.operator_set_up(8123)
                 return json.loads((operator / "mac.json").read_text())
@@ -527,18 +554,30 @@ class HostLayout(unittest.TestCase):
             # built with the host
             asar.write_bytes(b'\x04\x00\x00\x00{"files":{"src":{"files":{"agent-host.js":{"size":1},'
                              b'"main.js":{"size":1}}}}}main')
-            self.assertEqual(written()["agent_host"], str(operator / "agent-host.sock"))
+            self.assertEqual(written()["agent_host"], socket_path)
             # its app gone from where the record says
             shutil.rmtree(bundle)
             self.assertNotIn("agent_host", written())
             # a downloaded app's board folder
             (board / "program.json").write_text(json.dumps({"layout": "app"}))
-            self.assertEqual(written()["agent_host"], str(operator / "agent-host.sock"))
+            self.assertEqual(written()["agent_host"], socket_path)
             (board / "program.json").unlink()
             # the app's guard names it
             cli.operator_set_up(8123, "/guard/named.sock")
             self.assertEqual(json.loads((operator / "mac.json").read_text())["agent_host"], "/guard/named.sock")
             self.assertEqual(oct((operator / "mac.json").stat().st_mode & 0o777), "0o600")
+            # short enough for a socket, in a folder of its own under the per-user temporary folder,
+            # and the same path the app works out (agent-host.ts, socketFor)
+            temp = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True).stdout.strip()
+            self.assertTrue(socket_path.startswith(os.path.join(temp, "facilitator-")), socket_path)
+            self.assertRegex(os.path.basename(os.path.dirname(socket_path)), r"^facilitator-[0-9a-f]{12}$")
+            self.assertLessEqual(len(socket_path.encode()), 103)
+            node = os.environ.get("FACILITATOR_TEST_NODE") or shutil.which("node")
+            if node:
+                host = HERE.parents[1] / "desktop" / "electron" / "src" / "agent-host.js"
+                said = subprocess.run([node, "-e", "process.stdout.write(require(process.argv[1]).socketFor(process.argv[2]))",
+                                       str(host), str(operator)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(said.stdout, socket_path, said.stderr)
 
     def test_on_the_hosts_path_no_node_is_looked_for(self):
         source = self.root / "package"
@@ -571,6 +610,7 @@ class HostLayout(unittest.TestCase):
             block = re.search(r"^  %s: \{(.*?)\},?$" % name, table, re.M | re.S)
             self.assertIsNotNone(block, name)
             self.assertIn('entry: "%s"' % entry["program"], block.group(1))
+            self.assertIn('package: "app/agent_operator/%s"' % entry["package"], block.group(1))
             named = set(re.findall(r'"([A-Z_]+)"', block.group(1)))
             self.assertLessEqual(set(entry.get("env") or {}), named, name)
             if entry.get("codex_native"):

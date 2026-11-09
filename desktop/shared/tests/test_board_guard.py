@@ -1530,8 +1530,9 @@ class BoardGuardCases(Case):
     def test_g51_the_operator_is_told_of_the_agent_host_in_app_layouts_only(self):
         info = self.fixture()
         board = Path(info["board"])
-        host = str(board / "data" / "operator" / "agent-host.sock")
         run, pid = self.owned(info, flags=("--own-board",))
+        host = self.cli(info).agent_host_socket()
+        self.assertLessEqual(len(host.encode()), 103, "short enough for a socket's path")
         operator = self.operator_runs(info)
         mac = json.loads((board / "data" / "operator" / "mac.json").read_text())
         self.assertEqual(mac["agent_host"], host)

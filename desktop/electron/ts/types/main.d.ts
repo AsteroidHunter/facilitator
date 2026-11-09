@@ -267,6 +267,7 @@ interface PassOptions {
 // entry inside the pin folder, the variables the entry adds, and those of them that name a
 // place, which must be inside the pin folder); a request checked, ready to fork; one row of ps
 interface HostAgent {
+  package: string;
   entry: string;
   env: string[];
   inside: string[];
@@ -298,11 +299,12 @@ interface HostChild {
   kill(): boolean;
   on(event: "spawn", listener: () => void): unknown;
   on(event: "exit", listener: (code: number) => void): unknown;
+  on(event: "error", listener: (type: string, location: string, report: string) => void): unknown;
 }
-// what the host is given: the board's data/operator, the home folder, agent-shim.js and the
-// fork; a test also passes its own signals, its own read of the processes and a shorter grace
+// what the host is given: the board's folder, the home folder, agent-shim.js and the fork; a
+// test also passes its own signals, its own read of the processes, a shorter grace and a socket
 interface AgentHostOptions {
-  folder: string;
+  board: string;
   home: string;
   shim: string;
   fork: (modulePath: string, args: string[], options: HostForkOptions) => HostChild;
@@ -310,4 +312,5 @@ interface AgentHostOptions {
   kill?: (pid: number, signal: NodeJS.Signals | 0) => void;
   processes?: () => Promise<ProcessRow[] | null>;
   graceMs?: number;
+  socket?: string;
 }

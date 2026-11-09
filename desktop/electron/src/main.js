@@ -408,12 +408,12 @@ function run() {
 
   // the agent host, once a launch and before the guard, which starts the board's
   // operator: it runs the operator's agents on electron's own node, in utility
-  // processes, and listens in the board folder's data/operator
+  // processes, and answers only that operator
   function startAgentHost() {
     if (agentHost || !config.folder) return;
     const { utilityProcess } = require("electron");
     agentHost = new AgentHost({
-      folder: path.join(config.folder, "data", "operator"),
+      board: config.folder,
       home: os.homedir(),
       shim: path.join(__dirname, "agent-shim.js"),
       fork: (modulePath, args, options) => utilityProcess.fork(modulePath, args, options),

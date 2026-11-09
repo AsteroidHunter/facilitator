@@ -1,38 +1,41 @@
 // the agent host (src/agent-host.js) under plain node, with nothing of electron: its fork
 // is a stand-in that runs the real agent-shim.js in a node child process, with
 // process.parentPort made from node's own message channel, and a stand-in adapter that
-// echoes what it is sent. requests are checked (an unknown agent, a folder that is not
-// one of the operator's pin folders or has no stamp, a working folder outside home, an
-// environment key no agent is given, a codex variable naming a place outside the pin
-// folder), the relay carries lines both ways, the input ending ends the adapter, and
-// ending a tree of sleeping processes (one in a session of its own, some ignoring
-// SIGTERM) leaves none, with no signal ever sent to a process group
+// echoes what it is sent. only a caller holding the operator's key is answered, and the
+// host seals its answer to it; requests are checked (an unknown agent, a folder that is
+// not the copy the board's pinned lockfile names, a copy not fully downloaded, a working
+// folder outside home, an environment key no agent is given, a codex variable naming a
+// place outside the pin folder); the socket's folder must be this account's alone and its
+// path short enough; the relay carries lines both ways, the input ending ends the
+// adapter, a fatal error in the utility process is logged, and ending a tree of sleeping
+// processes (one in a session of its own, some ignoring SIGTERM) leaves none, with no
+// signal ever sent to a process group
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const cp: typeof import("node:child_process") = require("node:child_process");
+const crypto: typeof import("node:crypto") = require("node:crypto");
 const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
 const net: typeof import("node:net") = require("node:net");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { after, test }: typeof import("node:test") = require("node:test");
-const { AgentHost, below }: import("../../ts/agent-host").Api = require("../../src/agent-host");
+const { AgentHost, below, socketFor }: import("../../ts/agent-host").Api = require("../../src/agent-host");
 
 const SHIM = path.resolve(__dirname, "..", "..", "src", "agent-shim.js");
-const PIN = "0123456789abcdef";
-const STAMP = PIN + "0".repeat(48);
 const CLAUDE_ENTRY = "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js";
 const CODEX_ENTRY = "node_modules/@agentclientprotocol/codex-acp/dist/index.js";
+const KEY = crypto.randomBytes(32).toString("hex");
+const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+const mac = (key: string, ...parts: string[]) => crypto.createHmac("sha256", key).update(parts.join("\n")).digest("hex");
 
 // a short folder: a unix socket's path must stay under 104 bytes
 const scratch = fs.realpathSync(fs.mkdtempSync("/tmp/fah-"));
 const home = path.join(scratch, "home");
 const project = path.join(home, "project");
-const operator = path.join(scratch, "board", "data", "operator");
-const claudePin = path.join(operator, "agents", "claude", PIN);
-const codexPin = path.join(operator, "agents", "codex", PIN);
-const unstamped = path.join(operator, "agents", "claude", "fedcba9876543210");
-const elsewhere = path.join(scratch, "elsewhere", PIN);
-for (const dir of [project, path.join(scratch, "outside"), path.join(scratch, "board", "data")]) fs.mkdirSync(dir, { recursive: true });
+const board = path.join(scratch, "board");
+const operator = path.join(board, "data", "operator");
+for (const dir of [project, path.join(scratch, "outside"), operator]) fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(operator, "operator.key"), KEY + "\n", { mode: 0o600 });
 
 // the stand-in adapter: each line is a JSON-RPC request answered on stdout; "tree" starts
 // a shell in a session of its own with a sleeping child, and another that ignores SIGTERM
@@ -53,17 +56,30 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 });
 process.stdin.on("close", () => { process.stderr.write("input closed\\n"); setTimeout(() => process.exit(0), 50); });
 `;
-function pin(folder: string, entry: string, stamp: string | null) {
+// the board's pinned lockfile for an agent, and the copy it names, installed with its stamp
+function pinned(agent: string, entry: string, lock: string) {
+  const source = path.join(board, "app", "agent_operator", "agents", agent);
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(source, "package-lock.json"), lock);
+  const folder = copy(agent, entry, lock);
+  return folder;
+}
+function copy(agent: string, entry: string, lock: string, stamp: string | null = sha256(lock)) {
+  const folder = path.join(operator, "agents", agent, sha256(lock).slice(0, 16));
   const file = path.join(folder, entry);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, ADAPTER);
   fs.writeFileSync(path.join(path.dirname(file), "..", "package.json"), JSON.stringify({ type: "module" }));
+  fs.writeFileSync(path.join(folder, "package-lock.json"), lock);
   if (stamp) fs.writeFileSync(path.join(folder, "installed-lock.sha256"), stamp + "\n");
+  return folder;
 }
-pin(claudePin, CLAUDE_ENTRY, STAMP);
-pin(codexPin, CODEX_ENTRY, STAMP);
-pin(unstamped, CLAUDE_ENTRY, null);
-pin(elsewhere, CLAUDE_ENTRY, STAMP);
+const claudePin = pinned("claude", CLAUDE_ENTRY, '{"lockfileVersion": 3, "name": "claude"}');
+const codexPin = pinned("codex", CODEX_ENTRY, '{"lockfileVersion": 3, "name": "codex"}');
+// a stamped copy of an older pin, and one outside the operator's folder
+const older = copy("claude", CLAUDE_ENTRY, '{"lockfileVersion": 3, "name": "claude", "older": true}');
+const elsewhere = path.join(scratch, "elsewhere");
+fs.cpSync(claudePin, elsewhere, { recursive: true });
 const codexProgram = path.join(codexPin, "node_modules", "@openai", "codex-darwin-arm64", "vendor", "bin", "codex");
 fs.mkdirSync(path.dirname(codexProgram), { recursive: true });
 fs.writeFileSync(codexProgram, "");
@@ -74,16 +90,16 @@ fs.writeFileSync(preload, "process.parentPort = { on(event, listener) { process.
 // a key in the test's own environment, which must never reach an agent
 process.env.HOST_TEST_SECRET = "never-passed";
 
-type Forked = { modulePath: string; args: string[]; options: HostForkOptions & Record<string, unknown> };
+type Forked = { modulePath: string; args: string[]; options: HostForkOptions & Record<string, unknown>; events: InstanceType<typeof EventEmitter> };
 const forks: Forked[] = [];
 const signals: [number, string | number][] = [];
 const roots: number[] = [];
 
 function fork(modulePath: string, args: string[], options: HostForkOptions): HostChild {
-  forks.push({ modulePath, args, options: options as Forked["options"] });
   const child = cp.spawn(process.execPath, ["--require", preload, modulePath, ...args],
                          { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   const events = new EventEmitter();
+  forks.push({ modulePath, args, options: options as Forked["options"], events });
   child.on("spawn", () => { roots.push(child.pid!); events.emit("spawn"); });
   child.on("exit", (code, signal) => events.emit("exit", code ?? (signal ? 128 + os.constants.signals[signal] : -1)));
   child.on("error", () => {});
@@ -98,8 +114,9 @@ function fork(modulePath: string, args: string[], options: HostForkOptions): Hos
 }
 
 const logs: LogLine[] = [];
+const socket = path.join(scratch, "s", "agent-host.sock");
 const host = new AgentHost({
-  folder: operator, home, shim: SHIM, fork, log: line => logs.push(line), graceMs: 1500,
+  board, home, shim: SHIM, fork, log: line => logs.push(line), graceMs: 1500, socket,
   kill: (pid, signal) => { if (signal !== 0) signals.push([pid, signal]); process.kill(pid, signal); },
 });
 after(() => {
@@ -125,28 +142,38 @@ function zombieOrGone(pid: number): boolean {
 }
 
 type Said = Record<string, unknown>;
-// one connection to the host, as the operator makes it
-function connect() {
-  const socket = net.createConnection(host.socket);
+// one connection to the host, as the operator makes it: the challenge is read, and the
+// request goes with the proof made with key (none at all when key is null)
+function connect(at = host.socket) {
+  const sock = net.createConnection(at);
   const said: Said[] = [];
   let held = "";
   let closed = false;
-  socket.on("data", chunk => {
+  const nonce = crypto.randomBytes(16).toString("hex");
+  sock.on("data", chunk => {
     held += chunk.toString("utf8");
-    let at;
-    while ((at = held.indexOf("\n")) >= 0) {
-      said.push(JSON.parse(held.slice(0, at)));
-      held = held.slice(at + 1);
+    let index;
+    while ((index = held.indexOf("\n")) >= 0) {
+      said.push(JSON.parse(held.slice(0, index)));
+      held = held.slice(index + 1);
     }
   });
-  socket.on("close", () => { closed = true; });
-  socket.on("error", () => {});
+  sock.on("close", () => { closed = true; });
+  sock.on("error", () => {});
+  const next = (match: (line: Said) => boolean, ms = 15000) => until(() => said.find(match), ms);
   return {
-    said,
+    said, nonce, next,
     closed: () => closed,
-    send: (message: Said) => socket.write(JSON.stringify(message) + "\n"),
-    close: () => socket.end(),
-    next: (match: (line: Said) => boolean, ms = 15000) => until(() => said.find(match), ms),
+    challenge: async () => String((await next(line => "challenge" in line)).challenge),
+    // the request, proved with key over the host's challenge (or over another, for a replay)
+    start: async (request: Said, key: string | null = KEY, over?: string) => {
+      const challenge = over || String((await next(line => "challenge" in line)).challenge);
+      const proof = key === null ? {} : { nonce, proof: mac(key, "facilitator-agent-host-start", challenge, nonce) };
+      sock.write(JSON.stringify({ ...request, ...proof }) + "\n");
+      return challenge;
+    },
+    send: (message: Said) => sock.write(JSON.stringify(message) + "\n"),
+    close: () => sock.end(),
   };
 }
 const request = (fields: Said = {}) => ({
@@ -154,25 +181,59 @@ const request = (fields: Said = {}) => ({
   env: { HOME: home, PATH: "/usr/bin:/bin", CLAUDE_AGENT_ACP_PROTOCOL: "v1", FACILITATOR_OPERATOR_AGENT: "1" }, ...fields,
 });
 
-test("the socket is made fresh, for this account alone, in a folder of mode 700", async () => {
-  fs.mkdirSync(operator, { recursive: true });
+test("the socket is made fresh, for this account alone, in a folder of mode 700, at a short path", async () => {
   fs.chmodSync(operator, 0o755);
-  fs.writeFileSync(path.join(operator, "agent-host.sock"), "a stale file");
+  fs.mkdirSync(path.dirname(socket), { mode: 0o700 });
+  fs.writeFileSync(socket, "a stale file");
   assert.equal(await host.start(), true);
   assert.equal(fs.statSync(operator).mode & 0o777, 0o700);
   const sock = fs.lstatSync(host.socket);
   assert.ok(sock.isSocket(), "a socket replaced the stale file");
   assert.equal(sock.mode & 0o777, 0o600);
+  // where the app puts it by itself: under the per-user temporary folder, short enough for a socket
+  const named = socketFor(operator);
+  assert.match(path.basename(path.dirname(named)), /^facilitator-[0-9a-f]{12}$/);
+  assert.ok(Buffer.byteLength(named) <= 103);
 });
 
-test("requests the host does not run are refused with their reason, and nothing is forked", async () => {
+test("a socket folder others could open, or a path too long for a socket, is not listened on, and the log says why", async () => {
+  const open = path.join(scratch, "open");
+  fs.mkdirSync(open, { mode: 0o755 });
+  fs.chmodSync(open, 0o755);
+  const seen: LogLine[] = [];
+  for (const [at, why] of [[path.join(open, "agent-host.sock"), "socket-folder-not-private"],
+                           [path.join(scratch, "x".repeat(110), "agent-host.sock"), "socket-path-too-long"]]) {
+    const other = new AgentHost({ board, home, shim: SHIM, fork, log: line => seen.push(line), socket: at });
+    assert.equal(await other.start(), false);
+    assert.equal(seen[seen.length - 1].why, why);
+    assert.ok(!fs.existsSync(at));
+    other.close();
+  }
+});
+
+test("a caller that cannot prove it holds the operator's key is refused, unsealed, and nothing is forked", async () => {
+  const before = forks.length;
+  for (const how of ["no proof", "another key", "another challenge"]) {
+    const c = connect();
+    if (how === "no proof") await c.start(request(), null);
+    else if (how === "another key") await c.start(request(), crypto.randomBytes(32).toString("hex"));
+    else await c.start(request(), KEY, crypto.randomBytes(16).toString("hex"));
+    const answer = await c.next(line => "refused" in line);
+    assert.equal(answer.refused, "the request did not prove it comes from this board's operator", how);
+    assert.ok(!("seal" in answer), how);
+    await until(() => c.closed());
+  }
+  assert.equal(forks.length, before);
+});
+
+test("requests the host does not run are refused, sealed, with their reason, and nothing is forked", async () => {
   const cases: [Said, RegExp][] = [
     [request({ agent: "opencode" }), /an agent the app does not run/],
     [request({ agent: "toString" }), /an agent the app does not run/],
-    [request({ folder: elsewhere }), /not one of the operator's own copies/],
-    [request({ folder: path.join(operator, "agents", "claude") }), /not one of the operator's own copies/],
-    [request({ folder: unstamped }), /not fully downloaded/],
-    [request({ folder: codexPin }), /not one of the operator's own copies/],
+    [request({ folder: elsewhere }), /its folder is not the pinned copy of the agent/],
+    [request({ folder: older }), /its folder is not the pinned copy of the agent/],
+    [request({ folder: path.join(claudePin, "node_modules") }), /its folder is not the pinned copy of the agent/],
+    [request({ folder: codexPin }), /its folder is not the pinned copy of the agent/],
     [request({ cwd: path.join(scratch, "outside") }), /not a folder inside the home folder/],
     [request({ cwd: "relative" }), /not a folder inside the home folder/],
     [request({ env: { HOME: home, ANTHROPIC_API_KEY: "sk" } }), /holds "ANTHROPIC_API_KEY", which no agent is given/],
@@ -183,23 +244,33 @@ test("requests the host does not run are refused with their reason, and nothing 
   const before = forks.length;
   for (const [asked, reason] of cases) {
     const c = connect();
-    c.send(asked);
+    const challenge = await c.start(asked);
     const answer = await c.next(line => "refused" in line);
     assert.match(String(answer.refused), reason);
+    assert.equal(answer.seal, mac(KEY, "facilitator-agent-host-answer", c.nonce, challenge));
     await until(() => c.closed());
   }
-  const bad = connect();
-  bad.send({ nonsense: true } as Said);
-  assert.match(String((await bad.next(line => "refused" in line)).refused), /an agent the app does not run/);
+  // the pinned copy with a stamp that is not its lockfile's, or a lockfile of its own that is not the pinned one
+  const stamp = path.join(claudePin, "installed-lock.sha256");
+  const kept = fs.readFileSync(stamp, "utf8");
+  for (const [file, text] of [[stamp, "0".repeat(64) + "\n"], [path.join(claudePin, "package-lock.json"), "{}"]]) {
+    const was = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, text);
+    const c = connect();
+    await c.start(request());
+    assert.match(String((await c.next(line => "refused" in line)).refused), /not fully downloaded/);
+    fs.writeFileSync(file, was);
+  }
+  assert.equal(fs.readFileSync(stamp, "utf8"), kept);
   assert.equal(forks.length, before, "nothing was forked for a refused request");
 });
 
 test("an agent runs on the shim, with FACILITATOR_OPERATOR_AGENT, and its lines go both ways", async () => {
   const c = connect();
-  c.send(request());
+  const challenge = await c.start(request());
   const first = await c.next(line => "pid" in line || "refused" in line);
   assert.equal(typeof first.pid, "number", JSON.stringify(first));
-  assert.deepEqual(Object.keys(c.said[0]), ["pid"], "the pid comes first");
+  assert.equal(first.seal, mac(KEY, "facilitator-agent-host-answer", c.nonce, challenge), "the first answer is sealed");
   const forked = forks[forks.length - 1];
   assert.equal(forked.modulePath, SHIM);
   assert.deepEqual(forked.args, [path.join(claudePin, CLAUDE_ENTRY)]);
@@ -227,6 +298,18 @@ test("an agent runs on the shim, with FACILITATOR_OPERATOR_AGENT, and its lines 
   await until(() => c.closed());
 });
 
+test("a fatal error in the utility process is logged, and its end goes to the operator", async () => {
+  const c = connect();
+  await c.start(request());
+  const pid = Number((await c.next(line => "pid" in line)).pid);
+  // an 'error' event with no listener would throw in the main process, which shows electron's error box
+  forks[forks.length - 1].events.emit("error", "FatalError", "a place", "a report");
+  process.kill(pid, "SIGKILL");
+  const exit = await c.next(line => "exit" in line);
+  assert.equal(typeof exit.exit, "number");
+  assert.ok(logs.some(line => line.event === "crashed" && line.type === "FatalError" && !("location" in line)));
+});
+
 test("the shim's input ends and closes as a closed pipe does, and the adapter ends by itself", async () => {
   const child = fork(SHIM, [path.join(claudePin, CLAUDE_ENTRY)], { cwd: project, env: { HOME: home, PATH: "/usr/bin:/bin" },
                                                                     stdio: ["ignore", "pipe", "pipe"], serviceName: "test" });
@@ -245,9 +328,9 @@ test("the shim's input ends and closes as a closed pipe does, and the adapter en
 
 test("a codex request whose variables name places inside its pin folder runs", async () => {
   const c = connect();
-  c.send(request({ agent: "codex", folder: codexPin,
-                   env: { HOME: home, CODEX_PATH: codexProgram, CODEX_MANAGED_BY_NPM: "1", INITIAL_AGENT_MODE: "agent",
-                          CODEX_MANAGED_PACKAGE_ROOT: path.join(codexPin, "node_modules", "@openai") } }));
+  await c.start(request({ agent: "codex", folder: codexPin,
+                          env: { HOME: home, CODEX_PATH: codexProgram, CODEX_MANAGED_BY_NPM: "1", INITIAL_AGENT_MODE: "agent",
+                                 CODEX_MANAGED_PACKAGE_ROOT: path.join(codexPin, "node_modules", "@openai") } }));
   const first = await c.next(line => "pid" in line || "refused" in line);
   assert.equal(typeof first.pid, "number", JSON.stringify(first));
   c.close();
@@ -256,7 +339,7 @@ test("a codex request whose variables name places inside its pin folder runs", a
 
 test("ending a tree of processes leaves none, and never signals a group", async () => {
   const c = connect();
-  c.send(request());
+  await c.start(request());
   const root = Number((await c.next(line => "pid" in line)).pid);
   c.send({ in: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tree" }) });
   const made = JSON.parse(String((await c.next(line => typeof line.out === "string" && line.out.includes('"id":2'))).out)).result;
@@ -284,7 +367,7 @@ test("ending a tree of processes leaves none, and never signals a group", async 
 
 test("the operator closing its connection ends the agent", async () => {
   const c = connect();
-  c.send(request());
+  await c.start(request());
   const pid = Number((await c.next(line => "pid" in line)).pid);
   c.close();
   await until(() => zombieOrGone(pid), 10000);
@@ -292,7 +375,7 @@ test("the operator closing its connection ends the agent", async () => {
 
 test("the app's quit ends every agent, says so, and takes no more", async () => {
   const c = connect();
-  c.send(request());
+  await c.start(request());
   const pid = Number((await c.next(line => "pid" in line)).pid);
   const ended = await host.endAll(Date.now() + 10000);
   assert.deepEqual(ended, { ended: 1, left: 0 });

@@ -45,8 +45,8 @@ the board running, which it does by sending detach. With --own-board the guard a
 keeps this Mac's operator (the board's command starts it, in data/operator) the same
 way: started at launch and at each ready, left running by a detach, by the app's death
 and by a board restart, and stopped by Quit after the board; the Electron app's guard
-tells it where the app's agent host listens (data/operator/agent-host.sock), since the
-app runs the agents on its own Node. The guard
+tells it where the app's agent host listens, since the app runs the agents on its own
+Node. The guard
 writes data/desktop-app.json, which the CLI reads to find the app. With
 --may-move, a pair something else holds moves the board to the next free pair, as
 facilitator run does, and a board of this folder's on another pair is adopted where
@@ -97,7 +97,6 @@ MOVE_TRIES = 3              # moves to a free pair at one launch or Try again, a
 # the verdicts that move a board with --may-move: the pair is held by something else
 MOVE_REASONS = ("port-foreign", "bridge-port-held", "other-board", "port-ambiguous")
 RECORD = "desktop-app.json" # in the board's data/: where the CLI finds the app
-AGENT_HOST = ("data", "operator", "agent-host.sock")   # in the board folder: the Electron app's agent host
 RECORD_KEPT = ("node", "npm", "sign_identity")   # what the install recorded, kept when the guard rewrites it
 PASS_HASH = re.compile(r"[0-9a-f]{64}")   # the SHA-256 of the window cookie the app held before, in hex
 
@@ -782,16 +781,16 @@ class Guard:
 
     def operator_started(self, cli, port):
         """The board's command starts the operator. The Electron app runs the
-        agents itself, through its agent host in the board's data/operator, so
-        the operator is told where that listens (FACILITATOR_AGENT_HOST), when
-        the board's command takes it."""
+        agents itself, through its agent host, so the operator is told where that
+        listens (FACILITATOR_AGENT_HOST, worked out by the board's command as the
+        app works it out), when the board's command can say."""
         try:
             takes = "agent_host" in inspect.signature(cli.start_operator).parameters
         except (TypeError, ValueError):
             takes = False
-        if self.engine != "electron" or not takes:
+        if self.engine != "electron" or not takes or not hasattr(cli, "agent_host_socket"):
             return cli.start_operator(port)
-        return cli.start_operator(port, agent_host=str(self.checkout.joinpath(*AGENT_HOST)))
+        return cli.start_operator(port, agent_host=cli.agent_host_socket())
 
     def stop_operator(self):
         """Quit: the operator stopped, after the board."""

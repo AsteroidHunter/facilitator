@@ -53,8 +53,8 @@ programs on its own Node, through its agent host's socket, which mac.json names
 (agent_host, written by the facilitator command whenever the board's app runs
 agents) and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator
 then looks for no Node, and starts no agent while the app is closed. With no
-host named it starts none at all, on no Node of the Mac's, and a waiting card
-is told to install the current app (lanes.py).
+host named it starts none at all, on no Node of the Mac's: the lanes wait,
+with nothing posted, until a host is named (lanes.py).
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the server's key (server.key), the

@@ -85,18 +85,24 @@ wrong, and is never written anywhere whole.
 In the Mac app the agent's program is not started here: the app's agent host
 (desktop/electron/ts/agent-host.ts) runs it on the app's own Node, and the client
 talks to it through the host's socket (Client's host, HostProcess), which carries
-the same lines. The host is told which agent, its pin folder, the working folder
-and the environment, and answers with the process id the quiet check walks, the
-program's lines, its standard error and its end. Ending the program is the host's
+the same lines. The client proves to the host that it is the board's operator,
+answering the host's challenge with an HMAC under the key the operator shares
+with the board (operator.key), and acts on no answer that does not carry the
+host's seal made with the same key. The host is told which agent, its pin
+folder, the working folder and the environment, and answers with the process id
+the quiet check walks, the program's lines, its standard error and its end. Ending the program is the host's
 work then: the client asks for it, and the host ends the program's input, then
 its process and every one below it. A host that does not answer, or that goes
 while the program runs (the app closed or crashed, or is between its old and new
 copy), is told apart from the program ending on its own (HostGone, host_gone)."""
 
+import hashlib
+import hmac
 import json
 import os
 import queue
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -134,6 +140,7 @@ AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
 HOST_START_SECONDS = 30     # how long the host may take to answer a start
 HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
+HOST_CHALLENGE = re.compile(r"[0-9a-f]{32}")     # the shape of the host's challenge
 HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
                             # grace of 4 seconds after SIGTERM, then sends SIGKILL)
 
@@ -546,17 +553,25 @@ class _HostInput:
         pass
 
 
+def host_mac(key, *parts):
+    """board.py's proofs and seals: an HMAC-SHA256 under the key of the parts, one
+    per line, in hex."""
+    return hmac.new(key.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 class HostProcess:
     """An agent program the Mac app's agent host runs for the client, with what
     the client uses of a program it starts itself: stdin, stdout and stderr,
     pid (the program's utility process, below which the quiet check looks),
-    poll() and wait(). request is {agent, folder, cwd, env}. Raises HostGone when
-    the host does not answer, and AcpError when it refuses, with its reason.
+    poll() and wait(). request is {agent, folder, cwd, env}, sent with the proof
+    that the client holds key, the operator's. Raises HostGone when the host does
+    not answer, or answers with no seal of the same key (it is not this board's
+    host, or the app is closing), and AcpError when it refuses, with its reason.
     gone says, once the program has ended, that it ended because the host went
     (the connection closed with no end said) or because the app's own quit ended
     it, not on its own."""
 
-    def __init__(self, path, request, seconds=HOST_START_SECONDS):
+    def __init__(self, path, request, key, seconds=HOST_START_SECONDS):
         self.pid = None
         self.returncode = None
         self.gone = False
@@ -574,22 +589,31 @@ class HostProcess:
             raise HostGone("the Facilitator app's agent host does not answer (%s)"
                            % (getattr(problem, "strerror", None) or type(problem).__name__))
         self._reader = self._sock.makefile("rb")
+        nonce = secrets.token_hex(16)
         try:
-            self.send(request)
+            said = self._next()
+            challenge = said.get("challenge") if said is not None else None
+            if not (isinstance(challenge, str) and HOST_CHALLENGE.fullmatch(challenge)):
+                raise AcpError("no challenge")
+            self.send(dict(request, nonce=nonce, proof=host_mac(key, "facilitator-agent-host-start", challenge, nonce)))
             first = self._next()
             while first is not None and "pid" not in first and "refused" not in first and "exit" not in first:
                 first = self._next()
         except (OSError, socket.timeout, AcpError) as problem:
             self._shut()
             raise HostGone("the Facilitator app's agent host did not answer the start (%s)"
-                           % (getattr(problem, "strerror", None) or type(problem).__name__))
+                           % (getattr(problem, "strerror", None) or problem))
         if first is None:
             self._shut()
             raise HostGone("the Facilitator app's agent host closed the connection before the agent started")
+        seal = first.get("seal")
+        if not (key and isinstance(seal, str)
+                and hmac.compare_digest(seal, host_mac(key, "facilitator-agent-host-answer", nonce, challenge))):
+            self._shut()
+            raise HostGone("the program on the agent host's socket did not answer as this board's agent host"
+                           + (" (the Facilitator app is closing)" if first.get("closing") is True else ""))
         if "refused" in first:
             self._shut()
-            if first.get("closing") is True:
-                raise HostGone("the Facilitator app is closing")
             raise AcpError("the Facilitator app's agent host would not start it: %s" % one_line(first["refused"], 200))
         if "exit" in first or not isinstance(first.get("pid"), int) or isinstance(first.get("pid"), bool):
             self._shut()
@@ -676,7 +700,7 @@ class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, host=None, on_ended=None):
         self.argv = list(argv)
-        # {"socket", "agent", "folder"}: the Mac app's agent host starts the program (see the top of this file)
+        # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
         self.host_gone = False              # the program ended because the host went, or the app's quit ended it
         self.cwd = str(cwd)
@@ -715,7 +739,7 @@ class Client:
     def start(self):
         if self.host is not None:
             self._proc = HostProcess(self.host["socket"], {"agent": self.host["agent"], "folder": self.host["folder"],
-                                                          "cwd": self.cwd, "env": self.env})
+                                                          "cwd": self.cwd, "env": self.env}, self.host.get("key") or "")
             self.pgid = None
             for target in (self._read, self._read_stderr):
                 thread = threading.Thread(target=target, daemon=True)

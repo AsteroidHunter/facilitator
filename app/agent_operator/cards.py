@@ -163,10 +163,6 @@ ENDED_NOTE = ("Your earlier request for permission on this card had ended before
 START_FOLDER = "No agent can start in this project's folder, %s: %s."
 START_STOPPED = "%s did not start: %s"
 START_AGAIN = "The next message or reminder on this project tries again."
-# a Mac board whose app cannot run agents (no app, or one built before the app ran them): its
-# operator starts none on a Node of the Mac's (lanes.py, need_host)
-START_NO_APP = ("Agents run inside the Facilitator app, and this Mac has no copy of the app that can run them. "
-                "Install the current app: run facilitator app install.")
 START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
 
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")

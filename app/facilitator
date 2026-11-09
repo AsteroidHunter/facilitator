@@ -597,15 +597,15 @@ def on_app_env():
 # on disk, but not while one of its agents is in the middle of a turn: it is
 # replaced once none is. When this board belongs to a Facilitator app that has an
 # agent host, the app runs the agents' programs on its own Node through it, and
-# its socket is data/operator/agent-host.sock: mac.json names it (agent_host) on
-# every start, however the operator was started, so an operator started from a
-# terminal with the app closed still uses the app's host once the app is open. A
-# clone with no app, or with an app built before the host came, leaves it out,
-# and its operator starts the agents' programs itself.
+# mac.json names its socket (agent_host, agent_host_socket) on every start,
+# however the operator was started, so an operator started from a terminal with
+# the app closed still uses the app's host once the app is open. A clone with no
+# app, or with an app built before the host came, leaves it out, and its operator
+# starts no agent until a host is named.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
 OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
-AGENT_HOST_SOCKET = OPERATOR_FOLDER / "agent-host.sock"
+AGENT_HOST_PREFIX = "facilitator-"     # the host's socket folder: this and 12 digits of a SHA-256
 AGENT_HOST_MARK = b'"agent-host.js"'     # in a built app's app.asar header, when the app has the host
 ASAR_HEAD = 1024 * 1024                  # bytes of app.asar read for it: the header comes first
 
@@ -645,6 +645,22 @@ def app_runs_agents():
         return False
 
 
+def agent_host_socket():
+    """The socket the app's agent host listens on for this board, worked out as
+    the app works it out (desktop/electron/ts/agent-host.ts, socketFor):
+    agent-host.sock in a folder of this account's alone under macOS's per-user
+    temporary folder (getconf DARWIN_USER_TEMP_DIR, else TMPDIR), named after the
+    real path of data/operator, so the path stays short enough for a socket."""
+    try:
+        named = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+                               timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        named = ""
+    root = named if named.startswith("/") else tempfile.gettempdir()
+    digest = hashlib.sha256(os.path.realpath(str(OPERATOR_FOLDER)).encode("utf-8")).hexdigest()[:12]
+    return os.path.join(root, AGENT_HOST_PREFIX + digest, "agent-host.sock")
+
+
 def operator_set_up(port, agent_host=None):
     """data/operator and the file telling the operator where the board is and,
     when the board's app runs the agents (app_runs_agents, or the app's guard
@@ -654,7 +670,7 @@ def operator_set_up(port, agent_host=None):
     OPERATOR_FOLDER.mkdir(mode=0o700, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
     fields = {"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}
-    host = agent_host or (str(AGENT_HOST_SOCKET) if app_runs_agents() else None)
+    host = agent_host or (agent_host_socket() if app_runs_agents() else None)
     if host:
         fields["agent_host"] = str(host)
     record = json.dumps(fields) + "\n"
