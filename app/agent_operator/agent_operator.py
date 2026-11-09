@@ -97,6 +97,8 @@ REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
 LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
+FORGOTTEN = threading.Event()  # set when the server was forgotten: the download stops between items
+FORGET_WAIT = 120              # seconds remove_downloads waits for a running install before it removes anyway
 DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|"codex": {"state": ..., "why": ...}}
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 VERSION = "15"                  # sent in each poll; the board keeps it with the server
@@ -205,6 +207,8 @@ def download(rec, folder=None, base=None):
     except ImportError:
         note(rec, "the operator's download files are missing here: pair this server again")
         return
+    if FORGOTTEN.is_set():
+        return
     try:
         progress(rec, "node", "downloading")
         fetch.install_node(folder, base=base)
@@ -218,6 +222,8 @@ def download(rec, folder=None, base=None):
         note(rec, "Node could not be downloaded: " + why)
     said = agents.chosen(folder)
     for name in agents.CHOICE:
+        if FORGOTTEN.is_set():
+            return
         if not said or not said[name]:
             continue
         entry = agents.KNOWN[name]
@@ -240,12 +246,36 @@ def download(rec, folder=None, base=None):
 def remove_downloads(folder=None):
     """node/ and agents/ of this operator's folder, removed (the server was forgotten)."""
     folder = folder or HERE
-    for name in ("node", "agents"):
-        path = folder / name
-        if path.is_symlink():
-            path.unlink()
-        elif path.is_dir():
-            shutil.rmtree(str(path), ignore_errors=True)
+    FORGOTTEN.set()
+    held = []
+    try:
+        ends = time.monotonic() + FORGET_WAIT
+        for name in ("node", "agents"):
+            path = folder / name
+            if path.is_symlink() or not path.is_dir():
+                continue
+            try:     # the install lock of fetch.py (node/) and of agents.py (agents/)
+                lock = os.open(str(path / "install.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            except OSError:
+                continue
+            held.append(lock)
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() > ends:
+                        break
+                    time.sleep(0.2)
+        for name in ("node", "agents"):
+            path = folder / name
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(str(path), ignore_errors=True)
+    finally:
+        for lock in held:
+            os.close(lock)
 
 
 def read_state(rec):
@@ -423,6 +453,7 @@ def poll_loop(rec, mac, lanes, stopping):
         tries = 0
         if not mac and not downloading and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
             downloading = True
+            FORGOTTEN.clear()
             # in the background: the poll must not wait for a download
             threading.Thread(target=download, args=(rec,), name="downloads", daemon=True).start()
         if connected is not True:
@@ -559,6 +590,15 @@ def stop(rec):
     return 0
 
 
+def node_on_disk():
+    """True when this operator's folder holds the pinned Node, stamp and all."""
+    try:
+        import fetch
+        return fetch.node_program(HERE) is not None
+    except Exception:
+        return False
+
+
 def status(rec):
     pid = holder(rec)
     st = read_state(rec)
@@ -579,13 +619,14 @@ def status(rec):
             got = down.get(what)
             if not isinstance(got, dict):
                 if what == "node":
-                    print("… Node 22 is not downloaded yet.")
+                    print("✓ Node 22 is downloaded." if node_on_disk() else "… Node 22 is not downloaded yet.")
                 continue
             if got.get("state") == "ready":
                 print("✓ " + label + " is downloaded.")
             elif got.get("state") == "failed":
                 if what == "node":
-                    print("⚠ " + label + " could not be downloaded: " + str(got.get("why", "")))
+                    why = str(got.get("why", ""))
+                    print("⚠ " + label + " could not be downloaded: " + why + ("" if why.endswith(".") else "."))
                 else:
                     print("⚠ " + str(got.get("why") or label + " could not be downloaded."))
             else:

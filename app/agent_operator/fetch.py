@@ -227,11 +227,11 @@ def _inside(path, root):
 
 def _unpack(key, tarball, where, target):
     """The tarball's files under where, with the first folder of each path dropped."""
-    where.mkdir(mode=0o755, parents=True, exist_ok=True)
-    if not _inside(where, target):
-        raise FetchError("%s would be unpacked outside its folder" % key)
     total = 0
     try:
+        where.mkdir(mode=0o755, parents=True, exist_ok=True)
+        if not _inside(where, target):
+            raise FetchError("%s would be unpacked outside its folder" % key)
         with tarfile.open(str(tarball), "r:gz") as tar:
             for member in tar:
                 parts = [p for p in member.name.split("/") if p not in ("", ".")]
@@ -347,9 +347,10 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
     if not wanted:
         raise FetchError("Node has no pinned download for %s" % name)
     already = node_program(operator, (system, chip), (version, sums))
-    if already is not None:
-        return already
     room = Path(operator) / "node"
+    if already is not None:
+        _clear_leftovers(room)
+        return already
     try:
         room.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(str(room), 0o700)
@@ -401,10 +402,27 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
                 shutil.rmtree(str(old), ignore_errors=True)
         return final / "bin" / "node"
     except OSError as problem:
-        raise FetchError("Node could not be written into %s (%s)" % (room, problem.strerror or type(problem).__name__))
+        raise FetchError("%s cannot be written (%s)" % (room, problem.strerror or type(problem).__name__))
     finally:
         if tmp is not None:
             shutil.rmtree(str(tmp), ignore_errors=True)
+        os.close(lock)
+
+
+def _clear_leftovers(room):
+    """A .fetch-* folder a killed download left in room, removed when no install holds
+    the lock; the lock is tried, never waited for."""
+    try:
+        lock = os.open(str(room / NODE_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for left in room.glob(".fetch-*"):
+            shutil.rmtree(str(left), ignore_errors=True)
+    except OSError:
+        pass
+    finally:
         os.close(lock)
 
 
@@ -430,11 +448,11 @@ def _download_node(url, path, seconds):
                 out.write(chunk)
     except urllib.error.HTTPError as problem:
         problem.close()
-        raise FetchError("Node could not be downloaded (the server said %s)" % problem.code)
+        raise FetchError("the server said %s" % problem.code)
     except (urllib.error.URLError, OSError, ValueError) as problem:
         reason = getattr(problem, "reason", problem)
-        raise FetchError("Node could not be downloaded (%s)" % (getattr(reason, "strerror", None)
-                                                               or type(reason).__name__))
+        raise FetchError("the connection failed (%s)" % (getattr(reason, "strerror", None)
+                                                        or type(reason).__name__))
     return sha.hexdigest()
 
 

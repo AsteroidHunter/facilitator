@@ -44,7 +44,6 @@ SKILL_LINK = Path(".agents") / "skills" / "facilitator"
 OPERATOR_DIR = "app/agent_operator/"   # where the board's checkout keeps the operator's files
 OPERATOR_NAME = "operator"             # its folder in ~/.facilitator
 AGENT_NAMES = "app/agent_names.py"     # the board's rule for a model's class, which lanes.py reads: put flat beside it
-PIN_NAME = re.compile(r"[0-9a-f]{16}")  # an agent's installed copy, agents/<agent>/<first 16 hex digits of its lockfile's SHA-256>
 CONNECT_WAIT = 15      # seconds the operator is given to reach the board before this says so
 # the shape of the keys the board makes, as onboard.py checks a lane's key:
 # a server key of any other shape is refused before anything is written
