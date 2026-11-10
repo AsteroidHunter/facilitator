@@ -1737,6 +1737,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   }
   if (lastState) renderTabs(lastState);
   reachLater();
+  cardTrailSaw();   // a step for back and forward (card-logic.js)
   endPhoneTrace(trace, { box: id }, null, true);
 }
 // a swipe, the keys and a tab: the card is shown and nothing is selected or
@@ -2218,7 +2219,7 @@ function applySelection(state: PhoneBoard){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
-  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); }
+  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); cardTrailSaw(); }
   reachLater();
 }
 
@@ -2397,6 +2398,7 @@ function setHome(on: boolean){
   }
   if (lastState) renderTabs(lastState);
   handMadeMoved();
+  if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -3955,6 +3957,8 @@ function openCardLink(id: string){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// back and forward step through the cards this page has shown, and open each as a link does
+cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
   validOwners.has(b.owner!) && !(macHost && parent.macPhoneProject && b.owner !== parent.macPhoneProject));
 // what the log is told of a notification tap, from the card reaching this page

@@ -1137,6 +1137,13 @@ interface CardLinkShown {
   list: HTMLElement;
 }
 
+// the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
+// each a card's id, and the one the window stands on, -1 while there are none
+interface CardTrail {
+  steps: string[];
+  at: number;
+}
+
 // what a page tells handMadeMoved about itself (handMadeView): the cards on screen, and its
 // own test for words a card holds that card-logic.js cannot see
 interface HandMadeView {
