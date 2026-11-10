@@ -158,6 +158,12 @@
       it all. Removes data/desktop-app.json, and the Facilitator app when it
       was built for this checkout and is not running. Never removes this
       folder or stops a running server.
+  facilitator cleanup [--keep-data | --delete-data]
+      for the Facilitator app you downloaded, once it is in the Trash: remove
+      what it leaves behind, the facilitator command, its PATH lines, the
+      agent skill links and the board's program and Python, asking about the
+      board's data first as uninstall does; deleting the data also deletes
+      the app's stored settings, unless a Facilitator app is still installed.
   facilitator password set
       prompt twice for the phone bridge password; replacing it signs out every
       phone immediately. Passwords are never accepted on the command line.
@@ -3961,6 +3967,11 @@ def bridge_note(port):
     return None
 
 
+# the next step a removal that failed names. cleanup names its own launcher by its
+# path, since by then it may have taken the facilitator command's link away
+REMOVE_AGAIN = "Fix that, then run uninstall again."
+
+
 def remove_path(path):
     """Remove one file, directory or symlink when it is there; True when
     something went. A directory symlink is unlinked, never followed into its
@@ -3974,7 +3985,7 @@ def remove_path(path):
             return True
     except OSError as error:
         sys.exit(problem(f"Could not remove {path.name}: {error.strerror or 'error'}.",
-                         "Fix that, then run uninstall again."))
+                         REMOVE_AGAIN))
     return False
 
 
@@ -4051,17 +4062,19 @@ def data_answer(question):
                          blank=True))
 
 
-def keep_board_data(answer):
+def keep_board_data(answer, again="Run uninstall in a terminal to delete it."):
     """True unless the person says no to keeping the board's data and then a
     clear yes to "Are you sure?". --keep-data (answer True) keeps it
     without asking, and --delete-data (answer False) answers only the
-    first question. Enter, anything else or no terminal to ask on keeps it."""
+    first question. Enter, anything else or no terminal to ask on keeps it.
+    again is the line after a keep for want of a terminal, or None for none."""
     if answer:
         return True
     print()
     if not sys.stdin.isatty():
         skipped("Keeping your board's data: there is no terminal to ask on.")
-        print("Run uninstall in a terminal to delete it.")
+        if again:
+            print(again)
         return True
     if answer is None and data_answer(DATA_QUESTION) not in ("n", "no"):
         return True
@@ -4167,60 +4180,58 @@ def remove_app_profile(bundle):
         ok(f"Removed the Facilitator app's stored settings in {APP_PROFILE}.")
 
 
-def cmd_uninstall(args):
-    """Take away exactly what install made. Right after the banner, asks
-    whether to keep the board's data, and deletes it only after a no and
-    then a yes to "Are you sure?". Refuses while the server is up, and never
-    removes this folder."""
-    words = args[1:]
-    if any(w in ("-h", "--help") for w in words):
-        print(UNINSTALL_HELP)
-        return
+def data_option(words, usage, command):
+    """What uninstall's and cleanup's options say about the board's data:
+    True for --keep-data, False for --delete-data, None for neither. Any
+    other word, or both, stops the command with its usage."""
     extra = [w for w in words if w not in ("--keep-data", "--delete-data")]
     if extra:
         sys.exit(problem("Unknown option: " + " ".join(extra) + ".",
-                         "uninstall takes --keep-data or --delete-data.")
-                 + "\n\n" + UNINSTALL_HELP)
+                         f"{command} takes --keep-data or --delete-data.")
+                 + "\n\n" + usage)
     if "--keep-data" in words and "--delete-data" in words:
         sys.exit(problem("Both --keep-data and --delete-data were given.",
                          "Give one of them, not both."))
-    answer = (True if "--keep-data" in words
-              else False if "--delete-data" in words else None)
+    return (True if "--keep-data" in words
+            else False if "--delete-data" in words else None)
 
-    banner("uninstaller")
-    port = board_port()
-    app = desktop_app()
+
+def refuse_while_up(port, app, command, board_up_step):
+    """Stop the command while the Facilitator app is open or something
+    answers on the board's port; board_up_step is the next step said for a
+    board that answers."""
     if app["running"]:
         if board_running(port):
             sys.exit(problem(f"The board is up on port {port}, run by the Facilitator app.",
-                             "Quit Facilitator first, then run uninstall again."))
+                             f"Quit Facilitator first, then run {command} again."))
         sys.exit(problem("The Facilitator app is open.",
-                         "Quit Facilitator first, then run uninstall again."))
+                         f"Quit Facilitator first, then run {command} again."))
     up = state(port)
     if up is REFUSED:
         sys.exit(problem(f"Something is up on port {port} and turned away this folder's key ({AGENT_KEY}).",
-                         "Stop that server first, then run uninstall again."))
+                         f"Stop that server first, then run {command} again."))
     if board_shape(up) is not None:
-        sys.exit(problem(f"The board is up on port {port}.",
-                         "Stop that server first, then run uninstall again."))
+        sys.exit(problem(f"The board is up on port {port}.", board_up_step))
 
-    # nothing of this checkout may be left running when its folders go
-    stop_operator()
 
-    owned = read_install_record()
+def ask_about_data(answer, again="Run uninstall in a terminal to delete it."):
+    """The board's data section: where the data is and, when there is any,
+    whether to keep it (keep_board_data). True to keep it."""
     section("Your board's data")
     if board_data_found():
         print("Your cards and their history, attachments, settings, logs, phone")
         print("sign-in and backups are in:")
         print(f"  {DATA}")
         print('Only a no and then a yes to "Are you sure?" deletes them.')
-        keep = keep_board_data(answer)
-    else:
-        print("No board data found.")
-        keep = True
+        return keep_board_data(answer, again)
+    print("No board data found.")
+    return True
 
-    print()
-    import shell_integration
+
+def remove_shell_integration(shell_integration):
+    """The owned command link and PATH block, the owned skill links and the
+    status line entry an older install added (shell_integration.uninstall),
+    said in one line when anything went."""
     removed_before = shell_integration.done
     shell_integration.QUIET = True
     try:
@@ -4230,7 +4241,12 @@ def cmd_uninstall(args):
     if shell_integration.done > removed_before:
         ok("facilitator command and agent skill removed")
 
-    for label in INSTALL_ARTIFACTS:
+
+def remove_install_artifacts(owned, keep, labels=INSTALL_ARTIFACTS):
+    """What the install record names, of labels, each only when it is still
+    what the install made; those in data/ but .venv stay for the data step
+    when the data goes. Then the record itself."""
+    for label in labels:
         path = artifact_path(label)
         marker = owned.get(label)
         if not keep and label != ".venv" and path.parent == DATA:
@@ -4244,6 +4260,34 @@ def cmd_uninstall(args):
             ok(f"Removed {label}.")
     if INSTALL_RECORD.exists():
         INSTALL_RECORD.unlink()
+
+
+def cmd_uninstall(args):
+    """Take away exactly what install made. Right after the banner, asks
+    whether to keep the board's data, and deletes it only after a no and
+    then a yes to "Are you sure?". Refuses while the server is up, and never
+    removes this folder."""
+    words = args[1:]
+    if any(w in ("-h", "--help") for w in words):
+        print(UNINSTALL_HELP)
+        return
+    answer = data_option(words, UNINSTALL_HELP, "uninstall")
+
+    banner("uninstaller")
+    port = board_port()
+    app = desktop_app()
+    refuse_while_up(port, app, "uninstall", "Stop that server first, then run uninstall again.")
+
+    # nothing of this checkout may be left running when its folders go
+    stop_operator()
+
+    owned = read_install_record()
+    keep = ask_about_data(answer)
+
+    print()
+    import shell_integration
+    remove_shell_integration(shell_integration)
+    remove_install_artifacts(owned, keep)
 
     deleted = not keep and remove_board_data()
 
@@ -4259,6 +4303,201 @@ def cmd_uninstall(args):
     print(f"{style('38;2;0;114;0', '✦')} Uninstall finished.")
     print()
     print("This folder was left in place.")
+
+
+# --- cleanup: what dragging the downloaded app to the Trash leaves behind ------
+#
+# The downloaded app keeps its board folder (the program it copied there, and data/),
+# a copy of its own Python and its own files in one folder of the person's Library,
+# ~/Library/Application Support/Facilitator, and setup points the facilitator command,
+# the agent skill and the PATH block at that board folder. Dragging the app to the
+# Trash leaves all of it, and the command still runs: on data/.venv, which is made from
+# the Python copy (desktop/electron/ts/board-folder.ts). cleanup takes it away with
+# uninstall's own questions and functions, restricted to what the drag leaves. It works
+# only on the folder it runs from, found from its own path and checked to be the
+# downloaded app's own, so a cloned folder, another account's or another app's folder
+# (Facilitator Uno's) is never touched; and it refuses while a downloaded app is still
+# outside the Trash, since then nothing was dragged.
+SYSTEM_APPS = Path("/Applications")
+APP_NAME = "Facilitator.app"
+TRASHES = (".Trash", ".Trashes")
+PYTHON_COPY = "python"      # beside the board folder: the copy of the app's Python
+PYTHON_STAGING = (".python-new", ".python-old")   # a copy of it the app left half way
+CLEANUP_HELP = """usage: facilitator cleanup [--keep-data | --delete-data]
+
+For the Facilitator app you downloaded, once you have dragged it to the Trash.
+Removes what the app leaves behind in
+  ~/Library/Application Support/Facilitator
+and in your home folder: the facilitator command and its PATH lines in your
+shell profile, the agent skill links, and the board's program and its Python.
+It does not run while a Facilitator app is still outside the Trash, or while
+Facilitator is open.
+
+It asks whether to keep your board's data first, as uninstall does: cards and
+their history, attachments, settings, logs, the phone sign-in and the backups.
+Only a no and then a yes to "Are you sure?" deletes them, and the app's stored
+settings with them, unless a Facilitator app is still installed, since it
+still uses them. Enter, any other answer or no terminal keeps it all.
+
+If Facilitator opens at login, remove it from System Settings > General >
+Login Items yourself; cleanup says so at the end.
+
+  --keep-data     keep it all without asking
+  --delete-data   answer the first question with no, so only "Are you
+                  sure?" is asked; with no terminal it keeps it all"""
+
+
+def app_library():
+    """The downloaded app's own Library folder when this folder is its board
+    folder: a board folder the app laid out (app_layout), named board, inside
+    ~/Library/Application Support/Facilitator. None for anything else."""
+    if not app_layout() or CLONE.name != "board":
+        return None
+    library = CLONE.parent
+    if os.path.realpath(library) != os.path.realpath(APP_PROFILE):
+        return None
+    return library
+
+
+def in_trash(path):
+    """Whether a path is in a Trash: the person's own, or one on another disk."""
+    return any(part in TRASHES for part in Path(os.path.realpath(path)).parts)
+
+
+def downloaded_app_left(recorded):
+    """A downloaded Facilitator app still outside the Trash, or None: the one
+    this board's record names, or one in /Applications or ~/Applications,
+    whose baked facilitator-app.json has the downloaded app's layout. An app
+    built from a cloned folder bakes its checkout instead, and does not count."""
+    for bundle in (recorded, SYSTEM_APPS / APP_NAME, APP_FOLDER / APP_NAME):
+        if not bundle or not os.path.isdir(bundle) or in_trash(bundle):
+            continue
+        try:
+            baked = json.loads((Path(bundle) / "Contents" / "Resources" / "facilitator-app.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(baked, dict) and baked.get("layout") == "app":
+            return str(bundle)
+    return None
+
+
+def remove_app_files(library):
+    """What the app keeps for itself in its Library folder beside the board
+    folder and the Python copy: its window cookie, its page storage (where
+    the board keeps unsent drafts), settings, and window and terminal state.
+    A link is unlinked, never followed."""
+    removed = False
+    for path in sorted(library.iterdir()):
+        if path.name not in (CLONE.name, PYTHON_COPY):
+            removed = remove_path(path) or removed
+    if removed:
+        ok(f"Removed the Facilitator app's stored settings in {library}.")
+
+
+def remove_program_copy():
+    """The board's program the app copied into this folder: every entry at its
+    top but data/, the launcher and the program itself last. A link is
+    unlinked, never followed."""
+    last = ("app", "facilitator", "facilitator-command")
+    removed = False
+    for path in sorted(CLONE.iterdir(), key=lambda p: (p.name in last, p.name)):
+        if path.name != "data":
+            removed = remove_path(path) or removed
+    if removed:
+        ok(f"Removed the board's program in {CLONE}.")
+
+
+def cmd_cleanup(args):
+    """Take away what dragging the downloaded app to the Trash left behind,
+    with uninstall's questions and functions. In order: refuse while a
+    downloaded app is outside the Trash or the board is up; stop this board's
+    operator; ask about the data; remove the status line entry, the skill links,
+    the command link and the PATH block, each only when it is this board's own;
+    the install record's artifacts; the data only after "Are you sure?", and
+    the app's own files with it while no Facilitator app is installed; the
+    app's record and data/.venv; the program copy; then say how to take
+    Facilitator out of Login Items, and remove the Python copy last, since this
+    command may be running on it."""
+    global REMOVE_AGAIN
+    words = args[1:]
+    if any(w in ("-h", "--help") for w in words):
+        print(CLEANUP_HELP)
+        return
+    library = app_library()
+    if library is None:
+        sys.exit(problem("cleanup is only for the downloaded Facilitator app. Here, run facilitator uninstall.",
+                         blank=False))
+    answer = data_option(words, CLEANUP_HELP, "cleanup")
+
+    banner("cleanup")
+    port = board_port()
+    app = desktop_app()
+    left = downloaded_app_left(app["bundle"])
+    if left:
+        sys.exit(problem(f"The Facilitator app is still at {left}.",
+                         "Drag it to the Trash first, then run cleanup again."))
+    refuse_while_up(port, app, "cleanup", "Quit Facilitator first, then run cleanup again.")
+
+    # its files are about to go
+    stop_operator()
+
+    owned = read_install_record()
+    keep = ask_about_data(answer, again=None)
+
+    print()
+    # loaded before the program copy, which holds it, goes
+    import shell_integration
+    REMOVE_AGAIN = ("Fix that, then run cleanup again: "
+                    + shlex.quote(str(CLONE / "facilitator-command")) + " cleanup")
+    remove_shell_integration(shell_integration)
+    # only what a record names: in the app's board folder the rest is the app's, not
+    # an install's, and data/.venv goes below whatever the record says
+    remove_install_artifacts(owned, keep, [label for label in INSTALL_ARTIFACTS if label in owned and label != ".venv"])
+    deleted = not keep and remove_board_data()
+    # a Python copy the app left half way goes whatever is asked; the app's own files
+    # (its page storage holds unsent drafts) go with deleted data alone, and not while
+    # any Facilitator app is still installed, which keeps them in the same folder
+    # (remove_app_profile's rule)
+    for name in PYTHON_STAGING:
+        remove_path(library / name)
+    if deleted and not app_left_in_place(None if app["bundle"] and in_trash(app["bundle"]) else app["bundle"]):
+        remove_app_files(library)
+    if keep and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
+        DESKTOP_APP.unlink()
+        ok("Removed the Facilitator app's record.")
+    if remove_path(VENV):
+        ok("Removed .venv.")
+    remove_program_copy()
+
+    note = bridge_note(port)
+    if note:
+        print()
+        print(note)
+
+    print()
+    print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
+    print()
+    print(f"{style('38;2;0;114;0', '✦')} Cleanup finished.")
+    if keep:
+        print()
+        print(f"Your board's data was kept in {DATA}.")
+
+    # last: the Python this command may be running on, then the folders the data
+    # step emptied
+    copy = library / PYTHON_COPY
+    try:
+        if copy.is_symlink() or copy.is_file():
+            copy.unlink()
+        elif copy.is_dir():
+            shutil.rmtree(copy)
+    except OSError as error:
+        sys.exit(problem(f"Could not remove the copy of the app's Python in {copy}: {error.strerror or 'error'}.",
+                         "Delete that folder by hand.", blank=True))
+    for folder in (DATA, CLONE, library):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass  # the kept data is still in it
 
 
 # --- update: pull forward only, then the pulled code runs its own update steps ---
@@ -5184,7 +5423,7 @@ def installer_step(step, *args, **kwargs):
 # seed.json beside the real cards. Only update, which does the move, and help
 # go ahead.
 GUARDED = frozenset({"run", "restart", "stop", "status", "magic", "bridge", "password",
-                     "_password-setup", "_install", "_agents", "uninstall", "remote", "app"})
+                     "_password-setup", "_install", "_agents", "uninstall", "cleanup", "remote", "app"})
 
 
 # the commands that start a board here; with this folder's board moved into the
@@ -5239,6 +5478,8 @@ def main():
         installer_step(cmd_agents, args)
     elif cmd == "uninstall":
         cmd_uninstall(args)
+    elif cmd == "cleanup":
+        cmd_cleanup(args)
     elif cmd == "app":
         cmd_app(args)
     elif cmd == "update":

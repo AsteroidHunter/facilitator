@@ -17,7 +17,8 @@
 // (program.mjs) in Resources/python and Resources/board, bakes {"layout": "app"}
 // where the others bake a checkout, is signed inside out with the hardened runtime
 // under its own app ID (release.mjs; ad hoc, or with the identity
-// FACILITATOR_SIGN_IDENTITY names) and is moved to out/release-<arch>/. each kind's
+// FACILITATOR_SIGN_IDENTITY names), which also writes the Python's fingerprint list,
+// Resources/python.json, from the signed files, and is moved to out/release-<arch>/. each kind's
 // name, app ID and signing come from kinds.mjs. nothing here ever opens either app
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";

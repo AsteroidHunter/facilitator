@@ -327,8 +327,9 @@ function run() {
   }
 
   // a release build lays its board folder out first (board-folder.js): the program
-  // copied out of the bundle, data/.venv made from the bundled Python. then the board
-  // starts, unless the person's setup has not run yet. the other builds start at once
+  // copied out of the bundle, the bundled Python copied beside the board folder, and
+  // data/.venv made from that copy. then the board starts, unless the person's setup
+  // has not run yet. the other builds start at once
   function begin() {
     if (layout === "app" && !config.error) prepareThenStart().catch(error => failPrepare(error));
     else startBoard();
@@ -342,7 +343,9 @@ function run() {
 
   async function prepareThenStart() {
     const { prepareBoardFolder } = require("./board-folder");
-    const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, port: config.port, log });
+    const { pythonCopyOf } = require("./pure/board-folder");
+    const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, python: pythonCopyOf(config.folder),
+                                           port: config.port, log });
     if (quitState !== "running") return;
     if (!got.ok) {
       status.show("error", got.text, begin);

@@ -23,11 +23,13 @@ interface AppLog extends Logger {
 }
 
 // what prepareBoardFolder is given (board-folder.js): the folder, the bundle's Resources,
-// the board's port and the log; the environment for the commands it runs and the probe of
+// the place of the copy of the bundle's Python (pure/board-folder.js, pythonCopyOf), the
+// board's port and the log; the environment for the commands it runs and the probe of
 // the port are the tests' to replace
 interface BoardFolderOptions {
   folder: string;
   resources: string;
+  python: string;
   port: number;
   log: Logger;
   env?: NodeJS.ProcessEnv;
@@ -38,7 +40,7 @@ interface BoardFolderOptions {
 // ready (what was done, and whether the first-open setup still has to run), or the step
 // that failed with the sentence the status view shows
 type BoardFolderResult =
-  | { ok: true; copied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
+  | { ok: true; copied: boolean; pythonCopied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
   | { ok: false; step: string; text: string };
 
 // what the check of a moved folder is given (board-folder.js checkMoveFrom): the board folder,

@@ -95,12 +95,36 @@ turns relative links into absolute ones, and Python's `bin/` is made of links):
   `install.sh`, `uninstall.sh`, the two notice files, `app/` without `tests/` and `ts/`,
   and `.agents/`), with `program.json`: `{"layout": "app", "version", "files":
   {path: sha256}}`.
+- `Resources/python.json`: the Python's fingerprint list, `{"version", "files": {path:
+  sha256}, "links": {path: target}}`, by path inside `python/` (`pythonList` in
+  `scripts/python.mjs`). The signing step writes it from the signed files, since
+  signing rewrites every Mach-O file in `python/`; a link that leaves `python/` stops
+  the build.
+
+At each start a release build lays out its board folder, `~/Library/Application
+Support/Facilitator/board` (`ts/board-folder.ts`): the program is copied in when the
+folder's `program.json` differs from the bundle's, and the Python is copied beside it,
+into `~/Library/Application Support/Facilitator/python`, when that copy's `python.json`
+differs from the bundle's (staged in `.python-new`, every file checked against the list
+before and after it is written, modes and links kept, swapped in whole, the list written
+last, so a copy cut off half way is made again). A board that answers is stopped first
+with the folder's own command, once for either change. The board's `data/.venv` is made
+from the copy (`--system-site-packages`), and made again whenever the copy is replaced,
+since its `pyvenv.cfg` names the same folder before and after. The command, the board
+and its operator all run on that venv, so they keep working after the app is dragged to
+the Trash, and `facilitator cleanup` runs on it to take the rest away (`docs/install.md`,
+Uninstalling). The copy is a stopgap, meant to be simplified later. Only the lists are
+compared at start, not the files, as for the program.
 
 `facilitator-app.json` holds `{"layout": "app", source, packages}` and no checkout. The
 build is signed inside out with the hardened runtime by `@electron/osx-sign` (pinned in
 `package.json`), ad hoc unless `FACILITATOR_SIGN_IDENTITY` names an identity
 (`FACILITATOR_SIGN_KEYCHAIN` names its keychain when it is not on the search list):
-every Mach-O file on its own, from the deepest out, never with `--deep`. Files that are
+every Mach-O file on its own, from the deepest out, never with `--deep`. The Python's
+Mach-O files are signed first, with the same `codesign` arguments osx-sign gives each
+file (`signPython` in `scripts/release.mjs`), then `Resources/python.json` is written,
+then osx-sign signs everything else and leaves `python/` alone, so the app's own seal,
+made last, holds the list. Files that are
 not Mach-O code (the archive, pictures, Python's bytecode) are left to the bundle's
 seal, so no signature is written into their extended attributes. The app and its
 helpers carry `scripts/entitlements.plist`: `com.apple.security.cs.allow-jit` (V8) and
@@ -128,7 +152,8 @@ Mach-O file in `python/` for the asked chip alone (`lipo -archs`); the bundled P
 importing the board's libraries and signing with the push key's curve (the Intel copy
 under Rosetta, or the line says the run was skipped); after that run, the bundle's file
 inventory unchanged; `python/` the staged one (its Mach-O files by name, since signing
-rewrites them, the rest byte for byte); and `board/` holding exactly the tracked
+rewrites them, the rest byte for byte); `python.json` listing `python/` exactly as it
+is after signing (also checked by `release.mjs`'s verify step); and `board/` holding exactly the tracked
 program files, with the manifest's hashes and git's modes. A release build is never
 opened by the build; `out/release-<arch>/checked.json` records the checks.
 

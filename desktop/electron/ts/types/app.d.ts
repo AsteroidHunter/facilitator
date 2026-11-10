@@ -108,6 +108,15 @@ interface ProgramManifest {
   files: Record<string, string>;
 }
 
+// a release build's Resources/python.json, and the copy's own python.json beside the board
+// folder (pure/board-folder.js): the bundled Python's build, the SHA-256 of each file and
+// the target of each link, by path inside the Python
+interface PythonList {
+  version: string;
+  files: Record<string, string>;
+  links: Record<string, string>;
+}
+
 // Contents/Resources/facilitator-app.json as the build bakes it
 interface BakedApp {
   layout?: string;
