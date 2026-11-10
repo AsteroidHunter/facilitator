@@ -1,0 +1,383 @@
+name: release
+
+# Builds the Facilitator app for both chips, signs and notarizes it, and makes the
+# disk images people download. Two ways to start it:
+#
+#   a real release   pushing a tag vMAJOR.MINOR.PATCH on a commit a release key
+#                    signed (app/update-signers). Two approvals in the `release`
+#                    environment: the first before anything is built or signed
+#                    (job `sign`), then a DRAFT release for the tag holding exactly
+#                    two files, Facilitator-<version>.dmg (Apple silicon) and
+#                    Facilitator-<version>-intel.dmg (Intel); the signed Intel app is
+#                    checked on an Intel runner; and the second approval, before the
+#                    four files the installed apps read to update themselves are
+#                    replaced on the pre-release tagged `updates` (job `feed`), which
+#                    is the step that makes installed apps update. Publishing the
+#                    draft is a separate step after that.
+#   a practice run   "Run workflow" on a branch (workflow_dispatch). The same build,
+#                    signing, notarization, disk images and Intel check, behind the
+#                    first approval only, but nothing is published: the disk images go
+#                    to a DRAFT release named practice-<version>-run<number> (a draft
+#                    is seen only by people with write access; its tag is not made
+#                    until a draft is published), and the run's summary says where.
+#                    The `updates` release is never read or changed: `feed` does not
+#                    run outside a tag push, and the script that touches it refuses
+#                    any other event too.
+#
+# No build output is kept as a workflow artifact (anyone signed in to GitHub can
+# download one from a public repository). The four update files pass from `sign` to
+# `intel-check` and `feed` through a staging draft release (staging-<run id>), seen only
+# by people with write access, that the last job deletes; their hashes pass as a job
+# output and are checked at every step. The apps are built inside `sign`, after the
+# first approval, so they pass through no other place.
+#
+# Secrets are read only from the `release` environment's secrets, by the steps that
+# need them, as environment variables of that step: the certificate (base64 of the
+# .p12) FACILITATOR_CERT_P12_BASE64 and its password FACILITATOR_CERT_PASSWORD, a
+# password for the temporary keychain FACILITATOR_KEYCHAIN_PASSWORD, the App Store
+# Connect API key file's text FACILITATOR_NOTARY_KEY, its key id
+# FACILITATOR_NOTARY_KEY_ID and the issuer id FACILITATOR_NOTARY_ISSUER. Nothing
+# prints them; the certificate file and the key file are written under RUNNER_TEMP
+# and removed, with the keychain, in a final step that always runs. The workflow's
+# token is passed only to the steps that write a release (GH_TOKEN of that step),
+# never to a build tool, and every checkout leaves no credentials in the clone.
+# Setup by hand, and the first run's unknowns: desktop/electron/README.md, "Releasing
+# on GitHub". Every action is pinned by commit hash, as tests.yml does.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+# One release at a time; a newer one never cancels one that is signing
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # a practice run is anything that is not a push of a tag
+  PRACTICE: ${{ github.event_name != 'push' }}
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Whole history and every tag: the signature check needs the commits since
+          # the previous release and that release's own tag
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+
+      - name: Check the tagged commit is signed and the tag is the version
+        if: ${{ env.PRACTICE == 'false' }}
+        # The same check `facilitator update` makes, through its internal command:
+        # signed by a key the previous release's list holds, and the tag equals the
+        # version label in app/index.html
+        run: |
+          set -euo pipefail
+          uv python install --no-bin 3.14
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          uv run --no-project --python 3.14 python -I app/facilitator _release-check "$GITHUB_SHA" --tag "$GITHUB_REF_NAME"
+
+      - name: Practice run, signature check (reported, not enforced)
+        if: ${{ env.PRACTICE == 'true' }}
+        run: |
+          set -uo pipefail
+          uv python install --no-bin 3.14
+          uv run --no-project --python 3.14 python -I app/facilitator _release-check "$GITHUB_SHA" \
+            || echo "::warning::This commit is not one a real release could be made from (see the line above). A practice run goes on."
+          exit 0
+
+      - name: Read the version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/.*id="npversion">v\([0-9][0-9.]*\)<.*/\1/p' app/index.html | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version label in app/index.html"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  sign:
+    needs: check
+    runs-on: macos-latest
+    # First approval: stops here until the reviewer of the `release` environment
+    # approves; the secrets are not readable before that, and nothing is built
+    environment: release
+    timeout-minutes: 240
+    permissions:
+      # makes drafts; the token itself reaches only the steps that name it
+      contents: write
+    outputs:
+      staging: ${{ steps.staging.outputs.id }}
+      sums: ${{ steps.gather.outputs.sums }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+
+      - name: Delete staging drafts that an earlier run left behind
+        # a run whose `feed` failed keeps its draft so that job can be re-run; one
+        # older than 14 days is past any re-run and goes. Only drafts named staging-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/staging.py sweep --repo "$GITHUB_REPOSITORY" --days 14
+
+      - name: Install the app's tools
+        run: npm --prefix desktop/electron ci --ignore-scripts --no-audit --no-fund
+
+      - name: Fetch Electron for both chips
+        run: |
+          set -euo pipefail
+          npm --prefix desktop/electron run fetch-electron
+          npm --prefix desktop/electron run fetch-electron -- --arch x64
+
+      - name: Build the app for both chips (no identity yet)
+        run: |
+          set -euo pipefail
+          npm --prefix desktop/electron run build:release -- --arch arm64
+          npm --prefix desktop/electron run build:release -- --arch x64
+
+      - name: Put the certificate in a temporary keychain
+        env:
+          CERT_P12_BASE64: ${{ secrets.FACILITATOR_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.FACILITATOR_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.FACILITATOR_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/release-signing.keychain-db"
+          # what the search list was, to put it back at the end
+          security list-keychains -d user | tr -d '"' | xargs > "$RUNNER_TEMP/keychains-before"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$keychain" > /dev/null
+          # codesign finds an identity only in a keychain on the search list
+          security list-keychains -d user -s "$keychain" $(cat "$RUNNER_TEMP/keychains-before")
+          # the identity by its full name: the release build treats any other form
+          # as a stand-in. It is a certificate's public name, not a secret
+          names=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) [0-9A-F]* "\(Developer ID Application: .*\)"$/\1/p')
+          [ "$(printf '%s\n' "$names" | grep -c .)" -eq 1 ] || { echo "::error::the keychain must hold exactly one Developer ID Application identity"; exit 1; }
+          echo "FACILITATOR_SIGN_IDENTITY=$names" >> "$GITHUB_ENV"
+          echo "FACILITATOR_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Write the notary key to a temporary file
+        env:
+          NOTARY_KEY: ${{ secrets.FACILITATOR_NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          ( umask 077; printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8" )
+          echo "FACILITATOR_NOTARY_KEY=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_ENV"
+
+      - name: Sign, notarize and package both chips
+        env:
+          FACILITATOR_NOTARY_KEY_ID: ${{ secrets.FACILITATOR_NOTARY_KEY_ID }}
+          FACILITATOR_NOTARY_ISSUER: ${{ secrets.FACILITATOR_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          for arch in arm64 x64; do
+            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app"
+          done
+
+      - name: Remove the keychain and the key files
+        # as soon as signing is done, so nothing after this step can reach them
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" 2>/dev/null || true
+          [ -f "$RUNNER_TEMP/keychains-before" ] && security list-keychains -d user -s $(cat "$RUNNER_TEMP/keychains-before") || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/keychains-before"
+
+      - name: Gather the files
+        id: gather
+        run: |
+          set -euo pipefail
+          mkdir -p files/disk-images files/updates
+          cp "desktop/electron/out/dist-arm64/Facilitator-$VERSION.dmg" "desktop/electron/out/dist-x64/Facilitator-$VERSION-intel.dmg" files/disk-images/
+          for arch in arm64 x64; do
+            cp "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.zip" "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.json" files/updates/
+          done
+          # the build's own hashes of the four update files, which the later jobs
+          # compare with what they receive and with what GitHub serves
+          ( cd files/updates && shasum -a 256 Facilitator-darwin-*.zip Facilitator-darwin-*.json > SHA256SUMS )
+          cat files/updates/SHA256SUMS
+          { echo "sums<<SUMS_END"; cat files/updates/SHA256SUMS; echo "SUMS_END"; } >> "$GITHUB_OUTPUT"
+          ls -l files/disk-images files/updates
+
+      - name: Staging draft for the update files
+        id: staging
+        # seen only by people with write access; the last job deletes it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(python3 -I .github/scripts/staging.py create --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --name "staging-$GITHUB_RUN_ID")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          python3 -I .github/scripts/staging.py upload --repo "$GITHUB_REPOSITORY" --id "$id" \
+            files/updates/Facilitator-darwin-arm64.zip files/updates/Facilitator-darwin-arm64.json \
+            files/updates/Facilitator-darwin-x64.zip files/updates/Facilitator-darwin-x64.json
+
+      - name: Draft release for the tag, with the two disk images
+        if: ${{ env.PRACTICE == 'false' }}
+        # A draft only people with write access see, until it is published; empty
+        # notes (the notes are written by hand)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" \
+            "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
+          {
+            echo "### Release $GITHUB_REF_NAME"
+            echo "A draft with the two disk images is waiting: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            echo "The Intel check runs next. Then the run waits for the second approval, which makes installed apps update."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Practice run, a draft with the two disk images
+        if: ${{ env.PRACTICE == 'true' }}
+        # Nothing public: a draft release (seen only by people with write access;
+        # its tag is not made until a draft is published), never `updates`
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="practice-$VERSION-run$GITHUB_RUN_NUMBER"
+          gh release create "$name" --draft --target "$GITHUB_SHA" --title "Practice build $VERSION (run $GITHUB_RUN_NUMBER)" \
+            --notes "A practice build, signed and notarized as a release is. Not for release: delete this draft when done." \
+            "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
+          {
+            echo "### Practice build $VERSION"
+            echo "Not published and the \`updates\` release was not touched."
+            echo "Download the two disk images from the draft release \`$name\`, under Releases on the repository page (only people with write access see drafts):"
+            echo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            echo "Delete the draft when the testing is done."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  intel-check:
+    needs: sign
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      # reads the staging draft, which only people with write access can see
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the signed Intel zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files
+
+      - name: Unpack the signed Intel app and check it
+        # The signed zip, not the unsigned build: Gatekeeper refuses an app Apple
+        # has not notarized
+        env:
+          SUMS: ${{ needs.sign.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > files/SHA256SUMS
+          ( cd files && shasum -a 256 -c SHA256SUMS )
+          mkdir check
+          ditto -x -k files/Facilitator-darwin-x64.zip check
+          app="$PWD/check/Facilitator.app"
+          [ "$(uname -m)" = x86_64 ]
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+          xcrun stapler validate "$app"
+          "$app/Contents/Resources/python/bin/python3.14" -I -c "import uvicorn, starlette, anyio, cryptography.hazmat.primitives.asymmetric.ec, http_ece, dateutil.rrule, ssl, sqlite3; print('imports ok')"
+
+  feed:
+    # Real releases only: this job replaces what installed apps read. It waits for
+    # the second approval, and runs after the draft with the two disk images exists
+    # and the Intel check has passed
+    if: ${{ github.event_name == 'push' }}
+    needs: [sign, intel-check]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      # reads the staging draft; makes `updates` the first time and replaces its files
+      contents: write
+    concurrency:
+      group: updates-feed
+      cancel-in-progress: false
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the update files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files
+
+      - name: Replace the four update files, zips first and the update files last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMS: ${{ needs.sign.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > files/SHA256SUMS
+          python3 -I .github/scripts/replace_updates.py --repo "$GITHUB_REPOSITORY" --dir files --sums files/SHA256SUMS \
+            --zip Facilitator-darwin-arm64.zip --zip Facilitator-darwin-x64.zip \
+            --feed Facilitator-darwin-arm64.json --feed Facilitator-darwin-x64.json
+
+  cleanup:
+    # Deletes the staging draft once `feed` has succeeded, or when `feed` did not
+    # run (a practice run, or a run that stopped before it: skipped). It keeps the
+    # draft when `feed` failed or was cancelled, so "Re-run failed jobs" can finish
+    # the swap from the same files; `feed` skips what is already in place. An
+    # abandoned draft is swept by a later run's `sign`.
+    if: ${{ always() && needs.sign.outputs.staging != '' && (needs.feed.result == 'success' || needs.feed.result == 'skipped') }}
+    needs: [sign, intel-check, feed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/staging.py delete --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}"

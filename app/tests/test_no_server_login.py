@@ -68,7 +68,7 @@ SSH_SETUP = re.compile(r"BatchMode|ControlMaster|ControlPath|ControlPersist|Prox
 
 
 # The one login program named, and the one line it is named on: `facilitator
-# update` finds ssh-keygen and hands it to git as the checker of release
+# update` (and the release job's `_release-check`) finds ssh-keygen and hands it to git as the checker of release
 # signatures (gpg.ssh.program, for git verify-commit), which reads a signature
 # and a list of keys and logs in to nothing. test_ssh_keygen_only_checks_signatures
 # holds it to that.
@@ -104,8 +104,13 @@ class NoLogin(unittest.TestCase):
             "def newest_signed(before, tip, signers, keygen):",
             'fixed = ["gpg.format=ssh", f"gpg.ssh.allowedSignersFile={listed}", f"gpg.ssh.program={keygen}",',
             SIGNATURE_CHECKER[1],
+            "return keygen",
+            "keygen = find_keygen()",
             "if not keygen:",
             "taken, waiting = newest_signed(before, tip, signers, keygen)",
+            "keygen = find_keygen()",
+            "if not keygen:",
+            "taken, _ = newest_signed(base, commit, signers, keygen)",
         ])
         self.assertIn('if run_git(*check, "verify-commit", commit).returncode == 0:', cli.read_text())
 
