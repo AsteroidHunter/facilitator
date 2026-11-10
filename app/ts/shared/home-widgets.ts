@@ -65,19 +65,20 @@
 //            stays there as new days arrive or the window is resized
 //   limits   a second, shorter panel of the same make: one row for each plan
 //            window GET /limits has a number for, Claude 5-hour, Claude
-//            weekly, Codex 5-hour, Codex weekly, each a name, a bar and the
-//            percent used, and under them, small and faint, when the numbers
-//            were taken ("Last updated: 3 mins ago"). The bars are drawn in the
-//            token chart's own colours: the line's daily colour filled into a
-//            track of the heatmap's lightest tint. The last answer is kept in
-//            this browser and drawn the moment the box is made, before the
-//            route has answered; the answer that follows moves the bars and
-//            the numbers where they differ, on the same nodes, so nothing
-//            jumps. The box is only as tall as its heading, its rows and its
-//            line, with a small gap under the heading, so it opens at its
-//            finished height from the kept answer and changes height only when
-//            the number of rows does. With no saved reading a quiet loading or
-//            empty message takes the room of one row
+//            weekly, Claude Fable weekly, Codex 5-hour, Codex weekly, each a
+//            name, a bar and the percent used, and under them, small and
+//            faint, when the numbers were taken ("Last updated: 3 mins ago").
+//            The bars are drawn in the token chart's own colours: the line's
+//            daily colour filled into a track of the heatmap's lightest tint.
+//            The last answer is kept in this browser and drawn the moment the
+//            box is made, before the route has answered; the answer that
+//            follows moves the bars and the numbers where they differ, on the
+//            same nodes, so nothing jumps. The box is only as tall as its
+//            heading, its rows and its line, with a small gap under the
+//            heading, so it opens at its finished height from the kept answer
+//            and changes height only when the number of rows does. With no
+//            saved reading a quiet loading or empty message takes the room of
+//            one row
 //
 // Each widget is a function of (element, days) that draws into the element
 // it is given and owns nothing outside it, so either can later sit in a shared
@@ -142,7 +143,7 @@
     if (!successful(answer)) return false;
     if (Object.keys(answer).some(key => !["claude", "codex", "fetched", "now", "refreshing"].includes(key))) return false;
     return ["claude", "codex"].every(tool => answer[tool] == null || (record(answer[tool]) &&
-      ["five_hour", "weekly"].every(span => answer[tool][span] == null ||
+      ["five_hour", "weekly", "fable"].every(span => answer[tool][span] == null ||
         (record(answer[tool][span]) && Number.isFinite(answer[tool][span].used)))));
   }
   function readCache<A>(store: Storage | null | undefined, key: string, valid: (answer: A) => unknown): { at: number | null; answer: A } | null {
@@ -2323,9 +2324,10 @@
 
   // ---- the limits box ------------------------------------------------------
   // the plan windows GET /limits can answer with, in the order they are shown:
-  // the tool, the window and the words on the row
-  const LIMIT_ROWS: ["claude" | "codex", "five_hour" | "weekly", string][] = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
-                      ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
+  // the tool, the window and the words on the row. fable is Claude's weekly
+  // Fable limit, there only for a plan that has one
+  const LIMIT_ROWS: ["claude" | "codex", "five_hour" | "weekly" | "fable", string][] = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
+                      ["claude", "fable", "Claude Fable weekly"], ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
   // the bars wear the chart's colours: the daily line's colour for the fill and
   // the heatmap's second tint for the track
   const LIMIT_FILL = LINE, LIMIT_TRACK = PALETTE[2];

@@ -1,15 +1,16 @@
 // the limits box on a page that has just been opened, with nothing replaced in
 // the browser: the page asks the board's own GET /limits, which starts a fake
-// `codex` that answers after a pause (a real one takes a second or two) and
-// reads a claude-limits.json. A first press of the house with no reload, a press
-// again after a project tab, and a load straight onto home each show every row,
-// on the board and on the phone. Every number is invented.
+// `codex`, set where Facilitator's own copy goes, that answers after a pause (a
+// real one takes a second or two) and reads a claude-limits.json. A first press
+// of the house with no reload, a press again after a project tab, and a load
+// straight onto home each show every row, on the board and on the phone. Every
+// number is invented.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { launch }: import("./resp-harness.cts").Api = require("./resp-harness.cts");
-const { installCodex, codexReply, windowOf }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
+const { installCopy, codexReply, windowOf }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;
 const MAC = { width: 1512, height: 982 };
@@ -21,11 +22,15 @@ const ROWS = ["Claude 5-hour 18%", "Claude weekly 47%", "Codex 5-hour 32%", "Cod
 async function coldBoard() {
   const fx = await launch({ files: ["home-widgets.js", "home-widgets.css", "tokens.py", "limits.py"], onlyBin: true });
   try {
-    installCodex(fx.binDir, { reply: codexReply({ five: windowOf(32, 300, FUTURE), week: windowOf(61, 10080, FUTURE) }) });
-    fs.renameSync(path.join(fx.binDir, "codex"), path.join(fx.binDir, "codex-real"));
-    fs.writeFileSync(path.join(fx.binDir, "codex"),
-      `#!/bin/sh\n/bin/sleep 1\nexec "${path.join(fx.binDir, "codex-real")}" "$@"\n`);
-    fs.chmodSync(path.join(fx.binDir, "codex"), 0o755);
+    const pinned = path.join(fx.fixtureDir, "agent_operator", "agents", "codex");
+    fs.mkdirSync(pinned, { recursive: true });
+    fs.copyFileSync(path.join(__dirname, "..", "agent_operator", "agents", "codex", "package-lock.json"), path.join(pinned, "package-lock.json"));
+    const bin = installCopy(path.join(fx.fixtureDir, "..", "data", "operator"), { code: fx.fixtureDir,
+      reply: codexReply({ five: windowOf(32, 300, FUTURE), week: windowOf(61, 10080, FUTURE) }) }).folder;
+    fs.renameSync(path.join(bin, "codex"), path.join(bin, "codex-real"));
+    fs.writeFileSync(path.join(bin, "codex"),
+      `#!/bin/sh\n/bin/sleep 1\nexec "${path.join(bin, "codex-real")}" "$@"\n`);
+    fs.chmodSync(path.join(bin, "codex"), 0o755);
     fs.writeFileSync(path.join(fx.fixtureDir, "..", "data", "claude-limits.json"), JSON.stringify({
       five_hour: { used_percentage: 18, resets_at: FUTURE }, seven_day: { used_percentage: 47, resets_at: FUTURE } }));
     await fx.makeProject("second");

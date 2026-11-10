@@ -64,8 +64,9 @@ gives in the program's table entry:
                            value]}, what being model, mode or effort
   FAKE_ACP_RATE_LIMITS     a JSON list of rate_limit_info objects: each goes out as a usage_update
                            whose _meta "_claude/rateLimit" holds it, after the turn's own usage
-                           report, as the Claude agent sends the plan limits: both windows
-                           under unifiedWindows.five_hour and .seven_day, each {utilization
+                           report, as the Claude agent sends the plan limits: the windows
+                           under unifiedWindows.five_hour, .seven_day and
+                           .seven_day_overage_included (the Fable limit), each {utilization
                            (a fraction), resetsAt (seconds)}
   FAKE_ACP_MODES           how it takes modes: "no-auto" offers no auto mode (session/set_mode
                            with auto is an error); "accept-edits" offers auto but puts the session

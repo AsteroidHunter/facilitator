@@ -369,20 +369,25 @@ class Client(FakeAgent):
         return json.loads(self.path.read_text()) if self.path.exists() else None
 
     @staticmethod
-    def info(five=None, week=None):
+    def info(five=None, week=None, fable=None):
         """A rate_limit_info as Claude Code sends it: the windows only under unifiedWindows."""
         windows = {}
         if five is not None:
             windows["five_hour"] = five
         if week is not None:
             windows["seven_day"] = week
+        if fable is not None:
+            windows["seven_day_overage_included"] = fable
         return {"status": "allowed", "unifiedWindows": windows}
 
     F5 = {"utilization": 0.38, "resetsAt": 1788992400}
     F7 = {"utilization": 0.1, "resetsAt": 1789592400}
+    FF = {"utilization": 0.215, "resetsAt": 1789592400}
     FIVE = info.__func__(F5)          # one window
     WEEK = info.__func__(None, F7)
     BOTH = info.__func__(F5, F7)
+    ALL = info.__func__(F5, F7, FF)
+    ULTRA = info.__func__(None, F7, FF)     # an Ultra plan has no five hour window
 
     def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_shape_the_home_page_reads(self):
         # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
@@ -397,6 +402,56 @@ class Client(FakeAgent):
                          {"used": 38, "resets": 1788992400})
         self.assertEqual(limits.read_claude(self.path)["five_hour"], {"used": 38, "resets": 1788992400})
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
+
+    def test_the_fable_window_is_written_beside_the_other_two(self):
+        self.assertEqual(self.limits(self.ALL), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        import limits       # what the home page reads from it
+        self.assertEqual(limits.read_claude(self.path)["fable"], {"used": 21.5, "resets": 1789592400})
+
+    def test_a_window_an_update_with_the_weekly_window_leaves_out_is_marked_until_one_carries_it(self):
+        self.limits(self.BOTH)
+        self.assertEqual(self.limits(self.ULTRA), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # the Fable window too, and a mark stays through the next update that leaves it out
+        self.assertEqual(self.limits(self.WEEK), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400, "left_out": True}})
+        # an update that carries a window writes it afresh, with no mark
+        self.assertEqual(self.limits(self.ALL), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+
+    def test_only_an_update_carrying_the_weekly_window_marks_one_and_only_a_window_it_lacks(self):
+        self.limits(self.BOTH)
+        # no weekly window: nothing is marked
+        self.assertEqual(self.limits(self.info(None, None, self.FF)), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # a five hour window that is there but cannot be read is not one left out
+        self.assertEqual(self.limits(self.info({"utilization": "0.4", "resetsAt": 1}, self.F7, self.FF)), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # nor is a window the file never held: there is nothing to mark
+        self.path.unlink()
+        self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_a_file_an_older_operator_wrote_is_read_and_kept(self):
+        path = self.dir / "claude-limits.json"
+        path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5},
+                                    "seven_day": {"used_percentage": 9, "resets_at": 6}}))
+        self.assertEqual(self.limits(self.info(None, None, self.FF)), {
+            "five_hour": {"used_percentage": 7, "resets_at": 5},
+            "seven_day": {"used_percentage": 9, "resets_at": 6},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
 
     def test_the_other_window_is_kept_when_one_updates(self):
         self.assertEqual(self.limits(self.BOTH)["seven_day"]["used_percentage"], 10)
@@ -468,7 +523,8 @@ class Client(FakeAgent):
         path.write_text("not json")
         self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
         path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5}, "other": 1}))
-        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5},
+        # kept, and marked: the update carried the weekly window and not this one
+        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5, "left_out": True},
                                                   "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
 
     def test_the_limit_is_written_with_no_turn_open_and_not_for_another_session_or_a_replay(self):
