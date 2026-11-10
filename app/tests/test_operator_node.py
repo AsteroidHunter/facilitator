@@ -440,7 +440,7 @@ class Lookup(unittest.TestCase):
             (home / fetch.NODE_STAMP).write_text(sums["%s-%s" % machine] + "\n")
             places = agents.node_places(env, node_from=operator)
             self.assertEqual(places, [str(home / "bin" / "node")])     # no other Node follows it
-            self.assertEqual(agents.node_places(env)[0], "/named/node")     # the Mac's lookup is as it was
+            self.assertEqual(agents.node_places(env), ["/named/node"])     # off a server, the named node alone
 
 
     def test_a_server_with_no_downloaded_node_starts_no_agent_and_never_falls_back(self):
@@ -451,7 +451,7 @@ class Lookup(unittest.TestCase):
             node.chmod(0o755)
             env = {"HOME": folder, "PATH": str(node.parent), "FACILITATOR_NODE": str(node)}
             self.assertEqual(agents.find_node(20, env, node_from=Path(folder) / "operator")[0], None)
-            self.assertEqual(agents.find_node(20, env)[0], str(node))     # the Mac's lookup is unchanged
+            self.assertEqual(agents.find_node(20, env)[0], str(node))     # off a server, the named node
             with self.assertRaisesRegex(agents.AgentUnavailable, "Node 22 is not downloaded yet."):
                 agents.launch_from("claude", environ=env, folder=Path(folder) / "operator", node_from=Path(folder) / "operator")
 

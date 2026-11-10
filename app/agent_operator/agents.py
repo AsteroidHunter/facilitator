@@ -93,14 +93,10 @@ the Node that is missing.
 
 On a paired server the only Node is the one it downloaded (fetch.install_node, in
 the operator folder's node/, only when its stamp says it came from the pinned
-tarball); none of the places below are tried, and none at all until it is there.
-On the Mac, Node is the first of these whose major version is at least the entry's
-node: FACILITATOR_NODE, /opt/homebrew/opt/node@22/bin/node,
-/usr/local/opt/node@22/bin/node, the newest ~/.nvm/versions/node/v22.*/bin/node,
-/opt/homebrew/bin/node, /usr/local/bin/node, then each node on PATH. The fixed
-places come before PATH because the Mac app starts the operator with a short
-fixed PATH, and Homebrew's node@22 is keg-only, so no PATH holds it unless it
-was linked by hand.
+tarball), and none at all until it is there. On the Mac the app's agent host
+runs every agent, and no Node of the Mac's is looked for: a program is started
+as a child process there only by the tests and the live runs, on the Node they
+name in FACILITATOR_NODE.
 
 The installed package is the operator folder's agents/<agent>/<pin>, pin being
 the first PIN_CHARS hex digits of the pinned lockfile's SHA-256, when its stamp
@@ -146,7 +142,6 @@ itself cannot start (lanes.py). Its kind says which step refused: "node",
 Runs on python3 3.7 and newer, standard library only."""
 
 import fcntl
-import glob
 import hashlib
 import json
 import os
@@ -216,11 +211,6 @@ LATE_WAKE = "wake"          # late_work: the agent is sent a message when work e
 UNREAD = "could not be read"        # in a sign-in reader's answer when it could not tell, rather than said no
 CODEX_SIGNED_IN = "Logged in using ChatGPT"     # the line `codex login status` gives for a ChatGPT sign-in
 
-# where Node is looked for after FACILITATOR_NODE and before PATH, in order; NVM_NODE is
-# inside the home folder and stands for the newest of its matches
-NVM_NODE = ".nvm/versions/node/v22.*/bin/node"
-NODE_PLACES = ("/opt/homebrew/opt/node@22/bin/node", "/usr/local/opt/node@22/bin/node", NVM_NODE,
-               "/opt/homebrew/bin/node", "/usr/local/bin/node")
 NODE_SECONDS = 15           # a node's answer to --version
 PACKAGE_FILES = ("package.json", "package-lock.json")
 STAMP = "installed-lock.sha256"     # in an install folder: the SHA-256 of the lockfile it was installed from
@@ -258,40 +248,17 @@ class AgentUnavailable(Exception):
 
 # ---- Node ---------------------------------------------------------------------------
 
-def _version_key(path):
-    found = re.search(r"/v(\d+)\.(\d+)\.(\d+)/bin/node$", path)
-    return tuple(int(n) for n in found.groups()) if found else (0, 0, 0)
-
-
-def node_places(environ=None, root=None, node_from=None):
-    """Every node to try, in order, each once. root stands for / in the fixed
-    places (a test passes a scratch tree); the home folder is the environment's
-    HOME. node_from is the operator folder of a paired server: its own downloaded
-    Node (fetch.node_program) is the only one, and none at all until it is there."""
-    env = os.environ if environ is None else environ
-    top = Path(root) if root is not None else Path("/")
-    home = env.get("HOME") or os.path.expanduser("~")
-    places = []
+def node_places(environ=None, node_from=None):
+    """The node to try, as a list of none or one. node_from is the operator
+    folder of a paired server: its own downloaded Node (fetch.node_program), and
+    none until it is there. Anywhere else, the node a test or a live run names
+    in FACILITATOR_NODE; no other is looked for."""
     if node_from is not None:
         own = fetch.node_program(node_from)
         return [str(own)] if own is not None else []
+    env = os.environ if environ is None else environ
     named = (env.get("FACILITATOR_NODE") or "").strip()
-    if named:
-        places.append(named)
-    for place in NODE_PLACES:
-        if place == NVM_NODE:
-            places.extend(sorted(glob.glob(os.path.join(home, NVM_NODE)), key=_version_key, reverse=True))
-        else:
-            places.append(str(top / place.lstrip("/")))
-    for folder in (env.get("PATH") or os.defpath).split(os.pathsep):
-        if folder:
-            places.append(os.path.join(folder, "node"))
-    seen, out = set(), []
-    for place in places:
-        if place not in seen:
-            seen.add(place)
-            out.append(place)
-    return out
+    return [named] if named else []
 
 
 def node_major(node):
@@ -305,11 +272,11 @@ def node_major(node):
     return int(found.group(1)) if found else None
 
 
-def find_node(floor, environ=None, root=None, node_from=None):
+def find_node(floor, environ=None, node_from=None):
     """(the path of the first node whose major version is at least floor, or
     None; what was seen of the others, a list of (path, major or None))."""
     seen = []
-    for place in node_places(environ, root, node_from):
+    for place in node_places(environ, node_from):
         if not (os.path.isfile(place) and os.access(place, os.X_OK)):
             continue
         major = node_major(place)
@@ -319,7 +286,6 @@ def find_node(floor, environ=None, root=None, node_from=None):
     return None, seen
 
 
-NODE_FIX = "Install Node %s: run brew install node@%s."     # Homebrew's node@N is among the places looked in
 # on a paired server, whose agents run only on the Node it downloaded (node_from): that Node not
 # there yet, its download failed (the server's operator fills in the reason, lanes.py), and the
 # Node there that does not run. NODE_SERVER in the last two is the server's name, filled in the same
@@ -342,17 +308,17 @@ def _server_node(seen):
 
 
 def _no_node(label, floor, seen, several=False):
-    """The refusal for no Node new enough: what was found, and the command that
-    installs one where it is looked for. several: label names more than one agent."""
+    """The refusal for no Node new enough off the app's agent host and off a
+    paired server, where only the node named in FACILITATOR_NODE is used (tests
+    and live runs). several: label names more than one agent."""
     majors = [m for _, m in seen if m is not None]
     if majors:
-        found = "this machine has Node %s" % max(majors)
+        found = "the node named in FACILITATOR_NODE is Node %s" % max(majors)
     elif seen:
         found = "the node at %s did not say its version" % seen[0][0]
     else:
-        found = "there is no node on this machine"
-    return "%s %s Node %s or newer, and %s. %s" % (label, "need" if several else "needs", floor, found,
-                                                   NODE_FIX % (floor, floor))
+        found = "no node is found where FACILITATOR_NODE points"
+    return "%s %s Node %s or newer, and %s." % (label, "need" if several else "needs", floor, found)
 
 
 # ---- the installed package ------------------------------------------------------------
@@ -673,20 +639,19 @@ def server_words(text, name, programs=None):
 
 # ---- starting -------------------------------------------------------------------------
 
-def launch(name, table=None, environ=None, base=None, folder=None, root=None, node_from=None):
+def launch(name, table=None, environ=None, base=None, folder=None, node_from=None):
     """What it takes to start the agent called name: (argv, extra environment).
     folder is the operator's own folder, which an npm package is installed into
     when it is not installed yet; base is where the table's relative paths start
-    (this folder by default); root stands for / where Node is looked for (a test
-    passes a scratch tree). Raises AgentUnavailable, with the reason in plain
+    (this folder by default). Raises AgentUnavailable, with the reason in plain
     words, when the name is not in the table, Node is missing or too old, the
     program is not installed and cannot be, Claude Code is not signed in with a
     Claude plan, or Codex is not signed in with ChatGPT."""
-    argv, env, _ = launch_from(name, table, environ, base, folder, root, node_from=node_from)
+    argv, env, _ = launch_from(name, table, environ, base, folder, node_from=node_from)
     return argv, env
 
 
-def launch_from(name, table=None, environ=None, base=None, folder=None, root=None, host=False, node_from=None):
+def launch_from(name, table=None, environ=None, base=None, folder=None, host=False, node_from=None):
     """launch's (argv, extra environment) and the folder the program is
     started from: the folder its package is installed in, or None for a
     program that is not an npm package. The operator keeps that folder while
@@ -703,7 +668,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, root=Non
     argv, extra = [], {}
     node = where = None
     if entry.get("node") and not host:
-        node, seen = find_node(entry["node"], environ, root, node_from)
+        node, seen = find_node(entry["node"], environ, node_from)
         if node is None and node_from is not None:
             # never the Mac's words, which name a Node a server never uses
             raise AgentUnavailable(_server_node(seen), "node")
@@ -864,7 +829,7 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
-def choose(table=None, environ=None, base=None, folder=None, root=None, host=False, node_from=None):
+def choose(table=None, environ=None, base=None, folder=None, host=False, node_from=None):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
     installed yet and reads its sign-in; host and node_from as there). Raises
@@ -876,7 +841,7 @@ def choose(table=None, environ=None, base=None, folder=None, root=None, host=Fal
     reasons = []
     for name in wanted_names(known, folder):
         try:
-            launch_from(name, known, environ, base, folder, root, host, node_from=node_from)
+            launch_from(name, known, environ, base, folder, host, node_from=node_from)
             return name
         except AgentUnavailable as refused:
             reasons.append((name, known[name].get("label") or name, refused))
@@ -888,7 +853,7 @@ def choose(table=None, environ=None, base=None, folder=None, root=None, host=Fal
     kinds = {refused.kind for _, _, refused in reasons}
     if kinds == {"node"}:
         floor = max(known[name]["node"] for name, _, _ in reasons)
-        _, seen = find_node(floor, environ, root, node_from)
+        _, seen = find_node(floor, environ, node_from)
         if node_from is not None:
             raise AgentUnavailable(_server_node(seen), "node")
         raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,

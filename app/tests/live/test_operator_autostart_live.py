@@ -85,7 +85,7 @@ class AutostartLive(unittest.TestCase):
     def setUpClass(cls):
         node, _ = agents.find_node(agents.KNOWN["claude"]["node"])
         if node is None:
-            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer: name one in FACILITATOR_NODE"
                                     % agents.KNOWN["claude"]["node"])
 
     def test_a_card_and_then_a_reminder_start_the_agent_on_one_conversation(self):

@@ -116,27 +116,25 @@ class Table(unittest.TestCase):
         self.assertEqual(sorted(agents.KNOWN), ["claude", "codex"])
 
     def scratch(self, **env):
-        """An environment and a root for / with no node anywhere but where env says
-        (test_operator_agents.py covers where Node is looked for)."""
-        return dict(env, PATH=str(self.dir / "empty"), HOME=str(self.dir)), self.dir / "root"
+        """An environment with no node anywhere but where env says (test_operator_agents.py
+        covers which node is used)."""
+        return dict(env, PATH=str(self.dir / "empty"), HOME=str(self.dir))
 
     def test_node_missing_or_too_old_is_refused_by_name(self):
         (self.dir / "p.js").write_text("")
         table = {"x": {"label": "Agent X", "node": 22, "program": str(self.dir / "p.js")}}
-        with self.assertRaisesRegex(agents.AgentUnavailable, "Agent X needs Node 22 or newer, and there is no node"):
-            environ, root = self.scratch(FACILITATOR_NODE=str(self.dir / "nowhere"))
-            agents.launch("x", table, environ=environ, root=root)
-        with self.assertRaisesRegex(agents.AgentUnavailable, "this machine has Node 18"):
-            environ, root = self.scratch(FACILITATOR_NODE=self.node("v18.19.0"))
-            agents.launch("x", table, environ=environ, root=root)
-        environ, root = self.scratch(FACILITATOR_NODE=self.node("v22.1.0"))
-        argv, _ = agents.launch("x", table, environ=environ, root=root)
+        with self.assertRaisesRegex(agents.AgentUnavailable,
+                                    "Agent X needs Node 22 or newer, and no node is found where FACILITATOR_NODE"):
+            agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=str(self.dir / "nowhere")))
+        with self.assertRaisesRegex(agents.AgentUnavailable, "the node named in FACILITATOR_NODE is Node 18"):
+            agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=self.node("v18.19.0")))
+        argv, _ = agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=self.node("v22.1.0")))
         self.assertEqual(argv, [str(self.dir / "node"), str(self.dir / "p.js")])
 
     def test_a_program_not_installed_with_no_folder_to_install_it_into_is_refused(self):
-        environ, root = self.scratch(FACILITATOR_NODE=self.node("v22.1.0"))
+        environ = self.scratch(FACILITATOR_NODE=self.node("v22.1.0"))
         with self.assertRaisesRegex(agents.AgentUnavailable, r"^Claude Code is not installed here\.$"):
-            agents.launch("claude", environ=environ, base=self.dir, root=root)
+            agents.launch("claude", environ=environ, base=self.dir)
 
 
 class Model(unittest.TestCase):

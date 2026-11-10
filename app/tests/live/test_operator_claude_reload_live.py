@@ -87,7 +87,7 @@ class ReloadLive(unittest.TestCase):
     def setUpClass(cls):
         node, _ = agents.find_node(agents.KNOWN["claude"]["node"])
         if node is None:
-            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer: name one in FACILITATOR_NODE"
                                     % agents.KNOWN["claude"]["node"])
 
     def test_an_agent_brought_back_after_the_operator_restarts_remembers_its_conversation(self):

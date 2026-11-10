@@ -91,9 +91,10 @@ class Owner:
 
 def guard_environment():
     """This process's environment as the app's guard gives it to the operator:
-    PATH is the guard's fixed one, and no Node is named."""
+    PATH is the guard's fixed one. Off the app's agent host the only Node is the
+    one FACILITATOR_NODE names, which a live run names."""
     fixed = re.search(r'^FIXED_PATH = "([^"]+)"$', GUARD.read_text(), re.M).group(1)
-    environ = {k: v for k, v in os.environ.items() if k != "FACILITATOR_NODE"}
+    environ = dict(os.environ)
     environ["PATH"] = fixed
     return environ
 
@@ -118,7 +119,7 @@ class ClaudeLive(unittest.TestCase):
         cls.environ = guard_environment()
         node, _ = agents.find_node(agents.KNOWN["claude"]["node"], cls.environ)
         if node is None:
-            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer: name one in FACILITATOR_NODE"
                                     % agents.KNOWN["claude"]["node"])
 
     def test_one_card_answered_by_claude_on_haiku(self):

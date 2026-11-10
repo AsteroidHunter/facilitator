@@ -4,10 +4,11 @@ real Node, network or Claude Code is used; the download (fetch.py, tested in
 test_operator_fetch.py) is stood in for by a fake that makes the files a real one
 would.
 
-  node      Node is looked for in its fixed order, before PATH; a Node too old,
-            or one that does not say its version, is passed over;
-            FACILITATOR_NODE wins; none found is refused in a plain sentence
-            that names the command installing one
+  node      off the app's agent host and off a paired server, the only Node is
+            the one FACILITATOR_NODE names (tests and live runs): no place on
+            the Mac is looked in, Homebrew's, nvm's and PATH's included; a Node
+            too old, or one that does not say its version, is refused in a plain
+            sentence
   install   the pinned package is downloaded, with no npm, into the operator
             folder's agents/<agent>/<pin>, and stamped with the lockfile's
             SHA-256; a second start downloads nothing, a new pin downloads again
@@ -162,8 +163,10 @@ class Scratch(unittest.TestCase):
 
     # -- the fakes
     def node_at(self, place, version):
-        """A fake node at one of the fixed places (an absolute path, put under root)."""
-        return fake_node(self.root / place.lstrip("/"), version)
+        """A fake node at place (an absolute path, put under root), named in FACILITATOR_NODE."""
+        node = fake_node(self.root / place.lstrip("/"), version)
+        self.env["FACILITATOR_NODE"] = node
+        return node
 
     def install_control(self, **control):
         """What the fake download does; by default it makes the program and a
@@ -220,71 +223,43 @@ class Scratch(unittest.TestCase):
         return log.read_text().splitlines() if log.exists() else []
 
     def launch(self, **given):
-        args = {"table": self.table, "environ": self.env, "base": self.checkout, "folder": self.operator,
-                "root": self.root}
+        args = {"table": self.table, "environ": self.env, "base": self.checkout, "folder": self.operator}
         args.update(given)
         return agents.launch("fake", **args)
 
 
 class Node(Scratch):
-    def test_the_places_are_tried_in_order_before_path(self):
-        self.env["FACILITATOR_NODE"] = "/somewhere/node"
-        places = agents.node_places(self.env, self.root)
-        self.assertEqual(places, ["/somewhere/node",
-                                  str(self.root / "opt/homebrew/opt/node@22/bin/node"),
-                                  str(self.root / "usr/local/opt/node@22/bin/node"),
-                                  str(self.root / "opt/homebrew/bin/node"),
-                                  str(self.root / "usr/local/bin/node"),
-                                  str(self.path_dir / "node")])
-
-    def test_each_place_is_used_when_the_ones_before_it_are_missing(self):
-        made = [self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.3.0"),
-                self.node_at("/usr/local/opt/node@22/bin/node", "v22.4.0"),
-                fake_node(self.home / ".nvm/versions/node/v22.10.0/bin/node", "v22.10.0"),
-                self.node_at("/opt/homebrew/bin/node", "v23.0.0"),
-                self.node_at("/usr/local/bin/node", "v24.0.0"),
-                fake_node(self.path_dir / "node", "v25.0.0")]
-        fake_node(self.home / ".nvm/versions/node/v22.9.0/bin/node", "v22.9.0")
-        fake_node(self.home / ".nvm/versions/node/v24.1.0/bin/node", "v24.1.0")   # only v22 is looked for in nvm
-        for node in made:
-            self.assertEqual(agents.find_node(22, self.env, self.root)[0], node)
-            if node.startswith(str(self.home)):
-                # the newest v22 first, then the older one
-                os.remove(node)
-                self.assertTrue(agents.find_node(22, self.env, self.root)[0].endswith("v22.9.0/bin/node"))
-                shutil.rmtree(str(self.home / ".nvm/versions/node/v22.9.0"))
-            else:
-                os.remove(node)
-        self.assertEqual(agents.find_node(22, self.env, self.root)[0], None)
-
-    def test_a_node_too_old_or_silent_is_passed_over(self):
-        self.node_at("/opt/homebrew/opt/node@22/bin/node", "v18.19.0")
-        executable(self.root / "usr/local/opt/node@22/bin/node", "#!/bin/sh\nexit 3\n")
-        later = self.node_at("/usr/local/bin/node", "v22.1.0")
-        node, seen = agents.find_node(22, self.env, self.root)
-        self.assertEqual(node, later)
-        self.assertEqual([m for _, m in seen], [18, None])
-
-    def test_facilitator_node_wins_and_is_passed_over_when_too_old(self):
-        self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.3.0")
+    def test_no_place_on_the_mac_is_looked_in_only_the_named_node(self):
+        self.assertFalse(hasattr(agents, "NODE_PLACES") or hasattr(agents, "NVM_NODE"))
+        for place in ("/opt/homebrew/opt/node@22/bin/node", "/usr/local/opt/node@22/bin/node",
+                      "/opt/homebrew/bin/node", "/usr/local/bin/node"):
+            fake_node(self.root / place.lstrip("/"), "v22.3.0")
+        fake_node(self.home / ".nvm/versions/node/v22.10.0/bin/node", "v22.10.0")
+        fake_node(self.path_dir / "node", "v22.11.0")
+        self.assertEqual(agents.node_places(self.env), [])
+        self.assertEqual(agents.find_node(22, self.env), (None, []))
         named = fake_node(self.dir / "elsewhere" / "node", "v24.2.0")
         self.env["FACILITATOR_NODE"] = named
-        self.assertEqual(agents.find_node(22, self.env, self.root)[0], named)
-        fake_node(named, "v20.0.0")
-        self.assertEqual(agents.find_node(22, self.env, self.root)[0],
-                         str(self.root / "opt/homebrew/opt/node@22/bin/node"))
+        self.assertEqual(agents.node_places(self.env), [named])
+        self.assertEqual(agents.find_node(22, self.env)[0], named)
 
-    def test_no_node_new_enough_is_refused_in_plain_words_with_the_command_that_installs_one(self):
+    def test_a_named_node_too_old_or_silent_is_passed_over(self):
+        named = fake_node(self.dir / "elsewhere" / "node", "v20.0.0")
+        self.env["FACILITATOR_NODE"] = named
+        self.assertEqual(agents.find_node(22, self.env), (None, [(named, 20)]))
+        executable(Path(named), "#!/bin/sh\nexit 3\n")
+        self.assertEqual(agents.find_node(22, self.env), (None, [(named, None)]))
+
+    def test_no_node_new_enough_is_refused_in_plain_words(self):
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.launch()
-        self.assertEqual(str(refused.exception), "The fake agent needs Node 22 or newer, and there is no node on this "
-                                                 "machine. Install Node 22: run brew install node@22.")
+        self.assertEqual(str(refused.exception), "The fake agent needs Node 22 or newer, and no node is found where "
+                                                 "FACILITATOR_NODE points.")
         self.assertEqual(refused.exception.kind, "node")
         self.node_at("/usr/local/bin/node", "v20.11.1")
-        fake_node(self.path_dir / "node", "v18.0.0")
         with self.assertRaisesRegex(agents.AgentUnavailable,
-                                    r"^The fake agent needs Node 22 or newer, and this machine has Node 20\. "
-                                    r"Install Node 22: run brew install node@22\.$"):
+                                    r"^The fake agent needs Node 22 or newer, and the node named in FACILITATOR_NODE "
+                                    r"is Node 20\.$"):
             self.launch()
 
 
@@ -401,7 +376,7 @@ class Install(Scratch):
         self.table["other"] = dict(self.table["fake"], package="agents/other")
         threads = [threading.Thread(target=agents.launch, args=(name,),
                                     kwargs={"table": self.table, "environ": self.env, "base": self.checkout,
-                                            "folder": self.operator, "root": self.root})
+                                            "folder": self.operator})
                    for name in ("fake", "other")]
         for thread in threads:
             thread.start()
@@ -687,7 +662,7 @@ class Choice(Scratch):
         shutil.rmtree(str(self.operator / "agents"), ignore_errors=True)
 
     def choose(self):
-        return agents.choose(self.table, self.env, self.checkout, self.operator, self.root)
+        return agents.choose(self.table, self.env, self.checkout, self.operator)
 
     def test_claude_when_it_is_signed_in_alone_or_beside_codex(self):
         self.signed(SIGNED_IN, CHATGPT)
@@ -715,12 +690,12 @@ class Choice(Scratch):
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
-        shutil.rmtree(str(self.root / "opt"))       # no node anywhere it is looked for
+        shutil.rmtree(str(self.root / "opt"))       # the named node is gone
         agents._signed_in.clear()
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.choose()
-        self.assertEqual(str(refused.exception), "Claude Code and Codex need Node 22 or newer, and there is no node on "
-                                                 "this machine. Install Node 22: run brew install node@22.")
+        self.assertEqual(str(refused.exception), "Claude Code and Codex need Node 22 or newer, and no node is found "
+                                                 "where FACILITATOR_NODE points.")
         self.assertEqual(refused.exception.kind, "node")
 
     def test_a_start_that_names_no_agent_chooses(self):
@@ -731,11 +706,9 @@ class Choice(Scratch):
             entry["package"] = str(self.package)
         mine = lanes.Lanes(self.operator, "http://127.0.0.1:1", self.dir / "agent.key", table=self.table,
                            home=str(self.home), environ=self.env)
-        with mock.patch.object(agents, "NODE_PLACES", tuple(
-                str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES)):
-            with self.assertRaisesRegex(lanes.Refusal, r"^Neither Claude Code nor Codex can start on this machine\. ") \
-                    as refused:
-                mine.start("work", "", "", "", str(project), "Work")
+        with self.assertRaisesRegex(lanes.Refusal, r"^Neither Claude Code nor Codex can start on this machine\. ") \
+                as refused:
+            mine.start("work", "", "", "", str(project), "Work")
         self.assertEqual(refused.exception.kind, "sign-in")
         self.assertIsNone(mine.record.get("work"))
 
@@ -754,7 +727,7 @@ class Chosen(Scratch):
                              claude=self.claude_text(SIGNED_IN), texts={CODEX_PROGRAM: self.codex_text(CHATGPT)})
 
     def choose(self):
-        return agents.choose(self.table, self.env, self.checkout, self.operator, self.root)
+        return agents.choose(self.table, self.env, self.checkout, self.operator)
 
     def test_the_record_is_written_whole_and_private_and_read_back(self):
         agents.write_chosen(self.operator, {"claude": True, "codex": False})
@@ -1089,10 +1062,6 @@ class Tidy(Scratch):
         self.assertTrue((self.second / PROGRAM).is_file())
 
     def test_a_start_that_installs_a_new_pin_leaves_a_running_agents_folder_alone(self):
-        patch = mock.patch.object(agents, "NODE_PLACES", tuple(
-            str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES))
-        patch.start()
-        self.addCleanup(patch.stop)
         self.lanes._running["other"] = self.running_from(self.first)
         self.install_control(claude=self.claude_text(API_KEY))      # installed, then refused
         (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 3}\n')
@@ -1124,10 +1093,6 @@ class Operator(Scratch):
         self.table["fake"]["package"] = str(self.package)
         self.lanes = lanes.Lanes(self.operator, "http://127.0.0.1:1", self.dir / "agent.key", table=self.table,
                                  home=str(self.home), environ=self.env, note=self.notes.append)
-        patch = mock.patch.object(agents, "NODE_PLACES", tuple(
-            str(self.root / p.lstrip("/")) if p.startswith("/") else p for p in agents.NODE_PLACES))
-        patch.start()
-        self.addCleanup(patch.stop)
 
     def pin_folder(self):
         sha = hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()

@@ -32,7 +32,7 @@ The operator's side, with no board:
 
   node      on a server a start finds only the stamped Node it downloaded:
             none, one that does not run, a download that failed, each in the
-            server's own words (drafts), never the Mac's brew line, and choose
+            server's own words (drafts), never the words of a node named off a server, and choose
             passes the same rule on
   words     a start's refusal names the server, and a sign-in's fix says to log in
             there and run Facilitator's copy by its path; a start refused for want
@@ -609,7 +609,7 @@ class Operator(unittest.TestCase):
             agents.choose({**self.table, "codex": {**self.table["claude"], "label": "Codex"}}, environ=env,
                           folder=self.folder, node_from=self.folder)
         self.assertEqual(str(chose.exception), agents.NODE_NOT_DOWNLOADED)
-        self.assertNotIn("brew", str(chose.exception))
+        self.assertNotIn("FACILITATOR_NODE", str(chose.exception))
         stamped_node(self.folder, "#!/bin/sh\nexit 1\n")
         with self.assertRaises(agents.AgentUnavailable) as broken:
             agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder)

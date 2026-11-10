@@ -600,7 +600,7 @@ class HostLayout(unittest.TestCase):
             self.assertEqual(agents.choose(table, environ, folder=folder, host=True), "claude")
         self.assertEqual((argv, env, where), ([str(pin / "dist" / "index.js")], {"A": "1"}, pin))
         with self.assertRaises(agents.AgentUnavailable) as got:
-            agents.launch_from("claude", table, environ, folder=folder, root=str(self.root))
+            agents.launch_from("claude", table, environ, folder=folder)
         self.assertEqual(got.exception.kind, "node")
 
     def test_the_hosts_table_matches_the_operators(self):

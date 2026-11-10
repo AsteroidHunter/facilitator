@@ -97,7 +97,7 @@ class PermissionLive(unittest.TestCase):
     def setUpClass(cls):
         node, _ = agents.find_node(agents.KNOWN["claude"]["node"])
         if node is None:
-            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer, and none was found"
+            raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer: name one in FACILITATOR_NODE"
                                     % agents.KNOWN["claude"]["node"])
 
     def test_a_number_runs_the_step_and_words_stop_the_turn_and_arrive_next(self):
