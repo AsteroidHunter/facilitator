@@ -84,9 +84,10 @@ model, then mode, then effort: a model switch can change the mode the agent
 allows, and the efforts it offers are the model's. The model is the one asked
 for, or the one recorded, or the one the agent model setting picks (below), or
 else the entry's default (agents.py: Opus 5.5 for Claude, gpt-6-astra for
-Codex), found in the agent's live list; a picked model the agent does not offer
-gives way to the entry's default, and when the agent offers no such model
-either it stays on its own default, each with a line in the log. The
+Codex), found in the agent's live list. A picked model is one the agent's
+pinned version knows (agent_names.MODELS), and an agent that does not offer it
+refuses the set-up; with no pick, an agent that offers no such default model
+stays on its own default, with a line in the log. The
 mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
 session/set_mode, or with the session's mode option for an agent that answers
 session/set_mode with nothing (Codex), and read back. An agent that will not
@@ -109,7 +110,8 @@ The agent model setting. The board's answer to each poll carries the model the
 person picked in Settings (model: a value of agent_names.MODELS, or "" for
 Default, Facilitator's own choice), which the operator keeps (Lanes.follow).
 A pick names its agent; one of an agent the person did not say yes to at setup
-(agents/chosen.json), or one not in the list, counts as Default, whose agent is
+(agents/chosen.json), one not in the list, or one this operator's pinned agent
+does not know (agent_names.offered), counts as Default, whose agent is
 the first said yes to (Claude Code when both). A new conversation starts on the
 picked agent and model. A conversation set up before the setting changed (the
 record's follows is the setting it was set up by; Default for a record that has
@@ -783,8 +785,8 @@ class Orchestrator:
         entry's default), then the mode, then the effort, as the top of this
         file says. was is the mode recorded before a reload (None at a start).
         Returns the model's name, the effort set (None when the model's own
-        stays) and the mode. Raises AcpError when the model asked for is not
-        offered or the agent takes neither mode."""
+        stays) and the mode. Raises AcpError when the model asked for, or the
+        one picked, is not offered or the agent takes neither mode."""
         if model:
             self.client.set_model(model)
         else:
@@ -802,21 +804,25 @@ class Orchestrator:
 
     def _ask_model(self, entry, pick):
         """The session set to the picked model, found in the agent's live list by
-        its id, then by its name and the agent's short id for it; else to the
-        entry's default; else left on the agent's own, each step that finds
-        nothing with a line in the log."""
-        tries = []
+        its id, then by its name and the agent's short id for it, or, with no
+        pick, to the entry's default, else left on the agent's own with a line
+        in the log. Raises AcpError when the agent does not offer the picked
+        model, which only a wrong entry in agent_names.MODELS allows (a model
+        is offered only when the pinned version knows it); no other model is
+        set in its place."""
+        options = self.client.config_options
         if pick is not None:
-            tries.append((pick[2], [(pick[0], None), (pick[2], pick[3])]))
-        if entry.get("model"):
-            tries.append((entry["model"], [(entry["model"], entry.get("model_alias"))]))
-        for at, (words, ways) in enumerate(tries):
-            found = next((f for f in (acp.model_named(self.client.config_options, w, a) for w, a in ways) if f), None)
-            if found is not None:
+            found = acp.model_named(options, pick[0], None) or acp.model_named(options, pick[2], pick[3])
+            if found is None:
+                raise acp.AcpError("the agent offers no %s model" % pick[2])
+            self.client.set_model(found[1])
+        elif entry.get("model"):
+            found = acp.model_named(options, entry["model"], entry.get("model_alias"))
+            if found is None:
+                self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
+                                % (entry["model"], self.lane))
+            else:
                 self.client.set_model(found[1])
-                return
-            then = "it is set to %s" % tries[at + 1][0] if at + 1 < len(tries) else "it stays on its own default"
-            self.owner.note("the agent offers no %s model, so %s (lane %s)" % (words, then, self.lane))
 
     def _mode(self, entry, was):
         """Put the session in the entry's mode (auto), else in its Manual mode,
@@ -2187,7 +2193,8 @@ class Lanes:
         for Default; agent is the agent the pick runs on, or for Default the
         first the person said yes to at setup (agents.wanted_names: Claude Code
         when both), or None when the table holds neither. A pick of an agent the
-        person did not say yes to, or one the table does not hold, is Default."""
+        person did not say yes to, one the table does not hold, or one its
+        pinned version does not know (agent_names.picked), is Default."""
         pick = agent_names.picked(self.setting if setting is None else setting)
         names = agents.wanted_names(self.table, self.folder)
         if pick is not None and pick[1] in names:

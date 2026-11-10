@@ -10573,7 +10573,7 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
-  // the model the agents the board starts run on (the agentmodel setting, which
+  // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
   // list is the board's (GET /agent-models), read when the page loads and again
   // each time it opens, since it holds the models of the agents chosen at setup

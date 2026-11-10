@@ -5911,10 +5911,10 @@ ComposeFormat.preload();
   sentCursesRead();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
-// the model the agents the board starts run on: the board's agentmodel setting, a
-// value of the board's list (GET /agent-models) and absent for Default, so the Mac
-// and this phone show the same choice. Like the switches it is read from the board
-// when the page starts and again when its section is opened, and a choice goes
+// Agents, Model: the model the agents the board starts run on, the board's agentmodel
+// setting, a value of the board's list (GET /agent-models) and absent for Default, so
+// the Mac and this phone show the same choice. Like the switches it is read from the
+// board when the page starts and again when its section is opened, and a choice goes
 // straight back to the board; one the board does not take goes back
 {
   const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
@@ -5942,7 +5942,7 @@ ComposeFormat.preload();
         model.show(models, kept);
       });
   };
-  document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", read);
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
 }
 // the profile the Mac keeps (GET /profile): shown here and changed only on the

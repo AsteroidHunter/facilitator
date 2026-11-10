@@ -4229,8 +4229,10 @@
         <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
       <input type="checkbox" role="switch" id="setcurses">
     </div>
+  </div>
+  <div data-section="agents" data-label="Agents">
     <div class="setrow setpickrow">
-      <div class="setlabel" id="setmodellabel"><span>Agent model</span></div>
+      <div class="setlabel" id="setmodellabel"><span>Model</span></div>
       <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
     </div>
   </div>
@@ -14993,7 +14995,7 @@ function updateWatch(state){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
-  // the model the agents the board starts run on (the agentmodel setting, which
+  // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
   // list is the board's (GET /agent-models), read when the page loads and again
   // each time it opens, since it holds the models of the agents chosen at setup

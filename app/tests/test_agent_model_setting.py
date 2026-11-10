@@ -1,5 +1,5 @@
 """The agent model setting: the model the agents the board starts run on, picked
-in Settings, Editor, Agent model (agentmodel), and followed by the operator
+in Settings, Agents, Model (agentmodel), and followed by the operator
 (lanes.py). Against a scratch copy of the board with its lock on, on a free pair
 of ports in a /tmp folder, never 8877, and the scripted agent that needs no
 model and no network (fixtures/fake_acp_agent.py) standing in for both Claude
@@ -11,6 +11,13 @@ Code and Codex; no real claude, codex or node is started.
             in the list, are Default
   names     the board's list holds Default and the models of the agents chosen
             at setup, and the ticket's class follows each model
+  offered   a model is offered only when the agent's pinned version knows it
+            (agent_names.MODELS), so Fable 5.2 comes in by itself with a pin on
+            Claude Code 2.1.321 or later; a saved value naming a model not
+            offered is Default, on the board and the operator, and an agent that
+            does not offer a model its pin should know refuses the set-up
+  page      the row is the one row of its own section, Agents, after Editor, on
+            the Mac and the phone, with the robot as the section's mark
   start     a picked model reaches the agent's start, and the card's ticket names it
   switch    a change takes hold from the next card in the same conversation; a
             turn open when it comes is not touched
@@ -25,16 +32,21 @@ import json
 import os
 import shutil
 import sys
+import importlib.util
+import re
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
+import acp  # noqa: E402
 import agent_names  # noqa: E402
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
@@ -42,6 +54,16 @@ import lanes  # noqa: E402
 from scratch_board import ScratchBoard, WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+SDK = "node_modules/@anthropic-ai/claude-agent-sdk"
+FABLE_PIN = "0.3.321"       # the SDK carrying Claude Code 2.1.321, the first that knows Fable 5.2
+
+
+def knows_fable():
+    """The operator's copy of agent_names (lanes.py loads its own) as on a pin
+    whose Claude Code knows Fable 5.2."""
+    real = lanes.agent_names.pinned
+    return mock.patch.object(lanes.agent_names, "pinned",
+                             lambda agent: (0, 3, 321) if agent == "claude" else real(agent))
 
 
 # -- the Default and the picks, with no board ------------------------------------------
@@ -71,10 +93,10 @@ class Default(unittest.TestCase):
 
     def test_a_pick_names_its_agent_unless_the_person_said_no_to_it(self):
         self.chose(True, True)
-        self.assertEqual(self.mine.wanted("claude-fable-5-2"), ("claude", agent_names.picked("claude-fable-5-2")))
+        self.assertEqual(self.mine.wanted("claude-sonnet-5-5"), ("claude", agent_names.picked("claude-sonnet-5-5")))
         self.assertEqual(self.mine.wanted("gpt-6.1-sol"), ("codex", agent_names.picked("gpt-6.1-sol")))
         self.chose(False, True)
-        self.assertEqual(self.mine.wanted("claude-fable-5-2"), ("codex", None))
+        self.assertEqual(self.mine.wanted("claude-sonnet-5-5"), ("codex", None))
         self.chose(True, False)
         self.assertEqual(self.mine.wanted("gpt-6-astra"), ("claude", None))
         self.assertIsNone(self.mine.pick_for("codex", "gpt-6-astra"))
@@ -93,7 +115,7 @@ class Default(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_the_list_holds_default_and_the_chosen_agents_models_by_name(self):
-        both = agent_names.model_choices(["claude", "codex"])
+        both = agent_names.model_choices(["claude", "codex"], {"claude": FABLE_PIN, "codex": "0.165.0"})
         self.assertEqual(both[0], {"value": "", "name": "Default"})
         self.assertEqual([m["name"] for m in both[1:]],
                          ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5",
@@ -114,6 +136,97 @@ class Names(unittest.TestCase):
         for name in ("console", "terraform", "lunar", "solver"):
             self.assertEqual((agent_names.agent_class(name), agent_names.agent_kind(name)), (name, "other"), name)
 
+
+class Offered(unittest.TestCase):
+    """Which models each pinned version knows, said in agent_names.MODELS alone."""
+
+    def test_fable_5_2_comes_in_with_the_claude_code_that_first_knows_it(self):
+        for pin, knows in (("0.3.318", False), ("0.3.320", False), (FABLE_PIN, True), ("0.3.400", True), ("0.4.0", True)):
+            names = [m["name"] for m in agent_names.model_choices(["claude"], {"claude": pin})]
+            self.assertEqual(names, ["Default"] + ["Fable 5.2"] * knows + ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], pin)
+            self.assertEqual(agent_names.picked("claude-fable-5-2", {"claude": pin}) is not None, knows, pin)
+
+    def test_the_versions_are_the_pinned_lockfiles_own(self):
+        for agent, package in agent_names.PROGRAMS.items():
+            lock = json.loads((HERE.parent / "agent_operator" / "agents" / agent / "package-lock.json").read_text())
+            said = lock["packages"]["node_modules/" + package]["version"]
+            self.assertEqual(agent_names.pinned(agent), tuple(int(n) for n in said.split(".")), agent)
+        # the list follows the pin as it stands, with nothing else to change when it moves
+        self.assertEqual(agent_names.picked("claude-fable-5-2") is not None, agent_names.pinned("claude") >= (0, 3, 321))
+        self.assertEqual([m["value"] for m in agent_names.model_choices(["codex"])],
+                         ["", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"])
+
+    def test_on_a_paired_server_the_pin_beside_the_file_is_read(self):
+        # pairing puts agent_names.py flat in the operator's folder, beside agents/
+        root = Path(tempfile.mkdtemp(prefix="agent-model-flat-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        shutil.copy(HERE.parent / "agent_names.py", root / "agent_names.py")
+        spec = importlib.util.spec_from_file_location("flat_agent_names", str(root / "agent_names.py"))
+        flat = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(flat)
+        self.assertIsNone(flat.pinned("claude"))       # no lockfile: only the models every pin knows
+        self.assertEqual([m["name"] for m in flat.model_choices(["claude"])], ["Default", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"])
+        (root / "agents" / "claude").mkdir(parents=True)
+        (root / "agents" / "claude" / "package-lock.json").write_text(
+            json.dumps({"packages": {SDK: {"version": FABLE_PIN}}}))
+        self.assertEqual(flat.pinned("claude"), (0, 3, 321))
+        self.assertEqual(flat.model_choices(["claude"])[1], {"value": "claude-fable-5-2", "name": "Fable 5.2"})
+
+    def test_a_saved_model_the_pin_does_not_know_is_default_for_the_operator(self):
+        root = Path(tempfile.mkdtemp(prefix="agent-model-offered-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        agents.write_chosen(root, {"claude": True, "codex": True})
+        mine = lanes.Lanes(root, "http://127.0.0.1:9", root / "agent.key")
+        with mock.patch.object(lanes.agent_names, "pinned", lambda agent: (0, 3, 318)):
+            mine.follow("claude-fable-5-2")
+            self.assertEqual((mine.setting, mine.wanted()), ("", ("claude", None)))
+        with knows_fable():
+            mine.follow("claude-fable-5-2")
+            self.assertEqual(mine.setting, "claude-fable-5-2")
+            self.assertEqual(mine.wanted()[1][2], "Fable 5.2")
+
+
+class Page(unittest.TestCase):
+    """The row in Settings: its own section, Agents, after Editor."""
+
+    PAGES = (("index.html", '<div id="setsrc"', '<div id="appframe"',
+              ["profile", "appearance", "editor", "agents", "improvements", "bin"]),
+             ("m.html", '<div id="setsrc">', '<div id="setfoot">',
+              ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
+
+    def test_the_model_row_is_the_one_row_of_agents_after_editor(self):
+        for page, start, end, order in self.PAGES:
+            text = (HERE.parent / page).read_text()
+            source = text[text.index(start):text.index(end, text.index(start))]
+            found = list(re.finditer(r'<div data-section="([^"]+)" data-label="([^"]+)">', source))
+            groups = {m.group(1): (m.group(2), source[m.start():found[i + 1].start() if i + 1 < len(found) else None])
+                      for i, m in enumerate(found)}
+            self.assertEqual([m.group(1) for m in found], order, page)
+            label, html = groups["agents"]
+            self.assertEqual(label, "Agents", page)
+            self.assertEqual(len(re.findall(r'class="setrow', html)), 1, page)
+            self.assertIn('<div class="setlabel" id="setmodellabel"><span>Model</span></div>', html, page)
+            self.assertIn('id="setmodel" class="setfield setpick"', html, page)
+            self.assertNotIn("sethelp", html, page)
+            self.assertNotIn('id="setmodel"', groups["editor"][1], page)
+            self.assertNotRegex(html, r"#432BFF|\u2014|\u2026|\.\.\.")
+        phone = (HERE.parent / "m.html").read_text()
+        self.assertIn('.sp-item[data-section="agents"]\')?.addEventListener("click", read);\n  read();\n}', phone)
+
+    def test_the_agents_mark_is_the_robot_an_agents_message_wears(self):
+        code = (HERE.parent / "card-logic.js").read_text()
+        icons = code[code.index("const SETTINGS_ICONS"):code.index("};", code.index("const SETTINGS_ICONS"))]
+        mark = "".join(re.findall(r"'([^']*)'", icons[icons.index("  agents:"):icons.index("  bin:")]))
+        css = (HERE.parent / "card-tokens.css").read_text()
+        robot = re.search(r'\.answmsg\.agent > :first-child::before\{[^}]*url\("data:image/svg\+xml,([^"]*)"\)', css)
+        robot = urllib.parse.unquote(robot.group(1)).replace("'", '"').split(">", 1)[1]    # its drawing, after <svg ...>
+
+        def shape(svg):
+            return re.findall(r'\s(d|x|y|width|height|rx|cx|cy|r)="([^"]*)"', svg)
+
+        self.assertEqual(len(shape(mark)), 15)      # a path, a rect and three dots
+        self.assertEqual(shape(mark), shape(robot))
+        self.assertIn('<g fill="currentColor" stroke="none">', mark)     # the eyes and the knob, in the section's own ink
 
 # -- set-up and the switch, with a scripted client --------------------------------------
 
@@ -202,16 +315,27 @@ class SetUp(unittest.TestCase):
         self.assertEqual(mine.client.sets[0], ("model", "gpt-6.1-sol"))
         self.assertEqual(mine.word, "sol")
         listed = CLAUDE_LIST[:-1] + [{"value": "fable", "name": "Fable 5.2"}]
-        owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(listed, "default"))
-        mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        with knows_fable():
+            owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(listed, "default"))
+            mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
         self.assertEqual((mine.client.sets[0], mine.word), (("model", "fable"), "fable"))
 
-    def test_a_picked_model_the_agent_does_not_offer_gives_way_to_the_default(self):
-        # the Claude Code pinned now lists Fable 5.1, not 5.2
-        owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "default"))
-        name, _, _ = mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+    def test_a_picked_model_the_pin_does_not_know_is_default(self):
+        # the Claude Code pinned at 2.1.318 knows Fable 5.1, not 5.2: the pick is not one
+        with mock.patch.object(lanes.agent_names, "pinned", lambda agent: (0, 3, 318)):
+            owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "default"))
+            self.assertIsNone(owner.pick_for("claude"))
+            name, _, _ = mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
         self.assertEqual((name, mine.client.sets[0]), ("Opus 5.5", ("model", "opus")))
-        self.assertIn("the agent offers no Fable 5.2 model, so it is set to Opus 5.5 (lane demo)", owner.notes)
+        self.assertEqual(owner.notes, [])
+
+    def test_a_picked_model_the_agent_does_not_offer_is_refused_not_replaced(self):
+        # the pin is said to know Fable 5.2, and the agent lists only Fable 5.1: no other model is set
+        with knows_fable():
+            owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "default"))
+            with self.assertRaisesRegex(acp.AcpError, "^the agent offers no Fable 5.2 model$"):
+                mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        self.assertEqual((mine.client.sets, owner.notes), ([], []))
 
     def test_a_change_waits_while_a_turn_is_open_and_then_switches_in_place(self):
         owner, mine = self.orchestrator("claude", "claude-sonnet-5-5",
@@ -267,6 +391,55 @@ class Board(unittest.TestCase):
         self.assertEqual((status, said["values"]["agentmodel"]), (200, "gpt-6-astra"))
         status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": None}))
         self.assertNotIn("agentmodel", said["values"])
+
+
+class BoardPin(unittest.TestCase):
+    """The board's list on its own copy's pin, moved in the copy alone."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="agent-model-pin-", dir="/tmp")).resolve()
+        cls.board = ScratchBoard(cls.root)
+        assert cls.board.port != 8877
+        cls.lock = cls.board.outer / "app" / "agent_operator" / "agents" / "claude" / "package-lock.json"
+        try:
+            cls.board.start()
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def pin(self, version):
+        was = self.lock.read_text()
+        self.addCleanup(self.lock.write_text, was)
+        lock = json.loads(was)
+        lock["packages"][SDK]["version"] = version
+        self.lock.write_text(json.dumps(lock))
+
+    def names(self):
+        status, said = self.board.call("GET", "/agent-models")
+        self.assertEqual(status, 200)
+        return [m["name"] for m in said["models"]]
+
+    def test_fable_5_2_is_offered_only_on_a_pin_that_knows_it(self):
+        self.pin("0.3.318")
+        self.assertNotIn("Fable 5.2", self.names())
+        self.pin(FABLE_PIN)
+        self.assertEqual(self.names()[:3], ["Default", "Fable 5.2", "Opus 5.5"])
+
+    def test_a_saved_model_no_longer_offered_is_kept_and_listed_as_nothing(self):
+        self.pin(FABLE_PIN)
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "claude-fable-5-2"}))
+        self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"agentmodel": None}))
+        self.assertEqual((status, said["values"]["agentmodel"]), (200, "claude-fable-5-2"))
+        self.pin("0.3.318")
+        # the page shows its list's first entry, Default, for a value the list does not hold
+        self.assertNotIn("claude-fable-5-2", [m["value"] for m in self.board.call("GET", "/agent-models")[1]["models"]])
+        self.assertEqual(self.board.call("GET", "/settings")[1]["values"]["agentmodel"], "claude-fable-5-2")
 
 
 # -- the operator itself, against the board -------------------------------------------
@@ -414,6 +587,20 @@ class Operator(unittest.TestCase):
         self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["follows"]), ("claude", ""))
         self.assertEqual(self.model_seen("claude", card), "opus")
 
+
+    def test_a_saved_model_the_boards_pin_does_not_know_goes_to_the_operator_as_default(self):
+        # the board's copy is on the pin as it stands (Claude Code 2.1.318), the operator is
+        # told Fable 5.2 is known: the board alone turns the pick to Default
+        if agent_names.picked("claude-fable-5-2") is not None:
+            self.skipTest("the pinned Claude Code knows Fable 5.2 now")
+        self.pick("claude-haiku-5-5")
+        with knows_fable():
+            status, _ = self.board.call("POST", "/settings", json.dumps({"agentmodel": "claude-fable-5-2"}), page=True)
+            self.assertEqual(status, 200)
+            self.assertTrue(until(lambda: self.lanes.setting == "", 20), self.notes[-5:])
+            lane = self.lane("not-offered")
+            card = self.answered(lane, "First")
+        self.assertEqual((self.entry(lane)["follows"], self.model_seen("claude", card)), ("", "opus"))
 
 if __name__ == "__main__":
     unittest.main()

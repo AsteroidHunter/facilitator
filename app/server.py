@@ -719,7 +719,8 @@ Endpoints:
                                shows for the agent model, Default first (value
                                ""), then agent_names.MODELS of the agents the
                                person said yes to at setup (both when setup
-                               never asked). A change of agentmodel goes to the
+                               never asked) that their pinned versions know
+                               (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
                                at once
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
@@ -13707,20 +13708,22 @@ async def _wanted_answer() -> dict:
 
 
 # ---- the agent model setting ------------------------------------------------------
-# Settings > Editor > Agent model: the model the agents the operators start run
-# on. The choices are agent_names.MODELS, of the agents the person said yes to
-# at setup (data/operator/agents/chosen.json; both when setup never asked),
-# after Default, Facilitator's own choice, which is no value saved. The value is
-# kept as a board setting (AGENT_MODEL_SETTING) and sent with every answer to an
-# operator's poll, this Mac's and each paired server's, as model; a change wakes
-# their held polls, so it reaches them at once (lanes.py takes it from there).
+# Settings > Agents > Model: the model the agents the operators start run on.
+# The choices are agent_names.MODELS that the agents' pinned versions know, of
+# the agents the person said yes to at setup (data/operator/agents/chosen.json;
+# both when setup never asked), after Default, Facilitator's own choice, which
+# is no value saved. The value is kept as a board setting (AGENT_MODEL_SETTING)
+# and sent with every answer to an operator's poll, this Mac's and each paired
+# server's, as model; a change wakes their held polls, so it reaches them at
+# once (lanes.py takes it from there).
 AGENT_MODEL_SETTING = "agentmodel"
 
 
 def _agent_model_now() -> str:
     """The agent model setting as the operators are sent it: a value of
-    agent_names.MODELS, or "" for Default (none saved, one not in the list, or
-    a copy of the board without agent_names.py, as the tests' fixtures make)."""
+    agent_names.MODELS, or "" for Default (none saved, one not in the list, one
+    the pinned agent does not know, or a copy of the board without
+    agent_names.py, as the tests' fixtures make)."""
     with _settings_lock:
         value = _settings_file()["values"].get(AGENT_MODEL_SETTING)
     try:
@@ -13732,7 +13735,8 @@ def _agent_model_now() -> str:
 
 def _get_agent_models(q: Query, _):
     """GET /agent-models: the list Settings shows for the agent model, Default
-    first, then the models of the agents the person said yes to at setup."""
+    first, then the models of the agents the person said yes to at setup that
+    their pinned versions know."""
     try:
         import agent_names
     except ImportError:
