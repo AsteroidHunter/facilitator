@@ -249,11 +249,48 @@ no listen call is open, so the board keeps the lane's cards and reminders
 waiting, and the lane's agent stays this operator's running one, so the board's
 wanted lanes start no second agent for it. A moment that passes with no
 handoff is not taken again until something of the agent has run, and going off
-is never decided while the moment is (Orchestrator._settling). What follows
-the safe moment (Lanes.hand_off) is not built yet: the moment goes to the log,
-once each time the conversation becomes due, the agent takes cards again at
-once (stay_on), and its listen calls wait as long as any, so a due lane takes
-and answers its cards as before.
+is never decided while the moment is (Orchestrator._settling). The moment goes
+to the log, once each time the conversation becomes due, and on to
+Lanes.hand_off; while a handoff cannot go ahead (HANDOFF_GOES_AHEAD is off) the
+agent takes cards again at once (stay_on), and its listen calls wait as long as
+any, so a due lane takes and answers its cards as before.
+
+The handoff turn and the doc. Once a handoff can go ahead, the conversation
+writes its handoff doc at the safe moment, in a turn of the operator's own
+(Orchestrator.write_handoff) on the listen thread, so the lane takes no card
+while it runs. The doc is written by the person's own handoff skill (its file,
+Lanes.handoff_skill, else HANDOFF_SKILL in the home folder) into the project's
+internal folder: <folder>/<name>-internal, else <folder's parent>/<name>-internal,
+name being the project folder's own (internal_folder), as the board's file
+navigator and its sample project name it inside a project's folder and as a
+checkout beside its internal folder has it. The operator names the file, one
+that does not exist yet (handoff-<date>-<lane>-<class>-auto-<time>.md, local
+time, _doc_path), the turn asks for exactly that file (cards.handoff_text), and
+only that file counts. No handoff starts, with a line in the log once each time
+the conversation becomes due, in a project with no internal folder or with the
+skill's file missing (such a lane listens as any does), nor, for Claude Code on
+the Mac, while the limits file shows the plan's five-hour or weekly window at
+or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
+counts as none): the conversation goes on as before. Before the turn goes, the
+record's handoff says writing, with the doc's path and the try counted. Nothing
+of the turn is posted on any card and the board is not told the agent writes:
+the steps auto mode blocked in it are counted in the log, and a request for the
+person's OK in it is asked on no card but stops the turn (session/cancel). The
+doc is kept when the turn ended with end_turn within HANDOFF_TURN_SECONDS and a
+file is at the path, not a link, UTF-8 text, not empty and at most
+HANDOFF_DOC_MOST bytes; the record then says written, with the path and never
+the text. Otherwise the handoff rolls back: the record says due again with the
+try counted, the agent takes cards again, and the handoff is tried again at its
+next safe moment, once something of the agent has run since; after
+HANDOFF_TRIES tries it is left (stage left, with a line in the log) until the
+conversation is due no more (its agent compacts it, or the threshold is raised
+above it). A turn the operator's own end or the app's agent host going cut
+short counts no try. A file a refused turn left is never removed. A turn that
+does not end in time is stopped, and a program that ends in it, or that does
+not stop, fails as any agent does: the lane's next card picks the conversation
+up again. Ending the conversation and starting the new one from the doc are not
+built yet, so a doc written leaves the conversation going on, taking cards, and
+no further handoff is tried for it.
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -408,6 +445,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from pathlib import Path
@@ -448,9 +486,19 @@ TYPING_EVERY = 1.0              # seconds between the board's words that an agen
 PAST_KEPT = 500                 # past conversation ids a record keeps
 HANDOFF_GOES_AHEAD = False      # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
-                                # it takes and answers its cards exactly as before
+                                # it takes and answers its cards exactly as before. Off until the steps after the
+                                # doc (the new conversation from it) and their failure handling are built
 HANDOFF_LISTEN = 5              # seconds a listen call waits while a handoff is due and can go ahead, so the top of
                                 # the listen loop, where the safe moment is taken, comes soon after the agent's work
+HANDOFF_TRIES = 3               # handoff turns a conversation is given while it stays due, before its handoff is left
+HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is stopped
+HANDOFF_STOP_SECONDS = 60       # how long a handoff turn may take to end once stopped, before its agent fails
+HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
+HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window at or above which no
+                                # handoff starts for Claude Code (Mac only: only its operator writes the limits file)
+HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
+INTERNAL_END = "-internal"      # how a project's internal folder's name ends (internal_folder)
+LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits file's windows, as the log names them
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -681,6 +729,17 @@ class _Early:
         self.hand, self.text, self.title, self.number, self.name = hand, text, title, number, name
 
 
+class _HandoffTurn:
+    """The tag of a handoff turn (Orchestrator.write_handoff): it is for no
+    card, so nothing of it is posted, and the board is not told the agent
+    writes. asked: the agent asked for the person's OK in it; stopped: why the
+    operator stopped it, or None."""
+
+    def __init__(self):
+        self.asked = False
+        self.stopped = None
+
+
 class Orchestrator:
     def __init__(self, owner, lane, agent, name, model, folder, project):
         self.owner = owner              # the Lanes that holds it
@@ -735,6 +794,7 @@ class Orchestrator:
         self._looked = False            # the listen loop took the safe moment of a due handoff, and nothing ran since
         self._held_back = False         # at its last look for the moment, something waited for the lane all the same
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
+        self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
 
     # -- starting
     def start(self, table, previous=None):
@@ -1507,7 +1567,12 @@ class Orchestrator:
     # -- requests for the person's OK
     def _permission(self, request):
         """The agent asks for the person's OK (on the client's thread for it): it
-        waits its turn to be asked on a card (_asker)."""
+        waits its turn to be asked on a card (_asker). One that comes in a
+        handoff turn is asked on no card: the turn is stopped (_handoff_asked)."""
+        tag = request.turn.tag if request.turn is not None else None
+        if isinstance(tag, _HandoffTurn):
+            self._handoff_asked(tag)
+            return
         with self._ask_ready:
             self._requests.append(request)
             self._ask_ready.notify_all()
@@ -1981,6 +2046,7 @@ class Orchestrator:
         it is due no more, with a line in the log saying why (why: "compacted",
         the report fell from at or above the threshold, so the agent compacted
         the conversation; else "threshold", the threshold was raised above it).
+        A handoff left after its tries (stage left) is cleared the same way.
         Nothing is judged on a report with no positive size, and a handoff that
         is further on than due is left to its own steps."""
         percent = _threshold(self.owner)
@@ -1993,10 +2059,11 @@ class Orchestrator:
             if over and stage is None:
                 self._record_own(handoff={"stage": "due", "since": int(now()), "doc": None, "tries": 0})
                 self._looked = self._moment_said = False
+                self._handoff_skips = set()
                 self.owner.note("a handoff is due for lane %s: its conversation is at %d%% of its context window "
                                 "(%d of %d tokens), at or above the auto-handoff threshold of %d%%"
                                 % (self.lane, _percent_of(use), use["used"], use["size"], percent))
-            elif not over and stage == "due":
+            elif not over and stage in ("due", "left"):
                 self._record_own(handoff=None)
                 if why == "compacted":
                     self.owner.note("a handoff is no longer due for lane %s: its agent compacted the conversation "
@@ -2033,16 +2100,16 @@ class Orchestrator:
         then does not wait, so it only asks the board whether it hands the lane
         a card now. After a look that found something waiting all the same
         (held back), the next call waits for it. While a due handoff waits for
-        its moment and can go ahead (HANDOFF_GOES_AHEAD), the calls wait
-        HANDOFF_LISTEN at most, so the next look comes soon after the agent's
-        work; no listen call is ever cut for it, since the board may be handing
-        it the lane's next card at that instant. Else the call waits as any
-        does."""
+        its moment and can go ahead (HANDOFF_GOES_AHEAD, in a project where its
+        doc can be written: _handoff_places), the calls wait HANDOFF_LISTEN at
+        most, so the next look comes soon after the agent's work; no listen
+        call is ever cut for it, since the board may be handing it the lane's
+        next card at that instant. Else the call waits as any does."""
         wait = getattr(self.owner, "wait_seconds", WAIT_SECONDS)
-        short = min(wait, HANDOFF_LISTEN) if HANDOFF_GOES_AHEAD else wait
         if not self._handoff_due():
             self._looked = self._held_back = False
             return wait, False
+        short = min(wait, HANDOFF_LISTEN) if HANDOFF_GOES_AHEAD and self._handoff_places()[2] is None else wait
         if not self._nothing_running(hold=False):
             self._looked = self._held_back = False
             return short, False
@@ -2099,6 +2166,183 @@ class Orchestrator:
             return not self.stopping.is_set()
         finally:
             self._settling.release()
+
+    # -- the handoff turn and the doc (see the top of this file)
+    def write_handoff(self):
+        """At the safe moment of a due handoff, on the listen thread, with the
+        lane taking no card (Lanes.hand_off): the conversation writes its
+        handoff doc with the person's handoff skill, in a turn of the
+        operator's own, into the file the operator names in the project's
+        internal folder. (path, text) of the doc once it is kept, with the
+        record saying written; None when no turn went (nothing is due, no
+        internal folder, no skill, the plan's limit near) or the doc was
+        refused, which rolled the handoff back (_handoff_back)."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            if not (isinstance(marks, dict) and marks.get("stage") == "due"):
+                return None
+            tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
+            since = marks["since"] if _whole(marks.get("since")) else int(now())
+        internal, skill, why = self._handoff_places()
+        near = self._limit_near() if why is None else None
+        if near is not None:
+            why = "the Claude plan's %s limit is at %d%%, at or above %d%%" % (LIMIT_NAMES.get(near[0], near[0]),
+                                                                            near[1], HANDOFF_LIMIT_MARK)
+        path = _doc_path(internal, self.lane, self.word, now()) if why is None else None
+        if why is None and path is None:
+            why = "no free name for its doc in the project's internal folder"
+        if why is not None:
+            if why not in self._handoff_skips:
+                self._handoff_skips.add(why)
+                self.owner.note("a handoff of lane %s did not start: %s; its conversation goes on" % (self.lane, why))
+            return None
+        use = self._own().get("usage")
+        percent = _threshold(self.owner)
+        filled = _percent_of(use) if _over(use, percent) is not None else percent
+        tries += 1
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            if not (isinstance(marks, dict) and marks.get("stage") == "due"):
+                return None         # due no more since: a compaction, or a raised threshold
+            self._record_own(handoff={"stage": "writing", "since": int(now()), "doc": path, "tries": tries})
+        self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill (try %d of %d)"
+                        % (self.lane, tries, HANDOFF_TRIES))
+        tag = _HandoffTurn()
+        try:
+            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path), tag=tag)
+        except acp.AcpError as problem:
+            self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
+            self._fail(str(problem))
+            return None
+        self._handoff_wait(turn, tag)
+        if turn.error is not None or self.stopping.is_set():
+            self._handoff_cut(since, tries, "its turn did not end (%s)" % _short(turn.error or "the agent ended"))
+            if turn.error is not None and not self.stopping.is_set():
+                self._fail(str(turn.error))
+            return None
+        if turn.blocked:
+            self.owner.note("auto mode blocked %d step(s) in the handoff turn of lane %s; nothing was posted for them"
+                            % (len(turn.blocked), self.lane))
+        text = None
+        if tag.asked:
+            why = "its agent asked for the person's OK, which a handoff turn asks on no card, so the turn was stopped"
+        elif tag.stopped:
+            why = tag.stopped
+        elif turn.stop_reason != "end_turn":
+            why = "its turn ended with %s, not end_turn" % _short(turn.stop_reason or "no stop reason")
+        else:
+            text, why = _handoff_doc(path)
+        if why is not None:
+            self._handoff_back(since, tries, why)
+            return None
+        with self._handoff_lock:
+            self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": tries})
+        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's internal folder"
+                        % (self.lane, os.path.basename(path), len(text.encode("utf-8"))))
+        return path, text
+
+    def _handoff_places(self):
+        """(the project's internal folder, the handoff skill's file, None) when
+        a handoff doc can be written for this conversation; (None, None, why)
+        when it cannot."""
+        top = getattr(self.owner, "home", None) or folders.top()
+        internal = internal_folder(self.folder, top)
+        if internal is None:
+            return None, None, "the project has no internal folder"
+        skill = _skill_file(self.owner)
+        if not os.path.isfile(skill):
+            return None, None, "the handoff skill is not installed"
+        return internal, skill, None
+
+    def _limit_near(self):
+        """(window, percent used) of the Claude plan's five-hour or weekly
+        window at or above HANDOFF_LIMIT_MARK, as the limits file the operator
+        writes from Claude Code's reports says (acp.write_limit), or None. Only
+        for Claude Code on the Mac, whose operator alone writes the file; a
+        window whose reset time has passed counts as none."""
+        path = getattr(self.owner, "limits_file", None) if self.agent == "claude" else None
+        if not path:
+            return None
+        try:
+            data = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return None
+        for name in acp.LIMIT_WINDOWS:
+            window = data.get(name) if isinstance(data, dict) else None
+            used = window.get("used_percentage") if isinstance(window, dict) else None
+            resets = window.get("resets_at") if isinstance(window, dict) else None
+            if not isinstance(used, (int, float)) or isinstance(used, bool):
+                continue
+            if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets <= now():
+                continue
+            if used >= HANDOFF_LIMIT_MARK:
+                return name, int(used)
+        return None
+
+    def _handoff_wait(self, turn, tag):
+        """Wait for the handoff turn's end. One that does not end within
+        HANDOFF_TURN_SECONDS is stopped (tag.stopped says so); one that does not
+        end HANDOFF_STOP_SECONDS after that fails the agent. Returns once the
+        turn ended, or the agent ended."""
+        ends = time.monotonic() + HANDOFF_TURN_SECONDS
+        while not turn.done.wait(1):
+            if self.stopping.is_set():
+                return
+            if tag.stopped is None and time.monotonic() >= ends:
+                tag.stopped = "its turn did not end within %d minutes, so it was stopped" % (HANDOFF_TURN_SECONDS // 60)
+                self._stop_handoff()
+            elif tag.stopped is not None and time.monotonic() >= ends + HANDOFF_STOP_SECONDS:
+                self._fail("the handoff turn did not end once it was stopped")
+                return
+
+    def _handoff_asked(self, tag):
+        """The agent asked for the person's OK in its handoff turn (on the
+        client's thread for requests): it is asked on no card, since the turn
+        is for none and nothing of it is posted; the turn is stopped, which
+        answers the request "cancelled", and the handoff rolls back."""
+        if not tag.asked:
+            tag.asked = True
+            self.owner.note("the agent of lane %s asked for the person's OK in its handoff turn, which is asked on no "
+                            "card; the turn is stopped" % self.lane)
+        self._stop_handoff()
+
+    def _stop_handoff(self):
+        """Stop the handoff turn (session/cancel). A program that ended is left
+        to the turn's own end."""
+        try:
+            self.client.cancel()
+        except acp.AcpError:
+            pass
+
+    def _handoff_back(self, since, tries, why):
+        """The handoff rolled back: the record says due again (since: when it
+        became due), with its tries, so it is tried again at the next safe
+        moment; after HANDOFF_TRIES it is left (stage left) until the
+        conversation is due no more. The conversation goes on; a file the turn
+        left is not removed."""
+        left = tries >= HANDOFF_TRIES
+        with self._handoff_lock:
+            if left:
+                self._record_own(handoff={"stage": "left", "since": int(now()), "doc": None, "tries": tries})
+            else:
+                self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries})
+        if left:
+            self.owner.note("the handoff of lane %s did not go ahead (%s), and after %d tries it is left: the "
+                            "conversation goes on, and is due again only once it has been under the auto-handoff "
+                            "threshold" % (self.lane, why, tries))
+        else:
+            self.owner.note("the handoff of lane %s did not go ahead (%s); the conversation goes on, and the handoff "
+                            "is tried again at its next safe moment (try %d of %d done)"
+                            % (self.lane, why, tries, HANDOFF_TRIES))
+
+    def _handoff_cut(self, since, tries, why):
+        """The handoff turn was cut short by the agent's end: its program ended,
+        or the operator ends. The handoff rolls back as for a refused doc, the
+        try uncounted when the operator's own end or the app's agent host going
+        cut it, as no failure is counted then."""
+        away = self.client is not None and self.client.host_gone
+        ending = self.stopping.is_set() and self.failed is None
+        self._handoff_back(since, tries - 1 if (away or ending) else tries, why)
 
     # -- the agent writing: words of its message coming in for a card are told to the board, which
     # shows three dots under the person's last message there while they come
@@ -2344,6 +2588,82 @@ def _threshold(owner):
     return percent if _whole(percent) else agent_names.HANDOFF_DEFAULT
 
 
+def internal_folder(folder, top):
+    """The real path of a project's internal folder, for the project folder
+    folder: <folder>/<name>-internal, else <folder's parent>/<name>-internal,
+    name being the folder's own; the first that is a folder inside top (the
+    home folder) and not hidden (folders.named). None when neither is."""
+    folder = str(folder).rstrip("/")
+    name = os.path.basename(folder)
+    if not name:
+        return None
+    for place in (os.path.join(folder, name + INTERNAL_END), os.path.join(os.path.dirname(folder), name + INTERNAL_END)):
+        real, _ = folders.named(place, "", top)
+        if real is not None:
+            return real
+    return None
+
+
+def _skill_file(owner):
+    """The file of the person's handoff skill: the owner's handoff_skill when
+    set (a test's), else HANDOFF_SKILL in the home folder the owner's agents
+    get (environ's HOME)."""
+    given = getattr(owner, "handoff_skill", None)
+    if given:
+        return str(given)
+    environ = getattr(owner, "environ", None)
+    home = (environ if environ is not None else os.environ).get("HOME") or os.path.expanduser("~")
+    return os.path.join(home, *HANDOFF_SKILL)
+
+
+def _doc_path(folder, lane, word, at):
+    """The path of a new handoff doc in the internal folder folder, at the
+    epoch seconds at, local time: handoff-<yyyymmdd>-<lane>-<class>-auto-<hhmm>.md,
+    with -2, -3, ... before .md when the name is taken. None when no name is
+    free."""
+    stamp = time.localtime(at)
+    base = "handoff-%s-%s-%s-auto-%s" % (time.strftime("%Y%m%d", stamp), lane, word or "agent",
+                                         time.strftime("%H%M", stamp))
+    for count in range(1, 100):
+        path = os.path.join(folder, base + ("-%d" % count if count > 1 else "") + ".md")
+        if not os.path.lexists(path):
+            return path
+    return None
+
+
+def _handoff_doc(path):
+    """(the doc's text, None) for the file a handoff turn was asked to write at
+    path: a file, not a link, of at most HANDOFF_DOC_MOST bytes, UTF-8 text and
+    not empty; else (None, why)."""
+    try:
+        seen = os.lstat(path)
+    except FileNotFoundError:
+        return None, "no file was written at the path its turn named"
+    except OSError as problem:
+        return None, "its file could not be read (%s)" % type(problem).__name__
+    if stat.S_ISLNK(seen.st_mode):
+        return None, "a link, not a file, is at the path its turn named"
+    if not stat.S_ISREG(seen.st_mode):
+        return None, "what is at the path its turn named is not a file"
+    if seen.st_size > HANDOFF_DOC_MOST:
+        return None, "its file is over %d KB" % (HANDOFF_DOC_MOST // 1024)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as f:
+            data = f.read(HANDOFF_DOC_MOST + 1)
+    except OSError as problem:
+        return None, "its file could not be read (%s)" % type(problem).__name__
+    if len(data) > HANDOFF_DOC_MOST:
+        return None, "its file is over %d KB" % (HANDOFF_DOC_MOST // 1024)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "its file is not UTF-8 text"
+    if not text.strip():
+        return None, "its file is empty"
+    return text, None
+
+
 def _answer_texts(reply, steps):
     """What is posted for a turn's answer outside finish_card, in the order
     tried: what the agent wrote with the lines for the steps auto mode blocked,
@@ -2456,6 +2776,7 @@ class Lanes:
         self.setting = None             # the agent model setting the board sent last ("" for Default), or None
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (agent_names.HANDOFF_DEFAULT until one comes)
+        self.handoff_skill = None       # the handoff skill's file, or None for HANDOFF_SKILL in the home folder
 
     def note(self, words):
         if self._note is not None:
@@ -2715,11 +3036,21 @@ class Lanes:
     def hand_off(self, mine):
         """The safe moment of the due handoff of mine's conversation
         (Orchestrator._moment), on mine's listen thread: nothing of it runs, it
-        takes no card and no listen call is open. True once the handoff went
-        ahead; False leaves the conversation as it is, due, and mine takes
-        cards again at once. The handoff's own steps (the handoff doc, then the
-        new conversation, start_fresh) are not built yet, so nothing goes ahead
-        and the answer is always False; HANDOFF_GOES_AHEAD stays off with it."""
+        takes no card and no listen call is open. True once the conversation
+        ended for the handoff; False leaves it going on, and mine takes cards
+        again at once. Once a handoff can go ahead (HANDOFF_GOES_AHEAD), the
+        conversation writes its handoff doc (Orchestrator.write_handoff).
+        Ending the conversation and starting the new one from the doc
+        (start_fresh) are not built yet, so the answer is always False: a
+        conversation whose doc was written goes on, and no further handoff is
+        tried for it. HANDOFF_GOES_AHEAD stays off until those steps and their
+        failure handling are built."""
+        if not HANDOFF_GOES_AHEAD or self._closing.is_set():
+            return False
+        with self._lock:
+            if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
+                return False
+        mine.write_handoff()
         return False
 
     def wanted(self, setting=None):
