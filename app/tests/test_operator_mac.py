@@ -214,12 +214,12 @@ class MacOperator(unittest.TestCase):
         first = self.this_mac()
         self.assertIs(first["operator"]["connected"], False)
         # the agent key's poll does not count as the operator's
-        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "18"}), key=self.key())
+        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "19"}), key=self.key())
         self.assertIs(self.this_mac()["operator"]["connected"], False)
-        self.assertEqual(self.proven({"answers": [], "version": "18"})[0], 200)
+        self.assertEqual(self.proven({"answers": [], "version": "19"})[0], 200)
         later = self.this_mac()
         self.assertIs(later["operator"]["connected"], True)
-        self.assertEqual(later["operator"]["version"], "18")
+        self.assertEqual(later["operator"]["version"], "19")
 
     def test_4_started_stays_one_survives_the_board_and_is_stopped(self):
         # a whole run of the real operator, started as the command starts it
@@ -227,7 +227,7 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "18")
+        self.assertEqual(self.this_mac()["operator"]["version"], "19")
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))
@@ -288,7 +288,7 @@ class MacOperator(unittest.TestCase):
         pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
         self.assertTrue(pid, "no new operator took over")
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
-        self.assertEqual(self.state().get("version"), "18")
+        self.assertEqual(self.state().get("version"), "19")
         self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
         self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
         self.assertIn("an operator of an earlier version was running; it is replaced",

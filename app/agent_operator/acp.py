@@ -21,8 +21,8 @@ The session's mode is tracked from the agent's answers and its updates
 session/set_mode answers nothing and the agent may put the session in another
 mode than the one asked for: the Claude agent puts a session asked for "auto"
 in "acceptEdits" when the model does not support auto mode, says so with
-current_mode_update, and writes a line of its own beginning AUTO_UNAVAILABLE
-into the conversation, which no Turn keeps.
+current_mode_update, and writes a quoted line of its own beginning
+AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
 
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
@@ -148,11 +148,12 @@ COMMAND_SLACK = 2.0     # seconds either side of a command's tool call that a pr
 COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
 # how the Claude agent's own line saying it put the session in Accept edits in place of
 # auto mode begins (its session-mode.js, written as an agent message when the client
-# does not take notices)
-AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
+# does not take notices, as a blockquote paragraph: session-notices.js, transcriptBlock)
+AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
-# "_claude/rateLimit" (the SDK's SDKRateLimitInfo). Every ordinary event holds both windows
-# under unifiedWindows.five_hour and unifiedWindows.seven_day, each {utilization (a fraction,
+# "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
+# unifiedWindows.five_hour and unifiedWindows.seven_day, each there only when the API's answer
+# carried that window's headers (one can come alone), each {utilization (a fraction,
 # 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
 # (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
 # about one window, so it is not read. The home page's box reads them as

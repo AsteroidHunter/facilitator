@@ -16,10 +16,13 @@ The session is set up the way the operator sets up every agent it starts
 (lanes.Orchestrator._set_up): model, then mode, then effort. The model is Haiku,
 the effort the lowest the model offers (or none, when it offers no effort), and
 the mode must read auto before the prompt is sent. The agent's name is made
-from the live model's class and checked for its shape. A second session in the
-same program is then set up with the operator's defaults (Opus 5.5 at xhigh, in
-auto mode) and its name read back, with no prompt, so the default model is
-proven at no token cost.
+from the live model's class and checked for its shape. The plan limits the
+agent reports are written by the client to a limits file in the scratch folder
+(acp.write_limit, as the Mac's operator writes the board's
+data/claude-limits.json), and every window that file holds must be sane. A
+second session in the same program is then set up with the operator's
+defaults (Opus 5.5 at xhigh, in auto mode) and its name read back, with no
+prompt, so the default model is proven at no token cost.
 
 This starts a real agent on the person's own Claude login and spends a few
 tokens of their plan, so it never runs by itself:
@@ -180,7 +183,16 @@ class ClaudeLive(unittest.TestCase):
         # the agent and the board are gone (cleanups run last in, first out)
         self.addCleanup(self.remove_transcripts, real_folder, unique)
         self.addCleanup(board.stop)
-        client = acp.Client(argv, real_folder, env, environ=self.environ)
+        limits = root / "claude-limits.json"
+        sent_limits = []    # every plan limit the adapter sends, as it sends it
+
+        def heard(params):
+            update = params.get("update") if isinstance(params.get("update"), dict) else {}
+            meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+            if update.get("sessionUpdate") == "usage_update" and acp.RATE_LIMIT_META in meta:
+                sent_limits.append(meta[acp.RATE_LIMIT_META])
+
+        client = acp.Client(argv, real_folder, env, environ=self.environ, limits_file=limits, on_update=heard)
         self.addCleanup(self.end_agent, client)
         self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
 
@@ -196,6 +208,7 @@ class ClaudeLive(unittest.TestCase):
         client.start()
         client.initialize()
         client.new_session(str(real_folder), meta=WITHOUT_USER_SETTINGS)
+        print("\nsession: %s" % client.session_id)
         owner = Owner()
         mine = lanes.Orchestrator(owner, lane, "claude", None, "haiku", str(real_folder), "proof")
         mine.client = client
@@ -243,6 +256,10 @@ class ClaudeLive(unittest.TestCase):
         if isinstance(turn.response, dict) and turn.response.get("usage"):
             print("token use (the prompt's answer): %s" % json.dumps(turn.response["usage"]))
         print("agent said: %r" % turn.last_message())
+        print("plan limits as the adapter sent them: %s" % json.dumps(sent_limits))
+        written = json.loads(limits.read_text()) if limits.is_file() else None
+        print("plan limits as the operator wrote them (mode %s): %s" % (
+            oct(limits.stat().st_mode & 0o777) if limits.is_file() else "-", json.dumps(written)))
 
         self.assertIsNone(done["why"])
         self.assertEqual(turn.stop_reason, "end_turn")
@@ -271,12 +288,26 @@ class ClaudeLive(unittest.TestCase):
         self.assertRegex(name, NAME_SHAPE % (lane, "opus"))
         self.assertEqual(owner.notes, [])
 
+        # the plan limits, written by the client as the board's operator writes them. Claude Code
+        # builds each window from the API's headers for that window alone, so an event can carry
+        # one window without the other: each window written must be sane, and one at least
+        self.assertIsNotNone(written, "no plan limits were written")
+        self.assertEqual(limits.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(set(written) & {"five_hour", "seven_day"}, written)
+        for window, longest in (("five_hour", 5 * 3600), ("seven_day", 7 * 86400)):
+            got = written.get(window)
+            if got is None:
+                continue
+            self.assertTrue(0 <= got["used_percentage"] <= 100, got)
+            self.assertTrue(time.time() - 60 < got["resets_at"] <= time.time() + longest + 60, got)
+
     # -- cleanup
     def end_agent(self, client):
         client.close()
         if client.pgid is not None:
             with self.assertRaises(ProcessLookupError, msg="the agent's process group is still there"):
                 os.killpg(client.pgid, 0)
+            print("the agent's process group %d is gone" % client.pgid)
 
     def remove_transcripts(self, real_folder, unique):
         """Claude Code's transcript folder for the scratch project, deleted when its name
@@ -287,6 +318,8 @@ class ClaudeLive(unittest.TestCase):
         if not found.is_dir() or found.is_symlink() or found.parent != projects or unique not in name:
             print("no transcript folder %s under ~/.claude/projects to remove" % name)
             return
+        for kept in sorted(found.rglob("*")):
+            print("  ~/.claude/projects/%s/%s" % (name, kept.relative_to(found)))
         shutil.rmtree(str(found))
         print("removed ~/.claude/projects/%s" % name)
         # any other folder named from the scratch folder (the rule: -private-tmp-acp-proof-<hex>*)

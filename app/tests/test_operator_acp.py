@@ -234,9 +234,12 @@ class Client(FakeAgent):
         turn = client.prompt("Card c1: a title\n\nMessage from the person:\nhello there")
         self.assertEqual([m["text"] for m in turn.messages], ["Let me look.", "ECHO: hello there"])
         self.assertNotIn("Auto mode unavailable", json.dumps(turn.messages))
-        # and a chunk with no id after it starts a message of its own, never joined to the line
+        # the line as claude-agent-acp 0.102.0 writes it (session-notices.js, transcriptBlock): a
+        # blockquote paragraph with blank lines around it; and a chunk with no id after it starts a
+        # message of its own, never joined to the line
         turn = acp.Turn()
-        for text in (acp.AUTO_UNAVAILABLE + " the selected model does not support Auto mode.", "The answer"):
+        for text in ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
+                     "using Accept edits instead.\n\n", "The answer"):
             turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
         self.assertEqual([m["text"] for m in turn.messages], ["The answer"])
 
