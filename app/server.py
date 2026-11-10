@@ -4493,6 +4493,12 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
+    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
+    # sat green in Done, Docked or Deferred, as one could before the rule,
+    # starts with that card in Doing, each move written down like a move by
+    # hand. Nothing else on the card changes, and the Bin is not looked at
+    for b in _state["boxes"]:
+        _lit(b, False)
     _save()
 
 
@@ -4885,6 +4891,9 @@ def _restore_binned(entry: dict) -> dict:
     if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
+    # a card in the Bin is green nowhere; one that comes back under a live
+    # flag turns green here, and a green card is in Doing (_lit)
+    _lit(card, False)
     _connect_waiting(card)
     return card
 
@@ -5722,6 +5731,9 @@ def _pages(owner: str) -> list:
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
 # itself and when a quiet lane is heard again (_heard).
+# A card that turns green, by its raised flag or its lane's claim, leaves
+# Done, Docked or Deferred for Doing in that same move (_lit), and stays in
+# Doing when its green ends.
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -5742,6 +5754,31 @@ def _green(b: dict) -> None:
     and deferred stay exactly what they were."""
     if b["state"] not in GREEN:
         b["state"] = "working"
+
+
+def _green_now(b: dict) -> bool:
+    """Whether the card is green this moment, as both pages paint it: its
+    working flag is live (_flag_live) or its lane holds the claim on it.
+    Callers hold _lock."""
+    return _flag_live(b) or _state["busy"].get(b.get("owner", "facilitator")) == b["id"]
+
+
+def _lit(b: dict, was: bool) -> None:
+    """The one rule for a card that turns green: a green card is in Doing. was
+    is whether the card was green (_green_now) before the move that may have
+    lit it; a card that was not and is now leaves Done, Docked or Deferred
+    the way those sections' own routes take it out (_to_doing).
+
+    A card turns green in four places, and each calls this: its flag raised
+    (/working v=1), its lane's claim on it (/wait, a reminder or a follow-up
+    handed over with it included), its return from the Bin with a live flag,
+    and a board starting on a saved state that held one green (_migrate). A
+    reply or a message under a live flag keeps a green the card already had,
+    so neither lights it. A card moved into a section by hand while green
+    stays where it was put until it turns green again, and a card whose green
+    ends stays in Doing. Callers hold _lock and save."""
+    if not was and _green_now(b):
+        _to_doing(b)
 
 
 def _rest(b: dict) -> str:
@@ -8702,7 +8739,10 @@ def _wait_poll(owner: str):
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
+                was = _green_now(box)
                 _state["busy"][owner] = bid
+                # the claim turns the card green, which brings it to Doing
+                _lit(box, was)
                 _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -10043,12 +10083,12 @@ def _post_send(q: Query, text: str):
 # card's messages, replies, answered batches, /thread and the pages' readings
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
-# while a post waits, and a claim on it shows green as any claim does; the
-# agent's reply to a claim that handed one over brings a card resting in Done,
-# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
-# words alone does not. A board from before kept a reminder's post among the
-# card's messages, from the agent "reminder"; _migrate moves one still waiting
-# into the queue.
+# while a post waits; the claim that hands it over turns the card green as any
+# claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
+# The agent's reply to that claim brings it to Doing again if it was moved
+# back by hand meanwhile (_to_doing). A board from before kept a reminder's
+# post among the card's messages, from the agent "reminder"; _migrate moves
+# one still waiting into the queue.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
@@ -12624,8 +12664,11 @@ def _post_reply(q: Query, text: str):
             box["context"] = ctx
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
-        # comes back to Doing for the person to see it (_to_doing). A reply to
-        # the person's own words alone leaves the card where it is
+        # comes back to Doing for the person to see it (_to_doing). The claim
+        # already brought it there when it turned the card green (_lit); this
+        # brings back one moved out by hand while the agent held it. Any other
+        # reply leaves the card where it is: one under a live flag keeps a
+        # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
@@ -12801,9 +12844,11 @@ def _post_working(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        was = _green_now(box)
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
+            _lit(box, was)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
