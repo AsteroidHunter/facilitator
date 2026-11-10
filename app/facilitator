@@ -4728,17 +4728,12 @@ def statusline_retire(old, clone):
     or the status line it was wrapped around given back, as uninstall does
     (shell_integration.statusline_uninstall, with the record the move copied
     into data/, which names the old folder's script); the home page's limits
-    come from the agents the operator starts. Prints nothing; answers the
-    settings files whose entry was left, for the caller to say."""
+    come from the agents the operator starts. An entry it cannot take out is
+    left as it is. Prints nothing and says nothing."""
     import shell_integration
-    try:
-        settings = str(json.loads(shell_integration.STATUSLINE_RECORD.read_text())["settings"])
-    except (OSError, ValueError, KeyError, TypeError):
-        settings = None
     with contextlib.redirect_stdout(io.StringIO()):
-        gone = shell_integration.statusline_uninstall(
+        shell_integration.statusline_uninstall(
             scripts=(Path(old) / "app" / "claude-statusline.py", Path(old) / "claude-statusline.py"))
-    return [] if gone or settings is None else [settings]
 
 
 def cmd_move_from(args):
@@ -4749,13 +4744,11 @@ def cmd_move_from(args):
     if len(args) != 2:
         sys.exit("usage: facilitator _move-from <old folder>")
     try:
-        record = app_move.move_from(args[1], CLONE, statusline=statusline_retire)
+        app_move.move_from(args[1], CLONE, statusline=statusline_retire)
     except app_move.Refused as refused:
         print(refused.headline, file=sys.stderr)
         sys.exit(refused.code)
     print(MOVED_LINE)
-    for settings in record.get("statusline_not_changed", []):
-        print(STATUSLINE_LEFT_LINE.format(settings=settings))
 
 
 def cmd_move_check(args):
@@ -4764,10 +4757,7 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
-# drafts, shown by the app's setup after a board was moved in
-STATUSLINE_LEFT_LINE = ("Claude Code's status line in {settings} still runs the old folder's limits script, "
-                        "which Facilitator no longer uses. Take that status line out of the file before the "
-                        "old folder goes to the Trash.")
+# a draft, shown by the app's setup after a board was moved in
 MOVED_LINE = "Your cards and settings are now in the Facilitator app."
 
 

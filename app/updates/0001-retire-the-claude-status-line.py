@@ -6,8 +6,10 @@ agents the operator starts, and the script is gone, so the entry is taken out
 the way `facilitator uninstall` takes it out (shell_integration's
 statusline_uninstall): only while it is still exactly what that install wrote,
 giving back a status line it was wrapped around. With no entry there, it
-changes nothing. An entry it has to leave is said in one line, and the update
-goes on."""
+changes nothing. An entry it has to leave is left as it is; it says nothing
+either way, and the update goes on."""
+import contextlib
+import io
 import sys
 from pathlib import Path
 
@@ -15,4 +17,5 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import shell_integration  # noqa: E402
 
-shell_integration.statusline_uninstall()
+with contextlib.redirect_stdout(io.StringIO()):
+    shell_integration.statusline_uninstall()

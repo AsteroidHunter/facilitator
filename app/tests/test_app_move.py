@@ -11,8 +11,9 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
             had; the Python and the Chrome window's passes are not carried;
             the command link and both skill links now lead to the board folder;
             the status line entry the old install added is taken out, as
-            uninstall takes it out, and one it cannot take out is told; the old
-            folder is byte for byte as before plus one marker file
+            uninstall takes it out, and one it cannot take out is left with
+            nothing said; the old folder is byte for byte as before plus one
+            marker file
   refuse    a second run, an old folder mid-move, a board folder that already
             holds cards, a developer install and a folder with no cards
   find      the old folder is found through the command link or a skill link
@@ -268,21 +269,21 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertTrue((f.board / "data" / "state.json").is_file())
 
-    def test_a_status_line_that_cannot_be_taken_out_is_told_and_recorded(self):
+    def test_a_status_line_that_cannot_be_taken_out_is_left_and_nothing_is_said(self):
         f = self.f
-        f.settings.write_text('{"statusLine": {"command": "' + str(f.old) + '/app/claude-statusline.py" BROKEN')
+        broken = '{"statusLine": {"command": "' + str(f.old) + '/app/claude-statusline.py" BROKEN'
+        f.settings.write_text(broken)
         done = f.move()
         self.assertEqual(done.returncode, 0, done.stderr)
-        line = (f"Claude Code's status line in {f.settings} still runs the old folder's limits script, which "
-                f"Facilitator no longer uses. Take that status line out of the file before the old folder goes "
-                f"to the Trash.")
-        self.assertEqual(done.stdout.strip().splitlines()[1:], [line])
+        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+        self.assertNotIn("status line", done.stdout + done.stderr)
+        self.assertEqual(f.settings.read_text(), broken)
         record = json.loads((f.board / "data" / ".moved-from.json").read_text())
-        self.assertEqual(record["statusline_not_changed"], [str(f.settings)])
-        # a move that took it out says nothing more than the one line
+        self.assertNotIn("statusline_not_changed", record)
+        # a move that took it out says the same one line
         g = Fixture()
         self.addCleanup(g.clean)
-        self.assertEqual(len(g.move().stdout.strip().splitlines()), 1)
+        self.assertEqual(g.move().stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
 
     def test_second_run_refuses_and_changes_nothing(self):
         f = self.f

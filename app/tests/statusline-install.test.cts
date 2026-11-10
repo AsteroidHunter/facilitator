@@ -108,15 +108,12 @@ test("a settings file with carriage return line breaks gets them back", async ()
   assert.equal(await read(f.settings), OLDER["carriage returns"].before);
 });
 
-test("the update step gives every older layout back as uninstall does, and again changes nothing", async () => {
+test("the update step gives every older layout back as uninstall does, saying nothing, and again changes nothing", async () => {
   for (const [name, found] of Object.entries(OLDER)) {
     const f = await fixture();
     await older(f, name);
-    const out = (await step(f)).stdout;
-    const record = JSON.parse(fill(f, found.record));
-    if (record.original !== null) assert.match(out, /Restored your status line in /, name);
-    else if (record.created) assert.match(out, /Removed .*, which setup made\./, name);
-    else assert.match(out, /Removed the Claude limits status line from /, name);
+    const out = await step(f);
+    assert.equal(out.stdout + out.stderr, "", `${name}: the update step says nothing`);
     if (found.before === null) assert.equal(await exists(f.settings), false, `${name}: the file older setup made is gone`);
     else assert.equal(await read(f.settings), found.before, `${name}: back to what it was`);
     assert.equal(await exists(f.record), false, name);
@@ -126,14 +123,21 @@ test("the update step gives every older layout back as uninstall does, and again
   }
 });
 
-test("the update step leaves an entry changed since that install, says so, and the update goes on", async () => {
+test("the update step leaves an entry changed since that install, says nothing, and the update goes on", async () => {
   const f = await fixture();
   await older(f, "made from nothing");
   const edited = JSON.stringify({ statusLine: { type: "command", command: "my-own-line --short" } }, null, 2) + "\n";
   await fs.writeFile(f.settings, edited);
   const out = await step(f);
-  assert.match(out.stdout, /Kept the status line in .*, which has changed since install\./);
+  assert.equal(out.stdout + out.stderr, "");
   assert.equal(await read(f.settings), edited);
+  // nor one it could not read
+  const h = await fixture();
+  await older(h, "two spaces");
+  await fs.writeFile(h.settings, "{ not json");
+  const unread = await step(h);
+  assert.equal(unread.stdout + unread.stderr, "");
+  assert.equal(await read(h.settings), "{ not json");
   // with nothing an older install left, it reads no settings file and says nothing
   const g = await fixture();
   await fs.writeFile(g.settings, "{ not json and not ours");
