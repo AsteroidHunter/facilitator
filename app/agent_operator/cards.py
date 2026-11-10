@@ -165,6 +165,7 @@ START_STOPPED = "%s did not start: %s"
 START_AGAIN = "The next message or reminder on this project tries again."
 START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
 
+WAIT_ROUTE = "/wait"     # the listen call, which Board.cut can end early
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
 OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
 MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
@@ -176,6 +177,10 @@ class BoardError(Exception):
 
 class Refused(BoardError):
     """The board answered, and turned down what was posted."""
+
+
+class Cut(BoardError):
+    """The call was cut on purpose (Board.cut): the next one may go ahead."""
 
 
 class Board:
@@ -191,7 +196,8 @@ class Board:
         self._key_file = key_file
         self._seal_file = seal_file
         self._headers = dict(headers or {})
-        self._calls = set()
+        self._calls = {}                # connection -> the route it calls
+        self._cut = set()               # the connections cut on purpose (cut)
         self._lock = threading.Lock()
         self.aborted = False
 
@@ -227,17 +233,22 @@ class Board:
         else:
             conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=timeout)
         with self._lock:
-            self._calls.add(conn)
+            self._calls[conn] = route
         try:
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
             raw, status = response.read(), response.status
             seal = response.getheader(SEAL_HEADER)
         except (OSError, http.client.HTTPException, ValueError):
+            with self._lock:
+                cut = conn in self._cut
+            if cut:
+                raise Cut("the call to %s was cut" % route)
             raise BoardError("the board did not answer %s" % route)
         finally:
             with self._lock:
-                self._calls.discard(conn)
+                self._calls.pop(conn, None)
+                self._cut.discard(conn)
             conn.close()
         if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
             raise BoardError("an answer to %s could not be checked as your board's" % route)
@@ -252,6 +263,19 @@ class Board:
         self.aborted = True
         with self._lock:
             held = list(self._calls)
+        self._shut(held)
+
+    def cut(self, route):
+        """Cut the calls to route open now, as abort does, but go on calling:
+        a listen call (WAIT_ROUTE) ends at once with Cut, and the next one is
+        made as usual."""
+        with self._lock:
+            held = [conn for conn, called in self._calls.items() if called == route]
+            self._cut.update(held)
+        self._shut(held)
+
+    @staticmethod
+    def _shut(held):
         for conn in held:
             sock = conn.sock
             if sock is not None:
@@ -561,11 +585,12 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     receipt (ack) of the claim whose turn is still open, which the board keeps
     while this listener is in touch. The claim the board handed over, or None
     when no card came within wait_seconds. Raises BoardError when the board
-    cannot be reached or refuses a call."""
+    cannot be reached or refuses a call, and Cut when the listen call was cut
+    (Board.cut)."""
     query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
-    status, claim = board.call("GET", "/wait", query, timeout=wait_seconds + 15)
+    status, claim = board.call("GET", WAIT_ROUTE, query, timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)
     if claim.get("idle") or not claim.get("box"):

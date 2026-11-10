@@ -5911,6 +5911,40 @@ ComposeFormat.preload();
   sentCursesRead();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
+// the model the agents the board starts run on: the board's agentmodel setting, a
+// value of the board's list (GET /agent-models) and absent for Default, so the Mac
+// and this phone show the same choice. Like the switches it is read from the board
+// when the page starts and again when its section is opened, and a choice goes
+// straight back to the board; one the board does not take goes back
+{
+  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
+    choose: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ agentmodel: value || null }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) model.show(models, kept); });
+    },
+  });
+  let models: PickEntry[] | null = null, kept = "", asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.agentmodel || "";
+    model.show(models, kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    Promise.all([fetch("/agent-models").then(r => r.ok ? r.json() : null).catch(() => null),
+                 fetch("/settings").then(r => r.ok ? r.json() : null).catch(() => null)])
+      .then(([list, answer]: [{ models?: PickEntry[] } | null, SettingsAnswer | null]) => {
+        if (mine !== asked) return;
+        if (list && Array.isArray(list.models)) models = list.models;
+        if (answer && answer.values) kept = answer.values.agentmodel || "";
+        model.show(models, kept);
+      });
+  };
+  document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", read);
+  read();
+}
 // the profile the Mac keeps (GET /profile): shown here and changed only on the
 // Mac, where it lives. Read when the page starts and again when its section is
 // opened. The picture is the one the Mac drew for it (none until the Mac has

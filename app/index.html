@@ -4229,6 +4229,10 @@
         <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
       <input type="checkbox" role="switch" id="setcurses">
     </div>
+    <div class="setrow setpickrow">
+      <div class="setlabel" id="setmodellabel"><span>Agent model</span></div>
+      <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
+    </div>
   </div>
   <div data-section="improvements" data-label="Improvements">
     <div class="setrow fbrow">
@@ -14989,6 +14993,24 @@ function updateWatch(state){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // the model the agents the board starts run on (the agentmodel setting, which
+  // the operators follow): a value of the board's list, absent for Default. the
+  // list is the board's (GET /agent-models), read when the page loads and again
+  // each time it opens, since it holds the models of the agents chosen at setup
+  const model = settingsPick(document.getElementById("setmodel"), {
+    choose: value => {
+      if (value) settingsStore.setItem("agentmodel", value);
+      else settingsStore.removeItem("agentmodel");
+    },
+  });
+  let models = null;
+  const showModel = () => model.show(models, settingsStore.getItem("agentmodel"));
+  const readModels = () => fetch("/agent-models").then(r => (r.ok ? r.json() : null))
+    .then((answer) => {
+      if (answer && Array.isArray(answer.models)) models = answer.models;
+      showModel();
+    }, () => {});
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -15111,10 +15133,13 @@ function updateWatch(state){
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
+      showModel();
+      readModels();
       readProfile();
       readBin();
     },
     onClose(){
+      model.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");
@@ -15151,6 +15176,7 @@ function updateWatch(state){
     if (curses.checked) settingsStore.setItem("expletives", "1");
     else settingsStore.removeItem("expletives");
   });
+  readModels();
   btn.addEventListener("click", () => view.open());
   const feedbackBtn = document.getElementById("feedbackbtn");
   feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox").closest(".fbrow"), {

@@ -23,7 +23,8 @@ on a thread of its own:
     and conversation for the next try;
   - otherwise chooses the agent (agents.choose: Claude Code when it is signed
     in with a Claude plan, else Codex when it is signed in with ChatGPT) and
-    starts it on the entry's defaults.
+    starts it on the entry's defaults, or the agent and model the person
+    picked in Settings (below).
 
 A start that fails answers the card itself: the operator takes the lane's next
 card (a listen call and its confirmation, naming no agent, so the reply is
@@ -81,9 +82,11 @@ Starting one:
 Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
 allows, and the efforts it offers are the model's. The model is the one asked
-for, or the one recorded, or else the entry's default (agents.py: Opus 5.5 for
-Claude, gpt-6-astra for Codex), found in the agent's live list; when the agent
-offers no such model it stays on its own default, with a line in the log. The
+for, or the one recorded, or the one the agent model setting picks (below), or
+else the entry's default (agents.py: Opus 5.5 for Claude, gpt-6-astra for
+Codex), found in the agent's live list; a picked model the agent does not offer
+gives way to the entry's default, and when the agent offers no such model
+either it stays on its own default, each with a line in the log. The
 mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
 session/set_mode, or with the session's mode option for an agent that answers
 session/set_mode with nothing (Codex), and read back. An agent that will not
@@ -99,7 +102,31 @@ with a line in the log.
 The agent's name is the lane, its model's class and the UTC time its
 conversation first started, as facilitator-opus-20261106_221351Z. It is made at
 the start, which opens a new conversation, and kept for as long as that
-conversation goes on: a reload keeps it.
+conversation goes on: a reload keeps it, and a switch of its model (below)
+changes only its class.
+
+The agent model setting. The board's answer to each poll carries the model the
+person picked in Settings (model: a value of agent_names.MODELS, or "" for
+Default, Facilitator's own choice), which the operator keeps (Lanes.follow).
+A pick names its agent; one of an agent the person did not say yes to at setup
+(agents/chosen.json), or one not in the list, counts as Default, whose agent is
+the first said yes to (Claude Code when both). A new conversation starts on the
+picked agent and model. A conversation set up before the setting changed (the
+record's follows is the setting it was set up by; Default for a record that has
+none) takes the new setting at the top of its next listen call once no turn of
+it is open and no request for the person's OK waits: a pick of its own agent,
+or Default with its own agent, switches the model of the conversation in place,
+model, mode and effort set again as above, and the next listen call names the
+new model's class, so the card's ticket follows it. A turn open when the
+setting changes ends on the model it began on, and a card handed over while it
+is still open is worked on that model too; the switch comes before the first
+card handed over with no turn open. When the setting changes, the listen call
+of each agent with no turn open is cut (cards.Board.cut) and opened again, so
+the switch comes before the next card, and so does a turn's end that leaves no
+turn open. A pick of the other agent ends this one, as going off does (below),
+once nothing of it runs, and the lane's next card or reminder starts the agent
+asked for in a new conversation; the old conversation's id goes to
+past_sessions.
 
 A refusal is the plain reason, with the step that refused (Refusal.kind);
 nothing is recorded for one. A start that got as far as the program and then
@@ -111,7 +138,8 @@ conversation id, the lane and folder, the folder its program was started from
 (program_folder), the cards it has been handed (ids only), the cards whose
 turns are open now (working, ids only), when it started (epoch seconds), the
 model (by its name), the effort (None when the model's own default stays), the
-mode, the last token use, whether it was told what it is (introduced), the
+mode, the agent model setting it was set up by (follows), the last token use,
+whether it was told what it is (introduced), the
 card it last failed on and how many times running (failures, or None), and its
 state (running, stopped, failed with the reason). It holds no key and no
 message text. A record written by an earlier operator, with the person's name
@@ -259,7 +287,8 @@ again; the others start on their next card or reminder.
 
 On a paired server the server's operator runs the same lanes for that server's
 projects, which the board names in its answer to that operator's poll at the
-agent door, with the same rules for trust, defaults, modes, requests, blocked
+agent door, with the same rules for trust, defaults, the agent model setting
+(the Mac's, which the door's answer carries too), modes, requests, blocked
 steps, the quiet time, reloads and the replies for a start that failed. What
 differs: each lane's calls go through the door with the lane's own key, which
 the operator gets by joining the lane with the server's key (door.py), with no
@@ -547,6 +576,7 @@ class Orchestrator:
         self.lane, self.agent, self.name, self.model = lane, agent, name, model
         self.folder, self.project = folder, project
         self.word = None                # what the listen call names it by: its model's class
+        self._follows = None            # the agent model setting the session was set up by ("" for Default)
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.hosted = None              # the socket of the app's agent host that runs its program, or None
@@ -599,14 +629,16 @@ class Orchestrator:
             self.client.initialize()
             self.client.new_session(self.folder, meta=self.owner.session_meta)
             entry = table.get(self.agent) or {}
-            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None)
+            self._follows = self.owner.setting or ""
+            pick = self.owner.pick_for(self.agent, self._follows)
+            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
             started = int(now())
             self.name = agent_name(self.lane, self.word, started)
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
-                "started": started, "model": model, "effort": effort, "mode": mode, "usage": None,
-                "asking": None, "introduced": False, "state": "running", "reason": None}
+                "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
+                "usage": None, "asking": None, "introduced": False, "state": "running", "reason": None}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
             before = self.owner.record.get(self.lane) or {}
@@ -662,6 +694,8 @@ class Orchestrator:
         reason, when it cannot be brought back; nothing is recorded when the
         operator ended meanwhile."""
         self.table = table
+        # a record from before the setting was Default's: that is what the operator ran then
+        self._follows = entry["follows"] if isinstance(entry.get("follows"), str) else ""
         asked = entry.get("asking") if isinstance(entry.get("asking"), dict) else {}
         held = asked.get("card") if isinstance(asked.get("card"), str) else None
         # the turn that waited for an answer on that card is lost: the answer, when it comes, is
@@ -743,22 +777,18 @@ class Orchestrator:
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
 
-    def _set_up(self, entry, model, effort, was):
-        """Set the session up: the model (the one asked for, else the entry's
-        default), then the mode, then the effort, as the top of this file says.
-        was is the mode recorded before a reload (None at a start). Returns the
-        model's name, the effort set (None when the model's own stays) and the
-        mode. Raises AcpError when the model asked for is not offered or the
-        agent takes neither mode."""
+    def _set_up(self, entry, model, effort, was, pick=None):
+        """Set the session up: the model (the one asked for, else the one the
+        agent model setting picks, pick, an agent_names.MODELS entry, else the
+        entry's default), then the mode, then the effort, as the top of this
+        file says. was is the mode recorded before a reload (None at a start).
+        Returns the model's name, the effort set (None when the model's own
+        stays) and the mode. Raises AcpError when the model asked for is not
+        offered or the agent takes neither mode."""
         if model:
             self.client.set_model(model)
-        elif entry.get("model"):
-            found = acp.model_named(self.client.config_options, entry["model"], entry.get("model_alias"))
-            if found is None:
-                self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
-                                % (entry["model"], self.lane))
-            else:
-                self.client.set_model(found[1])
+        else:
+            self._ask_model(entry, pick)
         item = acp.current_item(self.client.config_options, "model") or {}
         self.word = model_class(item)
         mode = self._mode(entry, was)
@@ -769,6 +799,24 @@ class Orchestrator:
             self.client.set_option("thought_level", effort)
         name = str(item.get("name") or item.get("value") or model or "")
         return name[:MODEL_MAX] or "default", effort, mode
+
+    def _ask_model(self, entry, pick):
+        """The session set to the picked model, found in the agent's live list by
+        its id, then by its name and the agent's short id for it; else to the
+        entry's default; else left on the agent's own, each step that finds
+        nothing with a line in the log."""
+        tries = []
+        if pick is not None:
+            tries.append((pick[2], [(pick[0], None), (pick[2], pick[3])]))
+        if entry.get("model"):
+            tries.append((entry["model"], [(entry["model"], entry.get("model_alias"))]))
+        for at, (words, ways) in enumerate(tries):
+            found = next((f for f in (acp.model_named(self.client.config_options, w, a) for w, a in ways) if f), None)
+            if found is not None:
+                self.client.set_model(found[1])
+                return
+            then = "it is set to %s" % tries[at + 1][0] if at + 1 < len(tries) else "it stays on its own default"
+            self.owner.note("the agent offers no %s model, so %s (lane %s)" % (words, then, self.lane))
 
     def _mode(self, entry, was):
         """Put the session in the entry's mode (auto), else in its Manual mode,
@@ -900,12 +948,16 @@ class Orchestrator:
         if self._cut_off:
             self._take_up_again()
         while not self.stopping.is_set():
+            if not self._follow():
+                return      # it ended: the agent model setting asks for the other agent
             with self._handed_lock:
                 keep = self._kept[1] if self._kept is not None else None
             try:
                 claim = cards.take_card(self.api, self.lane, self.word,
                                         getattr(self.owner, "wait_seconds", WAIT_SECONDS), keep=keep)
                 fails = 0
+            except cards.Cut:
+                continue    # cut for the agent model setting (nudge): it is taken before the next call
             except cards.BoardError as problem:
                 if self.stopping.is_set():
                     return
@@ -920,6 +972,70 @@ class Orchestrator:
                 self._after_take(claim)
             finally:
                 self._claiming = False
+
+    # -- the agent model setting
+    def _due(self):
+        """Whether the agent model setting the board sent last is not the one
+        the session was set up by."""
+        setting = self.owner.setting
+        return setting is not None and self._follows is not None and setting != self._follows
+
+    def nudge(self):
+        """The setting changed, or a turn ended: when it is due and no turn is
+        open, the listen call open now is cut, and the loop takes the setting
+        (_follow) before it listens again."""
+        client = self.client
+        if self._listening and not self.stopping.is_set() and self._due() and client is not None \
+                and not client.turns_open():
+            self.api.cut(cards.WAIT_ROUTE)
+
+    def _follow(self):
+        """At the top of each listen call: the agent model setting, when it
+        changed since the session was set up, once no turn is open and no
+        request for the person's OK waits (else at a later call). A setting
+        for this agent switches the session's model in place (_switch); one for
+        the other agent ends this one, once nothing of it runs, so the lane's
+        next card starts that one (Lanes.moved_off). False when the agent ended
+        (it failed, or was ended for the other agent)."""
+        if not self._due():
+            return True
+        client = self.client
+        if client is None or client.turns_open() or client.asking():
+            return True
+        with self._ask_lock:
+            if self._asking is not None or self._requests:
+                return True
+        setting = self.owner.setting
+        agent, pick = self.owner.wanted(setting)
+        if agent is None or agent == self.agent:
+            return self._switch(setting, pick)
+        if not self._nothing_running():
+            return True
+        if self.owner.moved_off(self, agent):
+            return False
+        return True
+
+    def _switch(self, setting, pick):
+        """Switch the session to the model the setting asks for (pick, or the
+        entry's default for Default), then the mode and the effort again, as a
+        set-up does, and record it, with the agent's name now carrying the new
+        model's class, which the next listen call names. False when the agent
+        failed on it."""
+        entry = self.table.get(self.agent) or {}
+        before = self.owner.record.get(self.lane) or {}
+        try:
+            model, effort, mode = self._set_up(entry, "", entry.get("effort"), before.get("mode"), pick)
+        except acp.AcpError as problem:
+            self._fail("switching the model failed: %s" % problem)
+            return False
+        self._follows = setting
+        self.model = model
+        started = before.get("started")
+        if isinstance(started, int) and not isinstance(started, bool):
+            self.name = agent_name(self.lane, self.word, started)
+        self.owner.record.update(self.lane, name=self.name, model=model, effort=effort, mode=mode, follows=setting)
+        self.owner.note("switched an agent to %s, as the agent model setting asks (lane %s)" % (model, self.lane))
+        return True
 
     def _claim_taken(self, claim):
         """A card was taken. False, with the claim let go for the board to hand
@@ -1062,6 +1178,7 @@ class Orchestrator:
             self._finished(hand)
             if not self.stopping.is_set():
                 self.owner.record.end_turn(self.lane, card)
+                self.nudge()        # a setting that waited for this turn is taken before the next card
 
     def _post_later(self, claim, mine, turns, steps=()):
         """The board could not be reached, or refused a post, while a card was
@@ -1582,8 +1699,18 @@ class Orchestrator:
         client = self.client
         if client is None or self.stopping.is_set():
             return False
-        if client.turns_open() or client.open_calls() or client.asking() \
-                or client.idle_seconds() < QUIET_SECONDS:
+        if client.idle_seconds() < QUIET_SECONDS:
+            return False
+        return self._nothing_running()
+
+    def _nothing_running(self):
+        """quiet without the quiet time: nothing runs, as the top of this file
+        says. When nothing does, the agent takes no card from here on, as
+        there; the caller ends it or calls stay_on."""
+        client = self.client
+        if client is None or self.stopping.is_set():
+            return False
+        if client.turns_open() or client.open_calls() or client.asking():
             return False
         with self._ask_lock:
             if self._asking is not None or self._requests or self._early or self._owed or self._stray \
@@ -1756,9 +1883,10 @@ class Lanes:
     test asks for no user settings), environ what Node, an installed agent
     program and the agents' environment are looked for in, and note a function
     that writes a line to the operator's log. agent and model are for a test
-    alone: the agent an agent started by itself gets in place of the one
-    agents.choose picks, and a word in the model it is started on in place of
-    the entry's default (the operator itself passes neither). An agent program
+    alone: the agent an agent started by itself gets in place of the one the
+    agent model setting or agents.choose picks, and a word in the model it is
+    started on in place of the setting's or the entry's default (the operator
+    itself passes neither). An agent program
     is installed into folder's agents/ the first time it is needed (agents.py).
     host is the socket of the Mac app's agent host that runs the agents, or a
     function giving it now (None when the operator starts them itself); left
@@ -1813,6 +1941,7 @@ class Lanes:
         self._node_failed = node_failed
         self._fetch = fetch
         self._wait_said = False         # the log says the downloads hold the starts up, until they are done
+        self.setting = None             # the agent model setting the board sent last ("" for Default), or None
 
     def note(self, words):
         if self._note is not None:
@@ -2036,6 +2165,73 @@ class Lanes:
             return bad % "session"
         return None
 
+    # -- the agent model setting
+    def follow(self, value):
+        """The agent model setting from the board's sealed answer to a poll: a
+        value of agent_names.MODELS, anything else being Default (""). Kept for
+        the starts and the agents (see the top of this file); when it changed,
+        each agent with no turn open has its listen call cut, so it takes the
+        setting before its next card (Orchestrator.nudge)."""
+        setting = value if agent_names.picked(value) is not None else ""
+        with self._lock:
+            changed, self.setting = setting != self.setting, setting
+            mine = list(self._running.values())
+        if changed:
+            self.note("the agent model setting is %s" % (setting or "Default"))
+            for one in mine:
+                one.nudge()
+
+    def wanted(self, setting=None):
+        """(agent, pick) for the agent model setting (setting, else the one the
+        board sent last): pick is the agent_names.MODELS entry it names, or None
+        for Default; agent is the agent the pick runs on, or for Default the
+        first the person said yes to at setup (agents.wanted_names: Claude Code
+        when both), or None when the table holds neither. A pick of an agent the
+        person did not say yes to, or one the table does not hold, is Default."""
+        pick = agent_names.picked(self.setting if setting is None else setting)
+        names = agents.wanted_names(self.table, self.folder)
+        if pick is not None and pick[1] in names:
+            return pick[1], pick
+        return (names[0] if names else None), None
+
+    def pick_for(self, agent, setting=None):
+        """The MODELS entry the setting picks for an agent of this kind, or None."""
+        found, pick = self.wanted(setting)
+        return pick if pick is not None and found == agent else None
+
+    def _moved_on(self, entry):
+        """Whether the setting changed since the record's conversation was set up
+        and asks for another agent than the one it runs on: that conversation is
+        not picked up, and a new one starts on the agent asked for."""
+        if self.setting is None or self.agent:
+            return False
+        follows = entry["follows"] if isinstance(entry.get("follows"), str) else ""
+        if follows == self.setting:
+            return False
+        agent, _ = self.wanted()
+        return agent is not None and agent != entry.get("agent")
+
+    def moved_off(self, mine, agent):
+        """mine runs another agent than the setting asks for (agent) and nothing
+        of it runs (Orchestrator._nothing_running): its session is closed when
+        the agent offers that, its program ended and the record says off, as
+        going off does, so the lane's next card or reminder starts the agent
+        asked for in a new conversation (_bring_up, _moved_on). Nothing is
+        posted. False, with the agent taking cards again, when it is no longer
+        this operator's agent on its lane."""
+        with self._lock:
+            if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
+                mine.stay_on()
+                return False
+        mine.close_session()
+        mine.end("off")
+        with self._lock:
+            if self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+        self.note("ended an agent (%s, lane %s), as the agent model setting asks for %s; the next card starts it"
+                  % (mine.agent, mine.lane, agent))
+        return True
+
     # -- the agents the board wants started
     def want(self, wanted):
         """The board's wanted lanes, [{lane, folder, project, since, trusted}],
@@ -2121,7 +2317,8 @@ class Lanes:
             raise Refusal(cards.START_FOLDER % (folder, why), "folder")
         project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
         entry = self.record.get(lane)
-        if entry is not None and self._unusable(entry) is None and self._pick_up(entry, real, project, top):
+        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry) \
+                and self._pick_up(entry, real, project, top):
             return
         self._start(lane, self.agent or "", (self.model or "").strip(), real, project)
 
@@ -2284,9 +2481,10 @@ class Lanes:
     # -- start and stop
     def start(self, lane, agent, name, model, folder, project):
         """Start the project's agent in a new conversation, on the model asked
-        for, or on the entry's default when model is empty, as a wanted lane's
-        is when it has none to pick up (a test calls this). An empty agent is
-        chosen (agents.choose): Claude Code when it can start here, else Codex.
+        for, or on the setting's or the entry's default when model is empty, as
+        a wanted lane's is when it has none to pick up (a test calls this). An
+        empty agent is the one the agent model setting picks, else chosen
+        (agents.choose): Claude Code when it can start here, else Codex.
         name is not used: the operator names the agent itself (agent_name)."""
         model, project = model.strip(), project.strip()
         if not LANE.fullmatch(lane):
@@ -2315,11 +2513,15 @@ class Lanes:
         if self.need_host and self.host_socket() is None:
             raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
         if not agent:
-            try:
-                agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                      host=self.host_socket() is not None, node_from=self.node_from)
-            except agents.AgentUnavailable as refused:
-                raise Refusal(str(refused), refused.kind, programs=refused.programs)
+            _, pick = self.wanted()
+            if pick is not None:
+                agent = pick[1]     # the agent model setting picks it: no other is tried
+            else:
+                try:
+                    agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
+                                          host=self.host_socket() is not None, node_from=self.node_from)
+                except agents.AgentUnavailable as refused:
+                    raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
             raise Refusal("this operator does not know an agent called %s" % json.dumps(agent[:40]))
         if len(model) > MODEL_MAX or _control(model):

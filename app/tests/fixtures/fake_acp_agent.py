@@ -77,7 +77,9 @@ gives in the program's table entry:
                            ("Default (recommended)", described as Opus 5.5), haiku ("Haiku 5.5"),
                            opus ("Opus 5.5") and claude-opus-5-5[1m] ("Opus 5.5 (1M context)"),
                            and the session starts on default; "no-opus": haiku and sonnet only
-                           ("Haiku 5.5", "Sonnet 5.5"), starting on sonnet
+                           ("Haiku 5.5", "Sonnet 5.5"), starting on sonnet; "codex": Codex's
+                           gpt-6-astra and gpt-6.1-sol, named as its adapter names them ("6 Astra",
+                           "6.1 Sol"), starting on gpt-6.1-sol, each with xhigh and max too
   FAKE_ACP_STOP            a prompt that holds the words "stop early" ends its turn with this stop
                            reason, after its messages
 
@@ -154,6 +156,7 @@ NAMED = [{"value": "default", "name": "Default (recommended)", "description": "O
          {"value": "opus", "name": "Opus 5.5", "description": "Most capable"},
          {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)", "description": "Long sessions"}]
 NO_OPUS = [{"value": "haiku", "name": "Haiku 5.5"}, {"value": "sonnet", "name": "Sonnet 5.5"}]
+CODEX = [{"value": "gpt-6-astra", "name": "6 Astra"}, {"value": "gpt-6.1-sol", "name": "6.1 Sol"}]
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
@@ -162,16 +165,17 @@ AUTO_UNAVAILABLE = ("**Auto mode unavailable:** the selected model does not supp
 
 
 def models():
-    return {"named": NAMED, "no-opus": NO_OPUS}.get(os.environ.get("FAKE_ACP_MODELS"), MODELS)
+    return {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX}.get(os.environ.get("FAKE_ACP_MODELS"), MODELS)
 
 
 def first_model():
-    return {"named": "default", "no-opus": "sonnet"}.get(os.environ.get("FAKE_ACP_MODELS"), "opus")
+    return {"named": "default", "no-opus": "sonnet", "codex": "gpt-6.1-sol"}.get(os.environ.get("FAKE_ACP_MODELS"),
+                                                                              "opus")
 
 
 def efforts(model):
-    """The efforts a model offers: opus (and its 1M version) has xhigh and max too."""
-    return EFFORTS + (["xhigh", "max"] if "opus" in model else [])
+    """The efforts a model offers: opus (and its 1M version) and Codex's have xhigh and max too."""
+    return EFFORTS + (["xhigh", "max"] if "opus" in model or model.startswith("gpt-") else [])
 
 
 def modes():

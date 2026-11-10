@@ -10573,6 +10573,24 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // the model the agents the board starts run on (the agentmodel setting, which
+  // the operators follow): a value of the board's list, absent for Default. the
+  // list is the board's (GET /agent-models), read when the page loads and again
+  // each time it opens, since it holds the models of the agents chosen at setup
+  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
+    choose: value => {
+      if (value) settingsStore.setItem("agentmodel", value);
+      else settingsStore.removeItem("agentmodel");
+    },
+  });
+  let models: PickEntry[] | null = null;
+  const showModel = () => model.show(models, settingsStore.getItem("agentmodel"));
+  const readModels = () => fetch("/agent-models").then(r => (r.ok ? r.json() : null))
+    .then((answer: { models?: PickEntry[] } | null) => {
+      if (answer && Array.isArray(answer.models)) models = answer.models;
+      showModel();
+    }, () => {});
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10695,10 +10713,13 @@ function updateWatch(state: BoardReading){
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
+      showModel();
+      readModels();
       readProfile();
       readBin();
     },
     onClose(){
+      model.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");
@@ -10735,6 +10756,7 @@ function updateWatch(state: BoardReading){
     if (curses.checked) settingsStore.setItem("expletives", "1");
     else settingsStore.removeItem("expletives");
   });
+  readModels();
   btn.addEventListener("click", () => view.open());
   const feedbackBtn = document.getElementById("feedbackbtn")!;
   feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox")!.closest(".fbrow")!, {

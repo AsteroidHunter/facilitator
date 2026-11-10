@@ -1,0 +1,419 @@
+"""The agent model setting: the model the agents the board starts run on, picked
+in Settings, Editor, Agent model (agentmodel), and followed by the operator
+(lanes.py). Against a scratch copy of the board with its lock on, on a free pair
+of ports in a /tmp folder, never 8877, and the scripted agent that needs no
+model and no network (fixtures/fake_acp_agent.py) standing in for both Claude
+Code and Codex; no real claude, codex or node is started.
+
+  default   Default is Opus 5.5 for a person who uses Claude Code alone or both,
+            gpt-6-astra for one who uses Codex alone (agents/chosen.json), each
+            at xhigh; a pick of an agent the person said no to, and a value not
+            in the list, are Default
+  names     the board's list holds Default and the models of the agents chosen
+            at setup, and the ticket's class follows each model
+  start     a picked model reaches the agent's start, and the card's ticket names it
+  switch    a change takes hold from the next card in the same conversation; a
+            turn open when it comes is not touched
+  other     a pick of the other agent ends this one, and the next card starts
+            that one, on the picked model
+  unknown   a saved value not in the list is Default
+
+    python3 -B -m unittest tests/test_agent_model_setting.py -v
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+
+import agent_names  # noqa: E402
+import agent_operator  # noqa: E402
+import agents  # noqa: E402
+import lanes  # noqa: E402
+from scratch_board import ScratchBoard, WindowBoard, until  # noqa: E402
+
+FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+
+
+# -- the Default and the picks, with no board ------------------------------------------
+
+class Default(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="agent-model-default-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.mine = lanes.Lanes(self.root, "http://127.0.0.1:9", self.root / "agent.key")   # the real table
+
+    def chose(self, claude, codex):
+        agents.write_chosen(self.root, {"claude": claude, "codex": codex})
+
+    def test_default_is_claude_code_for_claude_alone_or_both_and_codex_for_codex_alone(self):
+        self.chose(True, False)
+        self.assertEqual(self.mine.wanted(""), ("claude", None))
+        self.chose(False, True)
+        self.assertEqual(self.mine.wanted(""), ("codex", None))
+        self.chose(True, True)
+        self.assertEqual(self.mine.wanted(""), ("claude", None))
+        (self.root / "agents" / agents.CHOSEN_FILE).unlink()     # setup never asked: both are tried, Claude first
+        self.assertEqual(self.mine.wanted(""), ("claude", None))
+
+    def test_defaults_model_and_effort_are_facilitators_own(self):
+        self.assertEqual((agents.KNOWN["claude"]["model"], agents.KNOWN["claude"]["effort"]), ("Opus 5.5", "xhigh"))
+        self.assertEqual((agents.KNOWN["codex"]["model"], agents.KNOWN["codex"]["effort"]), ("gpt-6-astra", "xhigh"))
+
+    def test_a_pick_names_its_agent_unless_the_person_said_no_to_it(self):
+        self.chose(True, True)
+        self.assertEqual(self.mine.wanted("claude-fable-5-2"), ("claude", agent_names.picked("claude-fable-5-2")))
+        self.assertEqual(self.mine.wanted("gpt-6.1-sol"), ("codex", agent_names.picked("gpt-6.1-sol")))
+        self.chose(False, True)
+        self.assertEqual(self.mine.wanted("claude-fable-5-2"), ("codex", None))
+        self.chose(True, False)
+        self.assertEqual(self.mine.wanted("gpt-6-astra"), ("claude", None))
+        self.assertIsNone(self.mine.pick_for("codex", "gpt-6-astra"))
+
+    def test_a_value_not_in_the_list_is_default(self):
+        self.chose(True, True)
+        for value in ("claude-made-up-9", "", 7, "GPT-6 Astra"):
+            self.assertEqual(self.mine.wanted(value), ("claude", None), value)
+        self.mine.follow("claude-made-up-9")
+        self.assertEqual(self.mine.setting, "")
+        self.mine.follow("claude-sonnet-5-5")
+        self.assertEqual(self.mine.setting, "claude-sonnet-5-5")
+        self.mine.follow(None)
+        self.assertEqual(self.mine.setting, "")
+
+
+class Names(unittest.TestCase):
+    def test_the_list_holds_default_and_the_chosen_agents_models_by_name(self):
+        both = agent_names.model_choices(["claude", "codex"])
+        self.assertEqual(both[0], {"value": "", "name": "Default"})
+        self.assertEqual([m["name"] for m in both[1:]],
+                         ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5",
+                          "GPT-6 Astra", "GPT-6.1 Sol", "GPT-6.1 Terra", "GPT-6 Luna"])
+        self.assertEqual([m["value"] for m in agent_names.model_choices(["codex"])],
+                         ["", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"])
+        self.assertEqual(len({m[0] for m in agent_names.MODELS}), len(agent_names.MODELS))
+
+    def test_the_tickets_class_follows_each_model(self):
+        self.assertEqual([lanes.model_class({"value": v, "name": n}) for v, n in (
+            ("fable", "Fable 5.2"), ("claude-fable-5-2", "Custom"), ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"),
+            ("haiku", "Haiku 5.5"), ("gpt-6-astra", "6 Astra"), ("gpt-6.1-sol", "6.1 Sol"),
+            ("gpt-6.1-terra", "6.1 Terra"), ("gpt-6-luna", "6 Luna"))],
+            ["fable", "fable", "opus", "sonnet", "haiku", "astra", "sol", "terra", "luna"])
+        for name in ("fable", "sol", "terra", "luna"):
+            self.assertEqual(agent_names.agent_kind(name), "claude" if name == "fable" else "codex", name)
+        # whole words only: these stay as they are, and count as no agent
+        for name in ("console", "terraform", "lunar", "solver"):
+            self.assertEqual((agent_names.agent_class(name), agent_names.agent_kind(name)), (name, "other"), name)
+
+
+# -- set-up and the switch, with a scripted client --------------------------------------
+
+class Client:
+    """The few calls a set-up and a switch make, on a list of models."""
+
+    def __init__(self, models, current, efforts=("low", "high", "xhigh"), turns=0):
+        self.config_options = [{"id": "model", "category": "model", "currentValue": current,
+                                "options": [dict(m) for m in models]}]
+        self.efforts, self.turns, self.sets, self._mode = list(efforts), turns, [], "default"
+
+    def set_model(self, wanted):
+        self.sets.append(("model", wanted))
+        self.config_options[0]["currentValue"] = wanted
+
+    def set_mode(self, mode_id):
+        self._mode = mode_id
+        return mode_id
+
+    def mode(self):
+        return self._mode
+
+    def offers(self, category):
+        return self.efforts if category == "thought_level" else []
+
+    def set_option(self, category, value):
+        self.sets.append((category, value))
+        if category == "mode":
+            self._mode = value
+
+    def turns_open(self):
+        return self.turns
+
+    def asking(self):
+        return 0
+
+
+class Owner:
+    def __init__(self, folder, setting, table):
+        self.folder, self.setting, self.table = Path(folder), setting, table
+        self.base, self.key_file, self.seal_file = "http://127.0.0.1:9", Path(folder) / "agent.key", None
+        self.record = lanes.Record(folder)
+        self.notes = []
+        self.agent = None
+
+    def note(self, words):
+        self.notes.append(words)
+
+    wanted = lanes.Lanes.wanted
+    pick_for = lanes.Lanes.pick_for
+
+
+CLAUDE_LIST = [{"value": "default", "name": "Default (recommended)", "description": "Opus 5.5"},
+               {"value": "opus", "name": "Opus 5.5"}, {"value": "sonnet", "name": "Sonnet 5.5"},
+               {"value": "haiku", "name": "Haiku 5.5"}, {"value": "fable", "name": "Fable 5.1"}]
+CODEX_LIST = [{"value": "gpt-6-astra", "name": "6 Astra"}, {"value": "gpt-6.1-sol", "name": "6.1 Sol"}]
+
+
+class SetUp(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="agent-model-setup-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        agents.write_chosen(self.root, {"claude": True, "codex": True})
+
+    def orchestrator(self, agent, setting, client, follows=""):
+        owner = Owner(self.root, setting, agents.KNOWN)
+        mine = lanes.Orchestrator(owner, "demo", agent, "demo-opus-20261109_000000Z", "", "/tmp", "demo")
+        mine.client, mine.table, mine._follows = client, agents.KNOWN, follows
+        owner.record.put({"lane": "demo", "name": mine.name, "agent": agent, "started": 1794200000, "mode": "auto",
+                          "model": "Opus 5.5", "effort": "xhigh", "follows": follows, "state": "running"})
+        return owner, mine
+
+    def test_default_sets_opus_5_5_at_xhigh_on_claude_and_gpt_6_astra_at_xhigh_on_codex(self):
+        owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
+        self.assertEqual(mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude")),
+                         ("Opus 5.5", "xhigh", "auto"))
+        self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "xhigh")])
+        owner, mine = self.orchestrator("codex", "", Client(CODEX_LIST, "gpt-6.1-sol"))
+        self.assertEqual(mine._set_up(agents.KNOWN["codex"], "", "xhigh", None, owner.pick_for("codex"))[:2],
+                         ("6 Astra", "xhigh"))
+        self.assertEqual(mine.client.sets[0], ("model", "gpt-6-astra"))
+
+    def test_a_picked_model_is_asked_for_by_its_id_or_its_name_and_short_id(self):
+        owner, mine = self.orchestrator("codex", "gpt-6.1-sol", Client(CODEX_LIST, "gpt-6-astra"))
+        mine._set_up(agents.KNOWN["codex"], "", "xhigh", None, owner.pick_for("codex"))
+        self.assertEqual(mine.client.sets[0], ("model", "gpt-6.1-sol"))
+        self.assertEqual(mine.word, "sol")
+        listed = CLAUDE_LIST[:-1] + [{"value": "fable", "name": "Fable 5.2"}]
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(listed, "default"))
+        mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        self.assertEqual((mine.client.sets[0], mine.word), (("model", "fable"), "fable"))
+
+    def test_a_picked_model_the_agent_does_not_offer_gives_way_to_the_default(self):
+        # the Claude Code pinned now lists Fable 5.1, not 5.2
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "default"))
+        name, _, _ = mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        self.assertEqual((name, mine.client.sets[0]), ("Opus 5.5", ("model", "opus")))
+        self.assertIn("the agent offers no Fable 5.2 model, so it is set to Opus 5.5 (lane demo)", owner.notes)
+
+    def test_a_change_waits_while_a_turn_is_open_and_then_switches_in_place(self):
+        owner, mine = self.orchestrator("claude", "claude-sonnet-5-5",
+                                        Client(CLAUDE_LIST, "opus", efforts=("low", "high"), turns=1))
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets, [])                       # the open turn is not touched
+        mine.client.turns = 0
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets, [("model", "sonnet")])    # sonnet offers no xhigh here: its own stays
+        entry = owner.record.get("demo")
+        self.assertEqual((entry["model"], entry["follows"], entry["name"], entry["effort"]),
+                         ("Sonnet 5.5", "claude-sonnet-5-5", "demo-sonnet-20261109_045320Z", None))
+        self.assertEqual(mine.word, "sonnet")
+        self.assertTrue(mine._follow())                              # taken: nothing more to do
+        self.assertEqual(len(mine.client.sets), 1)
+
+    def test_default_after_a_pick_switches_back_to_facilitators_default(self):
+        owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "haiku"), follows="claude-haiku-5-5")
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "xhigh")])
+        self.assertEqual(owner.record.get("demo")["follows"], "")
+
+
+# -- the board's list and the operator's poll -------------------------------------------
+
+class Board(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="agent-model-board-", dir="/tmp")).resolve()
+        cls.board = ScratchBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_the_list_holds_the_models_of_the_agents_chosen_at_setup(self):
+        status, said = self.board.call("GET", "/agent-models")
+        self.assertEqual(status, 200)
+        self.assertEqual(said["models"], agent_names.model_choices(["claude", "codex"]))     # setup never asked
+        agents.write_chosen(self.board.data / "operator", {"claude": False, "codex": True})
+        self.addCleanup((self.board.data / "operator" / "agents" / agents.CHOSEN_FILE).unlink)
+        self.assertEqual(self.board.call("GET", "/agent-models")[1]["models"], agent_names.model_choices(["codex"]))
+
+    def test_the_setting_is_kept_as_a_board_setting(self):
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "gpt-6-astra"}))
+        self.assertEqual((status, said["values"]["agentmodel"]), (200, "gpt-6-astra"))
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": None}))
+        self.assertNotIn("agentmodel", said["values"])
+
+
+# -- the operator itself, against the board -------------------------------------------
+
+class Operator(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="agent-model-operator-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            agents.write_chosen(cls.folder, {"claude": True, "codex": True})
+            cls.prompts = {"claude": cls.root / "claude-prompts.log", "codex": cls.root / "codex-prompts.log"}
+            cls.table = {
+                "claude": {"label": "Claude Code", "program": sys.executable, "args": [FAKE], "model": "Opus 5.5",
+                           "model_alias": "opus", "effort": "xhigh",
+                           "env": {"FAKE_ACP_MODELS": "named", "FAKE_ACP_PROMPTS": str(cls.prompts["claude"])}},
+                "codex": {"label": "Codex", "program": sys.executable, "args": [FAKE], "model": "gpt-6-astra",
+                          "effort": "xhigh",
+                          "env": {"FAKE_ACP_MODELS": "codex", "FAKE_ACP_PROMPTS": str(cls.prompts["codex"])}}}
+            cls.notes = []
+            cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=cls.table,
+                                    home=str(cls.allowed), note=cls.notes.append)
+            agent_operator.FOLDER = cls.folder
+            cls.stopping = threading.Event()
+            cls.thread = threading.Thread(target=agent_operator.run, args=(agent_operator.record(), cls.lanes,
+                                                                           cls.stopping), daemon=True)
+            cls.thread.start()
+            assert until(lambda: cls.lanes.setting is not None, 30), "the operator heard no poll answer"
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "stopping", None) is not None:
+            cls.stopping.set()
+            cls.thread.join(30)
+        agent_operator.FOLDER = None
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    # -- helpers
+    def pick(self, value):
+        """The setting saved as Settings saves it, and heard by the operator."""
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": value}), page=True)
+        self.assertEqual(status, 200, said)
+        heard = value if agent_names.picked(value) is not None else ""
+        self.assertTrue(until(lambda: self.lanes.setting == heard, 20), self.notes[-5:])
+
+    def lane(self, name):
+        folder = self.allowed / name
+        folder.mkdir()
+        self.assertEqual(self.board.call("POST", "/trust", str(folder), page=True)[0], 200)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        self.addCleanup(self.stop_quietly, made["id"])
+        return made["id"]
+
+    def stop_quietly(self, lane):
+        try:
+            self.lanes.stop(lane)
+        except lanes.Refusal:
+            pass
+
+    def answered(self, lane, title):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, "words of " + title)
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words of " + title,
+                         self.notes[-8:])
+        return card
+
+    def model_seen(self, agent, card):
+        """The model the agent was on when the card was handed to it."""
+        path = self.prompts[agent]
+        lines = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return next((line["model"] for line in lines if "Card %s:" % card in line["prompt"]), None)
+
+    def entry(self, lane):
+        return self.lanes.record.get(lane) or {}
+
+    # -- the tests
+    def test_a_change_takes_hold_from_the_next_card_in_the_same_conversation(self):
+        self.pick(None)
+        lane = self.lane("switch")
+        first = self.answered(lane, "First")
+        before = self.entry(lane)
+        self.assertEqual((self.model_seen("claude", first), self.board.card(first)["agent"], before["model"],
+                          before["effort"], before["follows"]), ("opus", "opus", "Opus 5.5", "xhigh", ""))
+        self.pick("claude-haiku-5-5")
+        # taken at once with nothing open: no card is needed for it
+        self.assertTrue(until(lambda: self.entry(lane).get("follows") == "claude-haiku-5-5", 20), self.notes[-5:])
+        second = self.answered(lane, "Second")
+        after = self.entry(lane)
+        self.assertEqual((self.model_seen("claude", second), self.board.card(second)["agent"], after["model"]),
+                         ("haiku", "haiku", "Haiku 5.5"))
+        self.assertEqual((after["agent"], after["session"], after["started"]),
+                         (before["agent"], before["session"], before["started"]))
+        self.assertEqual(after["name"], before["name"].replace("-opus-", "-haiku-"))
+        self.assertEqual(self.board.card(first)["agent"], "opus")       # an earlier ticket keeps its own
+
+    def test_a_pick_of_the_other_agent_ends_this_one_and_the_next_card_starts_that_one(self):
+        self.pick(None)
+        lane = self.lane("other")
+        first = self.answered(lane, "First")
+        self.assertEqual(self.entry(lane)["agent"], "claude")
+        self.pick("gpt-6-astra")
+        self.assertTrue(until(lambda: lane not in self.lanes.running(), 20), self.notes[-5:])
+        self.assertEqual(self.entry(lane)["state"], "off")
+        second = self.answered(lane, "Second")
+        after = self.entry(lane)
+        self.assertEqual((after["agent"], after["model"], after["follows"], after["effort"]),
+                         ("codex", "6 Astra", "gpt-6-astra", "xhigh"))
+        self.assertEqual((self.model_seen("codex", second), self.board.card(second)["agent"]), ("gpt-6-astra", "astra"))
+        self.assertIsNone(self.model_seen("codex", first))
+        self.assertRegex(after["name"], r"^%s-astra-\d{8}_\d{6}Z$" % lane)
+
+    def test_a_picked_model_reaches_the_agents_start(self):
+        self.pick("claude-haiku-5-5")
+        lane = self.lane("start")
+        card = self.answered(lane, "First")
+        entry = self.entry(lane)
+        self.assertEqual((entry["agent"], entry["model"], entry["follows"]), ("claude", "Haiku 5.5", "claude-haiku-5-5"))
+        self.assertEqual((self.model_seen("claude", card), self.board.card(card)["agent"]), ("haiku", "haiku"))
+
+    def test_a_picked_codex_model_starts_codex_though_claude_code_comes_first(self):
+        self.pick("gpt-6.1-sol")
+        lane = self.lane("codex-first")
+        card = self.answered(lane, "First")
+        self.assertEqual(self.entry(lane)["agent"], "codex")
+        self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]), ("gpt-6.1-sol", "sol"))
+
+    def test_an_unknown_saved_value_is_default(self):
+        self.pick("claude-made-up-9")
+        lane = self.lane("unknown")
+        card = self.answered(lane, "First")
+        self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["follows"]), ("claude", ""))
+        self.assertEqual(self.model_seen("claude", card), "opus")
+
+
+if __name__ == "__main__":
+    unittest.main()

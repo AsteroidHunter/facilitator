@@ -29,7 +29,8 @@ An entry says:
                the target triple Codex names its build by, such as
                aarch64-apple-darwin
   model        the model an agent is started on when none is asked for, as its
-               family and version ("Opus 5.5"): the agent's model whose id is
+               family and version ("Opus 5.5"), which is also what the agent
+               model setting's Default means (lanes.py): the agent's model whose id is
                model_alias, when its name or description names it, else the
                first whose id or name does (acp.model_named); when the agent
                offers none, it stays on its own default model (optional)
@@ -80,7 +81,8 @@ looked for: the app's agent host runs the adapter on the app's own Node, from
 the installed package (launch_from's host), so only the package and the sign-in
 are needed.
 
-Which agent a project gets when none is named (choose): the first of CHOICE
+Which agent a project gets when none is named and the agent model setting
+picks none (lanes.py), its Default (choose): the first of CHOICE
 that the person said yes to at setup (agents/chosen.json in the operator folder,
 see chosen) and that can start here, Claude Code when it is signed in with a
 Claude plan, else Codex when it is signed in with ChatGPT; an agent answered no

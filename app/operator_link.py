@@ -26,7 +26,8 @@ its repository, all fenced to the account's home.
 From AGENTS_VERSION on, a server's operator also starts the agents of that
 server's projects by itself, as this Mac's operator does: the answer to its
 poll names the server's wanted lanes (server.py, agents started by
-themselves), and never to an operator of an earlier version, which has no
+themselves) and carries the Mac's agent model setting (model, when the board
+offers agent_model), and never to an operator of an earlier version, which has no
 agents to start (runs_agents), nor to a poll that does not prove itself (see
 "a paired server's operator: proofs" below); the board shows such a server as
 one to pair again instead (outdated). The operator joins each wanted lane
@@ -1779,7 +1780,12 @@ class RemoteGate:
                 # the version its poll just sent says so
                 if not remote.starts_agents(sid):
                     return {}
-                return {"wanted": await self._in_thread(self.board.wanted, sid)}
+                found = {"wanted": await self._in_thread(self.board.wanted, sid)}
+                # the Mac's agent model setting, which a server's agents follow as this Mac's do
+                model = getattr(self.board, "agent_model", None)
+                if model is not None:
+                    found["model"] = model()
+                return found
             await serve_poll(scope, receive, send, poll, refusal,
                              screen=lambda: remote.mac_live(said, nonce, sid),
                              proven=lambda raw: remote.server_proven(sid, said, nonce, method, target, raw),

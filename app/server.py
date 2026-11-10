@@ -681,7 +681,9 @@ Endpoints:
                                tabs wear the new layout (newlayout, "1" when
                                so), whether the reader's curse words are saved
                                as [expletive] (expletives, "1" when so), the
-                               home chart,
+                               model the operators' agents run on (agentmodel,
+                               a value of agent_names.MODELS, none for
+                               Default; see /agent-models), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
                                text values the browsers kept them under. They
@@ -713,6 +715,13 @@ Endpoints:
                                whether it was. Answers {ok, rev, values}.
                                Never moves the board's revision, so a box
                                dragged on the desktop sends no phone a new board
+  GET  /agent-models        -> {models: [{value, name}]}: the list Settings
+                               shows for the agent model, Default first (value
+                               ""), then agent_names.MODELS of the agents the
+                               person said yes to at setup (both when setup
+                               never asked). A change of agentmodel goes to the
+                               operators with their next poll's answer (model),
+                               at once
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -1189,10 +1198,12 @@ Endpoints:
                                key: it proves it holds data/operator/operator.key
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
-                               {answers, version} in, {asks, wanted, challenge}
-                               out, wanted being the lanes whose agent the
-                               operator starts by itself (see agents started by
-                               themselves): [{lane, folder, project, since}].
+                               {answers, version} in, {asks, wanted, model,
+                               challenge} out, wanted being the lanes whose
+                               agent the operator starts by itself (see agents
+                               started by themselves): [{lane, folder, project,
+                               since}], and model the agent model setting
+                               (agentmodel, "" for Default).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -1229,9 +1240,10 @@ Endpoints:
   that sends the code as a bearer is refused (403) and the code spent,
   POST /remote/link is the link's poll: the server's operator proves it with
   its operator key, sending no key, and is answered {asks, challenge}, sealed,
-  with wanted too once its version starts agents (operator_link.AGENTS_VERSION
-  and later), wanted being that server's lanes whose agent it starts by
-  itself, as /operator/poll's; a link of before the proofs sends the server's
+  with wanted and model too once its version starts agents
+  (operator_link.AGENTS_VERSION and later), wanted being that server's lanes
+  whose agent it starts by itself, as /operator/poll's, and model the Mac's
+  agent model setting; a link of before the proofs sends the server's
   key and is answered {asks}. POST /remote/join proven by the server's
   operator gives it its lane's key, marked its own, and the first word of the
   profile's name (none for no name), in a sealed answer; a join with the
@@ -13622,6 +13634,10 @@ class _RemoteBoard:
     wanted = staticmethod(_wanted_now)
 
     @staticmethod
+    def agent_model():
+        return _agent_model_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -13673,8 +13689,55 @@ class OperatorPollRoute:
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes)."""
-    return {"wanted": await run_in_threadpool(_wanted_now)}
+    questions: the lanes it is to start an agent for (_wanted_lanes), and the
+    agent model setting (_agent_model_now)."""
+    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+
+
+# ---- the agent model setting ------------------------------------------------------
+# Settings > Editor > Agent model: the model the agents the operators start run
+# on. The choices are agent_names.MODELS, of the agents the person said yes to
+# at setup (data/operator/agents/chosen.json; both when setup never asked),
+# after Default, Facilitator's own choice, which is no value saved. The value is
+# kept as a board setting (AGENT_MODEL_SETTING) and sent with every answer to an
+# operator's poll, this Mac's and each paired server's, as model; a change wakes
+# their held polls, so it reaches them at once (lanes.py takes it from there).
+AGENT_MODEL_SETTING = "agentmodel"
+
+
+def _agent_model_now() -> str:
+    """The agent model setting as the operators are sent it: a value of
+    agent_names.MODELS, or "" for Default (none saved, one not in the list, or
+    a copy of the board without agent_names.py, as the tests' fixtures make)."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(AGENT_MODEL_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return ""
+    return value if agent_names.picked(value) is not None else ""
+
+
+def _get_agent_models(q: Query, _):
+    """GET /agent-models: the list Settings shows for the agent model, Default
+    first, then the models of the agents the person said yes to at setup."""
+    try:
+        import agent_names
+    except ImportError:
+        return 200, {"models": [{"value": "", "name": "Default"}]}
+    said = operator_link.chosen_agents(DATA)
+    agents = [name for name in ("claude", "codex") if said is None or said[name]]
+    return 200, {"models": agent_names.model_choices(agents)}
+
+
+def _agent_model_changed() -> None:
+    """The setting changed: the operators' held polls go home with it at once."""
+    remote = _remote
+    if remote is None:
+        return
+    remote.nudge_mac()
+    for machine in remote.agents_on():
+        remote.nudge(machine)
 
 
 async def _wanted_watch() -> None:
@@ -14142,7 +14205,7 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -14278,7 +14341,11 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        return 200, {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
+        model_changed = store["values"].get(AGENT_MODEL_SETTING) != values.get(AGENT_MODEL_SETTING)
+        answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
+    if model_changed:
+        _agent_model_changed()
+    return 200, answer
 
 
 def _get_spotify_session(q: Query, _):
@@ -16410,6 +16477,7 @@ ROUTES = [
     Route("/board-settings.js", _endpoint(_get_board_settings_js), methods=["GET"]),
     Route("/settings", _endpoint(_get_settings), methods=["GET"]),
     Route("/settings", _endpoint(_post_settings, "text"), methods=["POST"]),
+    Route("/agent-models", _endpoint(_get_agent_models), methods=["GET"]),
     # the curse word switch and list, for the pages' own swap at the press
     Route("/expletives", _endpoint(_get_expletives), methods=["GET"]),
     Route("/spotify/session", _endpoint(_get_spotify_session), methods=["GET"]),

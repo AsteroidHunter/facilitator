@@ -9706,6 +9706,143 @@ function textSizeStart(control, win = window){
   win.addEventListener("storage", e => { if (e.key === TEXT_SIZE_KEY || e.key === null) wear(read(), true); });
 }
 
+// ---- a pick from a list -----------------------------------------------------
+// Settings, Editor holds the Agent model row, the same on the Mac board and the phone:
+// button is a field like the profile's that shows the name of the entry chosen, with the
+// settings page's own chevron turned down, and a press on it opens the list of entries
+// under it in the board's menu shape, the chosen one in the press shade held, as the
+// page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
+// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
+// Tab, a press anywhere else, a scroll of the page and a resize put the list away with
+// nothing chosen, and an Escape it spends does not reach the page. A choice goes to
+// opts.choose with its value, and the field shows it at once; a value no entry has
+// shows the first entry
+function settingsPick(button, opts){
+  const doc = button.ownerDocument, win = doc.defaultView || window;
+  const names = h("span", "setpicknames");
+  const chev = h("span", "setpickchev");
+  chev.appendChild(settingsMark("next"));
+  button.replaceChildren(names, chev);
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  const list = h("div", "setpicklist");
+  list.id = button.id + "list";
+  list.setAttribute("role", "listbox");
+  const label = button.getAttribute("aria-labelledby");
+  if (label) list.setAttribute("aria-labelledby", label.split(" ")[0]);
+  button.setAttribute("aria-controls", list.id);
+  let entries = [], chosen = "", items = [], open = false;
+  const at = () => Math.max(0, entries.findIndex(e => e.value === chosen));
+  function paint(){
+    const on = at();
+    names.replaceChildren(...entries.map((e, i) => {
+      const name = h("span", "setpickname" + (i === on ? " on" : ""), e.name);
+      if (i === on) name.id = button.id + "name";
+      return name;
+    }));
+    items = entries.map((e, i) => {
+      const item = h("button", "setpickitem" + (i === on ? " on" : ""), e.name);
+      item.type = "button";
+      item.tabIndex = -1;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(i === on));
+      item.addEventListener("click", () => pick(i));
+      return item;
+    });
+    list.replaceChildren(...items);
+  }
+  // under the field, its left edge on the field's, and at least as wide; over it when
+  // there is more room above, and never past the page's edge: a list longer than the
+  // room scrolls
+  const EDGE = 8, GAP = 4;
+  function place(host){
+    const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
+    const parent = list.offsetParent || doc.documentElement;
+    const p = parent.getBoundingClientRect();
+    list.style.minWidth = b.width + "px";
+    list.style.maxHeight = "";
+    const tall = list.offsetHeight, wide = list.offsetWidth;
+    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
+    const down = tall <= below || below >= above;
+    const fits = Math.min(tall, down ? below : above);
+    if (fits < tall) list.style.maxHeight = fits + "px";
+    const top = down ? b.bottom + GAP : b.top - GAP - fits;
+    const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
+    // from the parent's padding edge, inside its border
+    list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
+    list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  function openList(){
+    if (open || !entries.length) return;
+    open = true;
+    const host = button.closest(".sp-page") || doc.body;
+    host.appendChild(list);
+    button.setAttribute("aria-expanded", "true");
+    place(host);
+    items[at()].focus({ preventScroll: true });
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("scroll", scrolled, true);
+    win.addEventListener("resize", away);
+  }
+  function close(back){
+    if (!open) return;
+    open = false;
+    doc.removeEventListener("pointerdown", outside, true);
+    doc.removeEventListener("scroll", scrolled, true);
+    win.removeEventListener("resize", away);
+    const had = list.contains(doc.activeElement);
+    list.remove();
+    button.setAttribute("aria-expanded", "false");
+    if (back || had) button.focus({ preventScroll: true });
+  }
+  const away = () => close();
+  const outside = (e) => {
+    const t = e.target;
+    if (t && !list.contains(t) && !button.contains(t)) close();
+  };
+  const scrolled = (e) => { if (e.target !== list) close(); };
+  function pick(i){
+    close(true);
+    const e = entries[i];
+    if (!e || i === at() && e.value === chosen) return;
+    chosen = e.value;
+    paint();
+    opts.choose(e.value);
+  }
+  button.addEventListener("click", () => (open ? close(true) : openList()));
+  button.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp"){ e.preventDefault(); openList(); }
+  });
+  list.addEventListener("keydown", e => {
+    const i = items.indexOf(doc.activeElement), last = items.length - 1;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End"){
+      e.preventDefault();
+      e.stopPropagation();
+      const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
+      items[next].focus({ preventScroll: true });
+    } else if (e.key === "Escape" && !imeKey(e)){
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab"){
+      e.preventDefault();
+      close(true);
+    }
+  });
+  return {
+    show(next, value){
+      const was = open;
+      if (was) close();
+      if (Array.isArray(next)) entries = next.filter(e => e && typeof e.value === "string" && typeof e.name === "string");
+      chosen = typeof value === "string" ? value : "";
+      paint();
+      if (was) openList();
+    },
+    close: () => close(),
+  };
+}
+
 // ---- the feedback box -------------------------------------------------------
 // Settings, Improvements holds a box to write feedback in, the same on the Mac
 // board and the phone (the markup is each page's own, in its #setsrc). It works
