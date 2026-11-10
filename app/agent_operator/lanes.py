@@ -86,7 +86,9 @@ for, or the one recorded, or the one the agent model setting picks (below), or
 else the entry's default (agents.py: Opus 5.5 for Claude, gpt-6-astra for
 Codex), found in the agent's live list. A picked model is one the agent's
 pinned version knows (agent_names.MODELS), and an agent that does not offer it
-refuses the set-up; with no pick, an agent that offers no such default model
+(Claude Code can leave a model the account has off its list, see
+Orchestrator._ask_model) refuses the set-up, with a line in the log naming the
+models it offers; with no pick, an agent that offers no such default model
 stays on its own default, with a line in the log. The
 mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
 session/set_mode, or with the session's mode option for an agent that answers
@@ -128,7 +130,13 @@ the switch comes before the next card, and so does a turn's end that leaves no
 turn open. A pick of the other agent ends this one, as going off does (below),
 once nothing of it runs, and the lane's next card or reminder starts the agent
 asked for in a new conversation; the old conversation's id goes to
-past_sessions.
+past_sessions. A conversation picked up again after the setting changed (an
+agent that went off, was stopped or failed) is set up by the new setting as it
+is picked up, so a model the agent does not offer fails the pick-up, and the
+card is answered as for any start that failed (above): one reply, and no new
+try until a newer message or reminder. A switch in place that fails ends the
+agent, recorded failed with the reason and with nothing posted, and the lane's
+next message is answered so by its pick-up.
 
 A refusal is the plain reason, with the step that refused (Refusal.kind);
 nothing is recorded for one. A start that got as far as the program and then
@@ -769,9 +777,16 @@ class Orchestrator:
                         return Refusal("the operator ended first")
                     continue
                 known = table.get(self.agent) or {}
-                effort = entry["effort"] if "effort" in entry else known.get("effort")
-                model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
-                self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
+                due = self._setting_due()
+                if due is None:
+                    effort = entry["effort"] if "effort" in entry else known.get("effort")
+                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
+                    self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
+                else:
+                    # set up by the setting now, as a switch would be after it, so a model the agent
+                    # does not offer fails the pick-up, whose refusal answers the card
+                    model, effort, mode = self._set_up(known, "", known.get("effort"), entry.get("mode"), due[1])
+                    self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
                 if isinstance(problem, acp.HostGone) or self.client.host_gone:
@@ -807,13 +822,20 @@ class Orchestrator:
         its id, then by its name and the agent's short id for it, or, with no
         pick, to the entry's default, else left on the agent's own with a line
         in the log. Raises AcpError when the agent does not offer the picked
-        model, which only a wrong entry in agent_names.MODELS allows (a model
-        is offered only when the pinned version knows it); no other model is
-        set in its place."""
+        model, with a line in the log naming the models it offers; no other
+        model is set in its place. The pinned version knowing a model is not
+        enough: Claude Code lists only the models of its own lineup and the
+        account's when the person's settings turn its model catalog off
+        (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), and that list can lack one
+        the account has."""
         options = self.client.config_options
         if pick is not None:
             found = acp.model_named(options, pick[0], None) or acp.model_named(options, pick[2], pick[3])
             if found is None:
+                offered = ", ".join('%s "%s"' % (value, name) for option in acp.model_options(options)
+                                    for value, name in acp._values(option))
+                self.owner.note("the agent offers no %s model (lane %s); it offers %s"
+                                % (pick[2], self.lane, offered or "none"))
                 raise acp.AcpError("the agent offers no %s model" % pick[2])
             self.client.set_model(found[1])
         elif entry.get("model"):
@@ -1034,14 +1056,31 @@ class Orchestrator:
         except acp.AcpError as problem:
             self._fail("switching the model failed: %s" % problem)
             return False
+        self._took(setting, model, effort, mode)
+        return True
+
+    def _setting_due(self):
+        """(setting, pick) when the agent model setting the board sent last is
+        not the one the session was set up by and asks for this agent (a pick
+        of its own, or Default with it), so the session is to be set up by it;
+        else None."""
+        if not self._due():
+            return None
+        setting = self.owner.setting
+        agent, pick = self.owner.wanted(setting)
+        return (setting, pick) if agent is None or agent == self.agent else None
+
+    def _took(self, setting, model, effort, mode):
+        """The session was set up by the agent model setting: recorded, with the
+        agent's name now carrying the new model's class, which the next listen
+        call names."""
         self._follows = setting
         self.model = model
-        started = before.get("started")
+        started = (self.owner.record.get(self.lane) or {}).get("started")
         if isinstance(started, int) and not isinstance(started, bool):
             self.name = agent_name(self.lane, self.word, started)
         self.owner.record.update(self.lane, name=self.name, model=model, effort=effort, mode=mode, follows=setting)
         self.owner.note("switched an agent to %s, as the agent model setting asks (lane %s)" % (model, self.lane))
-        return True
 
     def _claim_taken(self, claim):
         """A card was taken. False, with the claim let go for the board to hand

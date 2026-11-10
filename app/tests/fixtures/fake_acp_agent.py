@@ -80,7 +80,15 @@ gives in the program's table entry:
                            and the session starts on default; "no-opus": haiku and sonnet only
                            ("Haiku 5.5", "Sonnet 5.5"), starting on sonnet; "codex": Codex's
                            gpt-6-astra and gpt-6.1-sol, named as its adapter names them ("6 Astra",
-                           "6.1 Sol"), starting on gpt-6.1-sol, each with xhigh and max too
+                           "6.1 Sol"), starting on gpt-6.1-sol, each with xhigh and max too;
+                           "catalog" and "no-catalog": the lists the pinned Claude agent
+                           (adapter 0.102.0, Claude Code 2.1.321) gave a live session on a
+                           Fable account, with Claude Code's model catalog on, which lists
+                           Fable 5.2 as fable beside Fable 5.1 and 5, and with it off (the
+                           person's settings set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC),
+                           which lists no Fable 5.2, only claude-fable-5-1[1m] ("Fable 5.1").
+                           Both start on opus, and Fable 5.2 has xhigh and max too. On these
+                           two a model not listed is refused, as the adapter refuses it
   FAKE_ACP_STOP            a prompt that holds the words "stop early" ends its turn with this stop
                            reason, after its messages
 
@@ -158,6 +166,22 @@ NAMED = [{"value": "default", "name": "Default (recommended)", "description": "O
          {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)", "description": "Long sessions"}]
 NO_OPUS = [{"value": "haiku", "name": "Haiku 5.5"}, {"value": "sonnet", "name": "Sonnet 5.5"}]
 CODEX = [{"value": "gpt-6-astra", "name": "6 Astra"}, {"value": "gpt-6.1-sol", "name": "6.1 Sol"}]
+CATALOG = [{"value": "default", "name": "Default (recommended)", "description": "Opus 5.5"},
+           {"value": "opus", "name": "Opus 5.5", "description": "For complex work and everyday tasks"},
+           {"value": "fable", "name": "Fable 5.2", "description": "For your toughest challenges"},
+           {"value": "sonnet", "name": "Sonnet 5.5", "description": "Most efficient for simpler tasks"},
+           {"value": "haiku", "name": "Haiku 5.5", "description": "Fastest for quick answers"},
+           {"value": "claude-fable-5-1", "name": "Fable 5.1",
+            "description": "Most capable for your hardest and longest-running tasks"},
+           {"value": "claude-fable-5", "name": "Fable 5",
+            "description": "Most capable for your hardest and longest-running tasks"}]
+NO_CATALOG = [{"value": "default", "name": "Default (recommended)", "description": "Opus"},
+              {"value": "opus", "name": "Opus 5.5", "description": "Opus 5.5 · Best for everyday, complex tasks"},
+              {"value": "claude-fable-5-1[1m]", "name": "Fable 5.1",
+               "description": "Fable 5.1 · Most capable for your hardest and longest-running tasks"},
+              {"value": "sonnet", "name": "Sonnet 5.5", "description": "Sonnet 5.5 · Efficient for routine tasks"},
+              {"value": "haiku", "name": "Haiku 5.5", "description": "Haiku 5.5 · Fastest for quick answers"}]
+ADAPTER_LISTS = {"catalog": CATALOG, "no-catalog": NO_CATALOG}
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
@@ -166,7 +190,8 @@ AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does no
 
 
 def models():
-    return {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX}.get(os.environ.get("FAKE_ACP_MODELS"), MODELS)
+    return {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX, **ADAPTER_LISTS}.get(
+        os.environ.get("FAKE_ACP_MODELS"), MODELS)
 
 
 def first_model():
@@ -175,8 +200,10 @@ def first_model():
 
 
 def efforts(model):
-    """The efforts a model offers: opus (and its 1M version) and Codex's have xhigh and max too."""
-    return EFFORTS + (["xhigh", "max"] if "opus" in model or model.startswith("gpt-") else [])
+    """The efforts a model offers: opus (and its 1M version), Fable 5.2 (fable on
+    the adapter's lists) and Codex's have xhigh and max too."""
+    fable = model == "fable" and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS
+    return EFFORTS + (["xhigh", "max"] if "opus" in model or fable or model.startswith("gpt-") else [])
 
 
 def modes():
@@ -409,6 +436,11 @@ def main():
             what = {"model": "model", "effort": "effort"}.get(params.get("configId"))
             if what is None:
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": "Unknown option"}})
+                continue
+            if what == "model" and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS \
+                    and params.get("value") not in [m["value"] for m in models()]:
+                send({"jsonrpc": "2.0", "id": ident, "error": {
+                    "code": -32602, "message": "Invalid value for config option model: %s" % params.get("value")}})
                 continue
             settled(what, params.get("value"))
             session[what] = params.get("value", session[what])

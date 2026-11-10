@@ -16,6 +16,12 @@ Code and Codex; no real claude, codex or node is started.
             Claude Code 2.1.321 or later; a saved value naming a model not
             offered is Default, on the board and the operator, and an agent that
             does not offer a model its pin should know refuses the set-up
+  fable     on the lists the pinned Claude agent gives (fixtures/fake_acp_agent.py,
+            "catalog" and "no-catalog"), Fable 5.2 is found as fable and runs
+            at xhigh, and never as Fable 5.1; where the list holds no Fable 5.2
+            (Claude Code's model catalog off) the switch ends the agent, and the
+            next message's pick-up answers that card once, with the reason, and
+            tries nothing more until a newer message
   page      the row is the one row of its own section, Agents, after Editor, on
             the Mac and the phone, with the robot as the section's mark
   start     a picked model reaches the agent's start, and the card's ticket names it
@@ -39,6 +45,7 @@ import importlib.util
 import re
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 import urllib.request
@@ -54,12 +61,24 @@ import acp  # noqa: E402
 import agent_names  # noqa: E402
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
+import cards  # noqa: E402
 import lanes  # noqa: E402
 from scratch_board import ScratchBoard, WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 SDK = "node_modules/@anthropic-ai/claude-agent-sdk"
 FABLE_PIN = "0.3.321"       # the SDK carrying Claude Code 2.1.321, the first that knows Fable 5.2
+
+
+def _fake_agent():
+    """The scripted agent's module, for the model lists it gives as the pinned Claude agent does."""
+    spec = importlib.util.spec_from_file_location("fake_acp_agent", FAKE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+FAKE_AGENT = _fake_agent()
 
 
 def knows_fable():
@@ -339,7 +358,33 @@ class SetUp(unittest.TestCase):
             owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "default"))
             with self.assertRaisesRegex(acp.AcpError, "^the agent offers no Fable 5.2 model$"):
                 mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
-        self.assertEqual((mine.client.sets, owner.notes), ([], []))
+        self.assertEqual(mine.client.sets, [])
+        self.assertEqual(owner.notes, ['the agent offers no Fable 5.2 model (lane demo); it offers default '
+                                       '"Default (recommended)", opus "Opus 5.5", sonnet "Sonnet 5.5", '
+                                       'haiku "Haiku 5.5", fable "Fable 5.1"'])
+
+    def test_fable_5_2_is_found_on_the_claude_agents_own_lists_and_never_as_fable_5_1(self):
+        # Claude Code's model catalog on: Fable 5.2 is fable, beside Fable 5.1 and Fable 5, and runs at xhigh
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2",
+                                        Client(FAKE_AGENT.CATALOG, "opus", efforts=("low", "high", "xhigh", "max")))
+        self.assertEqual(mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude")),
+                         ("Fable 5.2", "xhigh", "auto"))
+        self.assertEqual((mine.client.sets, mine.word, owner.notes),
+                         ([("model", "fable"), ("thought_level", "xhigh")], "fable", []))
+        # the catalog off: Fable 5.1 alone, which is not taken in its place
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(FAKE_AGENT.NO_CATALOG, "opus"))
+        with self.assertRaisesRegex(acp.AcpError, "^the agent offers no Fable 5.2 model$"):
+            mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        self.assertEqual(mine.client.sets, [])
+        self.assertEqual(len(owner.notes), 1)
+        self.assertIn('claude-fable-5-1[1m] "Fable 5.1"', owner.notes[0])
+        # the other picks are found on both lists by their short id and name
+        for listed in (FAKE_AGENT.CATALOG, FAKE_AGENT.NO_CATALOG):
+            for value, short in (("claude-opus-5-5", "opus"), ("claude-sonnet-5-5", "sonnet"),
+                                 ("claude-haiku-5-5", "haiku")):
+                owner, mine = self.orchestrator("claude", value, Client(listed, "default"))
+                mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+                self.assertEqual(mine.client.sets[0], ("model", short), value)
 
     def test_a_change_waits_while_a_turn_is_open_and_then_switches_in_place(self):
         owner, mine = self.orchestrator("claude", "claude-sonnet-5-5",
@@ -596,12 +641,31 @@ class Operator(unittest.TestCase):
 
     def model_seen(self, agent, card):
         """The model the agent was on when the card was handed to it."""
+        return self.seen(agent, card).get("model")
+
+    def seen(self, agent, card):
+        """What the agent was set to (model, mode, effort) when the card was handed to it."""
         path = self.prompts[agent]
         lines = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-        return next((line["model"] for line in lines if "Card %s:" % card in line["prompt"]), None)
+        return next((line for line in lines if "Card %s:" % card in line["prompt"]), {})
 
     def entry(self, lane):
         return self.lanes.record.get(lane) or {}
+
+    def use_env(self, agent, **env):
+        """The agent's program is started with these too, for this test alone."""
+        was = dict(self.table[agent]["env"])
+        self.table[agent]["env"] = {**was, **env}
+        self.addCleanup(self.table[agent].__setitem__, "env", was)
+
+    def count(self, said):
+        """How many lines of the operator's log hold said."""
+        return len([n for n in list(self.notes) if said in n])
+
+    def models_set(self, path):
+        """The models the agent was asked to switch to, in order (FAKE_ACP_SETTINGS)."""
+        lines = [json.loads(line)["set"] for line in path.read_text().splitlines()] if path.exists() else []
+        return [value for what, value in lines if what == "model"]
 
     # -- the tests
     def test_a_change_takes_hold_from_the_next_card_in_the_same_conversation(self):
@@ -653,6 +717,67 @@ class Operator(unittest.TestCase):
         card = self.answered(lane, "First")
         self.assertEqual(self.entry(lane)["agent"], "codex")
         self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]), ("gpt-6.1-sol", "sol"))
+
+    def test_fable_5_2_runs_at_xhigh_where_the_agent_lists_it_and_a_pick_up_takes_the_setting(self):
+        # the Claude agent's list with its model catalog on; the agent goes off, then Fable 5.2 is picked
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume")
+        self.pick(None)
+        lane = self.lane("fable-listed")
+        first = self.answered(lane, "First")
+        before = self.entry(lane)
+        self.assertEqual((self.model_seen("claude", first), before["model"], before["follows"]), ("opus", "Opus 5.5", ""))
+        self.lanes.stop(lane)
+        self.pick("claude-fable-5-2")
+        second = self.answered(lane, "Second")
+        after = self.entry(lane)
+        self.assertEqual((after["session"], after["state"], after["model"], after["effort"], after["follows"]),
+                         (before["session"], "running", "Fable 5.2", "xhigh", "claude-fable-5-2"))
+        self.assertEqual(after["name"], before["name"].replace("-opus-", "-fable-"))
+        seen = self.seen("claude", second)
+        self.assertEqual((seen["model"], seen["effort"], seen["mode"], self.board.card(second)["agent"]),
+                         ("fable", "xhigh", "auto", "fable"))
+        self.assertEqual(self.count("picked an agent's conversation up again (claude, lane %s," % lane), 1)
+
+    def test_a_model_the_agent_does_not_list_answers_one_card_and_waits_for_a_newer_message(self):
+        # the Claude agent's list with its model catalog off: Fable 5.1 and no Fable 5.2
+        settings = self.root / "no-catalog-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="no-catalog", FAKE_ACP_WAY="resume", FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        lane = self.lane("fable-unlisted")
+        first = self.answered(lane, "First")
+        session = self.entry(lane)["session"]
+        # the agent runs: the switch fails, which ends it with nothing posted
+        self.pick("claude-fable-5-2")
+        self.assertTrue(until(lambda: self.entry(lane).get("state") == "failed", 20), self.notes[-5:])
+        self.assertEqual(self.entry(lane)["reason"], "switching the model failed: the agent offers no Fable 5.2 model")
+        # the next message: its pick-up is refused, and that card is answered once with why
+        card = self.board.new_card(lane, "Second")
+        self.board.say(card, "words of Second")
+        reply = until(lambda: self.board.card(card).get("reply"), 40)
+        self.assertEqual(reply, cards.START_STOPPED % ("Claude Code", "the agent offers no Fable 5.2 model")
+                         + "\n\n" + cards.START_AGAIN)
+        self.assertFalse(self.board.card(card).get("agent"), "the reply was credited to an agent")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        refused = "did not start an agent (lane %s)" % lane
+        picked_up = "picked an agent's conversation up again (claude, lane %s," % lane
+        self.assertEqual((self.count(refused), self.count(picked_up)), (1, 0))
+        time.sleep(12)          # past the board's next answers: nothing newer came, so nothing more is tried
+        self.assertEqual((self.count(refused), self.count(picked_up)), (1, 0))
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["session"], entry["model"], entry["follows"]),
+                         ("failed", session, "Opus 5.5", ""))
+        self.assertEqual(set(self.models_set(settings)), {"opus"}, "another model was set")
+        self.assertTrue(self.count('the agent offers no Fable 5.2 model (lane %s); it offers default "Default '
+                                   '(recommended)", opus "Opus 5.5", claude-fable-5-1[1m] "Fable 5.1"' % lane))
+        # back on Default, a newer message picks the same conversation up on Opus 5.5
+        self.pick(None)
+        self.board.say(card, "and now")
+        self.assertEqual(until(lambda: (lambda r: r if r and r != reply else None)(self.board.card(card).get("reply")),
+                               40), "ECHO: and now")
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["session"], entry["model"]), ("running", session, "Opus 5.5"))
+        self.assertEqual(self.model_seen("claude", card), "opus")
+        self.assertEqual(self.board.card(first)["agent"], "opus")
 
     def test_an_unknown_saved_value_is_default(self):
         self.pick("claude-made-up-9")
