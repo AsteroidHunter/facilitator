@@ -214,6 +214,9 @@ function validateActiveOwner(state: BoardReading){
   ownerReady = true;
   clearOwnerRefusal();
   if (first){
+    // a board that opens on a project, as the last visit left it, asks the same
+    // question; on no it goes to the home page
+    if (!LOCKED && activeOwner && !localStorage.getItem(HOME_KEY)) trustHold(state, activeOwner, () => {}, () => setHome(true), { kind: "panel", back: projPill });
     migrateLegacyVisibility();
     migratePlayerVisibility();
     applySavedLayout();
@@ -533,10 +536,17 @@ function boardFadeStop(){
 
 function setTab(owner: string){
   if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
+  // a project whose folder the board does not trust yet asks Claude Code's question
+  // first; on no the board stays where it was, home included
+  if (trustHold(lastState, owner, () => setTab(owner), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
   const fade = owner !== activeOwner ? boardFadeTake() : null;
   if (LOCKED && owner !== LOCKED) return;
-  if (homeOpen) setHome(false);   // a project tab leaves home for its board
+  // a project chosen leaves home for its board. a step off the open project
+  // because it was just closed (closeTab, or renderTabs when another window
+  // closed it) is not a choice: home stays up, and the pill names the project
+  // stepped onto
+  if (homeOpen && !tabShut(lastState, activeOwner!)) setHome(false);
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
   // the project being left leads the faint suggestions beside the pill
   if (owner !== activeOwner && validActiveOwnerIds.has(activeOwner)){
@@ -587,6 +597,7 @@ function deselect(){
   }
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   magicSync();   // no card on screen, so no magic box either
+  handMadeMoved();
 }
 
 // the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
@@ -1105,7 +1116,7 @@ function closeTab(ow: string){
   writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
               closed: [...rec.closed, ow] });
   // the open project was closed: the board takes the one after it in the
-  // list, or the one before it at the end
+  // list, or the one before it at the end. closed from home, home stays up
   if (activeOwner === ow){
     const i = open.indexOf(ow);
     const next = open[i + 1] || open[i - 1];
@@ -1214,6 +1225,7 @@ async function pickFolder(slot: { picking: boolean } | null){
     // folder here says which one is wanted back
     const open = folderProject(lastState, r);
     if (open){
+      trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
       if (tabClosed(open)) reopenTab(open);
       else projNote("that folder is already open as " + labelOf(lastState!, open));
       return;
@@ -1232,6 +1244,7 @@ async function pickFolder(slot: { picking: boolean } | null){
       projLeft = activeOwner;   // the project left leads the suggestions, as in setTab
       try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
     }
+    trustedOwners.add(pr.id);
     activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
     boardFadeLand(fade);
@@ -1540,8 +1553,8 @@ homeRows.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("
 // stays open and in view; the panel keeps its last drawing while it asks.
 // The limits box under it (the same file) is asked for every minute over the
 // same time: the server answers at once from the reading it keeps, renewing it
-// in the background every five minutes, so the minute picks up what Claude
-// Code's status line has written since and a renewal that has finished. The
+// in the background every five minutes, so the minute picks up what the
+// operator has written since from its agents' limits and a renewal that has finished. The
 // box keeps its last answer in this browser and draws it as soon as it is made,
 // and its "Last updated" line is counted again every few seconds while home is up.
 // Both panels are made from saved readings on load, then renewed at idle
@@ -1658,6 +1671,7 @@ function setHome(on: boolean){
   }
   if (lastState) renderTabs(lastState);   // no row of the pill's list is the open one while home is up
   magicSync();   // a magic box goes with the board, and comes back with it
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
@@ -2151,10 +2165,12 @@ function wearShownEditor(){
 function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: boolean } | null){
   if (!els[id]) return;
   const chosen = !opts?.browse && !opts?.hop;
+  const left = id !== shownId;   // the card on screen changes
   cancelAutoNext();
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
@@ -2176,6 +2192,10 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   // card whose row has no field is a no-op.
   if (els[id].tick) els[id].tick();
   syncDesktopHistoryAvailability(id);
+  // the card left after a send takes its real place now (releaseHeldOrder,
+  // card-logic.js). a step or a jump has read this card off the list with the
+  // sent card still in its place, so it is the one that stood beside it
+  if (left) releaseHeldOrder();
   // the ticket rows re-render only on the board's next reading; the selection
   // shadow must move the instant of the click, so flip the class directly,
   // and bring the chosen row into the panel's view in the same breath
@@ -2386,6 +2406,37 @@ function boxBand(reply: Element, wrap: Element, skip = 0, scale = 1){
   return Math.max(0, Math.round(b));
 }
 
+// the white the answer's fade leaves over a message waiting at the card's foot,
+// added to the band. the owner's word: the white space below the top box and
+// above the bottom box uniform, and the gap not hardcoded. so it is the white
+// under the grey panel at the answer's head, read off the measures that make
+// that white: the room the panel's mark stands in, the step under its seat, and
+// the answer's first line box down to the top of its ink. a card with no panel
+// reads the mark's room off the waiting message, which is the same kind of
+// panel. it moves the fade and no word, so the answer still stands still when a
+// message is sent; with nothing waiting it adds nothing, and the answer runs on
+// to the bar's line. less the clear air boxBand already counts, and in whole
+// pixels for the reason boxBand is
+function waitAir(el: Partial<CardParts>){
+  const waiting = el.sentwrap && el.sentwrap.firstElementChild;
+  if (!waiting || !el.reply || !el.replyview) return 0;
+  const cs = getComputedStyle(el.reply);
+  if (el.inkFont !== cs.font){
+    // the face's own boxes and the ink of its tall letters, once for each face
+    const t = document.createElement("canvas").getContext("2d")!;
+    t.font = cs.font;
+    const m = t.measureText("Hdlbk");
+    el.inkFont = cs.font;
+    el.inkFace = { up: m.fontBoundingBoxAscent, down: m.fontBoundingBoxDescent, ink: m.actualBoundingBoxAscent };
+  }
+  const f = el.inkFace!;
+  const ink = ((parseFloat(cs.lineHeight) || 0) - f.up - f.down) / 2 + (f.up - f.ink);
+  const mark = parseFloat(getComputedStyle(el.answ || waiting).marginBottom) || 0;
+  const step = el.answwrap ? parseFloat(getComputedStyle(el.answwrap).paddingBottom) || 0 : 0;
+  const clear = parseFloat(getComputedStyle(el.replyview).marginBottom) || 0;
+  return Math.max(0, Math.round(mark + step + ink - clear));
+}
+
 // the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
 // and not a timer or a hook on each send: it delivers after layout and before
 // paint on every frame the wrapper's height changes, a sent panel arriving or
@@ -2401,7 +2452,7 @@ function watchBand(el: CardParts){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
-    const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1));
+    const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;
     el.box.style.setProperty("--boxband", band + "px");
@@ -2553,7 +2604,8 @@ function snapCard(){
   // merge or a bubble opened never moves it (the owner's word:
   // the answer is a thing of its own, and nothing the
   // bubbles do is a reason for it to move). the fade at its foot still ends
-  // on the bubbles' top edge (--boxband), which is a mask and moves no ink
+  // over the bubbles (--boxband, with waitAir's white), which is a mask and
+  // moves no ink
   const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
   // the panel of answered messages above the answer: while it stands open, or
   // moves, the answer keeps the
@@ -2595,67 +2647,15 @@ function snapCard(){
   const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
   const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
   const rem = room % line;
-  // the remainder is spent as air at the head of the answer, and on a card with
-  // nothing standing over the answer it goes to the NEARER whole line, so the
-  // air under the title is disturbed by at most half a line either way.
-  // with the answered panel standing there the remainder may only be GIVEN, so
-  // the answer's first line always clears the panel above it rather than pulling
-  // up under it.
-  const s = (rem > line / 2 && !answ) ? rem - line : rem;
-  if (Math.abs(s) > 0.5){
-    if (answ){
-      // The answered panel and the waiting box frame the answer as a pair. Share
-      // the spare room between those two edges: the upper share pushes the prose
-      // down off the panel above (a margin on the prose block, inside the
-      // scroller), the lower share lifts the scroller's own foot off the waiting
-      // box. The two add back to exactly s, so the answer keeps its snapped line
-      // count. Balance the white the eye sees, from the foot of the panel's room for
-      // its delivery mark to the first glyph and from the last unobscured glyph to
-      // the waiting box. A Range describes the font box, not its ink; canvas
-      // supplies this face's actual ink bounds. Moving one pixel from the lower
-      // share to the upper moves every glyph down one, so half the measured
-      // difference is the balanced share.
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d")!;
-      context.font = cs.font;
-      const metrics = context.measureText(r.textContent || "M");
-      const inkTop: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent;
-      const inkBottom: (q: DOMRect) => number = q => q.top + metrics.fontBoundingBoxAscent + metrics.actualBoundingBoxDescent;
-      const firstRange = document.createRange();
-      firstRange.selectNodeContents(first);
-      const firstLine = [...firstRange.getClientRects()].find(x => x.height > 2);
-      const pendingTop = el.pendwrap.getBoundingClientRect().top + seat;
-      const lines = [];
-      const walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()){
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        lines.push(...range.getClientRects());
-      }
-      const lastLine = lines.filter(q => q.height > 2 && q.bottom > rect.top &&
-        q.top < rect.bottom && inkBottom(q) <= pendingTop)
-        .sort((a, b) => inkBottom(b) - inkBottom(a))[0];
-      const markRoom = parseFloat(getComputedStyle(answ).marginBottom) || 0;
-      const top0 = firstLine ? inkTop(firstLine) - (answ.getBoundingClientRect().bottom + markRoom) : 0;
-      const bottom0 = lastLine ? pendingTop - inkBottom(lastLine) : top0;
-      // When the answer ends above the foot measured here (pendingTop, the
-      // bar's top edge), the white below its last line is room it did not need
-      // rather than a boundary gap; it cannot be made equal by moving the line.
-      // In that case keep the line at the smallest top gap and put the snap
-      // remainder below it. Only an answer that runs on past that edge is framed
-      // by it. Telling the two apart by distance alone (two lines) missed an
-      // answer that ended a line or two above the bar, and pushed it up to a
-      // line further down off the panel than every other card's.
-      const ends = !lines.some(q => q.height > 2 && inkBottom(q) > pendingTop);
-      const balanced = (ends || bottom0 > line * 2) ? 0 : (bottom0 - top0) / 2;
-      const upper = Math.max(0, Math.min(s, balanced));
-      const lower = s - upper;
-      r.style.marginTop = upper.toFixed(2) + "px";
-      view.style.marginBottom = (parseFloat(vcs.marginBottom) + lower).toFixed(2) + "px";
-    } else {
-      view.style.marginTop = s.toFixed(2) + "px";
-    }
-  }
+  // the remainder is spent as air at the head of the scroller, and it goes to
+  // the NEARER whole line, so the air under the title is disturbed by at most
+  // half a line either way. it is never spent at the foot: a scroller lifted off
+  // the bar lifts the fade with it, and the answer then dissolves up to a line
+  // above the bar's line with empty white under it. the answered panel rides at
+  // the head of this same scroller, so it moves with the answer, and the white
+  // between the two is the same on every card
+  const s = rem > line / 2 ? rem - line : rem;
+  if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
   // the answer has moved, so the title's two gaps are no longer a pair. this
   // runs from inside the snap and not beside it, so the two can never be a
   // frame apart
@@ -2768,7 +2768,7 @@ function build(state: BoardReading){
       plus.dataset.tip = "New Box";
       plus.addEventListener("click", () => {
         const metaOwner = metaOwnerOf(key);
-        if (metaOwner) newCard(metaOwner);
+        if (metaOwner) newCard(metaOwner, "mac-outline-plus");
       });
       bucketRow.appendChild(plus);
     }
@@ -3188,7 +3188,7 @@ function addRows(){
     const addBtn = h("button", "addbtn", "＋ new box");
     addBtn.addEventListener("click", () => {
       const owner = metaOwnerOf(key);
-      if (owner) newCard(owner);
+      if (owner) newCard(owner, "mac-section-plus");
     });
     addRow.appendChild(addBtn);
     secEls[key].list.appendChild(addRow);
@@ -3203,20 +3203,19 @@ function landFocus(){
     localStorage.removeItem("focusbox");
     if (FOCUS) select(fb);
     else els[fb].box.scrollIntoView({ block: "center" });
-    editTitle(fb);
+    editTitle(fb, { keepOnLeave: true });   // the window losing the focus a moment later must not name it
   }
 }
 
 // one way to make a card, for the plus buttons and the new card key alike. Landing
 // on it does not wait for a reading: one already in flight can have drawn the
 // card before this answer got here, and then no later draw is left to land on it
-async function newCard(owner: string){
-  const r = await fetch("/create?owner=" + encodeURIComponent(owner), { method: "POST" })
+async function newCard(owner: string, how: string){
+  // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
+  const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id) return;
-  // a reading asked for before this answer may not have the card, and once it is
-  // on the page a reading that lacks it would take it away again (see poll)
-  createSeq = pollSeq;
+  handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
   localStorage.setItem("focusbox", r.id);
   if (els[r.id]) landFocus();
   else await poll();   // the reading that draws the card lands on it
@@ -3225,13 +3224,37 @@ async function newCard(owner: string){
 // a new card in the open project: command+T (boardShortcutActions.create) and the plus
 // under the ticket list both make it here, so the plus's card is the key's,
 // in the same place and with the same focus
-function newCardHere(){
+function newCardHere(e?: Event){
   if (!ownerReady || draft) return;
-  newCard(activeOwner!);
+  newCard(activeOwner!, e && e.type === "click" ? "mac-plus" : "mac-key");
 }
 const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
 tikNew.addEventListener("click", newCardHere);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the cards on screen are not left: the one the board
+// shows, the one just made and not yet drawn, none while the home page covers the board,
+// and the one the small card shows. a card of another project is not on screen however
+// it came to be selected: a card that lands after the reader has moved to another
+// project is gone as it lands
+handMadeView = {
+  shown: () => {
+    const on: string[] = [];
+    if (homeOpen) return on;
+    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    const making = localStorage.getItem("focusbox");
+    if (shownId && here(shownId)) on.push(shownId);
+    if (making && here(making)) on.push(making);
+    if (miniId) on.push(miniId);
+    return on;
+  },
+  more: id => {
+    const el = miniEls[id];
+    return !!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()));
+  },
+};
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
 
 // a copied line ends in a break that the title's wrapping hides, leaving the caret no spot to draw at.
 // the words go in as far as the title's two lines hold them (titleRoomAt, card-logic.js)
@@ -3380,7 +3403,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (!text) return;
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
-  holdListOrder(id);   // the list keeps the order on screen while the reader works
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
   const motion = armSentMotion(el);
@@ -3404,7 +3427,7 @@ async function doSend(id: string, opts: DeskSendOpts){
     if (followView()) renderCarousel(lastState!);
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
     if (reopen) undone(id);   // the message is in; the flip rides behind it
-    poll();
+    poll(!document.hidden);   // drawn in slices between the frames, so the roll of the words keeps its frames
   };
   try {
     const result = await sentTry(sentItem);
@@ -3697,6 +3720,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     if (delta) window.scrollBy({ top: delta, left: 0, behavior: "instant" });
   }
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   yield;
   // board title comes from state (seeded via seed.json), not from the page
   if (state.title && document.title !== state.title){
@@ -3750,14 +3774,14 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
 // quiet is the reading's own plus that
 function drawListeners(state: BoardReading, gone = 0){
   const offOwners = Object.keys(state.listening || NAME).filter(ow =>
-    (state.everListened || {})[ow] &&
+    (state.everListened || {})[ow] && !state.agents?.[ow]?.operator &&
     !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] + gone > 300);
   document.body.classList.toggle("offline", offOwners.length > 0);
   if (offOwners.length){
     document.getElementById("offline")!.textContent =
       "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
       Math.round((state.listenerGap[ow] + gone) / 60) + " min ago)").join(", ") +
-      ". Messages still queue safely; replies resume when that terminal side wakes.";
+      ". Messages still queue safely; replies resume when the project's agent is back.";
     // the bar's own status line went with the strip; the banner below says it
   }
 }
@@ -5548,8 +5572,8 @@ function rowBox(el: CardParts){
 // the second step: the row as tall as it can stand with the response's first
 // two lines (pipeLines) still at full ink over the answer's fade at the card's
 // foot, which is --replyfade over the answer's clear air above the top of what
-// stands at the foot: the answer's own margin under it, as boxBand reads it,
-// which the snap (snapCard) can widen. read off the card as it is laid out
+// stands at the foot: the answer's own margin under it, as boxBand reads it.
+// read off the card as it is laid out
 // now, with the answer at its head, so the title's lines, the answered bubbles
 // over the response, the sent panel and the card's own size all count. a
 // response of one line keeps that one, and one with none keeps the response's
@@ -8004,22 +8028,26 @@ function miniGo(id: string | null){
 
 function miniStep(dir: number, opts?: { focus?: boolean }){
   opts = opts || {};
+  const from = miniId;
   if (!miniOrder.length) return;
   const at = miniOrder.indexOf(miniId);
   miniGo(miniOrder[((at < 0 ? 0 : at) + dir + miniOrder.length) % miniOrder.length]);
+  handMadeMoved();
   if (lastState) renderMiniCards(lastState);
   // the card being left is hidden by the render above, and hiding the box the
   // caret sits in drops the caret on the page body. the large card's pair
   // leaves you typing in the card you arrive at, so put it back by hand. after
   // the render, because the render is what moves and hides the boxes
   if (opts.focus) miniEls[miniId!]?.ta?.focus();
+  // a small card left after a send takes its real place in the list, as a large one does
+  if (miniId !== from) releaseHeldOrder();
 }
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
   if (!ownerReady) return;
-  const r = await fetch("/create?owner=facilitator", { method: "POST" })
+  const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
-  if (r?.id){ miniGo(r.id); miniEditPending = r.id; }
+  if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
@@ -8039,12 +8067,14 @@ function miniEditTitle(id: string, opts?: { fromClick?: boolean }){
       const sel = getSelection()!; sel.removeAllRanges(); sel.addRange(range);
     }
   }
-  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; };
+  t.oninput = () => reportTyping(id);   // a name being typed holds the card, as words in its box do
+  const end = () => { t.removeAttribute("contenteditable"); t.onkeydown = null; t.onblur = null; t.oninput = null; };
   const commit = () => {
     const name = t.textContent.trim();
     end();
     if (name && name !== old){
       t.textContent = name;
+      handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){
@@ -8335,7 +8365,7 @@ poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) :
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
-// the list held still after a send (holdListOrder) catches up on a click in it
+// the card held in its place after a send (holdListOrder) takes its real place on a click in the list
 installHeldOrder(document.getElementById("tickets"), () => { if (lastState) renderCarousel(lastState); });
 
 function carouselRow(state: BoardReading){
@@ -9068,7 +9098,7 @@ function leaveOnboarding(open: () => void){
 // this. Handing on copies kept from earlier polls was measured and made that
 // draw slower, a thousand cards made a second ago reading slower than ones made
 // a moment ago.
-let deskHeld: DeskHeld | null = null;   // { rev, epoch, reading, cards, order }, as the board sent it
+let deskHeld: DeskHeld | null = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
 function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
   if (data.delta == null){
     if (!Array.isArray(data.boxes)) return null;
@@ -9077,8 +9107,9 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
     const cards = new Map<string, BoardBox>(), order: string[] = [];
     for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
     // a board holding one id twice is drawn as it comes and never built on
-    const epoch = typeof data.epoch === "string" && cards.size === order.length ? data.epoch : null;
-    return { rev: data.rev!, epoch, reading, cards, order };
+    const run = typeof data.epoch === "string" ? data.epoch : null;
+    const epoch = cards.size === order.length ? run : null;
+    return { rev: data.rev!, epoch, run, reading, cards, order };
   }
   if (!held || held.epoch === null || data.delta !== held.rev || data.epoch !== held.epoch) return null;
   const list = data.boxes, set: Record<string, unknown> | undefined = data.set;
@@ -9114,7 +9145,7 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
     else return null;
   }
   if (reading.rev !== data.rev) return null;
-  return { rev: data.rev, epoch: data.epoch, reading, cards, order };
+  return { rev: data.rev, epoch: data.epoch, run: data.epoch, reading, cards, order };
 }
 // a key named __proto__, which JSON.parse makes an own key, stays one
 function deskPut(o: Record<string, unknown>, k: string, v: unknown){
@@ -9186,16 +9217,46 @@ async function lockChecked(answer: Response){
   if (answer.ok) try { sessionStorage.removeItem(LOCK_RELOAD_MARK); } catch (e) {}
   return answer.json();
 }
+// AN OLDER READING IS NEVER DRAWN OVER A NEWER ONE.
+//
+// Two readings can be out at once: a ring of the board's live line asks for
+// one, and so does every change made on this page (a title, a card moved, a
+// message sent). They can come back in either order, and the timed one, copied
+// in slices between frames (deskCopy), can be ready after one asked for later
+// has been drawn whole. Drawn last, the older one put the old title back, and
+// the next reading, finding the board standing still, left it there. Every
+// save moves the board's revision and the board makes each reading under its
+// lock, so within one run of the board (epoch) the revision of its readings
+// only goes up, and of two readings from one run the one at the lower revision
+// was made first and knows nothing the other does not. So an answer below the
+// reading held is not laid over it, and the reading held never goes back:
+// readState hands on DESK_SAME for it, as for an answer that moved only the
+// clock. And a reading handed on is not drawn once the page holds a newer one
+// (deskBehind, poll), since the poll that brought the newer one draws it. Two
+// readings at one revision hold the same saved board and are both drawn;
+// readings from two runs are not compared, and the later one is used
+function deskOlder(run: unknown, rev: unknown, than: DeskHeld | null){
+  return !!than && typeof run === "string" && run === than.run &&
+    Number.isSafeInteger(rev) && Number.isSafeInteger(than.rev) && (rev as number) < than.rev;
+}
+// each reading readState has handed on, to the reading held it is a copy of
+const deskFrom = new WeakMap<object, DeskHeld>();
+function deskBehind(reading: object){
+  const from = deskFrom.get(reading);
+  return !!from && deskOlder(from.run, from.rev, deskHeld);
+}
 // one reading, as the board's state at this moment, new objects for the draw. An
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
 // the caller would rather have DESK_SAME for an answer that moved only the clock,
-// and pause, when given, has the copy made in slices with pause between them
+// and pause, when given, has the copy made in slices with pause between them. An
+// answer older than the reading held is DESK_SAME whatever was asked (deskOlder)
 async function readState(same = false, pause: (() => Promise<unknown>) | null = null){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
   if (data === null || typeof data !== "object" || (data.delta == null && !Array.isArray(data.boxes))) return data;
+  if (deskOlder(data.epoch, data.rev, deskHeld)) return DESK_SAME;
   let held = null;
   try { held = deskMerge(base, data); } catch (e) { held = null; }
   if (held && same && deskClockOnly(data, base)){
@@ -9209,28 +9270,30 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
     deskHeld = null;
     const whole = await lockChecked(await fetch("/state?since="));
     if (whole === null || typeof whole !== "object" || !Array.isArray(whole.boxes)) return whole;
+    if (deskOlder(whole.epoch, whole.rev, deskHeld)) return DESK_SAME;
     held = deskMerge(null, whole);
   }
   deskHeld = held;
   const out = pause ? await deskCopy(held!.reading, pause) : JSON.parse(JSON.stringify(held!.reading));
+  deskFrom.set(out, held!);
   await deskYield();
   return out;
 }
 // ---- the board's reading ends
 
 let pollFails = 0;
-let pollSeq = 0;     // the readings asked for so far
-let createSeq = 0;   // the newest of them when the last new card's answer came in
 let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whether a timed reading that finds the board standing still may skip the
 // whole draw: the page has drawn a reading, and holds nothing of its own that
 // only a draw of the board's word lets go of (a seen mark, a flag's tap, a card
 // put in the Bin, the bar's order still held at the last draw, a second Enter's
-// window, the onboarding); while one stands, every reading is drawn whole
+// window, a send out or landed since the last draw, the onboarding); while one
+// stands, every reading is drawn whole
 function deskStill(){
   return !!lastState && !onboard.frame && !enterAgain && !binGone.size &&
     !Object.keys(seenHeld).length && !Object.keys(flagHolds).length &&
-    !(tabsHeld && tabsHeld.until > drawnAsked);
+    !(tabsHeld && tabsHeld.until > drawnAsked) &&
+    !Object.values(els).some(el => (el.sendGuard || 0) > drawnAsked);
 }
 // the fetch and the render each get their own try. One try around both is
 // what told the reader the server was unreachable when a card had failed to draw:
@@ -9251,7 +9314,6 @@ function deskStill(){
 async function poll(timed = false){
   noteDoing("poll");
   let state;
-  const seq = ++pollSeq;
   // when this reading was asked for: a reading older than the board's answer to
   // a click made on this page knows nothing about that card and may not repaint
   // it. The phone's readings carry the same stamp for the same reason
@@ -9273,8 +9335,9 @@ async function poll(timed = false){
   // the board has answered: it is asked once about each message held on a card
   // that did not get through, so one that landed after all is not left as failed
   for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
-  // the board stood still: the watches below read the reading held, which has
-  // taken the new clock in, and only what the clock moves is drawn
+  // the board stood still, or the answer was older than the reading held: the
+  // watches below read the reading held, which has taken the newest clock in,
+  // and only what the clock moves is drawn
   if (state === DESK_SAME){
     const clock = { ...deskHeld!.reading, fetchedAt: asked };
     try { onboardingWatch(clock); } catch (e) {
@@ -9288,6 +9351,9 @@ async function poll(timed = false){
     }
     return;
   }
+  // the page holds a newer reading than this one: the poll that brought it
+  // draws it, and this one is not drawn over it (deskBehind)
+  if (deskBehind(state)) return;
   // whether the onboarding is needed, on every reading and on its own try, so
   // nothing in the draw below can keep it from going up
   try { onboardingWatch(state); } catch (e) {
@@ -9298,7 +9364,6 @@ async function poll(timed = false){
   try { updateWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
-  if (seq <= createSeq) return;   // asked before the last new card's answer came in (newCard)
   noteDoing("render");
   try {
     if (!validateActiveOwner(state)) return;
@@ -10508,6 +10573,24 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
+  // the operators follow): a value of the board's list, absent for Default. the
+  // list is the board's (GET /agent-models), read when the page loads and again
+  // each time it opens, since it holds the models of the agents chosen at setup
+  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
+    choose: value => {
+      if (value) settingsStore.setItem("agentmodel", value);
+      else settingsStore.removeItem("agentmodel");
+    },
+  });
+  let models: PickEntry[] | null = null;
+  const showModel = () => model.show(models, settingsStore.getItem("agentmodel"));
+  const readModels = () => fetch("/agent-models").then(r => (r.ok ? r.json() : null))
+    .then((answer: { models?: PickEntry[] } | null) => {
+      if (answer && Array.isArray(answer.models)) models = answer.models;
+      showModel();
+    }, () => {});
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10630,10 +10713,13 @@ function updateWatch(state: BoardReading){
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
+      showModel();
+      readModels();
       readProfile();
       readBin();
     },
     onClose(){
+      model.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");
@@ -10670,6 +10756,7 @@ function updateWatch(state: BoardReading){
     if (curses.checked) settingsStore.setItem("expletives", "1");
     else settingsStore.removeItem("expletives");
   });
+  readModels();
   btn.addEventListener("click", () => view.open());
   const feedbackBtn = document.getElementById("feedbackbtn")!;
   feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox")!.closest(".fbrow")!, {

@@ -3,7 +3,8 @@
 // listed there through /dirs with its machine named; a folder chosen on it
 // names that machine; a new folder is made there; the listings kept for this
 // Mac are not used for the server's columns; an offline server is not asked;
-// and a server that cannot be listed leaves the picker where it was.
+// a server that cannot be listed leaves the picker where it was; and a folder
+// on a server the board does not trust is asked about, its yes naming the server.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const path: typeof import("node:path") = require("node:path");
@@ -23,8 +24,8 @@ const MACHINES = [
     places: [{ id: "home", name: "robin", path: "/home/robin" }] },
 ];
 
-function server({ labDown = false } = {}){
-  const asked: string[] = [];
+function server({ labDown = false, untrusted = [] as string[] } = {}){
+  const asked: string[] = [], trusted: string[] = [];
   const listing = (machine: string, p: string) => {
     const top = machine === "lab" ? LAB : MAC;
     const rel = p === top ? [] : p.slice(top.length + 1).split("/");
@@ -50,12 +51,21 @@ function server({ labDown = false } = {}){
       TREES[machine][p].push(n); TREES[machine][p + "/" + n] = [];
       return { ok: true, status: 200, json: { ok: true, name: n, path: p + "/" + n } };
     }
+    // trusted per machine: every folder but those the test names, until a yes is posted there
+    if (u.pathname === "/trust"){
+      if (init && init.method === "POST"){
+        trusted.push(machine + ":" + String(init.body));
+        return { ok: true, status: 200, json: { ok: true, path: String(init.body) } };
+      }
+      const p = u.searchParams.get("path")!;
+      return { ok: true, status: 200, json: { path: p, trusted: trusted.includes(machine + ":" + p) || !untrusted.includes(machine + ":" + p) } };
+    }
     throw new Error("unexpected " + url);
   }
-  return { ask, asked };
+  return { ask, asked, trusted };
 }
 const store = (): FolderPickerTestStore => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
-async function picker(opts: FolderPickerOptions = {}, over: { labDown?: boolean } = {}){
+async function picker(opts: FolderPickerOptions = {}, over: { labDown?: boolean; untrusted?: string[] } = {}){
   const s = server(over);
   const p = new FP.Picker(opts, { ask: s.ask, store: store(), now: () => 0 });
   await p.start();
@@ -126,4 +136,20 @@ test("a server that cannot be listed leaves the picker on this Mac and says why"
   assert.equal(p.machineId, "this");
   assert.equal(p.at!.path, MAC + "/notes");
   assert.equal(p.note, "Lab is not connected");
+});
+
+test("a folder on a server the board does not trust is asked about, and the yes names the server", async () => {
+  let given = null;
+  const { p, s } = await picker({ choose: async folder => { given = folder; return null; } }, { untrusted: ["lab:" + LAB + "/jobs"] });
+  await p.choosePlace("lab");
+  await p.go(LAB + "/jobs");
+  assert.equal(await p.choose(), null);
+  assert.equal(s.asked.at(-1), "/trust?path=%2Fhome%2Frobin%2Fjobs&machine=lab");
+  assert.equal(p.trust!.path, LAB + "/jobs");
+  assert.equal(given, null);
+  const folder = await p.acceptTrust();
+  assert.ok(s.asked.includes("POST /trust?machine=lab"));
+  assert.deepEqual(s.trusted, ["lab:" + LAB + "/jobs"]);
+  assert.deepEqual(folder, { machine: "lab", path: LAB + "/jobs", name: "jobs", short: "~/jobs" });
+  assert.deepEqual(given, folder);
 });

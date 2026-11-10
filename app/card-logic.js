@@ -1109,6 +1109,57 @@ function imeKey(e){
   return e.isComposing || e.keyCode === 229;
 }
 
+// ---- a new card left empty goes ------------------------------------------------
+// a card the reader makes by hand (the plus, the new card key, a new box) and then
+// leaves with no title typed and nothing in its box is asked to be removed: the
+// board deletes it for good, not to the Bin, since it holds nothing (POST /discard),
+// and only if the board itself marked the card as made by a page
+// the page keeps the cards it made this way, and whether the reader named them,
+// until each is left. leaving is moving to another card, a tab or the home page,
+// making another card, or the page going away; it is judged at that moment and not
+// on a clock. a card an agent made (POST /create) is never in the page's record, and
+// the board refuses anything that has a message, a reminder or a typed name on it
+const handMade = new Map();   // card id -> the reader typed its title
+function handMadeNote(id){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
+function handMadeTyped(id){ if (handMade.has(String(id))) handMade.set(String(id), true); }
+// whether the page's row for the card holds anything the reader typed: a name being
+// typed, words or a file in the box, a kept draft, a send the board has not confirmed
+function handMadeHolds(id){
+  if (draftOf(id)) return true;
+  const el = typeof els === "object" && els ? els[id] : null;
+  if (!el) return false;
+  if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
+  if (el.ta && String(el.ta.value).trim()) return true;
+  return (el.trayItems || []).length > 0 || (el.sentItems || []).length > 0 || (el.sentHeld || []).length > 0;
+}
+// the reader has moved on. shown lists the cards still on screen, which are not left;
+// more is the page's own test for what handMadeHolds cannot see. every other card of the
+// record is judged once and let go: it stays when named or typed in, else it is asked
+// for. a card that could not be asked for goes back in the record, to be tried at the
+// next leaving. the ask is kept alive, so that one made as the page goes away still
+// reaches the board (gone: nothing is drawn or tried again after it)
+function handMadeLeave(shown, more, gone){
+  if (globalThis.macPhoneInactive) return;
+  for (const [id, typed] of [...handMade]){
+    if (shown.includes(id)) continue;
+    handMade.delete(id);
+    if (typed || handMadeHolds(id) || (more && more(id))) continue;
+    fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); }).then(() => { if (!gone) poll(); })
+      .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
+  }
+}
+// what each page says of itself to handMadeMoved: the cards on screen, which are not
+// left, and its own test for what handMadeHolds cannot see (the page sets it)
+let handMadeView = null;
+// the card on screen may have changed, or the page is going away (gone): every card of
+// the record is asked about. a page put in the background is not a page going away:
+// the reader comes back to the card, and it is judged when they next move off it.
+// nothing is read until a card has been made by hand
+function handMadeMoved(gone){
+  if (!handMade.size || !handMadeView) return;
+  handMadeLeave(gone ? [] : handMadeView.shown(), handMadeView.more, gone);
+}
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
 // page, whether it is browsed or selected. Two quick presses on the empty page
@@ -2411,11 +2462,16 @@ function paintViewTabs(){
 // visibly across the middle section. Only #tiksheet moves; the labels, the pill
 // and the well hold still. A poll, a project change and the first render place
 // the sheet with no motion (moveTicketSheet(view, false)), and reduced motion
-// jumps too; only a tab press animates. A press reads the sheet's live position
-// and redirects from exactly there, so a reversal mid-travel never resets.
+// jumps too; only a tab press animates. A press at rest reads the sheet's
+// position and slides from there; a press while it travels joins the travel in
+// flight (tikJoinTravel), so quick presses never pull the list back.
 const TIK_TRAVEL_PER = 0.24, TIK_TRAVEL_MAX = 0.62;   // seconds per section, and the cap
 const TIK_EASE = "cubic-bezier(.42,.06,.38,1)";       // the board's --gentle
+const TIK_EASE_POINTS = [0.42, 0.06, 0.38, 1];        // TIK_EASE's points, for tikEase
+const TIK_TURN_MS = 34;      // two frames: how soon a press's travel is on screen once its work is done
+const TIK_STEP_MS = 8;       // the spacing of a joined travel's keyframes
 let tikSheetAnim = null;
+let tikTravel = null;   // the travel tikSheetAnim draws, null at rest
 let tikShownView = null;      // the section the sheet rests at or is travelling to
 let tikTravelIntent = null;   // set while a tab press commits, so a render does not jump the sheet
 let tikShownOnly = false;     // set while a close draws (closeCardNow): the sections off screen wait
@@ -2438,20 +2494,90 @@ function moveTicketSheet(view, animate){
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!animate || reduce || typeof sheet.animate !== "function"){
     if (tikSheetAnim){ tikSheetAnim.cancel(); tikSheetAnim = null; }
+    tikTravel = null;
     sheet.style.transform = "translateX(" + targetPct + "%)";
     tikShownView = view;
     return;
   }
+  if (tikJoinTravel(sheet, i)){ tikShownView = view; return; }
   const fromPct = -tikSheetSection(sheet) * 100;   // live, before the cancel below
   if (tikSheetAnim) tikSheetAnim.cancel();
   sheet.style.transform = "translateX(" + targetPct + "%)";   // the resting state after the run
   const dist = Math.abs(i - (-fromPct / 100)) || 1;
   const dur = Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000;
-  tikSheetAnim = sheet.animate(
+  const anim = tikSheetAnim = sheet.animate(
     [{ transform: "translateX(" + fromPct + "%)" }, { transform: "translateX(" + targetPct + "%)" }],
     { duration: dur, easing: TIK_EASE });
-  tikSheetAnim.addEventListener("finish", () => { tikSheetAnim = null; });
+  // the slide starts on the frame that first draws it, which the page learns later
+  tikTravel = { from: -fromPct / 100, steps: [{ at: null, ms: dur, by: i + fromPct / 100, stop: Infinity }] };
+  tikSheetEnds(anim);
   tikShownView = view;
+}
+function tikSheetEnds(anim){
+  anim.addEventListener("finish", () => { if (tikSheetAnim === anim){ tikSheetAnim = null; tikTravel = null; } });
+}
+// the board's ease (TIK_EASE) at progress p through a step: 0 before it, 1 after.
+// the curve's x is found by halving, and its y read off there
+function tikEase(p){
+  if (!(p > 0)) return 0;
+  if (p >= 1) return 1;
+  const [x1, y1, x2, y2] = TIK_EASE_POINTS;
+  const at = (a, b, s) => 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 40; k++){
+    const s = (lo + hi) / 2;
+    if (at(x1, x2, s) < p) lo = s; else hi = s;
+  }
+  return at(y1, y2, (lo + hi) / 2);
+}
+// where a travel has the sheet at time t, in sections. a step not yet drawn has
+// not moved it
+function tikTravelAt(travel, t){
+  let x = travel.from;
+  for (const s of travel.steps) if (s.at != null) x += s.by * tikEase((Math.min(t, s.stop) - s.at) / s.ms);
+  return x;
+}
+// a press while the sheet travels. the slide runs off the page's main thread, so
+// while a press redraws the board (tens of milliseconds on a full one) the screen
+// keeps moving, but a read of the sheet's place inside the press gives where it
+// stood when the press began: a new slide from that read pulled the list back by
+// however far it had gone meanwhile, then set off again from a standstill
+// the travel is worked out from its own record instead, on
+// the clock the slides run on, and drawn on as one slide from now. a press the
+// same way adds its sections on top of the motion in flight, so the list only
+// gains speed; a press the other way keeps the travel as it is until the press
+// can be on screen and turns from there, both with the board's duration and ease
+function tikJoinTravel(sheet, i){
+  const travel = tikTravel, anim = tikSheetAnim;
+  const now = document.timeline?.currentTime;
+  if (!travel || !anim || anim.playState === "finished" || typeof now !== "number") return false;
+  const first = travel.steps[0];
+  if (first.at == null) first.at = typeof anim.startTime === "number" ? anim.startTime : now;
+  const to = tikTravelAt(travel, Infinity);
+  if (Math.abs(i - to) < 1e-6) return true;   // already on its way there
+  // the first frame this press can change: its own work is done, and the next
+  // frame or the one after draws it
+  const turn = Math.max(now, performance.now() + TIK_TURN_MS);
+  const here = tikTravelAt(travel, turn);
+  if ((i - to) * (to - here) > 0){
+    travel.steps.push({ at: turn, ms: Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * Math.abs(i - to)) * 1000, by: i - to, stop: Infinity });
+  } else {
+    for (const s of travel.steps) s.stop = Math.min(s.stop, turn);
+    const dist = Math.abs(i - here) || 1;
+    travel.steps.push({ at: turn, ms: Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000, by: i - here, stop: Infinity });
+  }
+  const end = Math.max(...travel.steps.map(s => Math.min(s.stop, (s.at ?? now) + s.ms)));
+  const span = Math.max(end - now, TIK_STEP_MS);
+  const count = Math.ceil(span / TIK_STEP_MS);
+  const frames = [];
+  for (let k = 0; k <= count; k++)
+    frames.push({ transform: "translateX(" + (-100 * tikTravelAt(travel, now + span * k / count)).toFixed(3) + "%)" });
+  anim.cancel();
+  sheet.style.transform = "translateX(" + (-i * 100) + "%)";   // the resting state after the run
+  const next = tikSheetAnim = sheet.animate(frames, { duration: span, fill: "backwards" });
+  next.startTime = now;   // on the travel's own clock, not the frame that first draws it
+  tikSheetEnds(next);
+  return true;
 }
 // the doing, docked, deferred and done sections filter the lane's pool. the arrow keys
 // walk the current section's set, and each pane is drawn from its own section, so
@@ -2522,18 +2648,20 @@ function waitingSince(b){ return b.agentTs || b.ts || Number.MAX_SAFE_INTEGER; }
 // counts as the most recent
 function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 
-// the lane's cards in the order the lists draw them: the order below, with Doing
-// kept as the reader saw it while the list holds still (heldPool). real asks for
-// the order below alone, which is what the jump to the card that has waited
-// longest reads
+// the lane's cards in the order the lists draw them: the order below, with the
+// card the reader has just sent on kept in its place in Doing while it is on
+// screen (heldCards). real asks for the order below alone, which is what the jump
+// to the card that has waited longest reads
 function poolOf(state, real = false){
-  const pool = sortedPool(state, true);
-  return real ? pool : heldPool(pool);
+  return sortedPool(state, true, real ? null : heldCards());
 }
 // the order the board's record gives. scoped narrows it to the page's own scope
-// (poolScope), which leaves the order of the cards it keeps as it was
-function sortedPool(state, scoped){
+// (poolScope), which leaves the order of the cards it keeps as it was. held: the
+// cards that sort in Doing as they stood when they were sent on, each by its
+// copy from that moment, while the rest sort as they are
+function sortedPool(state, scoped, held = null){
   const keep = scoped && poolScope ? poolScope(state) : null;
+  const sortAs = (x) => held?.get(x.id) || x;
   const legacy = (a, b, newest) => {
     // an untouched new card stays on top; the first send drops it into the
     // waiting group; anything green (in progress) sinks below all of that
@@ -2562,67 +2690,53 @@ function sortedPool(state, scoped){
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
       if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacy(a, b);
-      return legacy(a, b, newest);
+      return legacy(sortAs(a), sortAs(b), newest);
     });
 }
 
-// ---- the list held still while the reader works ----------------------------------
+// ---- the card sent on, held in its place while the reader is on it -------------
 // a send turns its card grey or green, which sorts it down below the cards still
-// waiting on the reader, so the arrows would step from where it dropped to. so
-// the first send takes the Doing list as it stands, and the list keeps that order
-// while the reader moves between cards: each card changes colour where it stands,
-// and left and right walk the order on screen. a card that leaves Doing (closed,
-// docked, deferred) or is deleted is out of the list at once; a card that comes
-// into Doing meanwhile, a new one among them, waits below the held cards. the list
-// takes its real order again when the reader clicks or taps in it, or after
-// HELD_ORDER_IDLE_MS with no key, click or tap. it is held for the project it was
-// taken in, and a change of the waiting order setting lets it go
-const HELD_ORDER_IDLE_MS = 30000;
+// waiting on the reader, so it would jump away under the reader and the arrows
+// would step from where it dropped to. so the send keeps that one card where it
+// stood: it sorts in Doing by a copy of itself taken at the send, and changes
+// colour where it stands, while every other card sorts as it is at all times (a
+// reply lifts its card at once, a new card goes on top, a card left goes to its
+// place). a step left or right reads the list on screen, so it lands on the card
+// that stood beside the one sent on. a second send on it keeps the first copy. a
+// new card, one nobody has written to yet, sorts as new by its copy, so it stays
+// on top through its own first send. the card takes its real place as soon as the
+// reader moves away from it: when the card on screen changes (select on both
+// pages, and the small card's step on the board, each after the step or the jump
+// has picked its card off the list), when the phone's list comes out over it, and
+// on a click or tap in the list. a card that leaves Doing (closed, docked,
+// deferred) or is deleted is out of the list at once. it is held for the project
+// it was taken in, a send on a card outside Doing lets it go (that card comes into
+// Doing in its real place), and so does a change of the waiting order setting
 let heldOrder = null;
-let heldOrderIdle = null;
 // heldOrderRedraw: how a page draws its list again once it has caught up
 let heldOrderRedraw = null;
 
-function heldPool(pool){
+// the cards held where they were sent on, for the project on screen, or none
+function heldCards(){
   const held = heldOrder;
-  if (!held || held.owner !== activeOwner) return pool;
-  if (held.newest !== !!waitNewestFirst()){ dropHeldOrder(); return pool; }
-  const doing = pool.filter(b => viewFilterFor(b, "todo"));
-  const rank = new Map(doing.map((b, i) => [b.id, held.at.get(b.id) ?? held.at.size + i]));
-  doing.sort((a, b) => rank.get(a.id) - rank.get(b.id));
-  return [...doing, ...pool.filter(b => !viewFilterFor(b, "todo"))];
+  if (!held || held.owner !== activeOwner) return null;
+  if (held.newest !== !!waitNewestFirst()){ heldOrder = null; return null; }
+  return held.cards;
 }
-// at a send: the Doing list as it stands is taken, unless it is already held. the
-// whole lane is taken, past the page's own scope, so a scope chosen meanwhile
-// draws its cards in the order they had too. a send on a card outside Doing
-// brings that card into Doing, where it takes its place in the real order, so
-// that send holds nothing and lets a held list go
+// at a send: the card is held as it is now, before the board has the message
 function holdListOrder(id){
   if (!lastState || !activeOwner) return;
   const b = lastState.boxes.find(x => x.id === id);
   if (!b || b.owner !== activeOwner) return;
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
-  if (!heldOrder || heldOrder.owner !== activeOwner){
-    const doing = sortedPool(lastState, false).filter(x => viewFilterFor(x, "todo"));
-    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), at: new Map(doing.map((x, i) => [x.id, i])) };
-  }
-  heldOrderAwake();
+  if (!heldOrder || heldOrder.owner !== activeOwner)
+    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
+  if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
 }
-// a key, a click or a tap: the list holds still for another HELD_ORDER_IDLE_MS
-function heldOrderAwake(){
-  if (!heldOrder) return;
-  clearTimeout(heldOrderIdle);
-  heldOrderIdle = setTimeout(releaseHeldOrder, HELD_ORDER_IDLE_MS);
-}
-function dropHeldOrder(){
-  heldOrder = null;
-  clearTimeout(heldOrderIdle);
-  heldOrderIdle = null;
-}
-// the list catches up to its real order, drawn at once
+// the card takes its real place, drawn at once
 function releaseHeldOrder(){
   if (!heldOrder) return;
-  dropHeldOrder();
+  heldOrder = null;
   if (heldOrderRedraw) heldOrderRedraw();
 }
 // each page hands over its list and how it draws it again. a click in the list
@@ -2630,8 +2744,6 @@ function releaseHeldOrder(){
 // pressed on before the rows move
 function installHeldOrder(list, redraw){
   heldOrderRedraw = redraw;
-  for (const type of ["keydown", "pointerdown"])
-    addEventListener(type, heldOrderAwake, { capture: true, passive: true });
   if (list) list.addEventListener("click", () => { if (heldOrder) setTimeout(releaseHeldOrder); }, true);
 }
 
@@ -7226,8 +7338,11 @@ function turnPicture(el, node, turn, shift){
   copy.style.width = r.width + "px";
   copy.style.height = r.height + "px";
   copy.style.margin = "0";
+  // with the white the Mac board leaves over a waiting message (waitAir), so
+  // the picture's fade ends where the reader saw it end
   if (node === el.replyview)
-    copy.style.setProperty("--boxband", (typeof boxBand === "function" ? boxBand(node, el.pendwrap) : 0) + "px");
+    copy.style.setProperty("--boxband", (typeof boxBand === "function" ? boxBand(node, el.pendwrap) +
+      (typeof waitAir === "function" ? waitAir(el) : 0) : 0) + "px");
   for (const one of [copy, ...copy.querySelectorAll(".arrive, .printing, .markin, .markout")])
     one.classList.remove("arrive", "printing", "markin", "markout");
   return copy;
@@ -8294,7 +8409,11 @@ function titleLimit(e, t){
 }
 
 // a just-created card: the cursor starts in the title; Enter saves the name
-// and drops the cursor into the message input
+// and drops the cursor into the message input. keepOnLeave is the Mac board's new
+// card: with no name typed the box stays open when the window itself loses the focus
+// (the reader switched to another app, which also blurs the box), so the name can be
+// typed on coming back. a click or key of the reader's own inside the page still
+// closes it as before, and so does a name already typed
 function editTitle(id, opts){
   opts = opts || {};
   const el = els[id]; if (!el) return;
@@ -8326,6 +8445,7 @@ function editTitle(id, opts){
   let inputSeen = false;
   t.oninput = () => {
     fitTitle(t);
+    reportTyping(id);   // a name being typed holds the card as words in its box do (a card's typing hold)
     if (inputSeen) return;
     inputSeen = true;
     try { window.phoneHistory?.note("stage", { stage: "title-input", box: id,
@@ -8341,6 +8461,7 @@ function editTitle(id, opts){
       // focus is leaving the title, by Tab, Enter or a click away, and a name
       // crossing into or out of Omni sweeps the card over in the same moment
       omniRetitleCard(id, old, name);
+      handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){
@@ -8369,7 +8490,12 @@ function editTitle(id, opts){
       if (keyboardTitle) el.ta.focus();
     }
   };
-  t.onblur = () => { if (t.isContentEditable) commit(); };
+  t.onblur = () => {
+    if (!t.isContentEditable) return;
+    const nameless = (!old || old === "…") && !t.textContent.trim();
+    if (opts.keepOnLeave && nameless && !document.hasFocus() && document.activeElement === t) return;
+    commit();
+  };
 }
 
 // Tab on a card walks three stops and no others: the title, the box the reader types
@@ -8601,9 +8727,9 @@ function cardPlace(id, step, toBox){
 function jumpNextYellow(fromId, opts, source){
   if (!lastState) return;
   // stay inside the tab being looked at: sending from doing must never land on
-  // a deferred or done card. the list is its real order, never the one held
-  // still while the reader works (heldPool), and a page that hands its own
-  // list hands that one too
+  // a deferred or done card. the list is its real order, never one with the
+  // card just sent on held in its place (heldCards), and a page that hands its
+  // own list hands that one too
   const p = (source || viewPool(lastState, true)).filter(b =>
     !b.done && !(b.writing || b.bg) && b.ball === "you" && b.id !== fromId);
   if (!p.length) return;
@@ -9206,6 +9332,11 @@ const SETTINGS_ICONS = {
   appearance: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.8-.4-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
   editor: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
   improvements: '<path d="M3.5 17l6-6 4 4 7-7.5"/><path d="M14.5 7.5h6v6"/>',
+  // the robot an agent's message carries before its first word (.answmsg.agent in
+  // card-tokens.css), the same drawing
+  agents: '<path d="M12 3.6V7M2.3 11.6v3.4M21.7 11.6v3.4"/><rect x="4.5" y="7" width="15" height="12.5" rx="3.2"/>' +
+    '<g fill="currentColor" stroke="none"><circle cx="12" cy="2.6" r="1.6"/><circle cx="9.3" cy="13.2" r="1.55"/>' +
+    '<circle cx="14.7" cy="13.2" r="1.55"/></g>',
   // the garbage can the Mac board shows beside a ticket
   bin: '<path d="M3.5 6.5h17"/><path d="M9 6.5V4h6v2.5"/><path d="M6 6.5l1.1 14h9.8l1.1-14"/><path d="M10 10.5v6M14 10.5v6"/>',
   // the phone's own sections: a bell, a heartbeat for the diagnostics, a screen for the Mac
@@ -9578,6 +9709,143 @@ function textSizeStart(control, win = window){
   }
   wear(read(), false);
   win.addEventListener("storage", e => { if (e.key === TEXT_SIZE_KEY || e.key === null) wear(read(), true); });
+}
+
+// ---- a pick from a list -----------------------------------------------------
+// Settings, Agents holds the Model row, the same on the Mac board and the phone:
+// button is a field like the profile's that shows the name of the entry chosen, with the
+// settings page's own chevron turned down, and a press on it opens the list of entries
+// under it in the board's menu shape, the chosen one in the press shade held, as the
+// page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
+// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
+// Tab, a press anywhere else, a scroll of the page and a resize put the list away with
+// nothing chosen, and an Escape it spends does not reach the page. A choice goes to
+// opts.choose with its value, and the field shows it at once; a value no entry has
+// shows the first entry
+function settingsPick(button, opts){
+  const doc = button.ownerDocument, win = doc.defaultView || window;
+  const names = h("span", "setpicknames");
+  const chev = h("span", "setpickchev");
+  chev.appendChild(settingsMark("next"));
+  button.replaceChildren(names, chev);
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  const list = h("div", "setpicklist");
+  list.id = button.id + "list";
+  list.setAttribute("role", "listbox");
+  const label = button.getAttribute("aria-labelledby");
+  if (label) list.setAttribute("aria-labelledby", label.split(" ")[0]);
+  button.setAttribute("aria-controls", list.id);
+  let entries = [], chosen = "", items = [], open = false;
+  const at = () => Math.max(0, entries.findIndex(e => e.value === chosen));
+  function paint(){
+    const on = at();
+    names.replaceChildren(...entries.map((e, i) => {
+      const name = h("span", "setpickname" + (i === on ? " on" : ""), e.name);
+      if (i === on) name.id = button.id + "name";
+      return name;
+    }));
+    items = entries.map((e, i) => {
+      const item = h("button", "setpickitem" + (i === on ? " on" : ""), e.name);
+      item.type = "button";
+      item.tabIndex = -1;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(i === on));
+      item.addEventListener("click", () => pick(i));
+      return item;
+    });
+    list.replaceChildren(...items);
+  }
+  // under the field, its left edge on the field's, and at least as wide; over it when
+  // there is more room above, and never past the page's edge: a list longer than the
+  // room scrolls
+  const EDGE = 8, GAP = 4;
+  function place(host){
+    const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
+    const parent = list.offsetParent || doc.documentElement;
+    const p = parent.getBoundingClientRect();
+    list.style.minWidth = b.width + "px";
+    list.style.maxHeight = "";
+    const tall = list.offsetHeight, wide = list.offsetWidth;
+    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
+    const down = tall <= below || below >= above;
+    const fits = Math.min(tall, down ? below : above);
+    if (fits < tall) list.style.maxHeight = fits + "px";
+    const top = down ? b.bottom + GAP : b.top - GAP - fits;
+    const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
+    // from the parent's padding edge, inside its border
+    list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
+    list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  function openList(){
+    if (open || !entries.length) return;
+    open = true;
+    const host = button.closest(".sp-page") || doc.body;
+    host.appendChild(list);
+    button.setAttribute("aria-expanded", "true");
+    place(host);
+    items[at()].focus({ preventScroll: true });
+    doc.addEventListener("pointerdown", outside, true);
+    doc.addEventListener("scroll", scrolled, true);
+    win.addEventListener("resize", away);
+  }
+  function close(back){
+    if (!open) return;
+    open = false;
+    doc.removeEventListener("pointerdown", outside, true);
+    doc.removeEventListener("scroll", scrolled, true);
+    win.removeEventListener("resize", away);
+    const had = list.contains(doc.activeElement);
+    list.remove();
+    button.setAttribute("aria-expanded", "false");
+    if (back || had) button.focus({ preventScroll: true });
+  }
+  const away = () => close();
+  const outside = (e) => {
+    const t = e.target;
+    if (t && !list.contains(t) && !button.contains(t)) close();
+  };
+  const scrolled = (e) => { if (e.target !== list) close(); };
+  function pick(i){
+    close(true);
+    const e = entries[i];
+    if (!e || i === at() && e.value === chosen) return;
+    chosen = e.value;
+    paint();
+    opts.choose(e.value);
+  }
+  button.addEventListener("click", () => (open ? close(true) : openList()));
+  button.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp"){ e.preventDefault(); openList(); }
+  });
+  list.addEventListener("keydown", e => {
+    const i = items.indexOf(doc.activeElement), last = items.length - 1;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End"){
+      e.preventDefault();
+      e.stopPropagation();
+      const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
+      items[next].focus({ preventScroll: true });
+    } else if (e.key === "Escape" && !imeKey(e)){
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab"){
+      e.preventDefault();
+      close(true);
+    }
+  });
+  return {
+    show(next, value){
+      const was = open;
+      if (was) close();
+      if (Array.isArray(next)) entries = next.filter(e => e && typeof e.value === "string" && typeof e.name === "string");
+      chosen = typeof value === "string" ? value : "";
+      paint();
+      if (was) openList();
+    },
+    close: () => close(),
+  };
 }
 
 // ---- the feedback box -------------------------------------------------------
@@ -10662,17 +10930,26 @@ function magicView(el, hooks = {}){
 // link, which the server keeps connected out to the board, is up and whether
 // it has gone unheard long enough that its projects fade (remote.servers[id]
 // .faded, 30 seconds, so a short drop never flashes it). a server the board
-// no longer knows has no link at all and fades at once
+// no longer knows has no link at all and fades at once. a server whose operator
+// is too old to start its projects' agents (remote.servers[id].outdated, only
+// ever true) fades nothing, and its projects say to pair it again
 function remoteServerOf(state, owner){
   const p = ((state && state.projects) || []).find(x => x && x.id === owner);
   return p && p.server ? p.server : "";
 }
-// {server, name} while the project's server is faded, null otherwise
-function remoteFaded(state, owner){
+// {server, name} while the project's server is faded, {server, name, outdated:
+// true} while it is connected but to be paired again, null otherwise
+function remoteFaded(state, owner) {
   const sid = remoteServerOf(state, owner);
   if (!sid) return null;
   const s = ((state.remote || {}).servers || {})[sid];
-  return s && !s.faded ? null : { server: sid, name: (s && s.name) || sid };
+  if (s && !s.faded) return s.outdated ? { server: sid, name: s.name || sid, outdated: true } : null;
+  return { server: sid, name: (s && s.name) || sid };
+}
+// a server's name as the pairing command on the Mac takes it: a name of plain
+// letters, digits, dots, dashes and underscores as it is, any other in quotes
+function remotePairWord(name){
+  return /^[A-Za-z0-9._-]+$/.test(name) ? name : "'" + name.replace(/'/g, "'\\''") + "'";
 }
 // the project a folder the picker chose already is, or null: the same path on
 // the same machine, so a server's /home/you/app is never a folder of this Mac
@@ -10680,6 +10957,37 @@ function folderProject(state, folder){
   if (!state || !folder) return null;
   const sid = folder.machine && folder.machine !== "this" ? folder.machine : "";
   return allRowsOf(state).find(ow => (state.pwds || {})[ow] === folder.path && remoteServerOf(state, ow) === sid) || null;
+}
+// the folder a project's board stands on, named as the picker names a chosen one,
+// or null for a lane with no folder (the draft tab, the sandbox)
+function ownerFolder(state, ow) {
+  const path = state && (state.pwds || {})[ow];
+  if (!path) return null;
+  const sid = remoteServerOf(state, ow);
+  return { machine: sid || "this", path, name: labelOf(state, ow), short: path };
+}
+// the projects whose folder the board trusts, as far as this page has been told,
+// and the ones being asked about now. a project can reach the board without the
+// picker's question (a page that opened the old picker before a restart, an agent
+// through /project), so opening its board asks it, in the picker's own box
+const trustedOwners = new Set();
+const trustAsking = new Set();
+// holds the opening of a project's board until its folder is trusted. answers
+// true when the opening waits: go runs once the question is said yes to, and no,
+// if given, runs when it is said no to, the cross or Escape. answers false when
+// the board may open at once
+function trustHold(state, ow, go, no, opts){
+  if (trustedOwners.has(ow)) return false;
+  const folder = ownerFolder(state, ow);
+  if (!folder) return false;
+  if (trustAsking.has(ow)) return true;
+  trustAsking.add(ow);
+  folderPickerBundle().then(loaded => loaded ? FolderPicker.ask(folder, opts || {}) : true).catch(() => true).then(yes => {
+    trustAsking.delete(ow);
+    if (yes){ trustedOwners.add(ow); go(); }
+    else if (no) no();
+  });
+  return true;
 }
 // the route that makes a project of a folder the picker chose: a server's
 // folder names its machine, and the board reads the folder there before it
@@ -10707,9 +11015,11 @@ function lanePlace(state, owner){
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one
 // line saying why. none of it takes the pointer, so the composer still takes
-// typing and sending; what is sent waits on the Mac until the link is back
+// typing and sending; what is sent waits on the Mac until the link is back. a
+// server to pair again gets the same line, saying so, and no dimming: its link
+// is up and its cards work as before
 function showRemoteFade(faded){
-  document.body.classList.toggle("remotedown", !!faded);
+  document.body.classList.toggle("remotedown", !!faded && !faded.outdated);
   let note = document.getElementById("remotenote");
   if (!faded){
     if (note) note.hidden = true;
@@ -10721,7 +11031,10 @@ function showRemoteFade(faded){
     note.setAttribute("role", "status");
     document.body.appendChild(note);
   }
-  const words = faded.name + " is not connected. What you send waits here and reaches the agent when the link is back.";
+  const words = faded.outdated
+    ? faded.name + " has to be paired again before its agents start by themselves: on your Mac, run facilitator remote pair --name " +
+      remotePairWord(faded.name) + "."
+    : faded.name + " is not connected. What you send waits here and reaches the agent when the link is back.";
   if (note.textContent !== words) note.textContent = words;
   note.hidden = false;
 }

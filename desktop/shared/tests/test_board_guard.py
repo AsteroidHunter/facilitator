@@ -6,7 +6,8 @@ the app owning the board (--own-board, --may-move): adoption and a stop at Quit,
 the app's death, restart and stop through signals, the record, and moves; and G46 to
 G50 for this Mac's operator, which the guard keeps beside the board: started with it,
 stopped by Quit after the board, left running by a detach, by the app's death and by a
-board restart, and left alone without --own-board.
+board restart, and left alone without --own-board; G51 for the Electron app's agent
+host, which the operator is told of in app layouts and not for a clone with no app.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
@@ -255,8 +256,8 @@ class Case(unittest.TestCase):
         self.infos.append(info)
         return info
 
-    def guard(self, info, env=None, flags=()):
-        run = GuardRun(info, env=env, flags=flags)
+    def guard(self, info, env=None, flags=(), engine="electron"):
+        run = GuardRun(info, engine=engine, env=env, flags=flags)
         self.guards.append(run)
         return run
 
@@ -1524,6 +1525,34 @@ class BoardGuardCases(Case):
         self.assertEqual(self.operator_pid(info), operator)
         run.send("quit")
         self.expect_graceful_stop(info, run, ready["pid"])
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+
+    def test_g51_the_operator_is_told_of_the_agent_host_in_app_layouts_only(self):
+        info = self.fixture()
+        board = Path(info["board"])
+        run, pid = self.owned(info, flags=("--own-board",))
+        host = self.cli(info).agent_host_socket()
+        self.assertLessEqual(len(host.encode()), 103, "short enough for a socket's path")
+        operator = self.operator_runs(info)
+        mac = json.loads((board / "data" / "operator" / "mac.json").read_text())
+        self.assertEqual(mac["agent_host"], host)
+        seen = subprocess.run(["/bin/ps", "eww", "-o", "command=", "-p", str(operator)], capture_output=True, text=True)
+        self.assertIn("FACILITATOR_AGENT_HOST=" + host, seen.stdout, "the guard passes it to the operator it starts")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+        # a clone run with no app (facilitator run): the board's command alone, nothing names a host
+        cli = self.cli(info)
+        cli.operator_set_up(info["port"])
+        self.assertNotIn("agent_host", json.loads((board / "data" / "operator" / "mac.json").read_text()))
+        # the Tauri app runs no agent host
+        later = self.guard(info, engine="tauri", flags=("--own-board",))
+        _, ready = later.wait_event("ready", START_WAIT + 2)
+        self.pids.append(ready["pid"])
+        operator = self.operator_runs(info)
+        self.assertNotIn("agent_host", json.loads((board / "data" / "operator" / "mac.json").read_text()))
+        later.send("quit")
+        later.wait_event("bye", STOP_WAIT + 5)
         self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
 
     def test_g50_no_operator_without_own_board(self):

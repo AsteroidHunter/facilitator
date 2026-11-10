@@ -5,8 +5,9 @@
    between them, and the drop is mock C, which the phone page opens from its
    project capsule. folder-picker.css is its sheet.
 
-   It reads the board's three folder routes (server.py): /machines for the
-   machines and their places, /dirs for one folder, /mkdir to make one. The
+   It reads the board's folder routes (server.py): /machines for the machines
+   and their places, /dirs for one folder, /mkdir to make one, and /trust,
+   whether the board trusts agents it starts to work in a chosen folder. The
    server names every path; this file shows what it is given and never takes a
    path apart, so a Windows path reads as well as a Mac one. Only this machine
    is listed today; another machine is one more entry in /machines and needs
@@ -17,6 +18,12 @@
    the page's guard hands each one to FolderPicker.key before anything else
    on the page hears it, so the board's keys wait until it closes. It takes
    the focus when it opens and gives it back to where it was when it closes.
+
+   A chosen folder the board does not trust yet is asked about first, in the
+   picker's own frame, with Claude Code's own folder trust question word for
+   word (TRUST): "Yes, I trust this folder" records it (POST /trust) and goes on
+   as Choose does, and "No, exit", the cross or Escape closes the picker with
+   no folder, so no project is made.
 
    The state and the moves are one class, Picker, which draws itself as
    markup and asks the server through a function it is handed, so the tests
@@ -34,6 +41,21 @@
   const SPIN = "|/-\\";
   const DROP_W = 504, DROP_H = 630, DROP_AIR = 10;   // mock C's size, and the phone list's gap over the capsule
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // Claude Code's own question when it opens a folder for the first time, word for
+  // word, from its TrustDialog in Claude Code 2.1.316 (the build in the pinned
+  // adapter's @anthropic-ai/claude-agent-sdk 0.3.316; the installed 2.1.289 has the
+  // same): its title, then the folder, its two lines, its link, and its two options,
+  // the cancel first as it lists them. Its lines for a folder whose own settings
+  // pre-approve tools, add folders or mint headers are not shown here, nor its key
+  // hint line: the picker's own keys stand
+  const TRUST = {
+    title: "Accessing workspace:",
+    check: "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
+      "open source project, or work from your team). If not, take a moment to review what's in this folder first.",
+    able: "Claude Code'll be able to read, edit, and execute files here.",
+    guide: "Security guide", guideUrl: "https://code.claude.com/docs/en/security",
+    no: "No, exit", yes: "Yes, I trust this folder"
+  };
 
   // ---- marks: the board's own where it has one (the house, the folder, the
   // plus, MAGIC_CROSS in card-logic.js), Lucide outlines otherwise
@@ -135,6 +157,7 @@
     declare note: string;
     declare edit: boolean;
     declare naming: PickerNaming | null;
+    declare trust: PickerTrust | null;
     declare waiting: number;
     declare loading: boolean;
     declare busy: boolean;
@@ -166,6 +189,7 @@
       this.note = "";           // the line that says why something was refused
       this.edit = false;        // the drop's trail is a path field
       this.naming = null;       // a new folder being named: {name, at, value, sending}
+      this.trust = null;        // a chosen folder Claude Code's question is asked about: {folder, path, sending, focused}
       this.waiting = 0;         // listings out
       this.loading = false;     // a listing has been out long enough to say so
       this.busy = false;        // a choice is being acted on
@@ -375,21 +399,73 @@
       this.changed();
     }
 
-    // Choose: the folder on show. a page that gave choose is asked first, and
-    // words from it are shown here with the picker kept open
+    // Choose: the folder on show. the board is asked first whether it trusts
+    // the folder, and Claude Code's question is shown when it does not; then a
+    // page that gave choose is asked, and words from it are shown here with the
+    // picker kept open
     async choose(){
       const L = this.at;
       if (this.off || (this.naming && this.naming.sending)) return null;
       const folder = { machine: this.machineId, path: L!.path, name: L!.name, short: L!.short };
-      if (!this.chooseFn) return folder;
+      this.busy = true; this.note = "";
+      this.changed();
+      const known = await this.trusted(folder);
+      this.busy = false;
+      if (typeof known === "string"){ this.note = known; this.changed(); return null; }
+      if (known && !known.trusted){
+        this.trust = { folder, path: known.path, sending: false, focused: false };
+        this.menu = null; this.hot = -1;
+        this.changed();
+        return null;
+      }
+      const said = await this.consult(folder);
+      if (said){ this.note = capital(said); this.changed(); return null; }
+      return folder;
+    }
+    // whether the board trusts agents it starts to work in the folder (GET
+    // /trust): {trusted, path} with the folder's path as the board reads it,
+    // words for a board that did not answer, or null for a folder it refused,
+    // which the page's own step hears again in its own words
+    async trusted(folder: ChosenFolder): Promise<{ trusted: boolean; path: string } | string | null>{
+      const q = new URLSearchParams({ path: folder.path });
+      if (folder.machine !== "this") q.set("machine", folder.machine);
+      const r = await this.ask("/trust?" + q);
+      const j = r.json;
+      if (r.ok && j && typeof j.trusted === "boolean") return { trusted: j.trusted, path: typeof j.path === "string" ? j.path : folder.path };
+      return r.status ? null : "The board did not answer. Try again in a moment.";
+    }
+    // the page's own step on a chosen folder (choose): its words, or "" to close
+    async consult(folder: ChosenFolder){
+      if (!this.chooseFn) return "";
       this.busy = true; this.note = "";
       this.changed();
       let said;
       try { said = await this.chooseFn(folder); }
       catch (_) { said = "that folder could not be opened"; }
       this.busy = false;
-      if (said){ this.note = capital(said); this.changed(); return null; }
-      return folder;
+      return said || "";
+    }
+    // "Yes, I trust this folder": the board records it (POST /trust) and the
+    // folder goes on as Choose takes it. a refusal is said under the question,
+    // and the page's words over the folders, with the question gone
+    async acceptTrust(){
+      const t = this.trust;
+      if (!t || t.sending || this.busy) return null;
+      t.sending = true; this.note = "";
+      this.changed();
+      const q = t.folder.machine !== "this" ? "?" + new URLSearchParams({ machine: t.folder.machine }) : "";
+      const r = await this.ask("/trust" + q, { method: "POST", body: t.folder.path });
+      t.sending = false;
+      if (this.trust !== t) return null;
+      if (!r.ok){
+        this.note = capital((r.json && r.json.error) || (r.status ? "the board refused that folder" : "the board did not answer"));
+        this.changed();
+        return null;
+      }
+      const said = await this.consult(t.folder);
+      if (this.trust !== t) return null;
+      if (said){ this.trust = null; this.note = capital(said); this.changed(); return null; }
+      return t.folder;
     }
 
     async setView(view: string | undefined){
@@ -460,9 +536,27 @@
         "</button>";
     }
 
+    // Claude Code's question about a chosen folder, in the picker's own frame:
+    // the drop's title bar with its title and the cross, the folder and its
+    // words where the folders stand (the panel's white well, the drop's glass),
+    // and its two options where Cancel and Choose stand, the cancel first
+    drawTrust(){
+      this.targets = [];
+      const t = this.trust!, off = this.busy || t.sending;
+      const note = this.note ? '<div class="' + (this.kind === "drop" ? "fp-err" : "fp-note fp-bad") + '" role="alert">' + esc(this.note) + "</div>" : "";
+      return '<div class="fp-titlebar"><span class="fp-title">' + esc(TRUST.title) + "</span>" + this.cross() + "</div>" +
+        '<div class="fp-trust"><div class="fp-tw"><div class="fp-tpath">' + esc(t.path) + "</div>" +
+        '<p class="fp-tp">' + esc(TRUST.check) + '</p><p class="fp-tp">' + esc(TRUST.able) + "</p>" +
+        '<a class="fp-tlink" href="' + TRUST.guideUrl + '" target="_blank" rel="noopener noreferrer">' + esc(TRUST.guide) + "</a></div>" +
+        note + "</div>" +
+        '<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">' + esc(TRUST.no) + "</button>" +
+        '<button type="button" class="fp-btn fp-go" data-a="trust"' + (off ? " disabled" : "") + ">" + esc(TRUST.yes) + "</button></div>";
+    }
+
     // mocks A and B in one: the bar, places and machines down the left, the
     // well with the list or the columns, the path field and the buttons
     drawPanel(){
+      if (this.trust) return this.drawTrust();
       this.targets = [];
       const L = this.at, m = this.M, off = this.off;
       const atTop = L && m && L.path === m.top;
@@ -570,6 +664,7 @@
     // mock C: the title bar, the machines as the ticket list's names, the
     // trail or the path field, the places, the folders as tickets, the plus
     drawDrop(){
+      if (this.trust) return this.drawTrust();
       this.targets = [];
       const L = this.at, m = this.M, off = this.off, now = this.now();
       let h = '<div class="fp-titlebar"><span class="fp-title">Open a new folder</span>' + this.cross() + "</div>";
@@ -632,9 +727,10 @@
   // anchor and span (the drop's capsule and the two buttons at the ends of its
   // row) and back (where the focus goes if the element that had it is no longer
   // shown). answers the chosen folder {machine, path, name, short}, or null
-  function open(opts: FolderPickerOptions = {}){
+  function open(opts: FolderPickerOptions = {}, asking?: PickerTrust){
     if (live) return live.promise;
     const picker = new Picker(opts);
+    if (asking) picker.trust = asking;
     let resolve!: (folder: ChosenFolder | null) => void;
     const promise = new Promise<ChosenFolder | null>(r => { resolve = r; });
     const veil = doc.createElement("div");
@@ -652,8 +748,25 @@
     picker.onchange = () => { if (live === L) render(L); };
     render(L);
     panel.focus({ preventScroll: true });
-    picker.start();
+    if (!asking) picker.start();
     return promise;
+  }
+
+  // a board of a project opened whose folder the board does not trust yet: the
+  // same question, in the same frame, with that project's folder and no
+  // folders to choose from. answers true when the board may go on (the folder
+  // is trusted, "Yes, I trust this folder" recorded it, or the board could not
+  // be asked) and false for "No, exit", the cross or Escape
+  // waits for a picker that is open to close
+  async function shut(){
+    for (let L = live as FolderPickerLive<Picker> | null; L; L = live as FolderPickerLive<Picker> | null) await L.promise;
+  }
+  async function ask(folder: ChosenFolder, opts: FolderPickerOptions = {}){
+    await shut();
+    const known = await new Picker(opts).trusted(folder);
+    if (!known || typeof known === "string" || known.trusted) return true;
+    await shut();
+    return !!await open(opts, { folder, path: known.path, sending: false, focused: false });
   }
 
   // the drop stands over the capsule it came from, as the phone's project list
@@ -688,7 +801,8 @@
         case "edit": p.edit = true; p.note = ""; p.typed = null; p.changed(); focusField(L, true); break;
         case "go": { const f = panel.querySelector<HTMLInputElement>("[data-f=path]"); if (f) p.goTyped(f.value); break; }
         case "choose": chooseNow(L); break;
-        case "cancel": close(null); break;
+        case "trust": trustNow(L); break;
+        case "cancel": case "untrust": close(null); break;
       }
     });
     // a press outside an open pop-up only shuts it, as a Mac menu does; a press
@@ -741,7 +855,7 @@
     const p = L.picker, panel = L.panel;
     const active: Element & Partial<HTMLInputElement> | null = doc.activeElement, inside = active && panel.contains(active) && active !== panel;
     const keepField = inside && active.dataset && active.dataset.f ? { f: active.dataset.f, start: active.selectionStart, end: active.selectionEnd } : null;
-    const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go)$/.test(active.dataset.a || "")
+    const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go|trust|untrust)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
     const list = panel.querySelector(".fp-ls"), top = list && !p.fresh ? list.scrollTop : 0;
     L.drawing = true;
@@ -754,6 +868,11 @@
       try { field.setSelectionRange(keepField.start!, keepField.end!); } catch (_) {}
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
+    // Claude Code's question opens on its cancel, as Claude Code's does
+    if (p.trust && !p.trust.focused){
+      const no = panel.querySelector<HTMLButtonElement>("[data-a=untrust]");
+      if (no){ no.focus({ preventScroll: true }); p.trust.focused = true; }
+    }
     if (p.naming && !p.naming.focused){
       const name = panel.querySelector<HTMLInputElement>("[data-f=name]");
       if (name){ name.focus({ preventScroll: true }); name.select(); p.naming.focused = true; }
@@ -796,6 +915,10 @@
     const folder = await L.picker.choose();
     if (folder && live === L) close(folder);
   }
+  async function trustNow(L: FolderPickerLive<Picker>){
+    const folder = await L.picker.acceptTrust();
+    if (folder && live === L) close(folder);
+  }
 
   // closes the open picker with what it answers. the focus goes back to where
   // it was, if that is still shown, else to the opener's own place for it, else
@@ -834,7 +957,9 @@
   // reached and Enter with none reached chooses the folder on show, Left goes
   // up, Escape shuts a pop-up, leaves the drop's path field, drops a folder
   // being named, and otherwise closes. a button keeps its own Enter and Space,
-  // a field its typing, and Tab stays inside
+  // a field its typing, and Tab stays inside. on Claude Code's question the
+  // arrows move between its two options, as its own list's do, and Escape
+  // closes, as its own Escape exits
   function key(e: Targeted<KeyboardEvent, PickerKeyTarget>){
     const L = live;
     if (!L) return;
@@ -851,6 +976,17 @@
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Tab"){ trap(L, e); return; }
+    if (p.trust){
+      if (e.key === "Escape"){ e.preventDefault(); close(null); }
+      else if (/^Arrow(Up|Down|Left|Right)$/.test(e.key)){
+        e.preventDefault();
+        const options = [...panel.querySelectorAll<HTMLButtonElement>("[data-a=untrust], [data-a=trust]")].filter(b => !b.disabled);
+        const at = options.indexOf(doc.activeElement as HTMLButtonElement), step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+        const next = options[at < 0 ? 0 : Math.max(0, Math.min(options.length - 1, at + step))];
+        if (next) next.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (t.matches("[data-f=name]")){
       if (e.key === "Enter"){ e.preventDefault(); p.nameFolder(t.value); }
       else if (e.key === "Escape"){ e.preventDefault(); p.cancelName(); panel.focus({ preventScroll: true }); }
@@ -891,12 +1027,12 @@
     }
   }
   function trap(L: FolderPickerLive<Picker>, e: KeyboardEvent){
-    const all = [...L.panel.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter(shown);
+    const all = [...L.panel.querySelectorAll("button:not(:disabled), input:not(:disabled), a[href]")].filter(shown);
     if (!all.length) return;
     e.preventDefault();
     const at = all.indexOf(doc.activeElement!);
     all[at < 0 ? (e.shiftKey ? all.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus({ preventScroll: true });
   }
 
-  return { open, key, isOpen: () => !!live, close: () => close(null), Picker, when, whenShort, itemsText, readView, writeView, VIEW_KEY };
+  return { open, ask, key, isOpen: () => !!live, close: () => close(null), Picker, when, whenShort, itemsText, readView, writeView, VIEW_KEY };
 });

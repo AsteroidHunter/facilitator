@@ -349,24 +349,6 @@ interface OnboardingSkillRawAnswer {
   headers: import("node:http").IncomingHttpHeaders;
   text: string;
 }
-// one message typed in a card's widget, as the card's agent is handed it (server.py
-// _widget_entry), read by onboarding-skill.test from wait --reply's answer
-interface OnboardingSkillWidgetMessage {
-  from: "widget";
-  widget: string;
-  about: string;
-  text: string;
-  ts: number;
-}
-// wait --reply's answer when something new came first (onboard.py, read by
-// onboarding-skill.test): "fresh", the card, its new messages, and the messages typed
-// in its widget when there are any
-interface OnboardingSkillFreshAnswer {
-  status: string;
-  box: string;
-  messages: string[];
-  widget_messages?: OnboardingSkillWidgetMessage[];
-}
 // one queued message of a card in state.json (server.py's box["pending"]), as
 // send-by-agent.test reads it: its number, words and time, where it was typed, who
 // sent it when it was not the reader, and the operation it came under

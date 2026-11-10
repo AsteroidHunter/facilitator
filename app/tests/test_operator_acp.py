@@ -6,12 +6,27 @@ of the board on a free port in a /tmp folder, never 8877.
   table     an agent the table does not hold, Node missing or too old, and a
             program not installed are each refused in a plain sentence
   model     the model is chosen by a word in its id or name; no such model
-            stops the session before any prompt
+            stops the session before any prompt; the default model is found
+            in the live list by its family and version (Opus 5.5), the alias
+            first
+  mode      session/set_mode puts the session in a mode, which the client reads
+            from the agent's updates: auto when it is offered, an error when it
+            is not, acceptEdits when the agent swaps it in; the agent's own line
+            saying auto mode is unavailable is kept out of every turn
+  effort    the effort (thought_level) is set by its exact value, and one the
+            model does not offer is refused before anything is sent
+  set up    a session is set up model, then mode, then effort, after
+            session/new and again after a resume and after a load; the default
+            model is Opus 5.5 at xhigh, or the agent's own model and effort when
+            it offers neither, each said in the log; a session the agent will
+            not put in auto mode is put in Manual mode, never Accept edits, and
+            one that takes neither is not started
   turn      a prompt returns the stop reason and the messages in order, the
             last one picked, every update passed on, the last usage kept
-  asks      a permission request is refused with the agent's reject_once
-            option, or cancelled when it has none; any other request from the
-            agent is refused as not found
+  asks      a permission request waits, held with its options in the agent's
+            order, until it is answered by an option's id (never the first
+            reject_once of its own accord); any other request from the agent is
+            refused as not found (test_operator_permissions.py has the rest)
   clean     no API key and no CLAUDE_CODE_* variable reaches the agent; the
             entry's own variables do
   close     the agent's whole process group is gone after close()
@@ -19,6 +34,11 @@ of the board on a free port in a /tmp folder, never 8877.
   card      on the scratch board the answer lands on the card, credited to
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
+  prompt    a reminder or follow-up that went off on the card is in the
+            agent's prompt, marked as the board's, with its line, its words
+            and its details, after the person's words when there are any;
+            words typed in the card's widget come before it, each marked
+            with the widget's name and the item it is about
 
     python3 -B -m unittest tests/test_operator_acp.py -v
 """
@@ -61,9 +81,9 @@ class FakeAgent(unittest.TestCase):
         for client in self.clients:
             client.close()
 
-    def client(self, on_update=None, **env):
+    def client(self, on_update=None, limits_file=None, **env):
         argv, extra = agents.launch("fake", fake_table(**env))
-        client = acp.Client(argv, self.dir, extra, on_update=on_update)
+        client = acp.Client(argv, self.dir, extra, on_update=on_update, limits_file=limits_file)
         self.clients.append(client)
         client.start()
         client.initialize()
@@ -86,29 +106,35 @@ class Table(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return str(path)
 
-    def test_the_default_table_holds_claude_and_nothing_adds_to_it(self):
-        self.assertEqual(sorted(agents.KNOWN), ["claude"])
+    def test_the_default_table_holds_claude_and_codex_and_nothing_adds_to_it(self):
+        self.assertEqual(sorted(agents.KNOWN), ["claude", "codex"])
         entry = agents.KNOWN["claude"]
         self.assertEqual(entry["node"], 22)
         self.assertEqual(entry["env"], {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"})
         with self.assertRaisesRegex(agents.AgentUnavailable, "does not know an agent called 'rm'"):
             agents.launch("rm")
-        self.assertEqual(sorted(agents.KNOWN), ["claude"])
+        self.assertEqual(sorted(agents.KNOWN), ["claude", "codex"])
+
+    def scratch(self, **env):
+        """An environment with no node anywhere but where env says (test_operator_agents.py
+        covers which node is used)."""
+        return dict(env, PATH=str(self.dir / "empty"), HOME=str(self.dir))
 
     def test_node_missing_or_too_old_is_refused_by_name(self):
         (self.dir / "p.js").write_text("")
         table = {"x": {"label": "Agent X", "node": 22, "program": str(self.dir / "p.js")}}
-        with self.assertRaisesRegex(agents.AgentUnavailable, "Agent X needs Node 22 or newer, and there is no node"):
-            agents.launch("x", table, environ={"FACILITATOR_NODE": str(self.dir / "nowhere")})
-        with self.assertRaisesRegex(agents.AgentUnavailable, "this machine has Node 18"):
-            agents.launch("x", table, environ={"FACILITATOR_NODE": self.node("v18.19.0")})
-        argv, _ = agents.launch("x", table, environ={"FACILITATOR_NODE": self.node("v22.1.0")})
+        with self.assertRaisesRegex(agents.AgentUnavailable,
+                                    "Agent X needs Node 22 or newer, and no node is found where FACILITATOR_NODE"):
+            agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=str(self.dir / "nowhere")))
+        with self.assertRaisesRegex(agents.AgentUnavailable, "the node named in FACILITATOR_NODE is Node 18"):
+            agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=self.node("v18.19.0")))
+        argv, _ = agents.launch("x", table, environ=self.scratch(FACILITATOR_NODE=self.node("v22.1.0")))
         self.assertEqual(argv, [str(self.dir / "node"), str(self.dir / "p.js")])
 
-    def test_a_program_not_installed_names_the_install_line(self):
-        with self.assertRaisesRegex(agents.AgentUnavailable,
-                                    r"Claude Code is not installed here.*npm ci --prefix app/agent_operator/agents/claude"):
-            agents.launch("claude", environ={"FACILITATOR_NODE": self.node("v22.1.0")}, base=self.dir)
+    def test_a_program_not_installed_with_no_folder_to_install_it_into_is_refused(self):
+        environ = self.scratch(FACILITATOR_NODE=self.node("v22.1.0"))
+        with self.assertRaisesRegex(agents.AgentUnavailable, r"^Claude Code is not installed here\.$"):
+            agents.launch("claude", environ=environ, base=self.dir)
 
 
 class Model(unittest.TestCase):
@@ -131,7 +157,185 @@ class Model(unittest.TestCase):
             acp.choose_model([self.OPTIONS[0]], "haiku")
 
 
+class Named(unittest.TestCase):
+    OPTIONS = [{"id": "model", "category": "model", "type": "select", "currentValue": "default", "options": [
+        {"value": "default", "name": "Default (recommended)", "description": "Opus 5.5"},
+        {"value": "claude-opus-5", "name": "Opus 5"},
+        {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)"},
+        {"value": "opus", "name": "Opus", "description": "Opus 5.5 for complex work"},
+        {"value": "haiku", "name": "Haiku 5.5"}]}]
+
+    def test_a_model_is_named_by_its_words_side_by_side(self):
+        self.assertTrue(acp.names("Opus 5.5 (1M context)", "Opus 5.5"))
+        self.assertTrue(acp.names("claude-opus-5-5", "Opus 5.5"))
+        self.assertFalse(acp.names("Opus 5", "Opus 5.5"))
+        self.assertFalse(acp.names("Opus 15.5", "Opus 5.5"))
+        self.assertFalse(acp.names(None, "Opus 5.5"))
+
+    def test_the_alias_comes_first_when_it_names_the_model_else_the_first_that_does(self):
+        self.assertEqual(acp.model_named(self.OPTIONS, "Opus 5.5", "opus"), ("model", "opus", "Opus"))
+        # an alias that does not name it, or none: the first whose id or name does
+        other = [dict(self.OPTIONS[0], options=[o for o in self.OPTIONS[0]["options"] if o["value"] != "opus"]
+                      + [{"value": "opus", "name": "Opus", "description": "Opus 6"}])]
+        self.assertEqual(acp.model_named(other, "Opus 5.5", "opus")[1], "claude-opus-5-5[1m]")
+        self.assertEqual(acp.model_named(self.OPTIONS, "Opus 5.5")[1], "claude-opus-5-5[1m]")
+        self.assertIsNone(acp.model_named(self.OPTIONS, "Sonnet 5.5", "sonnet"))
+        self.assertIsNone(acp.model_named([], "Opus 5.5", "opus"))
+
+
+class Owner:
+    """What an Orchestrator asks of the Lanes holding it while a session is set up."""
+
+    def __init__(self, folder):
+        self.base, self.key_file, self.seal_file, self.folder = "http://127.0.0.1:9", folder / "key", None, folder
+        self.session_meta = self.environ = self.limits_file = None
+        self.notes = []
+
+    def note(self, words):
+        self.notes.append(words)
+
+
+CLAUDE_LIKE = {"model": "Opus 5.5", "model_alias": "opus", "effort": "xhigh", "mode": "auto",
+               "manual_mode": "default"}
+
+
 class Client(FakeAgent):
+    def settings(self):
+        path = self.dir / "settings"
+        return [tuple(json.loads(line)["set"]) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def orchestrator(self, **env):
+        import lanes
+        owner = Owner(self.dir)
+        mine = lanes.Orchestrator(owner, "demo-lane", "fake", None, "", str(self.dir), "Demo")
+        mine.client = self.client(FAKE_ACP_SETTINGS=str(self.dir / "settings"), **env)
+        return mine, owner
+
+    def test_set_mode_reads_the_mode_back_from_the_agents_updates(self):
+        client = self.client()
+        self.assertEqual(client.mode(), "default")
+        self.assertEqual(client.set_mode("auto"), "auto")
+        self.assertEqual(client.mode(), "auto")
+        self.assertEqual(client.option("mode"), "auto")
+
+    def test_auto_not_offered_is_an_error_and_a_swapped_mode_is_read_back(self):
+        client = self.client(FAKE_ACP_MODES="no-auto")
+        with self.assertRaisesRegex(acp.AcpError, "Mode auto is not available"):
+            client.set_mode("auto")
+        self.assertEqual(client.mode(), "default")
+        client.close()
+        client = self.client(FAKE_ACP_MODES="accept-edits")
+        self.assertEqual(client.set_mode("auto"), "acceptEdits")
+        self.assertEqual(client.mode(), "acceptEdits")
+
+    def test_the_agents_line_saying_auto_mode_is_unavailable_is_kept_out_of_the_turn(self):
+        client = self.client(FAKE_ACP_MODES="accept-edits")
+        client.set_mode("auto")
+        turn = client.prompt("Card c1: a title\n\nMessage from the person:\nhello there")
+        self.assertEqual([m["text"] for m in turn.messages], ["Let me look.", "ECHO: hello there"])
+        self.assertNotIn("Auto mode unavailable", json.dumps(turn.messages))
+        # the line as claude-agent-acp 0.102.0 writes it (session-notices.js, transcriptBlock): a
+        # blockquote paragraph with blank lines around it; and a chunk with no id after it starts a
+        # message of its own, never joined to the line
+        turn = acp.Turn()
+        for text in ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
+                     "using Accept edits instead.\n\n", "The answer"):
+            turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+        self.assertEqual([m["text"] for m in turn.messages], ["The answer"])
+
+    def test_an_update_for_another_session_changes_nothing(self):
+        client = self.client()
+        client._on_update({"sessionId": "child-session", "update": {"sessionUpdate": "current_mode_update",
+                                                                     "currentModeId": "plan"}})
+        self.assertEqual(client.mode(), "default")
+        client._on_update({"sessionId": client.session_id, "update": {"sessionUpdate": "current_mode_update",
+                                                                       "currentModeId": "plan"}})
+        self.assertEqual(client.mode(), "plan")
+
+    def test_the_effort_is_set_by_its_exact_value_and_one_not_offered_is_refused(self):
+        client = self.client(FAKE_ACP_SETTINGS=str(self.dir / "settings"))
+        self.assertEqual(client.option("thought_level"), "default")
+        self.assertIn("xhigh", client.offers("thought_level"))
+        self.assertEqual(client.set_option("thought_level", "xhigh"), "xhigh")
+        self.assertEqual(client.option("thought_level"), "xhigh")
+        client.set_model("haiku")       # haiku offers no xhigh: the agent goes back to its default
+        self.assertEqual(client.option("thought_level"), "default")
+        with self.assertRaisesRegex(acp.AcpError, "offers no thought_level 'xhigh'"):
+            client.set_option("thought_level", "xhigh")
+        with self.assertRaisesRegex(acp.AcpError, "offers no colour option"):
+            client.set_option("colour", "red")
+        self.assertEqual(self.settings(), [("effort", "xhigh"), ("model", "haiku")])
+
+    def test_a_session_is_set_up_model_then_mode_then_effort_on_opus_5_5_at_xhigh(self):
+        mine, owner = self.orchestrator(FAKE_ACP_MODELS="named")
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "", "xhigh", None), ("Opus 5.5", "xhigh", "auto"))
+        self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("effort", "xhigh")])
+        self.assertEqual((mine.word, mine.notice.line(), owner.notes), ("opus", "", []))
+        # a model asked for by name is set as before, then the mode and effort again
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "haiku", None, "auto"), ("Haiku 5.5", None, "auto"))
+        self.assertEqual(mine.word, "haiku")
+
+    def test_with_no_opus_5_5_and_no_xhigh_the_agents_own_stay_and_the_log_says_so(self):
+        mine, owner = self.orchestrator(FAKE_ACP_MODELS="no-opus")
+        self.assertEqual(mine._set_up(CLAUDE_LIKE, "", "xhigh", None), ("Sonnet 5.5", None, "auto"))
+        self.assertEqual(self.settings(), [("mode", "auto")])
+        self.assertEqual(mine.word, "sonnet")
+        self.assertEqual(owner.notes, ["the agent offers no Opus 5.5 model, so it stays on its own default (lane demo-lane)",
+                                       "the model offers no xhigh effort, so its own default stays (lane demo-lane)"])
+
+    def test_a_session_not_put_in_auto_is_put_in_manual_and_the_first_reply_says_so(self):
+        for how in ("accept-edits", "no-auto"):
+            with self.subTest(how):
+                if (self.dir / "settings").exists():
+                    (self.dir / "settings").unlink()
+                mine, owner = self.orchestrator(FAKE_ACP_MODES=how)
+                self.assertEqual(mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None), ("Opus", "xhigh", "default"))
+                self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("mode", "default"),
+                                                   ("effort", "xhigh")])
+                self.assertEqual(mine.client.mode(), "default")
+                self.assertEqual(mine.notice.line(), cards.MANUAL_LINE)
+                self.assertTrue(owner.notes[0].startswith("the agent is in "), owner.notes)
+                self.assertTrue(owner.notes[0].endswith(", not auto, so it is put in default mode (lane demo-lane)"))
+                # brought back in Manual mode, as the record says: the line is not said again
+                mine.notice = cards.Notice()
+                mine._set_up(CLAUDE_LIKE, "opus", "xhigh", "default")
+                self.assertEqual(mine.notice.line(), "")
+                mine.client.close()
+
+    def test_an_agent_that_takes_neither_mode_is_not_started(self):
+        for how in ("refuse", "none"):
+            with self.subTest(how):
+                mine, _ = self.orchestrator(FAKE_ACP_MODES=how)
+                with self.assertRaisesRegex(acp.AcpError, "could not be put in auto mode or default mode"):
+                    mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None)
+                mine.client.close()
+
+    def test_mode_and_effort_are_set_again_after_a_resume_and_after_a_load(self):
+        for way in ("resume", "load"):
+            with self.subTest(way):
+                for left in ("settings", "prompts"):
+                    if (self.dir / left).exists():
+                        (self.dir / left).unlink()
+                mine, _ = self.orchestrator(FAKE_ACP_WAY=way, FAKE_ACP_PROMPTS=str(self.dir / "prompts"))
+                mine._set_up(CLAUDE_LIKE, "opus", "xhigh", None)
+                mine.client.close()
+                # a new program: it starts in default mode at the default effort
+                argv, extra = agents.launch("fake", fake_table(FAKE_ACP_WAY=way, FAKE_ACP_PROMPTS=str(self.dir / "prompts"),
+                                                               FAKE_ACP_SETTINGS=str(self.dir / "settings")))
+                again = acp.Client(argv, self.dir, extra)
+                self.clients.append(again)
+                again.start()
+                again.initialize()
+                again.resume_session("fake-session-1", str(self.dir), way)
+                self.assertEqual((again.mode(), again.option("thought_level")), ("default", "default"))
+                mine.client = again
+                mine._set_up(CLAUDE_LIKE, "Opus", "xhigh", "auto")
+                self.assertEqual(self.settings(), [("model", "opus"), ("mode", "auto"), ("effort", "xhigh")] * 2)
+                again.prompt("hello")
+                seen = json.loads((self.dir / "prompts").read_text().splitlines()[-1])
+                self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("opus", "auto", "xhigh"))
+                again.close()
+
     def test_the_model_is_chosen_and_an_unknown_one_stops_before_any_prompt(self):
         client = self.client()
         self.assertEqual(client.model(), ("opus", "Opus"))
@@ -152,6 +356,164 @@ class Client(FakeAgent):
         self.assertEqual(seen, ["agent_message_chunk", "tool_call", "agent_message_chunk",
                                 "agent_message_chunk", "usage_update"])
 
+    def limits(self, *infos, **env):
+        """Run one turn that sends these rate_limit_info objects, with the limits file named, and say what it holds."""
+        self.path = self.dir / "claude-limits.json"
+        argv, extra = agents.launch("fake", fake_table(FAKE_ACP_RATE_LIMITS=json.dumps(list(infos)), **env))
+        client = acp.Client(argv, self.dir, extra, limits_file=str(self.path))
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        client.prompt("hello there")
+        return json.loads(self.path.read_text()) if self.path.exists() else None
+
+    @staticmethod
+    def info(five=None, week=None):
+        """A rate_limit_info as Claude Code sends it: the windows only under unifiedWindows."""
+        windows = {}
+        if five is not None:
+            windows["five_hour"] = five
+        if week is not None:
+            windows["seven_day"] = week
+        return {"status": "allowed", "unifiedWindows": windows}
+
+    F5 = {"utilization": 0.38, "resetsAt": 1788992400}
+    F7 = {"utilization": 0.1, "resetsAt": 1789592400}
+    FIVE = info.__func__(F5)          # one window
+    WEEK = info.__func__(None, F7)
+    BOTH = info.__func__(F5, F7)
+
+    def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_shape_the_home_page_reads(self):
+        # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
+        # resetsAt is in seconds (1788992400 is September 2026), the units the home page reads are
+        # used_percentage from 0 to 100 and resets_at in seconds
+        self.assertEqual(self.limits(self.BOTH), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        import limits       # what the home page reads from it
+        self.assertEqual(limits.settle(limits.read_claude(self.path), 1788000000)["five_hour"],
+                         {"used": 38, "resets": 1788992400})
+        self.assertEqual(limits.read_claude(self.path)["five_hour"], {"used": 38, "resets": 1788992400})
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
+
+    def test_the_other_window_is_kept_when_one_updates(self):
+        self.assertEqual(self.limits(self.BOTH)["seven_day"]["used_percentage"], 10)
+        newer = self.info(dict(self.F5, utilization=0.5))
+        self.assertEqual(self.limits(newer), {
+            "five_hour": {"used_percentage": 50, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_both_windows_are_written_from_a_record_with_no_top_level_utilization(self):
+        info = self.info(self.F5, self.F7)
+        self.assertNotIn("utilization", info)
+        self.assertEqual(self.limits(info), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_the_top_level_fields_alone_write_nothing(self):
+        old = {"status": "allowed_warning", "rateLimitType": "five_hour", "utilization": 0.38, "resetsAt": 1788992400}
+        self.assertIsNone(self.limits(old))
+
+    def test_a_window_with_missing_or_out_of_range_values_is_left_alone(self):
+        self.assertEqual(self.limits(self.BOTH), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        broken = self.info({"utilization": -0.5, "resetsAt": 1}, {"resetsAt": 2})
+        self.assertEqual(self.limits(broken), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        past_cap = self.info({"utilization": 1.5, "resetsAt": 1}, {"resetsAt": 2})
+        self.assertEqual(self.limits(past_cap), {
+            "five_hour": {"used_percentage": 100, "resets_at": 1},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        mixed = self.info({"utilization": 0.5, "resetsAt": 1788999999}, {"utilization": -0.1, "resetsAt": 3})
+        self.assertEqual(self.limits(mixed), {
+            "five_hour": {"used_percentage": 50, "resets_at": 1788999999},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_malformed_values_write_nothing(self):
+        bad_windows = [{"utilization": "0.4", "resetsAt": 1}, {"utilization": True, "resetsAt": 1},
+                       {"utilization": -38, "resetsAt": 1}, {"utilization": -0.1, "resetsAt": 1},
+                       {"utilization": 0.4, "resetsAt": "soon"}, {"utilization": float("nan"), "resetsAt": 1},
+                       {"utilization": float("inf"), "resetsAt": 1},
+                       {"resetsAt": 1}, {"utilization": 0.4}, "x", None]
+        bad = [self.info(w, w) for w in bad_windows] + [
+            {"status": "allowed"}, {"unifiedWindows": "x"}, {"unifiedWindows": {"overage": self.F5}}, "five_hour", None]
+        self.assertIsNone(self.limits(*bad))
+        for meta in ({"_claude/rateLimit": ["five_hour"]}, {"_claude/rateLimit": 5}, {"other": 1}, "text", None):
+            self.assertEqual(acp.limit_window({"sessionUpdate": "usage_update", "_meta": meta}), {})
+        self.assertEqual(acp.limit_window({"sessionUpdate": "usage_update"}), {})
+
+    def test_the_temporary_file_has_a_unique_name_and_is_removed_on_failure(self):
+        names = []
+        real = os.replace
+        def spy(src, dst):
+            names.append(os.path.basename(src))
+            return real(src, dst)
+        path = self.dir / "claude-limits.json"
+        update = {"sessionUpdate": "usage_update", "_meta": {"_claude/rateLimit": self.BOTH}}
+        with mock.patch.object(os, "replace", spy):
+            acp.write_limit(str(path), update)
+            acp.write_limit(str(path), update)
+        self.assertEqual(len(set(names)), 2)
+        self.assertNotIn("claude-limits.json.tmp", names)
+        with mock.patch.object(os, "replace", side_effect=OSError("no")):
+            self.assertFalse(acp.write_limit(str(path), update))
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
+
+    def test_a_file_with_nonsense_in_it_is_replaced_and_one_window_of_it_that_is_there_is_kept(self):
+        path = self.dir / "claude-limits.json"
+        path.write_text("not json")
+        self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+        path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5}, "other": 1}))
+        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5},
+                                                  "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_the_limit_is_written_with_no_turn_open_and_not_for_another_session_or_a_replay(self):
+        client = self.client(limits_file=str(self.dir / "claude-limits.json"))
+        update = {"sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"_claude/rateLimit": self.FIVE}}
+        client._on_update({"sessionId": "someone-else", "update": update})
+        self.assertFalse((self.dir / "claude-limits.json").exists())
+        client._replaying = True
+        client._on_update({"sessionId": client.session_id, "update": update})
+        self.assertFalse((self.dir / "claude-limits.json").exists())
+        client._replaying = False
+        self.assertEqual(client._turns, [])
+        client._on_update({"sessionId": client.session_id, "update": update})
+        self.assertEqual(json.loads((self.dir / "claude-limits.json").read_text()),
+                         {"five_hour": {"used_percentage": 38, "resets_at": 1788992400}})
+
+    def test_only_a_claude_agent_of_an_operator_that_names_a_limits_file_gets_one(self):
+        import lanes
+        owner = Owner(self.dir)
+        claude = lanes.Orchestrator(owner, "a-lane", "claude", None, "", str(self.dir), "Demo")
+        codex = lanes.Orchestrator(owner, "b-lane", "codex", None, "", str(self.dir), "Demo")
+        self.assertEqual([claude._client(["x"], {}).limits_file, codex._client(["x"], {}).limits_file], [None, None])
+        owner.limits_file = str(self.dir / "claude-limits.json")
+        self.assertEqual([claude._client(["x"], {}).limits_file, codex._client(["x"], {}).limits_file],
+                         [owner.limits_file, None])
+        self.assertIsNone(lanes.Lanes(self.dir, "http://127.0.0.1:9", "k").limits_file)
+        self.assertEqual(lanes.Lanes(self.dir, "http://127.0.0.1:9", "k", limits_file="f").limits_file, "f")
+
+    def test_a_client_with_no_limits_file_writes_nothing(self):
+        client = self.client()
+        client._on_update({"sessionId": client.session_id, "update": {
+            "sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"_claude/rateLimit": self.FIVE}}})
+        self.assertEqual([p.name for p in self.dir.iterdir() if "limits" in p.name], [])
+
+    def test_the_adapters_new_ways_post_nothing_and_add_no_blocked_steps(self):
+        # 0.101.0's idle compaction reports with compaction_update and compaction_summary_chunk,
+        # a notice with no capability is the agent message AUTO_UNAVAILABLE keeps out
+        turn = acp.Turn()
+        for kind in ("compaction_update", "compaction_summary_chunk", "notice", "plan"):
+            turn.add({"sessionUpdate": kind, "content": {"type": "text", "text": "a summary"}, "title": "Compacting"})
+        self.assertEqual((turn.messages, turn.blocked), ([], []))
+        client = acp.Client(["x"], self.dir)
+        for kind in ("compaction_update", "compaction_summary_chunk"):
+            self.assertIsNone(client._step({"sessionUpdate": kind, "status": "failed", "title": "Compacting"}))
+
     def test_chunks_with_no_message_id_join_until_something_else_comes_between(self):
         turn = acp.Turn()
         for update in ({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "One "}},
@@ -161,16 +523,32 @@ class Client(FakeAgent):
             turn.add(update)
         self.assertEqual([m["text"] for m in turn.messages], ["One message", "Two"])
 
-    def test_a_permission_request_is_refused_with_reject_once_or_cancelled(self):
-        for offered, outcome in (("both", {"outcome": "selected", "optionId": "reject"}),
-                                 ("allow-only", {"outcome": "cancelled"})):
-            with self.subTest(offered):
-                if (self.dir / "log").exists():
-                    (self.dir / "log").unlink()
-                client = self.client(FAKE_ACP_PERMISSION=offered, FAKE_ACP_LOG=str(self.dir / "log"))
-                self.assertEqual(client.prompt("hi").stop_reason, "end_turn")
-                self.assertEqual(self.log(), [{"permission": outcome}])
-                client.close()
+    def test_a_permission_request_waits_and_is_answered_by_the_option_id(self):
+        asked = []
+        argv, extra = agents.launch("fake", fake_table(FAKE_ACP_PERMISSION="both", FAKE_ACP_LOG=str(self.dir / "log")))
+        client = acp.Client(argv, self.dir, extra, on_permission=asked.append)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        turn = client.start_prompt("run something please", tag="mine")
+        self.assertTrue(until(lambda: asked, 10))
+        request = asked[0]
+        # held, not answered: the turn waits
+        time.sleep(0.5)
+        self.assertFalse(turn.done.is_set())
+        self.assertEqual(self.log(), [])
+        self.assertEqual(client.asking(), [request])
+        self.assertEqual(([o["optionId"] for o in request.options], request.title), (["allow", "reject"], "Run a command"))
+        self.assertIs(request.turn, turn)
+        self.assertEqual(request.turn.tag, "mine")
+        with self.assertRaisesRegex(acp.AcpError, "offers no option 'maybe'"):
+            client.answer_permission(request.id, "maybe")
+        self.assertTrue(client.answer_permission(request.id, "allow"))
+        self.assertFalse(client.answer_permission(request.id, "allow"))     # once only
+        self.assertEqual(turn.wait(10).last_message(), "Picked allow. ECHO: run something please")
+        self.assertEqual(self.log(), [{"permission": {"outcome": "selected", "optionId": "allow"}}])
+        self.assertEqual((request.done.is_set(), request.ended, client.asking()), (True, "answered", []))
 
     def test_any_other_request_from_the_agent_is_not_found(self):
         client = self.client(FAKE_ACP_UNKNOWN_METHOD="1", FAKE_ACP_LOG=str(self.dir / "log"))
@@ -285,6 +663,121 @@ class OneCard(unittest.TestCase):
         self.assertEqual(done["reply"], "ECHO: second thought")
         self.assertEqual(self.board.card(card)["reply"], "ECHO: second thought")
         self.assertFalse(self.board.holds_claim(self.lane))
+
+    def test_a_follow_up_that_went_off_reaches_the_agent_and_its_reply_answers_it(self):
+        card = self.board.new_card(self.lane, "Phone logs")
+        work = self.board.new_card(self.lane, "Fix the freeze")
+        latest = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 30 * 86400))
+        status, made = self.board.call("POST", "/schedule?box=%s&agent=opus" % card,
+                                       json.dumps({"text": "Check the logs again", "after": work, "latest": latest}))
+        self.assertEqual(status, 200, made)
+        status, marked = self.board.call("POST", "/work-done?box=%s&agent=opus" % work, "")
+        self.assertEqual((status, marked.get("posted")), (200, [made["id"]]), marked)
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], len(asked)), (card, 1), done)
+        self.assertTrue(asked[0].startswith(
+            'Card %s: Phone logs\n\nFollow-up from the board, not the person\'s words:\n'
+            'Follow-up %s: the work on "Fix the freeze" was marked done ' % (card, made["id"])), asked[0])
+        self.assertIn("\nCheck the logs again\nDetails: id: %s; " % made["id"], asked[0])
+        self.assertIn("; followUp: done; after: box %s, title Fix the freeze; markedBy: opus; " % work, asked[0])
+        self.assertTrue(done["reply"].startswith("ECHO: Details: id: "), done)
+        self.assertEqual(self.board.card(card)["reply"], done["reply"])
+        # the reply answered it: nothing waits for the lane, and the history says who answered
+        self.assertFalse(self.board.holds_claim(self.lane))
+        self.assertEqual(self.board.call("GET", "/unread?owner=" + self.lane)[1], {"queued": 0, "claimed": 0})
+        status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
+        self.assertEqual(status, 200, history)
+        answered = history["events"][0]
+        self.assertEqual((answered["event"], answered["by"], answered["details"]["line"]),
+                         ("answered", "fake", asked[0].split("\n")[3]))
+
+
+# a reminder and a follow-up as /wait hands them over in reminder_messages
+REMINDER = {"from": "reminder", "id": "r7", "due": "2026-11-05T09:00:00-08:00", "late": 0, "skipped": 0,
+            "missed": 1, "every": "3 days at 9:00 AM", "words": "every 3 days at 9:00 AM",
+            "next": "2026-11-08T09:00:00-08:00", "last": False, "zone": "America/Los_Angeles", "by": "opus",
+            "made": "2026-11-01T10:00:00-08:00", "snoozed": None,
+            "text": "Check 3 days of phone logs for freezes",
+            "line": "Reminder r7, due Thu Nov 5, 9:00 AM PST, missed once while the board was off. "
+                    "Repeats every 3 days at 9:00 AM, next Sun Nov 8, 9:00 AM PST.",
+            "ts": 1793120400.0}
+FOLLOW_UP = {"from": "reminder", "id": "r9", "due": "2026-11-05T11:00:00-08:00", "late": 0, "skipped": 0,
+             "missed": 0, "followUp": "done", "after": {"box": "m3", "title": "Fix the freeze"}, "markedBy": "opus",
+             "latest": "2026-11-20T17:00:00-08:00", "next": None, "last": True, "zone": "America/Los_Angeles",
+             "by": "opus", "made": "2026-11-02T10:00:00-08:00", "snoozed": None,
+             "text": "Check the phone logs again once the fix is in",
+             "line": 'Follow-up r9: the work on "Fix the freeze" was marked done Thu Nov 5, 11:00 AM PST.',
+             "ts": 1793127600.0}
+
+
+class Prompt(unittest.TestCase):
+    def test_a_claim_holding_only_a_reminder_gives_its_line_words_and_details(self):
+        claim = {"box": "m12", "title": "Phone logs", "messages": [], "message_via": [], "message_by": [],
+                 "message_agent": [], "reminder_messages": [REMINDER]}
+        self.assertEqual(cards.prompt_text(claim), (
+            "Card m12: Phone logs\n\n"
+            "Reminder from the board, not the person's words:\n"
+            "Reminder r7, due Thu Nov 5, 9:00 AM PST, missed once while the board was off. "
+            "Repeats every 3 days at 9:00 AM, next Sun Nov 8, 9:00 AM PST.\n"
+            "Check 3 days of phone logs for freezes\n"
+            "Details: id: r7; due: 2026-11-05T09:00:00-08:00; late: 0; skipped: 0; missed: 1; "
+            "every: 3 days at 9:00 AM; words: every 3 days at 9:00 AM; next: 2026-11-08T09:00:00-08:00; last: no; "
+            "zone: America/Los_Angeles; by: opus; made: 2026-11-01T10:00:00-08:00; snoozed: none"))
+        self.assertNotIn("Message from", cards.prompt_text(claim))
+
+    def test_a_claim_holding_both_gives_the_persons_words_then_each_reminder(self):
+        claim = {"box": "m12", "title": "Phone logs", "messages": ["and look at the battery too"],
+                 "message_via": ["mini"], "message_by": [None], "message_agent": [None],
+                 "reminder_messages": [REMINDER, FOLLOW_UP]}
+        text = cards.prompt_text(claim)
+        person, reminder, follow_up = text.split("\n\n")[1:]
+        self.assertEqual(person, "Message from the person, typed in the small card:\nand look at the battery too")
+        self.assertTrue(reminder.startswith("Reminder from the board, not the person's words:\nReminder r7, due "))
+        self.assertIn("\nCheck 3 days of phone logs for freezes\nDetails: id: r7;", reminder)
+        self.assertEqual(follow_up.split("\n")[:3], [
+            "Follow-up from the board, not the person's words:",
+            'Follow-up r9: the work on "Fix the freeze" was marked done Thu Nov 5, 11:00 AM PST.',
+            "Check the phone logs again once the fix is in"])
+        self.assertIn("; followUp: done; after: box m3, title Fix the freeze; markedBy: opus; "
+                      "latest: 2026-11-20T17:00:00-08:00; next: none; last: yes;", follow_up)
+
+    def test_words_typed_in_the_widget_come_marked_with_the_widget_and_item_after_the_cards_words(self):
+        claim = {"box": "m12", "title": "Issue review", "messages": ["the third one is a duplicate"],
+                 "message_via": [None], "message_by": [None], "message_agent": [None],
+                 "widget_messages": [{"from": "widget", "widget": "tasks", "about": "task-7",
+                                      "text": "same bug as task 3?", "ts": 1793814111.3},
+                                     {"from": "widget", "widget": "tasks", "about": "task-9",
+                                      "text": "file this one", "ts": 1793814120.0}],
+                 "reminder_messages": [REMINDER]}
+        text = cards.prompt_text(claim)
+        person, first, second, reminder = text.split("\n\n")[1:]
+        self.assertEqual(person, "Message from the person:\nthe third one is a duplicate")
+        self.assertEqual(first, 'Message typed in the card\'s widget "tasks", about item "task-7":\nsame bug as task 3?')
+        self.assertEqual(second, 'Message typed in the card\'s widget "tasks", about item "task-9":\nfile this one')
+        self.assertTrue(reminder.startswith("Reminder from the board, not the person's words:"))
+
+    def test_a_claim_holding_only_widget_words_hands_them_over(self):
+        claim = {"box": "m12", "title": "Issue review", "messages": [], "message_via": [], "message_by": [],
+                 "message_agent": [], "widget_messages": [{"from": "widget", "widget": "tasks", "about": "task-7",
+                                                           "text": "same bug as task 3?", "ts": 1793814111.3}]}
+        self.assertEqual(cards.prompt_text(claim), 'Card m12: Issue review\n\nMessage typed in the card\'s widget '
+                                                   '"tasks", about item "task-7":\nsame bug as task 3?')
+        # words that come later on the card read the same way
+        self.assertEqual(cards.more_text("m12", {"widget_messages": claim["widget_messages"]}),
+                         'More came on card m12:\n\nMessage typed in the card\'s widget "tasks", '
+                         'about item "task-7":\nsame bug as task 3?')
+
+    def test_a_claim_without_reminders_reads_as_it_always_did(self):
+        claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],
+                 "message_agent": [None]}
+        self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
 
 
 if __name__ == "__main__":

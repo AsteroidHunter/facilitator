@@ -14,7 +14,7 @@ own application, every file it writes moved into a temporary folder.
   far       a new idea far from every title is kept waiting, as before
   new       new:: keeps the title waiting with no check and no kind; a title
             a card has links as any other
-  person    the person's own words, from the pages, and a scheduled message
+  person    the person's own words, from the pages, and a reminder going off
             are never refused
   send      an agent's POST /send is checked as its reply is
   bin       a card in the Bin counts; its exact title waits for the restore
@@ -244,7 +244,7 @@ class Person(Base):
         self.assertEqual(status, 200, said)
         self.assertEqual(S._box("m101")["pending"][-1]["refs"], {"Mic chek": ""})
 
-    def test_a_scheduled_message_is_never_refused(self):
+    def test_a_reminder_going_off_is_never_refused_and_puts_nothing_on_the_card(self):
         now = [time.time()]
         with mock.patch.object(S, "_sched_now", lambda: now[0]):
             when = time.strftime("%Y-%m-%dT%H:%M", time.localtime(now[0] + 120))
@@ -253,18 +253,14 @@ class Person(Base):
             self.assertEqual(status, 200, said)
             now[0] += 300
             self.assertEqual(S._schedule_tick(), 1)
-        msg = S._box("m101")["pending"][-1]
-        # after the line saying which reminder it is and when it was due
-        self.assertTrue(msg["text"].endswith("\n\nBack to [[Mic chek]]"), msg["text"])
-        self.assertEqual((msg["agent"], msg["refs"]), ("reminder", {"Mic chek": ""}))
+        # its words reach the card's agent as they were set, and none lands on the card
+        self.assertEqual([m["text"] for m in S._box("m101")["reminder_pending"]], ["Back to [[Mic chek]]"])
+        self.assertEqual(S._box("m101")["pending"], [])
 
-    def test_the_boards_own_post_is_exempt_by_how_it_is_made_not_by_its_name(self):
-        sent = S.Query({"box": ["m101"], "by": ["agent"], "agent": [S.SCHEDULE_SENDER]})
-        sent.agent = sent.scheduled = True
-        self.assertEqual(S._post_send(sent, "Back to [[Mic chek]]")[0], 200)
+    def test_an_agents_send_naming_itself_reminder_is_checked_like_any_other(self):
         status, said = self.agent("POST", "/send", "box=m101&by=agent&agent=reminder", "Back to [[Mic chek]]")
         self.assertEqual(status, 409, "an outside call naming itself reminder is checked like any other")
-        self.assertEqual(len(S._box("m101")["pending"]), 1)
+        self.assertEqual(S._box("m101")["pending"], [])
 
 
 class Send(Base):

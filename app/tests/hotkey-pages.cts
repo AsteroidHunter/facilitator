@@ -315,7 +315,7 @@ function macPage({ page = "board" }: { page?: string } = {}): HotkeyPagesMac {
   run(between(MAC, "function miniEditTitle(id, opts){", "function renderMiniCards(state){"));
   run(between(MAC, "function boardResponseCard(){", "// releases, other keys"));
   // command+T's own new card, which the plus under the ticket list shares
-  run(between(MAC, "function newCardHere(){", "const tikNew = "));
+  run(between(MAC, "function newCardHere(e){", "const tikNew = "));
   // the small card's box: its own key handler, as renderMiniCards hangs it
   const miniBox = between(MAC, '      ta.addEventListener("keydown", e => {', '      ta.addEventListener("keyup"');
   const sent: string[] = [];

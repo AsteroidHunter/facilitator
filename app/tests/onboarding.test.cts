@@ -608,7 +608,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
   // card's words before it moved), then the greeting as plain words, the blurb and the key, all to the left
   assert.equal(HI, "Hi there!");
   assert.equal(context.BLURB,
-    "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n" +
+    "Facilitator is an opinionated and minimalist interface for interacting with claude or codex.\n\n" +
     "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.");
   assert.equal(context.WELCOME, context.BLURB + "\n\nPress **→** to begin onboarding.");
   assert.ok(ONBOARDING.includes('el.titleEl.innerHTML = \'<span class="obbrand">'), "the lockup is not the header");
@@ -985,7 +985,8 @@ test("the board lays the onboarding over itself while the server says so, and ta
   assert.doesNotMatch(gate, /setTab\(|reopenTab\(|e\.data\.project/, "the run still opens a project");
   assert.ok(gate.includes('if (!frame.contentDocument?.getElementById("obstage")){ onboard.failed = true; away(); }'),
             "a frame without the onboarding would wall the board off");
-  const reading = MAC.slice(MAC.indexOf("async function poll(timed = false){"), MAC.indexOf("if (seq <= createSeq) return;"));
+  const pollAt = MAC.indexOf("async function poll(timed = false){");
+  const reading = MAC.slice(pollAt, MAC.indexOf('noteDoing("render");', pollAt));
   assert.ok(reading.startsWith("async function poll("), "the board's reading was not found");
   assert.match(reading, /try \{ onboardingWatch\(state\); \} catch \(e\) \{/,
                "a reading of the board never asks whether the onboarding is needed");

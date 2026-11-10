@@ -149,6 +149,8 @@ interface PhoneSendOp extends PhoneOpBase {
 interface PhoneCreateOp extends PhoneOpBase {
   kind: "create";
   owner: string;
+  // what made it, for the board's log: the plus or the key (createCard)
+  src?: string;
   box?: undefined;
   text?: undefined;
 }
@@ -394,3 +396,8 @@ type PhoneMagicCard = PhoneBox & { magic: CardMagic };
 // a reading as readBoard lays it out, before it takes the reading's own bookkeeping off
 // (the deletes after it): the board as the phone draws it, still holding those fields
 type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count">>;
+
+// the Mac board's white over a message waiting at the card's foot (waitAir, the board's
+// script): card-logic.js adds it to the band of a turn's picture (turnPicture) only after
+// typeof says it is there, and the phone has none
+declare var waitAir: ((el: Partial<CardParts>) => number) | undefined;

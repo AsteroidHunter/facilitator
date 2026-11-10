@@ -95,7 +95,7 @@ print(json.dumps([limits.settle(w, 1000.0) for w in ${lit(windows)}]))`);
   ]);
 });
 
-test("the status line's file gives the two windows it holds and nothing it does not", () => {
+test("the limits file the operator writes gives the two windows it holds and nothing it does not", () => {
   const dir = scratch();
   const file: (name: string) => string = name => path.join(dir, name);
   fs.writeFileSync(file("both.json"), JSON.stringify({
@@ -113,6 +113,28 @@ print(json.dumps([limits.read_claude(p) for p in ${lit(names)}]))`);
     { weekly: { used: 9, resets: 333 } },
     {}, {}, {}, {},
   ]);
+});
+
+test("the time the page says it was updated is that of the figures still in play, not of a window that is over", () => {
+  const dir = scratch();
+  const bare = path.join(dir, "bare");
+  fs.mkdirSync(bare);
+  const file = path.join(dir, "claude.json");
+  fs.writeFileSync(file, JSON.stringify({ five_hour: { used_percentage: 5, resets_at: 9000 }, seven_day: { used_percentage: 83, resets_at: 9000 } }));
+  fs.utimesSync(file, 8000, 8000);
+  const old = { at: 1000, primary: { used_percent: 40, window_minutes: 300, resets_at: 2000 },
+                secondary: { used_percent: 30, window_minutes: 10080, resets_at: 3000 } };
+  const live = { ...old, secondary: { used_percent: 30, window_minutes: 10080, resets_at: 9500 } };
+  const got = py(`import json, limits
+out = []
+for record in (${lit(old)}, ${lit(live)}, None):
+    box = limits.Limits(${lit(file)}, lambda r=record: r, path=${lit(bare)}, clock=lambda: 8500.0)
+    out.append(box.answer()["fetched"])
+print(json.dumps(out))`);
+  // codex's windows are all over: the Claude file's time is the page's time
+  // codex still has an open window, read long ago: that old time is honest
+  // no codex at all: the Claude file's time
+  assert.deepEqual(got, [8000, 1000, 8000]);
 });
 
 test("a tool shows only when it has a number: neither tool, either one or both", () => {
@@ -296,8 +318,8 @@ print(json.dumps({"shown": box.read(), "source": box.source}))`);
   assert.deepEqual(read(), missing);
 });
 
-test("neither limits.py nor the status line script opens a sign-in file or calls a web endpoint", () => {
-  for (const name of ["limits.py", "claude-statusline.py"]) {
+test("limits.py opens no sign-in file and calls no web endpoint", () => {
+  for (const name of ["limits.py"]) {
     const text = fs.readFileSync(path.join(ROOT, name), "utf8");
     assert.doesNotMatch(text, /auth\.json|credentials|\.netrc/i, name);
     assert.doesNotMatch(text, /https?:\/\/|urllib|http\.client|requests|socket|aiohttp/, name);
@@ -306,11 +328,11 @@ test("neither limits.py nor the status line script opens a sign-in file or calls
   assert.match(fs.readFileSync(path.join(ROOT, "limits.py"), "utf8"), /\[command, "app-server"\]/);
 });
 
-test("the status line's file is kept out of git", () => {
+test("the limits file is kept out of git", () => {
   const ignored = fs.readFileSync(path.join(ROOT, "..", ".gitignore"), "utf8").split("\n");
-  // it is written into data/, which git ignores whole
-  assert.match(fs.readFileSync(path.join(ROOT, "claude-statusline.py"), "utf8"),
-    /OUT = Path\(__file__\)\.resolve\(\)\.parent\.parent \/ "data" \/ "claude-limits\.json"/);
+  // the operator writes it into data/ (its folder's parent), which git ignores whole
+  assert.match(fs.readFileSync(path.join(ROOT, "agent_operator", "agent_operator.py"), "utf8"),
+    /\.parent \/ "claude-limits\.json"/);
   assert.ok(ignored.includes("/data/"));
   // and where a checkout from before data/ still has it, at its top
   assert.ok(ignored.includes("/claude-limits.json"));

@@ -623,6 +623,32 @@ test("the cross on a home row closes that project in both lists, and a project t
   assert.equal(g.homeNumbers().at(-1), "6");
 });
 
+// closing the project the pill names from home's list used to leave home for
+// the project beside it, a board nobody chose, and a blank one when that
+// project had no cards. home stays up and the pill names the project stepped onto
+test("the cross on home closes the project the pill names and home stays up, naming the project stepped onto", () => {
+  const f = fixture({ homeOpen: true });   // marlow is open, the last in the list
+  f.homeRow("marlow")!.querySelector(".projx")!.fire("click");
+  assert.deepEqual(f.writes.at(-1)!.closed, ["marlow"]);
+  assert.equal(f.context.homeOpen, true, "closing the open project from home left home");
+  assert.equal(f.context.activeOwner, "wayside", "the one before it, as it was the last");
+  assert.equal(f.pill(), "wayside");
+  assert.deepEqual(f.homeNames(), ["facilitator", "moonbase", "alder-workshop", "wayside"]);
+  // from the middle of the list it is the one after it
+  const g = fixture({ homeOpen: true, activeOwner: "moonbase" });
+  g.homeRow("moonbase")!.querySelector(".projx")!.fire("click");
+  assert.equal(g.context.homeOpen, true);
+  assert.equal(g.context.activeOwner, "alder-workshop");
+  // closed in another window while home is up: the first project left, and home stays
+  const w = fixture({ homeOpen: true });
+  w.state.tabs.closed = ["marlow"]; w.context.renderTabs(w.state);
+  assert.equal(w.context.homeOpen, true, "a close from another window left home");
+  assert.equal(w.context.activeOwner, "facilitator");
+  // choosing a project from home still leaves home for its board
+  w.homeRow("wayside")!.querySelector(".homename")!.fire("click");
+  assert.equal(w.context.homeOpen, false); assert.equal(w.context.activeOwner, "wayside");
+});
+
 test("a click on a home row opens its project, a row carried out opens its own window, and the folder row opens the picker", async () => {
   const f = fixture({ homeOpen: true });
   f.homeRow("wayside")!.querySelector(".homename")!.fire("click");
@@ -1002,9 +1028,10 @@ test("each row has its number in the monospace face and a greyer ink, as tall as
   assert.equal(f.rows().length, 11); assert.equal(numOf(f.rows()[10])!.textContent, "11"); assert.equal(f.menu.style["--pnum"], "2ch");
 });
 
-test("unread names are Plex's 600 and the rest its 400, in the pill, the faint names and the list, and both weights are loaded", () => {
-  assert.match(html, /family=IBM\+Plex\+Sans:wght@[^&"]*\b400\b[^&"]*\b600\b/, "the font link lacks 400 or 600");
-  assert.match(html, /family=IBM\+Plex\+Mono:wght@[^&"]*\b400\b/);
+test("unread names are Plex's 600 and the rest its 400, in the pill, the faint names and the list, and the fonts come from the board", () => {
+  assert.match(html, /<link href="\/fonts\/board\.css" rel="stylesheet">/, "the page does not load the board's own font stylesheet");
+  assert.match(html, /<link href="\/fonts\/inter\.css" rel="stylesheet">/);
+  assert.doesNotMatch(html, /<link[^>]*fonts\.googleapis\.com/, "the page still links Google Fonts");
   assert.equal(decl(rule(sheet, "body.focus #projpill.unread #projname"), "font-weight"), "600");
   assert.equal(decl(rule(sheet, "body.focus #tabbar .psug.unread .plabel"), "font-weight"), "600");
   assert.equal(decl(rule(sheet, "#projmenu .projrow.unread .pname"), "font-weight"), "600");

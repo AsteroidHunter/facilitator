@@ -102,3 +102,86 @@ interface ProgramManifest {
   version?: string;
   files?: Record<string, string>;
 }
+
+// one kind of build (kinds.mjs): its product name, its app ID, how it is signed (plain:
+// one signature over the whole bundle, no hardened runtime; hardened: inside out with
+// the hardened runtime), the node inspect fuse, and whether facilitator-app.json names
+// a checkout or the layout of an installed app
+type BuildKindName = "test" | "owner" | "release";
+interface BuildKind {
+  kind: BuildKindName;
+  name: string;
+  appId: string;
+  signing: "plain" | "hardened";
+  inspect: boolean;
+  baked: "checkout" | "layout";
+}
+
+// what a release is signed with (release.mjs): an identity's name or hash, empty for ad
+// hoc, and the keychain it is in, empty for the search list
+interface SigningAsked {
+  identity: string;
+  keychain: string;
+}
+
+// the notary service's credentials (release.mjs): the App Store Connect API key file,
+// its key ID and its issuer, each empty when not given
+interface NotaryAsked {
+  key: string;
+  keyId: string;
+  issuer: string;
+}
+
+// one step of a release (release.mjs, releasePlan): its name, whether it runs, and why
+// not when it does not
+interface ReleaseStep {
+  step: string;
+  run: boolean;
+  skipped?: string;
+}
+
+// the release feed (app/release-feed.json): the repository the release files are
+// published in, a version's release tag, the tag of the one release that holds the
+// updater's files, each chip's ending in a disk image's name, the file name patterns
+// and the address an updater file is fetched from ({version}, {arch}, {suffix},
+// {repository}, {tag}, {update_tag} and {file} filled in)
+interface ReleaseFeed {
+  repository: string;
+  tag: string;
+  update_tag: string;
+  suffixes: Record<Chip, string>;
+  disk_image: string;
+  zip: string;
+  update_file: string;
+  update_address: string;
+}
+
+// what a release runs for each of its steps (release.mjs, runRelease): the commands
+// themselves, or stand-ins in the unit tests. each returns what its JSON line carries,
+// and throws when the step fails
+interface ReleaseTools {
+  sign(app: string, asked: SigningAsked, timestamp: boolean): Promise<object>;
+  verify(app: string, asked: SigningAsked): object;
+  diskImage(app: string, dmg: string): object;
+  signDiskImage(dmg: string, asked: SigningAsked, timestamp: boolean): object;
+  notarize(dmg: string, notary: NotaryAsked): object;
+  staple(files: string[]): object;
+  zip(app: string, zip: string): object;
+  checkZip(zip: string): object;
+  gatekeeper(dmg: string, app: string): object;
+  updateFile(file: string, body: object): object;
+}
+
+// one release's files for a chip (release.mjs, releaseJob): the signed app's copy and,
+// beside it, the disk image, the zip and the update file, with the version and the
+// moment the update file names
+interface ReleaseJob {
+  arch: Chip;
+  version: string;
+  app: string;
+  dist: string;
+  diskImage: string;
+  zip: string;
+  updateFile: string;
+  pubDate: string;
+}

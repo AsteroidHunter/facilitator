@@ -37,12 +37,13 @@ const BOARD_SECRETS = ["m874 launch fixture board", "An invented private card ti
                        "Invented private context that no signed-out page may show"];
 const SHEET_LINK = '<link rel="stylesheet" href="/card-tokens.css">';
 const HOME_LINK = '<link id="homesheet" rel="stylesheet" href="/home-widgets.css">';
-// the two web font sheets the page asked for in its head before this change,
-// word for word: moving them must not change which faces the page is set in.
-// Plex Sans is also asked for at 700 now, for the drawer's selected tab name
+// the two web font sheets the page asks for, the board's own files (fonts/):
+// board.css holds the faces the page asked Google for before, word for word, so
+// the page is set in the same faces. Plex Sans is also there at 700, for the
+// drawer's selected tab name
 const WEB_FONT_SHEETS = [
-  "https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap",
-  "https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap",
+  "/fonts/board.css",
+  "/fonts/inter.css",
 ];
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 " +
                "(KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1";
@@ -407,10 +408,9 @@ test("the served board page waits on no stylesheet, and no script runs before th
   const head = served.slice(0, served.indexOf("</head>"));
   const links = head.match(/<link\b[^>]*>/g) || [];
   assert.deepEqual(links.filter(tag => /rel="stylesheet"/.test(tag)), [], "a stylesheet link is left in the head");
-  // the only tags that name another site are the two preconnects, which only
-  // warm the connection and hold nothing back
+  // no tag names another site's fonts, not even a preconnect
   const outside = served.match(/<link\b[^>]*fonts\.g(?:oogleapis|static)\.com[^>]*>/g) || [];
-  assert.deepEqual(outside.map(tag => /rel="preconnect"/.test(tag)), [true, true]);
+  assert.deepEqual(outside, []);
   assert.ok(served.indexOf('<div id="loading"') < served.indexOf("<script"), "a script runs before the curtain");
 });
 

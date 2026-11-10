@@ -271,13 +271,16 @@ async function probe(page?, name?, ms = 10000) {
 // the board's agent key as the header its lock asks for (the fixture's board holds the
 // lock, as a person's does). read from the fixture's data/agent.key at each call, since
 // the board makes the file when it starts. the app's own window needs none of this: it
-// gets in with its cookie
+// gets in with its cookie. With it goes the operator's mark (a nonce of its shape, new
+// for each call), since the board takes a listen on a lane only from the operator, which
+// the tests' disposable agent clients stand in for
 function keyHeaders(info?): Record<string, string> {
+  const mark = { "X-Facilitator-Nonce": require("node:crypto").randomBytes(16).toString("hex") };
   try {
     const key = fs.readFileSync(path.join(info.board, "data", "agent.key"), "utf8").trim();
-    return key ? { Authorization: "Bearer " + key } : {};
+    return key ? { Authorization: "Bearer " + key, ...mark } : mark;
   } catch (e) {
-    return {};
+    return mark;
   }
 }
 

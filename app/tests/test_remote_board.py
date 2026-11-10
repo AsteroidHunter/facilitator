@@ -7,9 +7,13 @@ anywhere: the server side connects out to the door, as on a real server.
   name      with no name, `facilitator remote pair` and the board's own
             /remote/pair/new both refuse, and no server or door changes
   pair      `facilitator remote pair --name lab` prints the line to run on the
-            server and a code; that line, run in a terminal there with the code typed at
+            server and a code; the line with another SHA-256 in it runs
+            nothing and says so, and the code still works; the line, run in a
+            terminal there with the code typed at
             its prompt, fetches the setup program from the door with no key,
-            trades the code for the server's key, puts the skill, the runbook
+            runs it only as the SHA-256 the line carries, checks its files,
+            proves the code without sending it and opens the server's key
+            sealed with it, puts the skill, the runbook
             and the docs in ~/.facilitator/skill for the account alone, links
             the skill and starts the link, which connects; the Mac keeps the
             key's hash and never the key; the code works once
@@ -18,21 +22,23 @@ anywhere: the server side connects out to the door, as on a real server.
             through the link, in the picker's shape and by this Mac's rules
   project   a project on the server keeps its server, and its folder is the
             server's
-  agent     inspect joins and keeps the lane's key and a curl config for the
-            account alone; wait claims and confirms; curl -K answers the card
-            through the door without the board's address in the command; the
-            key opens no other lane, and no key opens nothing
-  reply     wait --reply gives back a message that came first and posts
-            nothing, then posts the reply as typed and brings the next claim
-  drop      the relay drops everything: the server shows offline, a wait keeps
-            trying, and when the relay is back the link reconnects by itself
-            and the wait gets the message sent meanwhile
+  agent     an agent started by hand there joins nothing: inspect says so and
+            the server's key joins no lane; the server's operator joins and
+            keeps the lane's key and a curl config for the account alone, its
+            listen claims and confirms, inspect names that config to the agent
+            it starts, and curl -K answers the card through the door without
+            the board's address in the command; the key opens no other lane,
+            and no key opens nothing
+  drop      the relay drops everything: the server shows offline, and when the
+            relay is back the link reconnects by itself and the operator's
+            listen gets the message sent meanwhile
   remove    the server forgotten, its lane's key is refused and its link stops
   logs      no key and no code in the board's log
 
     python3 -B -m unittest tests/test_remote_board.py
 """
 
+import hashlib
 import json
 import os
 import pty
@@ -57,6 +63,9 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 CLONE = APP.parent
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+sys.path.insert(0, str(APP / "agent_operator"))
+import cards  # noqa: E402
+import door as lane_door  # noqa: E402
 
 
 def free_pair():
@@ -191,7 +200,8 @@ class ServerEndToEnd(unittest.TestCase):
         cls.logs = cls.root / "logs"
         cls.env = {**os.environ, "HOME": str(cls.mac_home), "FACILITATOR_TEST_PORT": str(cls.port),
                    "FACILITATOR_TEST_AGENT_PORT": str(cls.door), "FACILITATOR_LOG_DIR": str(cls.logs),
-                   "PYTHONDONTWRITEBYTECODE": "1"}
+                   "PYTHONDONTWRITEBYTECODE": "1",
+                   "FACILITATOR_TEST_NO_DOWNLOADS": "1"}
         cls.board = subprocess.Popen([sys.executable, "-B", str(cls.outer / "app" / "server.py")],
                                      cwd=cls.outer / "app", env=cls.env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -251,15 +261,14 @@ class ServerEndToEnd(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(self.outer / "app" / "facilitator"), *words],
                               env=self.env, capture_output=True, text=True, timeout=90)
 
-    def on_server(self, argv, stdin="", wait=True):
+    def on_server(self, argv, stdin="", **extra):
         """A program run as the owner's account on the server: its own home,
         no terminal, and the board only through the relay."""
         env = {**self.env, "HOME": str(self.home)}
-        for name in ("FACILITATOR_TEST_PORT", "FACILITATOR_TEST_AGENT_PORT", "FACILITATOR_LOG_DIR"):
+        for name in ("FACILITATOR_TEST_PORT", "FACILITATOR_TEST_AGENT_PORT", "FACILITATOR_LOG_DIR",
+                     "FACILITATOR_OPERATOR_AGENT", "FACILITATOR_OPERATOR_LANE"):
             env.pop(name, None)
-        if not wait:
-            return subprocess.Popen(argv, cwd=self.home / "demo", env=env, stdout=subprocess.PIPE, text=True,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        env.update(extra)
         return subprocess.run(argv, cwd=self.home / "demo", env=env, input=stdin, capture_output=True, text=True,
                               timeout=120, start_new_session=True)
 
@@ -308,12 +317,13 @@ class ServerEndToEnd(unittest.TestCase):
                 os.waitpid(pid, 0)
         return status, seen.decode("utf-8", "replace").replace("\r\n", "\n")
 
-    def helper(self, *words, wait=True, stdin=""):
+    def helper(self, *words, operator_lane=None):
+        """The skill's helper on the server, as an agent started by hand runs it, or with
+        operator_lane, as an agent the server's operator started on that lane does."""
         script = self.home / ".agents" / "skills" / "facilitator" / "scripts" / "onboard.py"
         argv = [sys.executable, "-B", str(script), *words]
-        if not wait:
-            return self.on_server(argv, wait=False)
-        r = self.on_server(argv, stdin=stdin)
+        extra = {"FACILITATOR_OPERATOR_AGENT": "1", "FACILITATOR_OPERATOR_LANE": operator_lane} if operator_lane else {}
+        r = self.on_server(argv, **extra)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -361,7 +371,8 @@ class ServerEndToEnd(unittest.TestCase):
         # pair: the line and the code, printed on the Mac
         paired = self.cli("remote", "pair", "--name", "lab")
         self.assertEqual(paired.returncode, 0, paired.stdout + paired.stderr + self.board_log())
-        line = re.search(r"curl -fsS --noproxy '\*' (http://\S+)/remote/setup \| python3 - (http://\S+)", paired.stdout)
+        line = re.search(r"curl -fsS --noproxy '\*' (http://\S+)/remote/setup \| python3 -c \"[^\"]+\" "
+                         r"(http://\S+) ([0-9a-f]{64})$", paired.stdout, re.M)
         code = re.search(r"Pairing code: (\S+)", paired.stdout).group(1)
         self.assertEqual(line.group(1), f"http://127.0.0.1:{self.door}")
         self.assertEqual(line.group(1), line.group(2))
@@ -369,11 +380,22 @@ class ServerEndToEnd(unittest.TestCase):
         door = f"http://127.0.0.1:{self.relay.port}"
         with NO_PROXY.open(door + "/remote/setup", timeout=10) as r:
             setup = r.read()
-        self.assertEqual(setup, (CLONE / "app/agent_operator/pair.py").read_bytes())
+        # pair.py with the SHA-256 of the pairing's files written in, and the
+        # line carries the SHA-256 of that
+        self.assertEqual(hashlib.sha256(setup).hexdigest(), line.group(3))
+        files = re.search(rb'\nFILES_SHA256 = "([0-9a-f]{64})"\n', setup)
+        self.assertEqual(setup.replace(files.group(0), b'\nFILES_SHA256 = ""\n'),
+                         (CLONE / "app/agent_operator/pair.py").read_bytes())
         # the owner's one line, in a terminal on the server, the code typed
         # at its prompt: the program comes in on standard input, so the code
         # has to come from the terminal
         printed = line.group(0).replace(line.group(1), door)
+        # with another SHA-256 in it, the line runs nothing, writes nothing
+        # and leaves the code unused
+        status, shown = self.in_terminal(printed.replace(line.group(3), "0" * 64), code)
+        self.assertEqual(status, 1, shown)
+        self.assertEqual(shown.strip(), "The setup program did not match the one on your Mac, so nothing was run.")
+        self.assertFalse((self.home / ".facilitator").exists())
         status, shown = self.in_terminal(printed, code)
         self.assertEqual(status, 0, shown)
         self.assertIn("Pairing code from the Mac:", shown)
@@ -381,15 +403,25 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertIn("Connected to your board.", shown)
         top = self.home / ".facilitator"
         server_key = (top / "server.key").read_text().strip()
+        operator_key = (top / "operator.key").read_text().strip()
+        self.assertRegex(operator_key, r"^[0-9a-f]{64}$")
         self.assertNotIn(server_key, shown + paired.stdout)
-        self.assertEqual((self.mode(top), self.mode(top / "server.key"), self.mode(top / "agents")),
-                         (0o700, 0o600, 0o700))
+        self.assertNotIn(operator_key, shown + paired.stdout)
+        self.assertEqual((self.mode(top), self.mode(top / "server.key"), self.mode(top / "operator.key")),
+                         (0o700, 0o600, 0o600))
+        self.assertFalse((top / "agents").exists(), "pairing made a folder for the keys of agents started by hand")
         for rel in ("skill/.agents/skills/facilitator/SKILL.md", "skill/.agents/skills/facilitator/scripts/onboard.py",
                     "skill/.agents/skills/facilitator/scripts/onboard",
                     "operator/agent_operator.py", "operator/board.py", "operator/folders.py", "operator/remote.json",
+                    "operator/acp.py", "operator/agents.py", "operator/cards.py", "operator/lanes.py", "operator/fetch.py",
+                    "operator/node.json", "operator/agent_names.py", "operator/agents/claude/package.json",
+                    "operator/agents/claude/package-lock.json", "operator/agents/codex/package.json",
+                    "operator/agents/codex/package-lock.json",
                     "skill/.agents/skills/facilitator/scripts/magic.py", "skill/app/RUNBOOK.md",
                     "skill/docs/README.md", "skill/docs/servers.md", "skill/remote.json"):
             self.assertTrue((top / rel).is_file(), rel)
+        self.assertFalse((top / "operator" / "agents" / "claude" / ".npmrc").exists())
+        self.assertIn("Node 22 and the agent copies you chose on your Mac are downloading in the background.", shown)
         self.assertEqual(self.mode(top / "skill/.agents/skills/facilitator/scripts/onboard"), 0o700)
         self.assertEqual(json.loads((top / "skill" / "remote.json").read_text())["board"], door)
         for link in (self.home / ".agents" / "skills" / "facilitator", self.home / ".claude" / "skills" / "facilitator"):
@@ -437,53 +469,40 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(st["remote"]["servers"]["lab"], {"name": "lab", "up": True, "faded": False})
         box = self.card("demo")["id"]
 
-        # agent
-        joined = self.helper("inspect")
+        # agent: one started by hand there joins nothing
+        by_hand = self.helper("inspect")
+        self.assertEqual(by_hand["status"], "operator_only")
+        server_key_config = top / "server.curl"
+        server_key_config.write_text('header = "Authorization: Bearer %s"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:%d"\n'
+                                     % (server_key, self.relay.port))
+        self.assertEqual(self.curl(server_key_config, "POST", "/remote/join", '{"board": "demo"}'), 403)
+        server_key_config.unlink()
+        self.assertFalse((top / "agents").exists())
+        # the server's operator joins the lane, as it does before it starts the project's agent there
+        gate = lane_door.Door(json.loads((top / "skill" / "remote.json").read_text())["board"], "lab",
+                         top / "operator.key", top / "operator")
+        gate.join("demo")
+        key_file = top / "operator" / "lanes" / "demo.key"
+        config = top / "operator" / "lanes" / "demo.curl"
+        joined = self.helper("inspect", operator_lane="demo")
         self.assertEqual((joined["status"], joined["owner"], joined["remote"]), ("ready", "demo", True))
         self.assertEqual(joined["base"], "http://board")
-        key_file = top / "agents" / "demo.key"
-        config = top / "agents" / "demo.curl"
         self.assertEqual(joined["curl"], f"-K {config}")
         self.assertEqual((self.mode(key_file), self.mode(config)), (0o600, 0o600))
         agent_key = key_file.read_text().strip()
         self.assertNotIn(agent_key, json.dumps(joined))
         self.assertIn('noproxy = "*"', config.read_text())
         self.assertEqual(self.call("POST", f"/send?box={box}", "hello from the board")[0], 200)
-        claim = self.helper("wait", "--owner", "demo", "--agent", "claude", "--timeout", "20")
-        self.assertEqual((claim["status"], claim["box"], claim["messages"]), ("claim", box, ["hello from the board"]))
-        # a second agent joining now finds the card held and takes no key
-        held = self.helper("inspect")
-        self.assertEqual((held["status"], held["box"]), ("claim_held", box))
-        self.assertEqual(key_file.read_text().strip(), agent_key)
+        time.sleep(4)   # past the board's typing hold
+        claim = cards.take_card(gate.board("demo"), "demo", "claude", 20)
+        self.assertEqual((claim["box"], claim["messages"]), (box, ["hello from the board"]))
         self.assertEqual(self.curl(config, "POST", f"/reply?box={box}", "the answer from the server"), 200)
         self.assertEqual(self.card("demo")["reply"], "the answer from the server")
         self.assertEqual(self.curl(config, "GET", "/wait?owner=other&timeout=1"), 403)
         self.assertEqual(self.curl(config, "POST", f"/reply?box={self.card('other')['id']}", "no"), 403)
         self.assertEqual(self.curl(config, "GET", "/state"), 403)
-        self.assertEqual(self.curl(config, "GET", "/remote/lane", key_file=False), 401)
-
-        # reply: one command checks, answers and listens again, through the door
-        self.assertEqual(self.call("POST", f"/send?box={box}", "a second question")[0], 200)
-        self.assertEqual(self.helper("wait", "--owner", "demo", "--agent", "opus", "--timeout", "20")["box"], box)
-        self.assertEqual(self.call("POST", f"/send?box={box}", "a word that came while writing")[0], 200)
-        time.sleep(4)   # past the board's typing hold, so /fresh hands it over
-        lane = ("--owner", "demo", "--agent", "opus", "--timeout", "20")
-        fresh = self.helper("wait", "--reply", box, *lane, stdin="An answer that has not seen it.")
-        self.assertEqual((fresh["status"], fresh["box"], fresh["messages"]),
-                         ("fresh", box, ["a word that came while writing"]))
-        self.assertEqual(self.card("demo")["reply"], "the answer from the server")
-        status, made = self.call("POST", "/create?owner=demo", "a second card")
-        self.assertEqual(status, 200, made)
-        self.assertEqual(self.call("POST", f"/send?box={made['id']}", "on the second card")[0], 200)
-        text = "**Both answered.**\n\nThe question and the word that came while writing.\n"
-        replied = self.helper("wait", "--reply", box, *lane, stdin=text)
-        self.assertEqual((replied["status"], replied["box"], replied["reply"]), ("replied", box, {"ok": True}))
-        self.assertEqual((replied["next"]["status"], replied["next"]["box"], replied["next"]["messages"]),
-                         ("claim", made["id"], ["on the second card"]))
-        self.assertNotIn("ack", replied["next"])
-        self.assertEqual(self.card("demo")["reply"], text.strip())
-        done = self.helper("wait", "--reply", made["id"], "--owner", "demo", "--timeout", "2", stdin="Done.")
-        self.assertEqual((done["status"], done["next"]), ("replied", {"status": "idle", "owner": "demo"}))
+        self.assertEqual(self.curl(config, "GET", "/remote/lane"), 403)
+        self.assertEqual(self.curl(config, "GET", "/fresh?owner=demo", key_file=False), 401)
 
         # drop: the stand-in tailnet goes away
         self.relay.drop()
@@ -492,14 +511,10 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(st["remote"]["servers"]["lab"]["faded"], False)   # not yet: 30 seconds
         self.assertEqual(self.get("/dirs?machine=lab&path=")[1], {"error": "lab is not connected"})
         self.assertEqual(self.call("POST", f"/send?box={box}", "sent while it was down")[0], 200)
-        waiting = self.helper("wait", "--owner", "demo", "--agent", "claude", "--timeout", "90", wait=False)
-        time.sleep(4)
-        self.assertIsNone(waiting.poll(), "the wait gave up while the tailnet was down")
         self.relay.restore()
         self.assertTrue(self.online(True, 40), "the link did not come back by itself")
-        out, _ = waiting.communicate(timeout=90)
-        got = json.loads(out.strip().splitlines()[-1])
-        self.assertEqual((got["status"], got["messages"]), ("claim", ["sent while it was down"]))
+        got = cards.take_card(gate.board("demo"), "demo", "claude", 20)
+        self.assertEqual(got["messages"], ["sent while it was down"])
         self.assertEqual(self.curl(config, "POST", f"/reply?box={box}", "got it"), 200)
 
         # remove
@@ -516,10 +531,10 @@ class ServerEndToEnd(unittest.TestCase):
         text = "".join(p.read_text(errors="replace") for p in self.logs.glob("*") if p.is_file())
         self.assertIn("remotepaired", text)
         self.assertIn("remotelink", text)
-        for secret in (server_key, agent_key, code, code.replace("-", "")):
+        for secret in (server_key, operator_key, agent_key, code, code.replace("-", "")):
             self.assertNotIn(secret, text)
         link_log = (top / "operator.log").read_text()
-        for secret in (server_key, agent_key, str(self.relay.port)):
+        for secret in (server_key, operator_key, agent_key, str(self.relay.port)):
             self.assertNotIn(secret, link_log)
 
 

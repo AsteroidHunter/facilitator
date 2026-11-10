@@ -12,6 +12,9 @@ source, so a later change that brings one back fails here.
   questions the board asks a server's link three fixed questions and the link
             answers those three and nothing else; the server side runs no
             shell and evaluates nothing it is sent
+  agents    a server's operator starts only the agents in its own table: what
+            the board names for a lane is its id, folder, project, time and
+            trust, never a program or a command
 
     python3 -B -m unittest tests/test_no_server_login.py
 """
@@ -65,7 +68,7 @@ SSH_SETUP = re.compile(r"BatchMode|ControlMaster|ControlPath|ControlPersist|Prox
 
 
 # The one login program named, and the one line it is named on: `facilitator
-# update` finds ssh-keygen and hands it to git as the checker of release
+# update` (and the release job's `_release-check`) finds ssh-keygen and hands it to git as the checker of release
 # signatures (gpg.ssh.program, for git verify-commit), which reads a signature
 # and a list of keys and logs in to nothing. test_ssh_keygen_only_checks_signatures
 # holds it to that.
@@ -101,8 +104,13 @@ class NoLogin(unittest.TestCase):
             "def newest_signed(before, tip, signers, keygen):",
             'fixed = ["gpg.format=ssh", f"gpg.ssh.allowedSignersFile={listed}", f"gpg.ssh.program={keygen}",',
             SIGNATURE_CHECKER[1],
+            "return keygen",
+            "keygen = find_keygen()",
             "if not keygen:",
             "taken, waiting = newest_signed(before, tip, signers, keygen)",
+            "keygen = find_keygen()",
+            "if not keygen:",
+            "taken, _ = newest_signed(base, commit, signers, keygen)",
         ])
         self.assertIn('if run_git(*check, "verify-commit", commit).returncode == 0:', cli.read_text())
 
@@ -128,7 +136,8 @@ class NoLogin(unittest.TestCase):
         self.assertEqual(set(folders.OPS), set(operator_link.OPS))
 
     def test_the_server_side_runs_no_shell_and_evaluates_nothing(self):
-        server_side = [OPERATOR / "agent_operator.py", OPERATOR / "board.py", OPERATOR / "folders.py", OPERATOR / "pair.py"] \
+        server_side = [OPERATOR / "agent_operator.py", OPERATOR / "board.py", OPERATOR / "folders.py", OPERATOR / "pair.py",
+                       OPERATOR / "door.py"] \
             + [SKILL / "scripts" / name for name in ("onboard.py", "magic.py")]
         self.assert_none(re.compile(r"shell\s*=\s*True|os\.system|os\.popen|\beval\(|\bexec\(|pickle|marshal"
                                     r"|__import__|importlib"), server_side, "a shell or an evaluation")
@@ -141,8 +150,20 @@ class NoLogin(unittest.TestCase):
         starts = re.compile(r"subprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b")
         started = [line.strip() for n, line in code_lines(OPERATOR / "agent_operator.py") if starts.search(line)]
         self.assertEqual(len(started), 1, started)
-        self.assertIn("subprocess.Popen([sys.executable, \"-B\", str(Path(__file__).resolve()), \"run\"]", started[0])
+        self.assertIn("subprocess.Popen([sys.executable, \"-B\", str(Path(__file__).resolve()), *folder, word]",
+                      started[0])
         self.assertIsNone(re.search(r"\[\s*[\"']git[\"']", operator), "the operator runs git")
+        # the lanes' keys at the door start no program at all
+        self.assert_none(starts, [OPERATOR / "door.py"], "a program started for a lane's key")
+
+    def test_a_server_starts_only_the_agents_of_its_own_table(self):
+        # what the board names for a wanted lane, as Lanes.want reads it: nothing in it says what to run
+        source = (OPERATOR / "lanes.py").read_text()
+        want = source[source.index("    def want(self, wanted):"):source.index("    def _autostart(")]
+        self.assertEqual(set(re.findall(r"item\.get\(\"(\w+)\"\)", want)),
+                         {"lane", "folder", "project", "since", "trusted"})
+        # and the program comes from the operator's own table (agents.KNOWN, or a test's), looked up by name
+        self.assertIn("agents.launch_from(self.agent, table,", source)
 
 
 if __name__ == "__main__":

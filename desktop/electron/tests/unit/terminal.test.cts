@@ -317,9 +317,11 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
   }
   has(tokens, '--mono:"IBM Plex Mono", ui-monospace, monospace;', "the board's mono");
   has(page, `const MONO = '"Berkeley Mono", "TX-02", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace';`, "the stack");
-  // no font file is carried: Berkeley Mono is used where the Mac has it installed
+  // Berkeley Mono is used where the Mac has it installed and never carried; the only
+  // font files are IBM Plex's, under fonts/, which the page's own sheet names
   const files = fs.readdirSync(SHARED_TERMINAL, { recursive: true }).map(String);
-  assert.deepEqual(files.filter(f => /\.(otf|ttf|woff2?)$/i.test(f) || /berkeley|tx-?02/i.test(f)), []);
+  assert.deepEqual(files.filter(f => /berkeley|tx-?02/i.test(f)), []);
+  assert.deepEqual(files.filter(f => /\.(otf|ttf|woff2?)$/i.test(f) && !/^fonts[\\/]ibm-plex-(sans|mono)-[\w-]+\.woff2$/.test(f)), []);
   // and nothing purple
   for (const text of [css, html, page, preload]) assert.ok(!/432BFF/i.test(text));
 });
@@ -376,10 +378,13 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and since the board this branch last
   // took in nothing under app/ changed but the command (which goes through the app
-  // that owns the board), its runbook, their tests, the assets' note on running them and the installer's library (which no longer checks for Chrome) and its shell integration (which keeps a link to another Facilitator folder in the app's setup), and the server only
-  // in its idle stop (the Electron port plan's D5: held while the app runs; never a terminal route). the pages
+  // that owns the board), its runbook, their tests, the assets' note on running them and the installer's library (which no longer checks for Chrome) and its shell integration (which points a dead link at the app in the app's setup), and the server
+  // (never a terminal route). the pages
   // and their scripts change only as the outputs of their TypeScript sources
-  // (app/ts, named in tools/typescript/manifest.json, which the build holds equal)
+  // (app/ts, named in tools/typescript/manifest.json, which the build holds equal),
+  // and the pages' web fonts are plain files under app/fonts. app/release-feed.json is
+  // data the release build and the board's update look read (the release files' names),
+  // no route and no page
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -389,8 +394,8 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name.startsWith("app/tests/") ||
-      name.startsWith("app/ts/") || built.has(name);
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name.startsWith("app/tests/") ||
+      name.startsWith("app/ts/") || name.startsWith("app/fonts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");
   }

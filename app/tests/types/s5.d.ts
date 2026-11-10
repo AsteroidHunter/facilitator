@@ -1,8 +1,8 @@
 // types for the board's tests of batch s5, global, types only
 
 // one older install in tests/fixtures/older-statusline-installs.json, as the
-// statusline-install and statusline-move tests read it: the settings file
-// before the install (null where there was none), after it, and the record
+// statusline-install test reads it: the settings file before the install (null
+// where there was none), after it, and the record
 interface StatuslineOlderInstall {
   before: string | null;
   after: string;

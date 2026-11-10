@@ -1,7 +1,8 @@
-// Who may use the folder picker's routes (/machines, /dirs, /mkdir): the
-// board's own page and a caller with no browser in it on the board's own
+// Who may use the folder picker's routes (/machines, /dirs, /mkdir, /trust):
+// the board's own page and a caller with no browser in it on the board's own
 // port, and a signed-in phone through its door, writing only from its own
-// page. Another website, a name another site pointed at this Mac, and a phone
+// page; only a page of the board's own, the phone's included, may trust a
+// folder. Another website, a name another site pointed at this Mac, and a phone
 // that has not signed in get nothing, make nothing, and leave no folder name
 // in the log. One copied board on a free pair of ports, with HOME set to a
 // made-up folder, so no real folder is listed or made; 8877 is never touched.
@@ -158,6 +159,44 @@ test("through the phone's door: nothing without a sign-in, and a signed-in phone
   // and still nothing outside home
   assert.deepEqual(JSON.parse((await door("GET", dirs("/"), { "Sec-Fetch-Site": "same-origin" })).text),
     { error: "outside the home folder" });
+});
+
+test("the trust routes: the board's own page and a signed-in phone ask and trust; a caller with no browser only asks; another site and an unsigned phone get nothing", async () => {
+  const folder = path.join(home, INSIDE);
+  const asking = "/trust?" + new URLSearchParams({ path: folder });
+  const ownHeaders = { Host: `127.0.0.1:${board.port}`, Origin: own, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" };
+  const trusted = async () => JSON.parse((await local("GET", asking)).text).trusted;
+  assert.equal(await trusted(), false);
+  // another website, whatever it sends
+  for (const extra of [{ Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site" },
+    { Origin: "http://evil.example", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors" }]) {
+    for (const [method, route] of [["GET", asking], ["POST", "/trust"]]) {
+      const answer = await call(board.port, method, route, { ...ownHeaders, ...extra }, method === "POST" ? folder : undefined);
+      assert.equal(answer.status, 403, `${method} ${route}`);
+      assert.ok(!answer.text.includes(HOME_NAME));
+    }
+  }
+  // a caller with no browser, as an agent is: it may ask, never trust
+  const plain = { Host: `127.0.0.1:${board.port}`, "User-Agent": "curl/8.7.1" };
+  const asked = await call(board.port, "GET", asking, plain);
+  assert.equal(asked.status, 200, asked.text);
+  assert.equal(JSON.parse(asked.text).trusted, false);
+  assert.equal((await call(board.port, "POST", "/trust", plain, folder)).status, 403);
+  // a phone that has not signed in
+  for (const [method, route] of [["GET", asking], ["POST", "/trust"]]) {
+    const answer = await call(board.port + 1, method, route, { Host: `127.0.0.1:${board.port + 1}`, Origin: phone }, method === "POST" ? folder : undefined);
+    assert.equal(answer.status, 401, `${method} ${route}`);
+  }
+  assert.equal(await trusted(), false, "a refused caller trusted the folder");
+  // a signed-in phone, from its own page
+  const fromPhone = await call(board.port + 1, "POST", "/trust", { Host: `127.0.0.1:${board.port + 1}`, Cookie: signedIn, Origin: phone }, folder);
+  assert.equal(fromPhone.status, 200, fromPhone.text);
+  assert.equal(await trusted(), true);
+  // the board's own page
+  const other = path.join(home, "from-the-page");
+  const fromPage = await call(board.port, "POST", "/trust", ownHeaders, other);
+  assert.equal(fromPage.status, 200, fromPage.text);
+  assert.deepEqual(JSON.parse(fromPage.text), { ok: true, path: fs.realpathSync(other) });
 });
 
 test("the log names routes and reasons, never a folder, a path or the home folder's name", async () => {

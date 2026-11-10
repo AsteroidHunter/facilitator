@@ -37,23 +37,23 @@ async function freePort() {
   return chosen;
 }
 
-// A fake uv that logs its arguments. Its venv makes a .venv on Python 3.14
+// A fake uv that logs its arguments. Its venv makes a .venv on Python 3.14.10
 // whose python3 hands over to the real one, so .py steps really run on it;
 // with failSync the package sync fails the way a missing package would. It
 // says it is version when asked.
 const REAL_PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 // uv runs in data/, where .venv is made; the requirements come from app/
-const VENV_CALL = "venv --clear --managed-python --python 3.14 .venv";
-const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14", VENV_CALL,
-  `pip sync --require-hashes --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
-function fakeUv({ failSync = false, version = "0.11.18" }: { failSync?: boolean; version?: string } = {}) {
+const VENV_CALL = "venv --clear --managed-python --python 3.14.10 .venv";
+const envCalls: (world: CliUpdateWorld) => string[] = world => ["--version", "python install --no-bin 3.14.10", VENV_CALL,
+  `pip sync --require-hashes --require-build-hashes --build-constraints ${path.join(world.user, "app", "build-constraints.txt")} --python .venv/bin/python ${path.join(world.user, "app", "requirements.txt")}`];
+function fakeUv({ failSync = false, version = "0.13.7" }: { failSync?: boolean; version?: string } = {}) {
   return [
     "#!/bin/sh",
     'echo "$@" >> "$UV_LOG"',
     `if [ "$1" = --version ]; then echo "uv ${version} (fake)"; exit 0; fi`,
     'if [ "$1" = venv ]; then',
     "  mkdir -p .venv/bin",
-    "  printf 'home = /fake\\nversion_info = 3.14.0\\n' > .venv/pyvenv.cfg",
+    "  printf 'home = /fake\\nversion_info = 3.14.10\\n' > .venv/pyvenv.cfg",
     `  printf '#!/bin/sh\\nexec "%s" "$@"\\n' ${JSON.stringify(REAL_PYTHON)} > .venv/bin/python3`,
     "  cp .venv/bin/python3 .venv/bin/python",
     "  chmod +x .venv/bin/python .venv/bin/python3",
@@ -201,7 +201,7 @@ function assertNoPullOrEnvironmentOutput(text: string) {
   for (const gone of ["2. Pull", "3. Python environment", "pulls only forward", "syncs the .venv",
     "Moved forward", "No new commits upstream", "uv found", "Environment found", "Environment created",
     "Creating the environment", "Syncing packages", "Packages synced", "Setting up the Python 3.14 environment",
-    "Python 3.14 environment ready", "Installing the packages Facilitator needs", "Packages installed", "uv noise"]) {
+    "Python 3.14.10 environment ready", "Installing the packages Facilitator needs", "Packages installed", "uv noise"]) {
     assert.ok(!text.includes(gone), `${gone} is not printed:\n${text}`);
   }
 }
@@ -362,15 +362,19 @@ test("an environment sync that fails still prints uv's output, the error and wha
   assert.deepEqual(await world.markers(), [], "no step ran after the failed sync");
 });
 
-test("a uv too old to install Python 3.14 stops the update in one line, before .venv is touched", async () => {
+test("a uv too old for Python 3.14.10, as Homebrew's is, makes the update fetch the pinned uv, and a fetch that fails stops it in one line, before .venv is touched", async () => {
   const world = await makeWorld();
-  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.8.19" }));
+  await writeFile(path.join(world.bin, "uv"), fakeUv({ version: "0.11.18" }));
+  // no network here: the uv installer's download fails, as it would offline
+  await writeFile(path.join(world.bin, "curl"), '#!/bin/sh\necho "curl: (6) Could not resolve host: astral.sh" >&2\nexit 6\n');
+  await chmod(path.join(world.bin, "curl"), 0o755);
   const pushed = await world.push({ "app/updates/0001-mark.sh": STEP_SH("sh") });
 
   const result = await world.update();
   assert.notEqual(result.code, 0);
-  assert.ok(result.stderr.includes("⚠ uv 0.8.19 is too old to install Python 3.14: upgrade it to 0.9.0 or newer "
-    + "(uv self update), then run ./install.sh again.\n"), result.stderr);
+  assert.ok(result.stdout.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
+    + "Installing uv 0.13.7 with the astral.sh installer into your home.\n"), result.stdout);
+  assert.ok(result.stderr.includes("⚠ Could not download the uv installer.\n"), result.stderr);
   assert.match(result.stderr, /The board was not restarted\. Once the update goes through, run: facilitator restart/);
   assert.equal(await world.head(), pushed, "the pull still ran");
   assert.deepEqual(await world.uvCalls(), ["--version"], "uv was used anyway");
@@ -823,6 +827,69 @@ test("an unsigned commit that adds a key to the list is refused, and the key it 
   await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
   await assertRefused(world, UNSIGNED);
   assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
+});
+
+// a branch off main in dev, its commits each signed with the key given or
+// unsigned for null, then merged into main by the maintainer's signed merge,
+// as a release merges premain, and pushed
+async function mergedRelease(world: CliUpdateWorld, commits: [Record<string, string>, CliUpdateKey | null][]) {
+  await world.mustGit(world.dev, "pull", "--ff-only");
+  await world.mustGit(world.dev, "checkout", "-q", "-b", "premain");
+  for (const [files, key] of commits) {
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(world.dev, name), text);
+    await world.mustGit(world.dev, "add", "-A");
+    if (key) await world.mustGit(world.dev, "-c", `user.signingkey=${key.file}`, "commit", "-q", "-m", "On premain");
+    else await world.mustGit(world.dev, "commit", "-q", "--no-gpg-sign", "-m", "On premain");
+  }
+  await world.mustGit(world.dev, "checkout", "-q", "main");
+  await world.mustGit(world.dev, "merge", "-q", "--no-ff", "-S", "-m", "Release", "premain");
+  await world.mustGit(world.dev, "branch", "-q", "-D", "premain");
+  await world.mustGit(world.dev, "push", "origin", "main");
+  assert.match(await world.mustGit(world.dev, "cat-file", "commit", "HEAD"), /^gpgsig /m, "the merge is signed");
+  return world.mustGit(world.dev, "rev-parse", "HEAD");
+}
+
+test("a signed merge does not trust a key an unsigned commit inside it added, until a signed commit puts the list back", async () => {
+  const world = await makeWorld();
+  const stranger = await makeKey(world, "stranger");
+  await mergedRelease(world, [[{ "app/update-signers": `${world.key!.line}\n${stranger.line}\n`,
+    "app/index.html": page("v0.2.2") }, null]]);
+  await assertRefused(world, UNSIGNED);
+
+  await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
+  await assertRefused(world, UNSIGNED);
+  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
+
+  // the maintainer signs the list back to what it was: that commit is taken,
+  // and the key the unsigned commit added counts for nothing after it
+  const back = await world.push({ "app/update-signers": `${world.key!.line}\n` }, "Put the list back");
+  await world.push({ "app/index.html": page("v0.2.4") }, "Signed by the added key again", { key: stranger });
+  const result = await world.update();
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(await world.head(), back);
+  assert.ok(result.stdout.includes(WAITS + "\n"), result.stdout);
+});
+
+test("a commit a listed key signed does not trust a key an unsigned commit before it added", async () => {
+  const world = await makeWorld();
+  const stranger = await makeKey(world, "stranger");
+  await world.push({ "app/update-signers": `${world.key!.line}\n${stranger.line}\n` }, "Add a key", { key: null });
+  await world.push({ "app/index.html": page("v0.2.2") }, "Release");
+  await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the added key", { key: stranger });
+  await assertRefused(world, UNSIGNED);
+  assert.equal(await readFile(path.join(world.user, "app", "update-signers"), "utf8"), `${world.key!.line}\n`);
+});
+
+test("a key a listed key signed onto the list counts inside a signed merge, with unsigned commits beside it", async () => {
+  const world = await makeWorld();
+  const next = await makeKey(world, "next");
+  await mergedRelease(world, [[{ "app/update-signers": `${world.key!.line}\n${next.line}\n` }, world.key!],
+    [{ "app/index.html": page("v0.2.2") }, null]]);
+  const signed = await world.push({ "app/index.html": page("v0.2.3") }, "Signed by the next key", { key: next });
+  const result = await world.update();
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(await world.head(), signed);
+  assert.match(result.stdout, /New version: v0\.2\.3\n/);
 });
 
 test("a signed commit that changes the list is accepted, and the next update uses the new list", async () => {

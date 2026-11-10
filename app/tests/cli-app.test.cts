@@ -385,37 +385,6 @@ test("stop falls back to the direct stop when the app quit and the board kept it
   assert.ok(await canBind(port) && await canBind(port + 1));
 });
 
-test("the board's idle stop under a running app stops nothing and exits held", { skip: !DARWIN }, async () => {
-  const running = await appRunning();
-  const got = await py(command("cli.cmd_stop(['stop'])"),
-    { FACILITATOR_UPDATE_FROM_BOARD: "1", FACILITATOR_IDLE_STOP: "1" });
-  const said = lastJson(got.out);
-  assert.equal(said.exit, 75, got.out + got.err);
-  assert.equal(got.out.trim().split("\n").length, 1, "the held stop printed words");
-  assert.deepEqual(await marks(running.marker), [], "a quit was sent");
-  assert.ok(alive(running.app.pid!));
-  assert.ok(await fetch(`http://127.0.0.1:${port}/state`).then(r => r.ok, () => false), "the board was stopped");
-});
-
-test("the board's idle stop with no app running stops the board as before", { skip: !DARWIN }, async () => {
-  const board = spawnTracked(["python3", path.join(clone, "app", "server.py")], { STANDIN_PORT: String(port) });
-  await until(() => fetch(`http://127.0.0.1:${port}/state`).then(r => r.ok, () => false), 15000, "the stand-in board");
-  const got = await py(command("cli.cmd_stop(['stop'])"),
-    { FACILITATOR_UPDATE_FROM_BOARD: "1", FACILITATOR_IDLE_STOP: "1" });
-  const said = lastJson(got.out);
-  assert.equal(said.exit, 0, got.out + got.err);
-  assert.match(got.out, /Board stopped\./);
-  await until(() => !alive(board.pid!), 10000, "the board to end");
-});
-
-test("the idle mark alone, without the from-board mark, does not hold a stop the person typed",
-  { skip: !DARWIN }, async () => {
-    const running = await appRunning();
-    const got = await py(command("cli.cmd_stop(['stop'])"), { FACILITATOR_IDLE_STOP: "1" });
-    assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
-    assert.deepEqual(await marks(running.marker), ["usr2"]);
-  });
-
 test("in the app's own terminal stop refuses and signals nothing", { skip: !DARWIN }, async () => {
   const running = await appRunning();
   const got = await py(command("cli.cmd_stop(['stop'])"), { TERM_PROGRAM: "Facilitator" });

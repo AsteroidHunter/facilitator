@@ -15,8 +15,10 @@
 // chip per build, arm64 unless asked) is packaged like the test build with the inspect
 // fuse off, carries the board's Python (python.mjs) and the board's program
 // (program.mjs) in Resources/python and Resources/board, bakes {"layout": "app"}
-// where the others bake a checkout, and is moved to out/release-<arch>/. nothing
-// here ever opens either app
+// where the others bake a checkout, is signed inside out with the hardened runtime
+// under its own app ID (release.mjs; ad hoc, or with the identity
+// FACILITATOR_SIGN_IDENTITY names) and is moved to out/release-<arch>/. each kind's
+// name, app ID and signing come from kinds.mjs. nothing here ever opens either app
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -31,17 +33,19 @@ import { boardDataIn } from "./board-data.mjs";
 import { fingerprint } from "./source.mjs";
 import { LIPO_ARCH, PYTHON_MINOR, binOf, canRun, hostChip, machOArchs, stagePython } from "./python.mjs";
 import { programFiles, stageProgram } from "./program.mjs";
+import { KINDS, bakedFor, bakedMatches } from "./kinds.mjs";
+import { hardenedChecks, signHardened, signingFrom, timestampWanted } from "./release.mjs";
 
-const NAME = "Facilitator";
-const BUNDLE_ID = "local.facilitator.app";
+const { test: TEST, owner: OWNER, release: RELEASE } = KINDS;
 const OUT = path.join(PROJECT, "out");
-const TEST_APP = path.join(OUT, "test", `${NAME}.app`);
-const OWNER_APP = path.join(OUT, "owner", `${NAME}.app`);
+const TEST_APP = path.join(OUT, "test", `${TEST.name}.app`);
+const OWNER_APP = path.join(OUT, "owner", `${OWNER.name}.app`);
 const CHECKED = path.join(OUT, "test", "checked.json");
 const OWNER_CHECKED = path.join(OUT, "owner", "checked.json");
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
-const MARK = path.join(WORKTREE, "app", "assets", "m-icon-512.png");
+// the icon's source, as make_icns.py reads it: the phone app's icon, the squid at 90%
+const MARK = path.join(WORKTREE, "app", "assets", "m-icon-phone-512.png");
 // the menu bar item's template images, made from the board's squid (make_tray.py)
 const SQUID = path.join(WORKTREE, "app", "assets", "m-splash-squid.png");
 const TRAY = ["trayTemplate.png", "trayTemplate@2x.png"].map(name => path.join(SHARED, "build", name));
@@ -74,8 +78,11 @@ const SETUP_STAGE = path.join(OUT, "staging", "setup");
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
 // executable and whose pty.node is loaded by the main process
 const TERMINAL = path.join(SHARED, "terminal");
+// the page's fonts are in it too (terminal/fonts: the sheet, IBM Plex's files, their licence),
+// as the page's policy lets it read nothing but its own files
 const TERMINAL_FILES = ["terminal.html", "terminal.css", "terminal.js", "keys.js", "vendor/xterm.js",
-                        "vendor/xterm.css", "vendor/addon-fit.js", "vendor/LICENSE-xterm.txt"];
+                        "vendor/xterm.css", "vendor/addon-fit.js", "vendor/LICENSE-xterm.txt",
+                        ...fs.readdirSync(path.join(TERMINAL, "fonts")).sort().map(name => `fonts/${name}`)];
 const PTY_STAGE = path.join(OUT, "staging", "node-pty");
 const ptyFiles: (arch: Chip) => string[] = arch => ["package.json", "LICENSE", "lib/index.js", "lib/unixTerminal.js",
   `prebuilds/darwin-${arch}/pty.node`, `prebuilds/darwin-${arch}/spawn-helper`];
@@ -123,7 +130,14 @@ function plist(app: string, key: string, file = path.join(app, "Contents", "Info
   return got.status === 0 ? got.out.trim() : null;
 }
 
-function sign(app: string) {
+// test and owner: one signature over the whole bundle, as always; release: inside out
+// with the hardened runtime (release.mjs)
+async function sign(app: string, kind: BuildKind) {
+  if (kind.signing === "hardened") {
+    const asked = signingFrom();
+    say("sign inside out with the hardened runtime", await signHardened(app, asked, timestampWanted(asked, false)));
+    return;
+  }
   const identity = SIGN_IDENTITY || "-";
   const signed = run("/usr/bin/codesign", ["--force", "--deep", "--sign", identity, app]);
   say(`codesign --force --deep --sign ${SIGN_IDENTITY ? "<FACILITATOR_SIGN_IDENTITY>" : "-"}`,
@@ -132,7 +146,7 @@ function sign(app: string) {
                                                          : "the ad hoc signature failed");
 }
 
-async function check(app: string, inspect: boolean, release: ReleaseStaged | null = null) {
+async function check(app: string, kind: BuildKind, release: ReleaseStaged | null = null) {
   const arch: Chip = release ? release.arch : "arm64";
   const results: Record<string, boolean> = {};
   const verify = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
@@ -144,7 +158,14 @@ async function check(app: string, inspect: boolean, release: ReleaseStaged | nul
   const adhoc = !!flags && flags[1].includes("adhoc");
   const authority = (/^Authority=(.*)$/m.exec(shown.out) || [])[1] || null;
   results.signature = SIGN_IDENTITY ? !adhoc && !!authority && authority.includes(SIGN_IDENTITY) : adhoc;
-  results.noRuntime = !!flags && !flags[1].includes("runtime");
+  if (kind.signing === "hardened") {
+    // the hardened runtime and the release ID, on the bundle and on every Mach-O file in it
+    const hardened = hardenedChecks(app, kind);
+    Object.assign(results, hardened.results);
+    say("hardened signature", { ...hardened.said, results: hardened.results });
+  } else {
+    results.noRuntime = !!flags && !flags[1].includes("runtime");
+  }
   say("codesign -dv --verbose=4", { status: shown.status, out: shown.out.trim() });
   say("signature", { kind: adhoc ? "ad hoc" : "identity", authority, as_asked: results.signature });
   const attrs = run("/usr/bin/xattr", ["-lr", app]);
@@ -153,7 +174,7 @@ async function check(app: string, inspect: boolean, release: ReleaseStaged | nul
                      attributes: [...new Set((attrs.out.match(/com\.apple\.[a-zA-Z.]+/g) || []))] });
   const wire: FuseWire = await getCurrentFuseWire(app);
   const fuses: Record<string, string> = {};
-  const want = fuseConfig(inspect);
+  const want = fuseConfig(kind.inspect);
   let fusesOk = true;
   for (let i = 0; i < FUSE_NAMES.length; i++) {
     const on = wire[i] === 49;   // "1"
@@ -167,10 +188,10 @@ async function check(app: string, inspect: boolean, release: ReleaseStaged | nul
                      "CFBundleShortVersionString", "CFBundleVersion", "CFBundleIconFile", "LSMinimumSystemVersion",
                      ...USAGE_KEYS, "LSApplicationCategoryType"])
     info[key] = plist(app, key);
-  results.info = info.CFBundleName === NAME && info.CFBundleIdentifier === BUNDLE_ID &&
+  results.info = info.CFBundleName === kind.name && info.CFBundleIdentifier === kind.appId &&
                  info.CFBundleShortVersionString === VERSION && USAGE_KEYS.every(key => !!info[key]);
   say("Info.plist", { info });
-  const helperPlist = path.join(app, "Contents", "Frameworks", `${NAME} Helper (Renderer).app`, "Contents", "Info.plist");
+  const helperPlist = path.join(app, "Contents", "Frameworks", `${kind.name} Helper (Renderer).app`, "Contents", "Info.plist");
   say("a helper's Info.plist", { CFBundleIdentifier: plist(app, "CFBundleIdentifier", helperPlist),
                                  CFBundleName: plist(app, "CFBundleName", helperPlist) });
   const icon = path.join(app, "Contents", "Resources", info.CFBundleIconFile || "");
@@ -185,7 +206,9 @@ async function check(app: string, inspect: boolean, release: ReleaseStaged | nul
                  entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
                  entries.includes("/src/setup/setup-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/terminal/shade-preload.js") &&
-                 entries.includes("/src/board/board-preload.js");
+                 entries.includes("/src/board/board-preload.js") &&
+                 // the agent host and its utility process's entry: main-process code, run from here
+                 entries.includes("/src/agent-host.js") && entries.includes("/src/agent-shim.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   // electron's app.getVersion() reads the archive's package.json, not the plist: the
   // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's
@@ -197,9 +220,7 @@ async function check(app: string, inspect: boolean, release: ReleaseStaged | nul
   const resources = path.join(app, "Contents", "Resources");
   const baked = JSON.parse(fs.readFileSync(path.join(resources, "facilitator-app.json"), "utf8"));
   // a release build bakes the layout of an installed app and no checkout at all
-  results.baked = !("port" in baked) && /^[0-9a-f]{64}$/.test(baked.source || "") &&
-                  (release ? baked.layout === "app" && !("checkout" in baked)
-                           : baked.checkout === null || path.isAbsolute(baked.checkout));
+  results.baked = bakedMatches(kind, baked);
   const beside = ["board_guard.py", "usable.js", ...PAGE_NAMES, ...TRAY.map(file => path.basename(file))];
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
   // the setup page, byte for byte the source's, beside the archive
@@ -267,16 +288,19 @@ async function checkRelease(app: string, staged: ReleaseStaged) {
   const resources = path.join(app, "Contents", "Resources");
   const python = path.join(resources, "python");
   const want = LIPO_ARCH[staged.arch];
-  const main = run("/usr/bin/lipo", ["-archs", path.join(app, "Contents", "MacOS", NAME)]);
+  const main = run("/usr/bin/lipo", ["-archs", path.join(app, "Contents", "MacOS", RELEASE.name)]);
   results.electronChip = main.status === 0 && main.out.trim() === want;
   const archs = machOArchs(python);
   const wrong = [...archs].filter(([, list]) => list.length !== 1 || list[0] !== want).map(([name, list]) => `${name}: ${list.join(" ")}`);
   results.pythonChip = archs.has(path.join("bin", `python${PYTHON_MINOR}`)) && wrong.length === 0;
   say("python chips", { want, mach_o_files: archs.size, not_the_chip: wrong });
+  // signing inside out writes a new signature into each of Python's Mach-O files, so
+  // those are matched by name, and every other file byte for byte
   results.pythonSame = (() => {
     const a = inventory(staged.python);
     const b = inventory(python);
-    return [...new Set([...a.keys(), ...b.keys()])].every(key => a.get(key) === b.get(key)) && a.size > 0;
+    return [...new Set([...a.keys(), ...b.keys()])].every(key => a.has(key) && b.has(key) &&
+                                                         (archs.has(key) || a.get(key) === b.get(key))) && a.size > 0;
   })();
   const before = inventory(app);
   const ran = importsRun(app, staged.arch);
@@ -352,18 +376,18 @@ function makeImages() {
 
 // the packager's copy of the app for a chip, in a folder of its own that is removed
 // first; returns the .app inside it
-async function pack(arch: Chip, bakedFile: string, ptyStage: string, out: string) {
+async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: string, out: string) {
   fs.rmSync(out, { recursive: true, force: true });
   fs.rmSync(SETUP_STAGE, { recursive: true, force: true });
   fs.mkdirSync(SETUP_STAGE, { recursive: true });
   for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(SETUP_STAGE, name));
   const [appDir] = await packager({
     dir: PROJECT,
-    name: NAME,
+    name: kind.name,
     platform: "darwin",
     arch,
     electronVersion: ELECTRON_VERSION,
-    appBundleId: BUNDLE_ID,
+    appBundleId: kind.appId,
     appVersion: VERSION,
     buildVersion: VERSION,
     appCategoryType: "public.app-category.productivity",
@@ -380,14 +404,15 @@ async function pack(arch: Chip, bakedFile: string, ptyStage: string, out: string
     overwrite: true,
     // the app has no runtime packages: pruning alone leaves empty scope folders and
     // npm's hidden lockfile in the archive, so node_modules is left out whole. ts holds
-    // the typescript that src/ is erased from, which the app never runs
-    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md)$/,
+    // the typescript that src/ is erased from, which the app never runs. .npmrc is
+    // npm's setting for this folder, which the app never reads either
+    ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
              /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/,
              /^\/src\/setup\/(setup\.(html|css|js)|mark\.png)$/],
     download: electronDownload(),
     out,
   });
-  return path.join(appDir, `${NAME}.app`);
+  return path.join(appDir, `${kind.name}.app`);
 }
 
 async function buildTest() {
@@ -396,19 +421,19 @@ async function buildTest() {
   const bakedFile = path.join(staging, "facilitator-app.json");
   const built = fingerprint();
   say("fingerprints", built);
-  fs.writeFileSync(bakedFile, JSON.stringify({ checkout: null, ...built }) + "\n");
+  fs.writeFileSync(bakedFile, JSON.stringify(bakedFor(TEST, built)) + "\n");
   makeImages();
   const pty = stagePty(PTY_STAGE, "arm64");
   say("node-pty staged", pty);
-  const packaged = await pack("arm64", bakedFile, PTY_STAGE, path.join(OUT, "packager"));
+  const packaged = await pack(TEST, "arm64", bakedFile, PTY_STAGE, path.join(OUT, "packager"));
   say("packager", { out: packaged });
-  await flipFuses(packaged, fuseConfig(true));
+  await flipFuses(packaged, fuseConfig(TEST.inspect));
   fs.rmSync(path.join(OUT, "test"), { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, "test"), { recursive: true });
   fs.renameSync(packaged, TEST_APP);
   fs.rmSync(path.join(OUT, "packager"), { recursive: true, force: true });
-  sign(TEST_APP);
-  const checked = await check(TEST_APP, true);
+  await sign(TEST_APP, TEST);
+  const checked = await check(TEST_APP, TEST);
   if (!checked.ok) throw new Error("the test build's checks did not all pass");
   fs.writeFileSync(CHECKED, JSON.stringify({ checked: new Date().toISOString(), results: checked.results }) + "\n");
   say("done", { app: TEST_APP });
@@ -416,7 +441,7 @@ async function buildTest() {
 
 // the release build for one chip: the test build's packaging, the board's Python and
 // program copied in beside the archive, the inspect fuse off, {"layout": "app"} baked
-// in place of a checkout, then signed and checked like the others (ad hoc for now).
+// in place of a checkout, then signed inside out with the hardened runtime and checked.
 // Resources/python and Resources/board are copied with ditto after packaging: the
 // packager's own copy of extra resources rewrites a relative link to an absolute path
 // into this build's folders, and Python's bin/ is made of such links
@@ -424,12 +449,12 @@ async function buildRelease(arch: Chip) {
   const staging = path.join(OUT, "staging");
   const here = path.join(staging, `release-${arch}`);
   const outDir = path.join(OUT, `release-${arch}`);
-  const app = path.join(outDir, `${NAME}.app`);
+  const app = path.join(outDir, `${RELEASE.name}.app`);
   fs.mkdirSync(here, { recursive: true });
   const bakedFile = path.join(here, "facilitator-app.json");
   const built = fingerprint();
   say("fingerprints", built);
-  fs.writeFileSync(bakedFile, JSON.stringify({ layout: "app", ...built }) + "\n");
+  fs.writeFileSync(bakedFile, JSON.stringify(bakedFor(RELEASE, built)) + "\n");
   makeImages();
   say("node-pty staged", stagePty(path.join(here, "node-pty"), arch));
   const python = await stagePython(arch, staging);
@@ -437,20 +462,20 @@ async function buildRelease(arch: Chip) {
   const board = path.join(staging, "board");
   say("program staged", stageProgram(WORKTREE, board, VERSION));
   const packagerOut = path.join(OUT, `packager-release-${arch}`);
-  const packaged = await pack(arch, bakedFile, path.join(here, "node-pty"), packagerOut);
+  const packaged = await pack(RELEASE, arch, bakedFile, path.join(here, "node-pty"), packagerOut);
   say("packager", { out: packaged });
   const resources = path.join(packaged, "Contents", "Resources");
   for (const [from, name] of [[python.python, "python"], [board, "board"]]) {
     const copied = run("/usr/bin/ditto", [from, path.join(resources, name)]);
     if (copied.status !== 0) throw new Error(`ditto could not copy ${name} into the app: ${copied.out}`);
   }
-  await flipFuses(packaged, fuseConfig(false));
+  await flipFuses(packaged, fuseConfig(RELEASE.inspect));
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.renameSync(packaged, app);
   fs.rmSync(packagerOut, { recursive: true, force: true });
-  sign(app);
-  const checked = await check(app, false, { arch, python: python.python, board, version: VERSION });
+  await sign(app, RELEASE);
+  const checked = await check(app, RELEASE, { arch, python: python.python, board, version: VERSION });
   if (!checked.ok) throw new Error(`the ${arch} release build's checks did not all pass`);
   fs.writeFileSync(path.join(outDir, "checked.json"), JSON.stringify({ checked: new Date().toISOString(), arch, results: checked.results }) + "\n");
   say("done", { app, arch });
@@ -471,8 +496,8 @@ function ownerOptions(argv: string[]) {
 // whole with ditto beside the installed one (.Facilitator.app.new, which is no
 // bundle) and compares it file by file; switch, once nothing runs from the installed
 // copy, renames it aside, renames the staged one into its place and removes the old
-const installedIn: (folder: string) => string = folder => path.join(folder, `${NAME}.app`);
-const stagedIn: (folder: string) => string = folder => path.join(folder, `.${NAME}.app.new`);
+const installedIn: (folder: string) => string = folder => path.join(folder, `${OWNER.name}.app`);
+const stagedIn: (folder: string) => string = folder => path.join(folder, `.${OWNER.name}.app.new`);
 const runningFrom: (target: string) => boolean = target => run("/usr/bin/pgrep", ["-f", path.join(target, "Contents", "MacOS") + "/"]).status === 0;
 
 function stage(folder: string) {
@@ -502,10 +527,10 @@ async function switchIn(folder: string) {
   if (!fs.existsSync(staged)) throw new Error("nothing is staged in " + folder);
   const deadline = Date.now() + 5000;
   while (runningFrom(target)) {
-    if (Date.now() > deadline) throw new Error(`${NAME} is running from ${folder}; quit it first`);
+    if (Date.now() > deadline) throw new Error(`${OWNER.name} is running from ${folder}; quit it first`);
     await new Promise(done => setTimeout(done, 200));
   }
-  const old = path.join(folder, `.${NAME}.app.old`);
+  const old = path.join(folder, `.${OWNER.name}.app.old`);
   fs.rmSync(old, { recursive: true, force: true });
   if (fs.existsSync(target)) fs.renameSync(target, old);
   fs.renameSync(staged, target);
@@ -517,7 +542,7 @@ async function switchIn(folder: string) {
 }
 
 async function install(folder: string) {
-  if (runningFrom(installedIn(folder))) throw new Error(`${NAME} is running from ${folder}; quit it first`);
+  if (runningFrom(installedIn(folder))) throw new Error(`${OWNER.name} is running from ${folder}; quit it first`);
   stage(folder);
   return switchIn(folder);
 }
@@ -531,13 +556,13 @@ async function buildOwner(argv: string[]) {
   if (copied.status !== 0) throw new Error("ditto failed: " + copied.out);
   // the test build's fingerprints stay: the owner copy is built from the same files
   const fromTest = JSON.parse(fs.readFileSync(path.join(TEST_APP, "Contents", "Resources", "facilitator-app.json"), "utf8"));
-  const baked = { checkout: options.checkout, source: fromTest.source, packages: fromTest.packages };
+  const baked = bakedFor(OWNER, fromTest, options.checkout);
   // the owner's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
   // owner's own answer (root Q6), never from this session's environment
   fs.writeFileSync(path.join(OWNER_APP, "Contents", "Resources", "facilitator-app.json"), JSON.stringify(baked) + "\n");
-  await flipFuses(OWNER_APP, fuseConfig(false));
-  sign(OWNER_APP);
-  const checked = await check(OWNER_APP, false);
+  await flipFuses(OWNER_APP, fuseConfig(OWNER.inspect));
+  await sign(OWNER_APP, OWNER);
+  const checked = await check(OWNER_APP, OWNER);
   const a = inventory(TEST_APP);
   const b = inventory(OWNER_APP);
   const differ = [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) !== b.get(k)).sort();

@@ -281,6 +281,7 @@ interface FolderPickerTestPicker {
   note: string;
   edit: boolean;
   naming: PickerNaming | null;
+  trust: PickerTrust | null;
   failed: string;
   targets: string[];
   readonly off: boolean;
@@ -297,6 +298,7 @@ interface FolderPickerTestPicker {
   nameFolder(value?: string | null): Promise<boolean>;
   cancelName(): void;
   choose(): Promise<ChosenFolder | null>;
+  acceptTrust(): Promise<ChosenFolder | null>;
   setView(view: string | undefined): Promise<void>;
   columns(): { path: string; name: string; pick: string | null; listing: PickerListing | null }[];
   drawPanel(): string;
@@ -325,12 +327,17 @@ interface FolderPickerUnitStore extends FolderPickerTestStore {
   m: Map<string, string>;
 }
 // what folder-picker-unit.test.cts's made-up server and picker may be given in place of
-// their own: the folders the board may not read, its answer to /machines, and the
-// picker's store
+// their own: the folders the board may not read, its answer to /machines, the
+// picker's store, the folders the board does not trust yet, and whether its trust
+// route refuses a yes, refuses the folder, or does not answer
 interface FolderPickerUnitOver {
   unreadable?: string[];
   machines?: PickerAnswer;
   store?: FolderPickerUnitStore;
+  untrusted?: string[];
+  trustRefused?: boolean;
+  trustBad?: boolean;
+  trustDown?: boolean;
 }
 
 // a fake element of home-drag-arrows.test.cts's press-script run (make): its listeners

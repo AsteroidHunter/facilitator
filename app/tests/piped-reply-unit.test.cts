@@ -528,7 +528,7 @@ test("the answer's fade ends on the top of the row's line on a board drawn small
   const wrap = { getBoundingClientRect: () => ({ top: (800 - 398) * 0.87 }) };
   assert.ok(423 - context.boxBand(reply, wrap) > 50);
   // the band written for the mask takes the stage's scale; the snap's own reading is as it was
-  assert.match(fn("watchBand"), /sentBand\(el, boxBand\(el\.replyview, el\.pendwrap, 0, stageScale \|\| 1\)\)/);
+  assert.match(fn("watchBand"), /sentBand\(el, boxBand\(el\.replyview, el\.pendwrap, 0, stageScale \|\| 1\) \+ waitAir\(el\)\)/);
   assert.match(fn("snapCard"), /boxBand\(view, el\.pendwrap, seat\) - answH/);
 });
 

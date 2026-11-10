@@ -24,6 +24,10 @@ export const REQUIREMENTS: Record<Chip, string> = {
   arm64: path.join(WORKTREE, "app", "requirements.txt"),
   x64: path.join(PROJECT, "scripts", "requirements-x64.txt"),
 };
+// the tools uv may build a package with (setuptools, for http-ece), each pinned with its
+// fingerprints: --require-hashes checks the libraries but not what builds them, so the
+// install also demands a listed fingerprint for every build tool (the file says why)
+export const BUILD_CONSTRAINTS = path.join(WORKTREE, "app", "build-constraints.txt");
 // where uv's own installer puts it when it is not on PATH (app/facilitator, UV_HOME_BINS)
 const UV_HOME_BINS = ["~/.local/bin/uv", "~/.cargo/bin/uv"];
 
@@ -114,17 +118,23 @@ export const binOf: (python: string) => string = python => path.join(python, "bi
 export const sitePackagesOf: (python: string) => string =
   python => path.join(python, "lib", `python${PYTHON_MINOR}`, "site-packages");
 
-// the board's libraries, every file checked against the requirements file's hashes, for
-// the chip's own platform, copied (never linked) into the staged Python so signing the
-// bundle can never change uv's cache. all are wheels but http-ece, which is published
-// as a source file only (pure Python, so the wheel built from it is the same on both
-// chips). runner is a Python that can run on this Mac
+// the uv arguments that install the board's libraries into target: every file checked
+// against the requirements file's hashes, for the chip's own platform, copied (never
+// linked) so signing the bundle can never change uv's cache. all are wheels but
+// http-ece, which is published as a source file only (pure Python, so the wheel built
+// from it is the same on both chips), and the setuptools that builds it is checked
+// against BUILD_CONSTRAINTS. runner is a Python that can run on this Mac
+export function installArgs(runner: string, target: string, chip: Chip): string[] {
+  return ["pip", "install", "--no-config", "--require-hashes", "--require-build-hashes",
+          "--build-constraints", BUILD_CONSTRAINTS, "--only-binary", ":all:", "--no-binary", "http-ece",
+          "--link-mode", "copy", "--python", runner, "--python-version", PYTHON_MINOR,
+          "--python-platform", PINS[chip].triple, "--target", target, "-r", REQUIREMENTS[chip]];
+}
+
+// the board's libraries installed into the staged Python (installArgs)
 function installPackages(uv: string, runner: string, python: string, chip: Chip) {
   const target = sitePackagesOf(python);
-  const got = run(uv, ["pip", "install", "--no-config", "--require-hashes", "--only-binary", ":all:",
-                       "--no-binary", "http-ece", "--link-mode", "copy", "--python", runner, "--python-version", PYTHON_MINOR,
-                       "--python-platform", PINS[chip].triple, "--target", target, "-r", REQUIREMENTS[chip]],
-                 { ...process.env, UV_CACHE_DIR: UV_CACHE, UV_NO_PROGRESS: "1" });
+  const got = run(uv, installArgs(runner, target, chip), { ...process.env, UV_CACHE_DIR: UV_CACHE, UV_NO_PROGRESS: "1" });
   if (got.status !== 0) throw new Error("python: uv could not install the board's libraries: " + got.out.trim().slice(-2000));
   // console scripts carry the path of the Python they were installed with
   fs.rmSync(path.join(target, "bin"), { recursive: true, force: true });

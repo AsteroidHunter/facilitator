@@ -11,10 +11,13 @@ name: tests
 # list here. The browser suites stay local.
 #
 # The runner gets what ./install.sh would make for the tests: data/.venv built
-# by uv on Python 3.14 from app/requirements.txt, checked against its hashes.
+# by uv on Python 3.14 from app/requirements.txt, checked against its hashes,
+# with the tools that build a package from source checked against
+# app/build-constraints.txt.
 # One npm install: tools/typescript, from its lockfile, for
-# typescript-output.test.cts, which runs the TypeScript build check. No other
-# chosen test loads a package from npm.
+# typescript-output.test.cts, which runs the TypeScript build check, and for
+# the editor bundle check, which rebuilds app/cm-markdown.js with the pinned
+# esbuild. No other chosen test loads a package from npm.
 
 on:
   push:
@@ -70,10 +73,12 @@ jobs:
           cd data
           uv python install --no-bin 3.14
           uv venv --managed-python --python 3.14 .venv
-          uv pip sync --require-hashes --python .venv/bin/python ../app/requirements.txt
+          uv pip sync --require-hashes --require-build-hashes --build-constraints ../app/build-constraints.txt \
+            --python .venv/bin/python ../app/requirements.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install the TypeScript tools
+        id: tools
         # What typescript-output.test.cts reads: the packages the build check
         # runs with, exactly as the lockfile pins them, and no install scripts.
         # The command that test gives for a Mac that lacks them
@@ -112,3 +117,10 @@ jobs:
           echo "Ran $count files, ${#failed[@]} failed."
           for file in ${failed[@]+"${failed[@]}"}; do echo "::error file=app/$file::app/$file failed"; done
           [ "${#failed[@]}" -eq 0 ]
+
+      - name: Rebuild the editor bundle and compare
+        # app/cm-markdown.js built again from tools/typescript/cm-markdown-entry.mts
+        # with the pinned esbuild and packages; any byte that differs from the
+        # committed file fails. Runs even when a test failed, so one run shows all
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: node tools/typescript/cm-markdown.mts --check

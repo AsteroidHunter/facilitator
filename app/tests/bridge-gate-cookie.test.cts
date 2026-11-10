@@ -333,8 +333,17 @@ test("a typing report through the phone's door is a write of its own page, as a 
     assert.equal(answer.status, 403, JSON.stringify(extra));
     assert.match(answer.text, /origin refused/);
   }
+  assert.equal(board(), before, "a refused typing report changed the board file");
   assert.equal((await write(route)).status, 200);
-  assert.equal(board(), before, "a typing report changed the board file");
+  // the first report on a card a page made marks it typed (POST /discard keeps it)
+  // in one save, and changes nothing else in the board file
+  const after = JSON.parse(board()), was = JSON.parse(before);
+  const marked = after.boxes.find((b: { id: string }) => b.id === card);
+  assert.equal(marked.typed, true, "the report did not mark the card typed");
+  assert.equal(after.rev, was.rev + 1, "the mark was not one save");
+  delete marked.typed;
+  after.rev = was.rev;
+  assert.deepEqual(after, was, "a typing report changed more than the card's typed mark");
 });
 
 test("wrong passwords lock out only the phone address that sent them", async () => {

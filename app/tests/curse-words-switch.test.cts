@@ -34,9 +34,9 @@ function groups(setsrc: string) {
 
 const VIEWS = {
   mac: { setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
-         sections: ["profile", "appearance", "editor", "improvements", "bin"] },
+         sections: ["profile", "appearance", "editor", "agents", "improvements", "bin"] },
   phone: { setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["profile", "appearance", "editor", "notifications", "improvements", "diagnostics"] },
+           sections: ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -82,6 +82,7 @@ function macPage(stored: Record<string, string> = {}) {
     fetch: async () => ({ ok: false }),
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
+    settingsPick: () => ({ show() {}, close() {} }),
     controlShiftEnter: () => false, bareControlEnter: () => false,
     // card-logic.js's side of the page's own swap at the press (sentCurseFree)
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() { reads.count++; },
@@ -149,7 +150,7 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
       return { ok: true, json: async () => ({ rev: 1, values: { ...board.values } }) };
     },
   });
-  vm.runInContext(between(PHONE, "// whether the reader's curse words are saved as [expletive]", "// the profile the Mac keeps"), context);
+  vm.runInContext(between(PHONE, "// whether the reader's curse words are saved as [expletive]", "// Agents, Model:"), context);
   return {
     board, curses, sendsMask: () => context.SENT_CURSES.on,
     comeBack() { shown.visibilityState = "visible"; shown.events.visibilitychange(); },

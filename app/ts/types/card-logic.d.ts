@@ -580,6 +580,14 @@ interface CardDraft {
   text: string;
   files: DraftFile[];
 }
+// the ticket list's slide in flight (moveTicketSheet, tikJoinTravel), in sections on
+// the document timeline's clock: the sheet stands at `from` plus each step's `by`,
+// eased by the board's curve over `ms` from `at` (null until first drawn) and held
+// from `stop` on
+interface TicketTravel {
+  from: number;
+  steps: { at: number | null; ms: number; by: number; stop: number }[];
+}
 // an Omni ticket's number, its artwork and the artwork's address (omniTicket)
 interface OmniTicketInfo {
   number: number;
@@ -888,6 +896,17 @@ interface OverlayHooks {
   onOpen?: () => void;
   onClose?: () => void;
 }
+// one entry of a pick from a list (settingsPick): the value kept, and the name shown
+interface PickEntry {
+  value: string;
+  name: string;
+}
+// a pick from a list's moves for its page (settingsPick): its entries and the value
+// chosen, shown again, and the list put away
+interface SettingsPickApi {
+  show(entries: PickEntry[] | null, value: string | null | undefined): void;
+  close(): void;
+}
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
 interface FeedbackEls {
@@ -1114,4 +1133,11 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+}
+
+// what a page tells handMadeMoved about itself (handMadeView): the cards on screen, and its
+// own test for words a card holds that card-logic.js cannot see
+interface HandMadeView {
+  shown: () => string[];
+  more: (id: string) => boolean;
 }

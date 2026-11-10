@@ -1,8 +1,8 @@
 // the main process of Facilitator. first the browser profile, before
 // anything reads a path (root S15, S16); then the one-instance lock, which follows
-// that profile; then the menu, the board window, the terminal panel, the board
-// guard, the routing, the share menu, the permissions, the usable clock and the quit
-// sequence
+// that profile; then the menu, the board window, the terminal panel, the agent
+// host, the board guard, the routing, the share menu, the permissions, the usable
+// clock and the quit sequence
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -52,6 +52,7 @@ function run() {
   const { triggerFor } = require("./pure/clock");
   const { createLog } = require("./log");
   const { GuardClient } = require("./guard");
+  const { AgentHost } = require("./agent-host");
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
   const { SetupView } = require("./setup-view");
@@ -132,6 +133,7 @@ function run() {
   let leave = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
   let guard = null;
+  let agentHost = null;   // runs the board's agents (agent-host.js)
   let windowPass = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
   let lockRetries = 0;              // new passes tried since the board last loaded
@@ -406,6 +408,7 @@ function run() {
       return;
     }
     if (guard && guard.alive()) return;
+    startAgentHost();
     guard = new GuardClient({
       argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
              "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
@@ -417,6 +420,22 @@ function run() {
       onFatal: text => status.show("error", text, () => guard.retry()),
     });
     guard.start();
+  }
+
+  // the agent host, once a launch and before the guard, which starts the board's
+  // operator: it runs the operator's agents on electron's own node, in utility
+  // processes, and answers only that operator
+  function startAgentHost() {
+    if (agentHost || !config.folder) return;
+    const { utilityProcess } = require("electron");
+    agentHost = new AgentHost({
+      board: config.folder,
+      home: os.homedir(),
+      shim: path.join(__dirname, "agent-shim.js"),
+      fork: (modulePath, args, options) => utilityProcess.fork(modulePath, args, options),
+      log,
+    });
+    agentHost.start().catch(() => {});
   }
 
   function wireBoardPage(w) {
@@ -620,22 +639,29 @@ function run() {
       log({ kind: "quit", stage: "detach", hidden });
     }
     const left = Math.max(0, deadline - Date.now());
+    // every agent the app runs ends before the app does, a detach for a new copy too
+    const agentsEnded = agentHost ? agentHost.endAll(deadline).then(agents => {
+      if (agents.ended) log({ kind: "quit", stage: "agents", ended: agents.ended, left: agents.left });
+      return agents;
+    }) : Promise.resolve(null);
     const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve({ none: true });
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
     // the window's pass is a cookie, which flushStorageData does not write
     const cookiesFlushed = Promise.race([session.defaultSession.cookies.flushStore().catch(() => {}), delay(left)]);
-    const [ended] = await Promise.all([waiting, shellsEnded, cookiesFlushed]);
+    const [ended] = await Promise.all([waiting, shellsEnded, cookiesFlushed, agentsEnded]);
     if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
     return { kept: false };
   }
 
-  // whatever ended the app, its shells are told to hang up and its menu bar item goes
+  // whatever ended the app, its shells are told to hang up, its menu bar item goes and
+  // its agent host's socket is taken away
   app.on("will-quit", () => {
     if (terminal) terminal.endAllNow();
     if (setup) setup.endAllNow();
     if (tray) tray.destroy();
+    if (agentHost) agentHost.close();
   });
 
   // a signal is someone's own word to end the app, so neither the terminal nor the

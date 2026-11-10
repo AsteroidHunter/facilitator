@@ -329,7 +329,7 @@ The worktree needs its own `data/.venv` first (`data/` is never committed): uv's
 Python 3.14 with `app/requirements.txt` synced into it, as `./install.sh` builds it:
 
     uv venv --managed-python --python 3.14 data/.venv
-    uv pip sync --require-hashes --python data/.venv/bin/python app/requirements.txt
+    uv pip sync --require-hashes --require-build-hashes --build-constraints app/build-constraints.txt --python data/.venv/bin/python app/requirements.txt
 
 A fixture is `<system temp>/facilitator-app-fixture-XXXXXXXX/`. It prints one line:
 `{"fixture", "board", "profile", "env_file", "port"}` (plus `judging` for a judging
@@ -560,7 +560,9 @@ one script's cache never speeds up another's.
     <worktree>/data/.venv/bin/python3 desktop/shared/icon/make_icns.py
 
 `sips` makes 16, 32, 128, 256 and 512 points at 1x and 2x (16 to 1024 pixels) from
-the board's own mark, `app/assets/m-icon-512.png`, into `build/facilitator.iconset`,
+the board's own mark as the phone app's icon draws it, `app/assets/m-icon-phone-512.png`
+(the squid at 90% of full width, `PHONE_ICON_SCALE` in
+`app/tools/squid-logo/build_logo.py`), into `build/facilitator.iconset`,
 and `iconutil` makes `build/facilitator.icns`. The 1024 px slot is scaled up from the
 512 px mark. `build/` is never committed, so a changed mark needs `build/` removed and
 the icon made again before a build.
@@ -629,8 +631,9 @@ The page draws the glass's face, grain, lighting and rims on a clear background
 corner; an engine that can blurs what lies under the panel itself, as the page
 cannot. The shells' face is Berkeley Mono where the Mac has it installed, by either
 of its family names (`Berkeley Mono`, `TX-02`), else IBM Plex Mono, the board's mono.
-No font file is here: Berkeley Mono's licences let a person use their installed copy
-in a terminal and let no app carry it.
+No Berkeley Mono file is here: its licences let a person use their installed copy in a
+terminal and let no app carry it. IBM Plex Mono and IBM Plex Sans ship in
+`terminal/fonts/`, with their licence.
 
 What the page does: a tab per shell; a shell that exits with status 0 closes its tab,
 any other exit leaves "[Process completed]"; the last tab of the shown project closing

@@ -4,6 +4,6 @@
   "private": true,
   "description": "The Claude Code ACP adapter the Facilitator operator starts, pinned to one exact version.",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.100.0"
+    "@agentclientprotocol/claude-agent-acp": "0.102.0"
   }
 }

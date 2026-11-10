@@ -3,68 +3,140 @@
 
 A process of the owner's own account on this server, started by the setup
 program (pair.py) and by the agent's helper whenever it is not running. It
-connects out to the board's agent door over the tailnet with this server's key
-and holds a short poll there (board.py); on a poll the board hands it the
+connects out to the board's agent door over the tailnet and holds a short poll
+there (board.py); on a poll the board hands it the
 folder picker's questions about this server, and the next poll carries the
 answers back (folders.py). It answers three questions and no others: a
 folder's subfolders, a new folder, and a folder's real path with its
 repository, all inside this account's home, with no link followed out of it,
 no hidden folder and the same limits and words as the board's own folder
-picker. It runs no command and reads no file but the few git keeps to say
-where a repository is. While the board cannot be reached it tries again,
+picker. On a server it runs no command and reads no file but the few git keeps
+to say where a repository is. While the board cannot be reached it tries again,
 sooner at first and then every 15 seconds; nothing else on this server
 depends on it. Each poll also tells the board which version of the operator
-this is.
+this is. It sends no key: while this server's Tailscale is down or logged out,
+its calls for the Mac's tailnet address go out by the server's own route, to
+whoever holds that address there. It proves it holds operator.key, the key
+pairing wrote for it and the board keeps, and acts on no answer that does not
+carry the board's seal made with that key, as on the Mac (board.door_post).
 
     python3 agent_operator.py start     run in the background, one per account
     python3 agent_operator.py stop      stop it
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
+    python3 agent_operator.py --folder DIR succeed
+                                        on the Mac: take over from an operator of an
+                                        earlier version once its agents are between turns
 
 On the Mac the app and the facilitator command start it the same way, with
 --folder DIR before the word (the board's data/operator). It then reads mac.json
 in that folder (the board's address on this Mac and where its agent key is kept),
-polls the board's own port on /operator/poll with the board's agent key, and
-keeps its lock, state and log in that folder. It is read again at every poll, so
-a board that moved to another port or made a new key is found without a restart.
+polls the board's own port on /operator/poll, and keeps its lock, state and log
+in that folder. It is read again at every poll, so a board that moved to another
+port or made a new key is found without a restart. That port can be taken by a
+program of another account while the board is down, so the poll carries no key:
+it proves it holds operator.key, the key it makes in that folder at its first
+start, for this account alone, and which the board reads, and it acts on no
+answer that does not carry the board's seal made with that key (board.py). The
+agent key goes only with the calls it makes for the agents it started, whose
+answers are sealed the same way. A start finds an operator of an earlier
+version running and replaces it, so a restart of the board brings this one in,
+but not while one of that operator's agents is in the middle of a turn: the
+replacement waits, in a process of its own (the word succeed), until no agent is,
+and stop ends that wait too.
+
+On the Mac it also starts the agents of the board's projects by itself: each
+sealed answer to its poll names the projects where a card or a reminder waits
+with no agent on the lane (wanted), and it starts each one's agent, or picks
+its conversation up again (lanes.py). It keeps its record of them in agents.json
+in that folder, and ends them when it ends. When it starts again it brings back
+the agents the record says were running, with their conversations, and hands a
+card cut off mid-turn to its agent again (lanes.py). When the board belongs to a Facilitator app, the app runs the agents'
+programs on its own Node, through its agent host's socket, which mac.json names
+(agent_host, written by the facilitator command whenever the board's app runs
+agents) and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator
+then looks for no Node, and starts no agent while the app is closed. With no
+host named it starts none at all, on no Node of the Mac's: the lanes wait,
+with nothing posted, until a host is named (lanes.py).
+
+A server's operator of this version starts the agents of that server's
+projects the same way (lanes.py, on a paired server): the answer to its poll at
+the agent door names the server's wanted lanes, the board sending them only to
+an operator of a version that starts agents (VERSION, which each poll carries);
+it joins each one with a join that proves itself and works it with the lane's
+own key (door.py, keys in lanes/ here), every answer sealed, and starts each
+agent's program itself, on the
+Node it downloaded (below) and no other. Its record is agents.json here. While
+its downloads still run no agent starts, with nothing posted; a start refused
+for want of Node starts them again. It writes no limits file.
+
+On a server, the first start after pairing also downloads, in the background and
+without holding up the poll, the pinned Node 22 (fetch.install_node: only from
+nodejs.org, checked against the SHA-256 pinned in node.json before it is
+unpacked) into node/ here, and then Facilitator's copy of each agent the Mac's
+setup chose (agents/chosen.json, which pairing writes), through the same installer
+the Mac uses (agents.install), into agents/. How far each one is, and why one
+failed, goes in operator.state ("downloads") and is what `status` says. A start
+finds what is done and downloads only what is missing. When the board says, in an
+answer it sealed, that it forgot this server, the agents are ended and then node/,
+agents/ and lanes/ are removed.
+FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
-in ~/.facilitator, for this account alone: the server's key (server.key), the
-lock that keeps it to one (operator.lock), what it last heard (operator.state)
-and a short log (operator.log), which never holds a key or an address. Runs on
+in ~/.facilitator, for this account alone: the key it shares with the board
+(operator.key, which pairing writes; the server's own key, server.key, is the
+pairing's, which this never reads), the lock that keeps it to
+one (operator.lock), what it last heard (operator.state) and a short log
+(operator.log), which never holds a key or an address. Runs on
 python3 3.7 and newer, standard library only."""
 
 import fcntl
 import json
 import os
 import re
+import secrets
 import signal
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from board import BACKOFF, HOLD, SLACK, Unreachable, post  # noqa: E402
+from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, door_post,  # noqa: E402
+                   read_secret, sealed_post)
 from folders import OPS, answer  # noqa: E402
 
 REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
 FOLDER = None                  # the Mac's folder (--folder), None on a server
-VERSION = "1"                  # sent in each poll; the board keeps it with the server
+LIVE = {}                      # the record the poll loop reads now, for the agents' calls to the board
+FORGOTTEN = threading.Event()  # set when the server was forgotten: the download stops between items
+FORGET_WAIT = 120              # seconds remove_downloads waits for a running install before it removes anyway
+DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|"codex": {"state": ..., "why": ...}}
+STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
+DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
+DOWNLOADER_LOCK = threading.Lock()
+VERSION = "22"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+                                # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
+SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
+STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 
 
 # ---- this account's files -------------------------------------------------------------
 
 def record():
     """On a server: remote.json beside this program, {server, name, board, home},
-    home being ~/.facilitator. On the Mac (--folder): mac.json in that folder,
-    {board, key}, made by the facilitator command, as {board, home, key, mac}.
-    None when this was not set up."""
+    server being its id on the board and home ~/.facilitator. On the Mac (--folder): mac.json in that folder,
+    {board, key[, agent_host]}, made by the facilitator command, as {board, home,
+    key, mac, agent_host}: agent_host is the socket of the app's agent host, from
+    mac.json, else from FACILITATOR_AGENT_HOST, else None (no app: the operator
+    starts its agents' programs itself). None when this was not set up."""
     try:
         rec = json.loads((FOLDER / MAC_FILE if FOLDER else REMOTE_FILE).read_text())
     except (OSError, ValueError):
@@ -75,8 +147,13 @@ def record():
     if FOLDER:
         if not isinstance(rec.get("key"), str) or not rec["key"].startswith("/"):
             return None
-        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True}
-    if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/"):
+        host = rec.get("agent_host")
+        if not (isinstance(host, str) and host.startswith("/")):
+            host = os.environ.get("FACILITATOR_AGENT_HOST") or None
+            host = host if host and host.startswith("/") else None
+        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True, "agent_host": host}
+    if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/") \
+            or not isinstance(rec.get("server"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", rec["server"]):
         return None
     return rec
 
@@ -94,7 +171,7 @@ def private_write(path, text):
 def files(rec):
     home = Path(rec["home"])
     return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
-            "log": home / "operator.log"}
+            "log": home / "operator.log", "secret": home / KEY_FILE, "successor": home / "operator.successor.lock"}
 
 
 def note(rec, words):
@@ -111,11 +188,172 @@ def note(rec, words):
 
 
 def write_state(rec, connected, refused=False):
+    state = {"connected": connected, "refused": refused, "since": round(time.time()), "pid": os.getpid(),
+             "version": VERSION}
+    with STATE_LOCK:
+        if DOWNLOADS:
+            state["downloads"] = {k: dict(v) for k, v in DOWNLOADS.items()}
+        try:
+            private_write(files(rec)["state"], json.dumps(state) + "\n")
+        except OSError:
+            pass
+
+
+def progress(rec, what, state, why=None):
+    """A download's state ("downloading", "ready" or "failed", with the reason) in
+    operator.state, beside what the poll wrote there."""
+    with STATE_LOCK:
+        DOWNLOADS[what] = {"state": state} if why is None else {"state": state, "why": why}
+        try:
+            held = json.loads(files(rec)["state"].read_text())
+        except (OSError, ValueError):
+            held = {}
+        held = held if isinstance(held, dict) else {}
+        held["downloads"] = {k: dict(v) for k, v in DOWNLOADS.items()}
+        try:
+            private_write(files(rec)["state"], json.dumps(held) + "\n")
+        except OSError:
+            pass
+
+
+def download(rec, folder=None, base=None):
+    """On a server: the pinned Node, and then our copy of each agent the Mac's setup
+    chose, into this operator's own folder. One at a time, each marked in the state as
+    it goes; a failure is recorded with its reason and stops nothing else. Done what is
+    already there. Returns when all is done or has failed."""
+    folder = folder or HERE
     try:
-        private_write(files(rec)["state"], json.dumps({"connected": connected, "refused": refused,
-                                                       "since": round(time.time()), "pid": os.getpid()}) + "\n")
-    except OSError:
-        pass
+        import agents
+        import fetch
+    except ImportError:
+        note(rec, "the operator's download files are missing here: pair this server again")
+        return
+    if FORGOTTEN.is_set():
+        return
+    try:
+        progress(rec, "node", "downloading")
+        fetch.install_node(folder, base=base)
+        progress(rec, "node", "ready")
+    except fetch.FetchError as problem:
+        progress(rec, "node", "failed", str(problem))
+        note(rec, "Node could not be downloaded: " + str(problem))
+    except Exception as problem:
+        why = str(problem) or type(problem).__name__
+        progress(rec, "node", "failed", why)
+        note(rec, "Node could not be downloaded: " + why)
+    said = agents.chosen(folder)
+    for name in agents.CHOICE:
+        if FORGOTTEN.is_set():
+            return
+        if not said or not said[name]:
+            continue
+        entry = agents.KNOWN[name]
+        label = agents.copy_of(entry["label"])
+        try:
+            if agents.installed(name, entry, folder=folder) is None:
+                progress(rec, name, "downloading")
+                agents.install(name, entry, folder)
+            progress(rec, name, "ready")
+        except agents.AgentUnavailable as problem:
+            first = str(problem).splitlines()[0] if str(problem) else label + " could not be downloaded."
+            progress(rec, name, "failed", first)
+            note(rec, first)
+        except Exception as problem:
+            first = label + " could not be downloaded: " + (str(problem).splitlines() or [type(problem).__name__])[0] + "."
+            progress(rec, name, "failed", first)
+            note(rec, first)
+
+
+def start_downloads(rec):
+    """On a server: download() on a thread of its own, unless one runs already.
+    True when a download runs now; False when this machine has no pinned Node
+    to download, which no new try would change."""
+    try:
+        import fetch
+        _, sums = fetch.node_pin()
+        if "%s-%s" % fetch.this_machine() not in sums:
+            return False
+    except Exception:
+        return False
+    with DOWNLOADER_LOCK:
+        running = DOWNLOADER["thread"]
+        if running is not None and running.is_alive():
+            return True
+        thread = threading.Thread(target=download, args=(rec,), name="downloads", daemon=True)
+        DOWNLOADER["thread"] = thread
+        thread.start()
+    return True
+
+
+def downloading():
+    """Whether the server's downloads are running now."""
+    with DOWNLOADER_LOCK:
+        running = DOWNLOADER["thread"]
+    return running is not None and running.is_alive()
+
+
+def node_failed():
+    """Why the last download of Node failed here, or None when it did not, or
+    has not run."""
+    with STATE_LOCK:
+        got = dict(DOWNLOADS.get("node") or {})
+    return got.get("why") if got.get("state") == "failed" else None
+
+
+def server_lanes(rec):
+    """On a server: the lanes of its projects (lanes.Lanes, through the agent
+    door, on the downloaded Node), or None when this operator folder is one an
+    earlier pairing put here without the files that run agents."""
+    try:
+        import door as door_module
+        import lanes as lanes_module
+    except ImportError:
+        note(rec, "the files that run agents are missing here: pair this server again")
+        return None
+    door = door_module.Door(rec["board"], rec["server"], files(rec)["secret"], HERE,
+                            note=lambda words: note(rec, words))
+    fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
+    # host: never the Mac app's agent host, whatever FACILITATOR_AGENT_HOST says here; the operator starts
+    # the programs itself, on the downloaded Node
+    return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
+                              host=lambda: None, node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
+                              node_failed=node_failed, fetch=fetch_again)
+
+
+def remove_downloads(folder=None):
+    """node/, agents/ and lanes/ of this operator's folder, removed (the server
+    was forgotten)."""
+    folder = folder or HERE
+    FORGOTTEN.set()
+    held = []
+    try:
+        ends = time.monotonic() + FORGET_WAIT
+        for name in ("node", "agents"):
+            path = folder / name
+            if path.is_symlink() or not path.is_dir():
+                continue
+            try:     # the install lock of fetch.py (node/) and of agents.py (agents/)
+                lock = os.open(str(path / "install.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            except OSError:
+                continue
+            held.append(lock)
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() > ends:
+                        break
+                    time.sleep(0.2)
+        for name in ("node", "agents", "lanes"):
+            path = folder / name
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(str(path), ignore_errors=True)
+    finally:
+        for lock in held:
+            os.close(lock)
 
 
 def read_state(rec):
@@ -126,11 +364,12 @@ def read_state(rec):
     return st if isinstance(st, dict) else {}
 
 
-def holder(rec):
+def holder(rec, which="lock"):
     """The pid of the operator that runs now, or None. Read off the lock, which
     the kernel lets go of however the operator ended, so a stale pid in the file
-    is never taken for a live one."""
-    path = files(rec)["lock"]
+    is never taken for a live one. which="successor" asks the same of the
+    process that waits to replace an operator of an earlier version."""
+    path = files(rec)[which]
     try:
         fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError:
@@ -149,10 +388,10 @@ def holder(rec):
         os.close(fd)
 
 
-def take_lock(rec):
+def take_lock(rec, which="lock"):
     """The lock for this operator, held until the process ends, or None when
     another operator holds it."""
-    fd = os.open(str(files(rec)["lock"]), os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(str(files(rec)[which]), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -165,88 +404,228 @@ def take_lock(rec):
 
 
 
-def read_key(rec):
+def make_secret(path):
+    """A new key shared with the board, in operator.key, for this account alone:
+    made at the first start, and again should it go. "" when it cannot be written."""
+    key = secrets.token_hex(32)
     try:
-        return files(rec)["key"].read_text().strip()
+        private_write(path, key + "\n")
     except OSError:
         return ""
+    return key
 
 
-def run(rec):
-    """The operator itself. On a server it ends when the board refuses its key; on
-    the Mac it never does, since the board makes a new agent key when it is asked
-    to, and the next poll reads it."""
+def run(rec, lanes=None, stopping=None):
+    """The operator itself. On a server it ends when the board says, in an answer
+    it sealed, that it forgot this server; on the Mac it never does: it keeps
+    trying. On both it acts only on answers the board sealed. It also holds the
+    agents it starts (lanes.Lanes, on a server server_lanes), which are ended
+    when it ends, before a forgotten server's downloads are removed. lanes and
+    stopping are for a test that runs it in a thread of its own: its own Lanes,
+    and an event that ends it."""
     mac = bool(rec.get("mac"))
     lock = take_lock(rec)
     if lock is None:
         print("Already running for this account.")
         return 0
-    if not mac and not read_key(rec):
-        note(rec, "no server key here: pair this server again")
-        write_state(rec, False, refused=True)
-        return 1
+    try:
+        if not mac and not read_secret(files(rec)["secret"]):
+            note(rec, "no operator key here: pair this server again")
+            write_state(rec, False, refused=True)
+            return 1
+        if mac:
+            write_state(rec, False)  # says which version runs, for a start that may replace it
+        if mac and lanes is None:
+            import lanes as lanes_module   # a server is not given this file
+            lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
+                                       note=lambda words: note(LIVE["rec"], words),
+                                       host=lambda: LIVE["rec"].get("agent_host"), need_host=True,
+                                       limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+        if not mac and lanes is None:
+            lanes = server_lanes(rec)
+        LIVE["rec"] = rec
+        if lanes is not None:
+            lanes.reload()     # the agents the record says were running, brought back on threads of their own
+            if mac:
+                # the chosen agents' copies a new pin or a cut-off download left missing; on a server the
+                # downloads below do this
+                lanes.finish_installs()
+        forgotten = threading.Event()
+        try:
+            return poll_loop(rec, mac, lanes, stopping, forgotten)
+        finally:
+            if lanes is not None:
+                lanes.close_all()
+            if forgotten.is_set():
+                # the agents are ended first, above, so none works on with what they run on removed under it
+                remove_downloads()
+                DOWNLOADS.clear()
+    finally:
+        os.close(lock)
+
+
+def poll_loop(rec, mac, lanes, stopping, forgotten=None):
+    """Polls until stopping is set, or on a server until the board says, sealed,
+    that it forgot this server: forgotten is then set (when given), and 1 is
+    returned, for run to remove the downloads once the agents are ended."""
+    LIVE["rec"] = rec
     note(rec, "started")
     connected, tries, answers = None, 0, []
+    challenge, again = None, False     # what the next poll proves itself over
+    downloads_started = False    # on a server: the downloads start once, at the first answer that proves its key
 
     def trouble(words, refused=False):
-        nonlocal connected, answers, tries
+        nonlocal connected, answers, tries, challenge, again
         if connected is not False:
             note(rec, words)
             write_state(rec, False, refused=refused)
-        connected, answers = False, []
+        connected, answers, challenge, again = False, [], None, False
         time.sleep(BACKOFF[min(tries, len(BACKOFF) - 1)])
         tries += 1
 
-    while True:
+    while stopping is None or not stopping.is_set():
         if mac:
             # the board's address and key are read afresh: a board that moved
             # to another pair, or made a new key, is found at the next poll
             rec = record() or rec
-        key = read_key(rec)
-        if not key:
-            trouble("no agent key to read yet; trying again")
-            continue
-        url = rec["board"].rstrip("/") + ("/operator/poll" if mac else "/remote/link")
+            LIVE["rec"] = rec
+            key = read_secret(files(rec)["secret"]) or make_secret(files(rec)["secret"])
+            if not key:
+                trouble("the operator's key could not be read or made; trying again")
+                continue
+        else:
+            # the key shared with the board, read afresh: pairing again writes a new one
+            key = read_secret(files(rec)["secret"])
+            if not key:
+                trouble("no operator key to read yet; trying again")
+                continue
+        target = "/operator/poll" if mac else "/remote/link"
+        body = {"answers": answers, "version": VERSION}
         try:
-            status, said = post(url, key, {"answers": answers, "version": VERSION}, HOLD + SLACK)
+            if mac:
+                status, said, proven = sealed_post(rec["board"], target, key, challenge, body, HOLD + SLACK)
+            else:
+                status, said, proven = door_post(rec["board"], target, rec["server"], key, challenge, body,
+                                                 HOLD + SLACK)
         except Unreachable as problem:
             trouble("the board cannot be reached (" + str(problem) + "); trying again")
             continue
+        # nothing in an answer the board did not seal is acted on: a program that took the board's port
+        # while the board was down, or, on a server whose Tailscale is down, whoever holds the Mac's tailnet
+        # address on its network, cannot make this do anything
+        if not proven:
+            trouble(("an answer on the board's port could not be checked as your board's, " if mac else
+                     "an answer at the board's address could not be checked as your board's, ")
+                    + "so nothing in it was done; trying again")
+            continue
+        given = said.get("challenge") if isinstance(said, dict) else None
+        challenge = given if isinstance(given, str) and CHALLENGE_SHAPE.fullmatch(given) else None
+        if status == 401 and challenge is not None and not again:
+            again = True     # the board's first challenge, since it started or since this was away
+            continue
+        again = False
         if status == 401:
-            if mac:
-                trouble("the board turned away the agent key; trying again", refused=True)
-                continue
-            note(rec, "the board no longer knows this server's key: pair this server again")
-            write_state(rec, False, refused=True)
-            return 1
+            if not mac and isinstance(said, dict) and said.get("forgotten") is True:
+                note(rec, "the board no longer knows this server: pair this server again")
+                if read_secret(files(rec)["secret"]) == key and forgotten is not None:
+                    # forgotten, not paired again (a new pairing has written another key by now): the
+                    # download stops between items, and run removes what it brought once the agents end
+                    FORGOTTEN.set()
+                    forgotten.set()
+                write_state(rec, False, refused=True)
+                return 1
+            trouble("the board turned away this operator's proof; trying again", refused=True)
+            continue
         if status != 200 or not isinstance(said, dict):
             trouble("the board answered a poll with " + str(status) + "; trying again")
             continue
         tries = 0
+        if not mac and not downloads_started and not os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS"):
+            downloads_started = True
+            FORGOTTEN.clear()
+            # in the background: the poll must not wait for a download
+            start_downloads(rec)
         if connected is not True:
             note(rec, "connected to the board")
             write_state(rec, True)
         connected = True
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
-        answers = [a for a in (answer(ask) for ask in asks[:ASKS_MAX]) if a is not None]
+        answers = []
+        for ask in asks[:ASKS_MAX]:
+            found = answer(ask)
+            if found is not None:
+                answers.append(found)
+        if lanes is not None:
+            # the agent model setting first, so the starts below take it (lanes.py)
+            if "model" in said:
+                lanes.follow(said.get("model"))
+            # the projects whose agent is to start by itself, in an answer the board sealed alone
+            lanes.want(said.get("wanted"))
+    return 0
+
+
+def outdated(rec, pid):
+    """Whether the operator that runs now, as pid, is of an earlier version than
+    this program: its state says so, or says no version at all, as an operator
+    from before this check (which polled with the board's agent key) wrote it."""
+    st = read_state(rec)
+    return st.get("pid") == pid and st.get("version") != VERSION
+
+
+def end(rec, pid, which="lock"):
+    """The operator pid ended, and the agents it started with it. True once it is gone."""
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
+    while time.monotonic() < ends and holder(rec, which):
+        time.sleep(0.1)
+    return not holder(rec, which)
+
+
+def in_background(rec, word):
+    """This program with a word, in the background in a session of its own, so it
+    outlives the login that started it. Its output goes to the log."""
+    fd = os.open(str(files(rec)["log"]), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        folder = ["--folder", rec["home"]] if rec.get("mac") else []
+        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, word], cwd=rec["home"],
+                         stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True, close_fds=True)
+    finally:
+        os.close(fd)
+
+
+def in_a_turn(rec):
+    """The lanes of this Mac's agents that are in the middle of a turn, from
+    their record (agents.json), which the operator that runs them keeps."""
+    import lanes as lanes_module
+    return lanes_module.mid_turn(rec["home"])
 
 
 def start(rec, quiet=False):
     """The operator in the background, in a session of its own, so it outlives
-    the login that started it."""
+    the login that started it. On the Mac, one of an earlier version that runs is
+    replaced, so the board's restart, which starts the operator, brings in this
+    one: at once when none of its agents is in the middle of a turn, and
+    otherwise left running, with a process of its own (succeed) waiting to
+    replace it once none is, since replacing it ends its agents' turns."""
     pid = holder(rec)
+    if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
+        busy = in_a_turn(rec)
+        if busy:
+            if not holder(rec, "successor"):
+                note(rec, "deferring replacement of outdated operator (pid %d): %d agent(s) mid-turn" % (pid, len(busy)))
+                in_background(rec, "succeed")
+        else:
+            note(rec, "an operator of an earlier version was running; it is replaced")
+            end(rec, pid)
+            pid = holder(rec)
     if pid:
         if not quiet:
             print("Already running. It stays connected to your board in the background.")
         return 0
-    log = files(rec)["log"]
-    fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        folder = ["--folder", rec["home"]] if rec.get("mac") else []
-        subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, "run"], cwd=rec["home"],
-                         stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True, close_fds=True)
-    finally:
-        os.close(fd)
+    in_background(rec, "run")
     ends = time.monotonic() + 5
     while time.monotonic() < ends:
         pid = holder(rec)
@@ -256,29 +635,60 @@ def start(rec, quiet=False):
             return 0
         time.sleep(0.1)
     if not quiet:
-        print("Could not start. The reason may be in " + str(log))
+        print("Could not start. The reason may be in " + str(files(rec)["log"]))
     return 1
 
 
+def succeed(rec):
+    """On the Mac: wait until the operator of an earlier version that runs has no
+    agent in the middle of a turn, end it, and run in its place. One waits at a
+    time. Nothing is done when the operator that runs is not of an earlier
+    version (someone replaced it) or none runs and a stop was asked."""
+    waiting = take_lock(rec, "successor")
+    if waiting is None:
+        return 0
+    try:
+        while True:
+            pid = holder(rec)
+            if not pid or pid < 0:
+                break
+            if not outdated(rec, pid):
+                return 0
+            if not in_a_turn(rec):
+                note(rec, "replacing outdated operator (pid %d): no agent mid-turn" % pid)
+                end(rec, pid)
+                break
+            time.sleep(SUCCEED_POLL)
+    finally:
+        os.close(waiting)
+    return run(rec)
+
+
 def stop(rec):
+    # a replacement still waiting is told to go first, so it cannot start one as this ends
+    waiting = holder(rec, "successor")
+    if waiting and waiting > 0:
+        end(rec, waiting, "successor")
     pid = holder(rec)
     if not pid or pid < 0:
         print("Not running, so there is nothing to stop." if not pid else "It is running, but it could not be found to stop it.")
         return 0 if not pid else 1
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    ends = time.monotonic() + 5
-    while time.monotonic() < ends and holder(rec):
-        time.sleep(0.1)
-    if holder(rec):
+    if not end(rec, pid):
         print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)
     print("Stopped." if rec.get("mac")
           else "Stopped. This server is no longer connected to your board.")
     return 0
+
+
+def node_on_disk():
+    """True when this operator's folder holds the pinned Node, stamp and all."""
+    try:
+        import fetch
+        return fetch.node_program(HERE) is not None
+    except Exception:
+        return False
 
 
 def status(rec):
@@ -294,15 +704,118 @@ def status(rec):
         print("✓ Connected to your board, since " + since + ".")
     else:
         print("⚠ Not connected to your board right now; it keeps trying.")
+    if not rec.get("mac") and st.get("pid") == pid:
+        down = st.get("downloads") if isinstance(st.get("downloads"), dict) else {}
+        for what, label in (("node", "Node 22"), ("claude", "Facilitator's copy of Claude Code"),
+                            ("codex", "Facilitator's copy of Codex")):
+            got = down.get(what)
+            if not isinstance(got, dict):
+                if what == "node":
+                    print("✓ Node 22 is downloaded." if node_on_disk() else "… Node 22 is not downloaded yet.")
+                continue
+            if got.get("state") == "ready":
+                print("✓ " + label + " is downloaded.")
+            elif got.get("state") == "failed":
+                if what == "node":
+                    why = str(got.get("why", ""))
+                    print("⚠ " + label + " could not be downloaded: " + why + ("" if why.endswith(".") else "."))
+                else:
+                    print("⚠ " + str(got.get("why") or label + " could not be downloaded."))
+            else:
+                print("… " + label + " is downloading.")
+    return 0
+
+
+def terminated(signum, frame):
+    raise KeyboardInterrupt
+
+
+def unsigned(answers, folder):
+    """One line for each agent answered y that the person is not signed in to
+    (agents.sign_in_of, the same check a board set up earlier is told by), each
+    saying to sign in and run setup again; none when all are signed in."""
+    import agents
+    lines = []
+    for name in agents.CHOICE:
+        if not answers[name]:
+            continue
+        entry = agents.KNOWN[name]
+        there, why = agents.sign_in_of(name, entry, folder=folder)
+        if there and why is None:
+            continue
+        label = entry["label"]
+        lines.append(why + " Then run setup again." if there else
+                     "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
+    return lines
+
+
+def agents_command(words):
+    """agents --claude y|n --codex y|n --folder DIR: record the answers of
+    setup's two questions in DIR/agents/chosen.json, then download Facilitator's
+    copy of each agent answered y, one after another. Exits 0 when every chosen
+    agent is installed, 1 with the reason when one is not, 2 when the words are
+    not these, or when both answers are n (nothing is written then), and 3 when
+    an agent answered y is not signed in (its own words say so; nothing is
+    written or downloaded then). Each line that stops it starts with a warning
+    sign."""
+    import agents
+    answers, folder, i = {}, None, 0
+    while i < len(words):
+        word = words[i]
+        value = words[i + 1] if i + 1 < len(words) else None
+        if word in ("--claude", "--codex") and value in ("y", "n") and word[2:] not in answers:
+            answers[word[2:]] = value == "y"
+        elif word == "--folder" and value and folder is None:
+            folder = Path(value)
+        else:
+            break
+        i += 2
+    if i < len(words) or set(answers) != {"claude", "codex"} or folder is None:
+        print("usage: agent_operator.py agents --claude y|n --codex y|n --folder DIR")
+        return 2
+    if not any(answers.values()):
+        return 2
+    stops = unsigned(answers, folder)
+    if stops:
+        for line in stops:
+            print("\N{WARNING SIGN} " + line)
+        return 3
+    try:
+        agents.write_chosen(folder, answers)
+    except OSError as problem:
+        print("\N{WARNING SIGN} Could not record the answers: %s." % (problem.strerror or type(problem).__name__))
+        return 1
+    for name in agents.CHOICE:
+        if not answers[name]:
+            continue
+        entry = agents.KNOWN[name]
+        label = agents.copy_of(entry["label"])
+        if agents.installed(name, entry, folder=folder) is not None:
+            print("%s is ready." % label)
+            continue
+        print("Downloading %s." % label)
+        sys.stdout.flush()
+        try:
+            agents.install(name, entry, folder)
+        except agents.AgentUnavailable as refused:
+            first, *rest = str(refused).splitlines() or [""]
+            print("\N{WARNING SIGN} " + first)
+            for line in rest:
+                print("  " + line)
+            return 1
+        print("%s is ready." % label)
     return 0
 
 
 def main(argv):
     global FOLDER
     words = argv[1:]
+    if words[:1] == ["agents"]:
+        return agents_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
-    if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"]):
+    if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \
+            or (words == ["succeed"] and not FOLDER):
         print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
         return 2
     rec = record()
@@ -310,9 +823,12 @@ def main(argv):
         print("Not set up on this Mac yet. Run: facilitator run" if FOLDER
               else "This server is not paired yet. On your Mac, run: facilitator remote pair --name NAME")
         return 1
-    if words[0] == "run":
+    if words[0] in ("run", "succeed"):
+        # stop ends the agents this started, which a bare SIGTERM would leave behind
+        # in sessions of their own
+        signal.signal(signal.SIGTERM, terminated)
         try:
-            return run(rec)
+            return run(rec) if words[0] == "run" else succeed(rec)
         except KeyboardInterrupt:
             return 0
     if words[0] == "start":

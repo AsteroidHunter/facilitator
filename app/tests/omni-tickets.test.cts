@@ -46,13 +46,19 @@ async function api(route: string, options: RequestInit = {}){
 const post = (route: string, body = "") => api(route, { method: "POST", body });
 const state: () => Promise<BoardState> = async () => (await api("/state")).body;
 const lane = (snapshot: BoardState, owner: string) => snapshot.boxes.filter(box => box.owner === owner);
-const FIRST_REPLY = "To start working on this project, connect an agent to it. The agent runs in your " +
-  "terminal and answers every card in this project.\n\n" +
-  "To connect:\n\n" +
-  "1. Open the project's folder in the terminal\n" +
-  "2. Start Claude Code or Codex\n" +
-  "3. Type `/facilitator onboard` in Claude Code, or `$facilitator onboard` in Codex\n\n" +
-  "Once done, start interacting with the agent via the Facilitator!";
+const TIPS = [
+  "Pro-tip: **Command + T** is the niftiest way to create a new card!",
+  "Pro-tip: **Control + Shift + Left and Right arrows** move to the previous or next card, even while you type.",
+  "Pro-tip: **Control + Shift + Backspace** marks a card Done, even while you type.",
+];
+const GREETINGS = [
+  "So, what is {name} all about?",
+  "Hi, how can I help you today?",
+  "Welcome to {name}. What are we building?",
+  "A fresh project. Where would you like to start?",
+  "Hello! Tell me about {name}, and we can get going.",
+];
+const firstReplies = (name: string) => GREETINGS.flatMap(greeting => TIPS.map(tip => greeting.replace("{name}", name) + "\n\n" + tip));
 
 before(async () => {
   outer = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-omni-")));
@@ -130,14 +136,15 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.equal(alphaTwin.status, 200);
   assert.equal(alphaTwin.body.id, "alpha-2", "repeated project creation lost its existing slug semantics");
   snapshot = await state();
+  const names: Record<string, string> = { [alpha.body.id]: "Alpha", [beta.body.id]: "Beta", [alphaTwin.body.id]: "Alpha" };
   for (const owner of [alpha.body.id, beta.body.id, alphaTwin.body.id]){
     const boxes = lane(snapshot, owner);
     assert.equal(boxes.length, 1, `${owner} did not start with exactly one card`);
     assert.equal(boxes[0].title, "Omni Ticket #1");
     assert.match(boxes[0].id, /^m\d+$/, "default Omni card lost the normal id contract");
-    // the steps to connect an agent are its starting reply, which no agent wrote
-    assert.equal(boxes[0].replyFull, FIRST_REPLY);
-    assert.equal(boxes[0].replyShort, FIRST_REPLY);
+    // a greeting and a tip are its starting reply, which no agent wrote
+    assert.ok(firstReplies(names[owner]).includes(boxes[0].replyFull), `${owner} starting reply: ${boxes[0].replyFull}`);
+    assert.equal(boxes[0].replyShort, boxes[0].replyFull);
     assert.equal(boxes[0].replies, 0);
     assert.equal(boxes[0].agentTs, 0);
     assert.equal(boxes[0].state, "new");
@@ -168,7 +175,7 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.equal(lane(snapshot, beta.body.id).length, 1, "restart changed another project lane");
   assert.equal(lane(snapshot, alphaTwin.body.id).length, 1,
     "restart duplicated the repeated project's initial card");
-  assert.equal(lane(snapshot, beta.body.id)[0].replyFull, FIRST_REPLY, "restart changed the starting reply");
+  assert.ok(firstReplies("Beta").includes(lane(snapshot, beta.body.id)[0].replyFull), "restart changed the starting reply");
 });
 
 test("the product asset routes return the exact optimized artwork bytes", async () => {

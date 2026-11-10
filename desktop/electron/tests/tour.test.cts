@@ -325,6 +325,8 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       }, undefined, 10000);
       const project = board.waitForResponse(r => new URL(r.url()).pathname === "/project", { timeout: 10000 });
       await board.locator(".fp-panel [data-a=choose]").click();
+      // the fixture's home has never trusted the folder: Claude Code's trust question comes first
+      await board.locator(".fp-panel [data-a=trust]").click();
       const projectStatus = (await project).status();
       if (projectStatus !== 200) throw new Error("/project answered " + projectStatus);
       // the fixture lives in the temporary folder, which the server reads through its links

@@ -1,0 +1,53 @@
+Web fonts the board's pages are set in, served from this folder (GET /fonts/<file>)
+so no page asks Google for them. Every .woff2 file is the file Google Fonts' own
+server (fonts.gstatic.com) sent for these families on 2026-11-05, unchanged, split by
+script the way Google splits it; each .css sheet holds the @font-face rules Google
+sent for one page's request, with the file's name in place of its address.
+
+Sheets and the pages that load them
+  board.css       Mac board (index.html), phone page (m.html) and its server-down
+                  screen (m-sw.js), onboarding.html: Newsreader, IBM Plex Sans, IBM Plex Mono
+  inter.css       the same three pages: Inter (variable, weights 100 to 900)
+  page.css        the typed page (page.html): Newsreader, IBM Plex Sans 400 to 600, IBM Plex Mono
+  page-inter.css  the typed page: Inter 400, 500, 600, 700
+  The terminal panel (desktop/shared/terminal) keeps its own sheet and copies of the
+  IBM Plex files it uses in desktop/shared/terminal/fonts/, byte for byte the same.
+
+Licences (SIL Open Font License 1.1), from github.com/google/fonts, ofl/<family>/OFL.txt
+  OFL-Inter.txt, OFL-Newsreader.txt, OFL-IBM-Plex.txt (Plex Sans and Plex Mono share it)
+
+Files: SHA-256, name, address it came from
+c6f09ee0e0a24b7c85ecb2a601eb99332f65b1f6b37c31e0bbe73fb307625eca  ibm-plex-mono-400-cyrillic-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F63fjptAgt5VM-kVkqdyU8n1iIq131nj-otFQ.woff2
+7b59d6bf7f8b8408ac28f27d01dca9a890abeae77045d343b1d8ccb089a92e54  ibm-plex-mono-400-cyrillic.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F63fjptAgt5VM-kVkqdyU8n1isq131nj-otFQ.woff2
+f1050dc5317b43434c0aeda599d4624c774ffc162e87a8cf204b949b6a85816d  ibm-plex-mono-400-latin-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F63fjptAgt5VM-kVkqdyU8n1iEq131nj-otFQ.woff2
+c36f509c0a8f9f85f29cb44bc8701d8a9e0b14c499e77a884f789ead7093a7ac  ibm-plex-mono-400-latin.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F63fjptAgt5VM-kVkqdyU8n1i8q131nj-o.woff2
+0a8b854cc18641bd1b8222afa7ec82a75e59bc6501f777744ec87db1b6cd7a2c  ibm-plex-mono-400-vietnamese.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F63fjptAgt5VM-kVkqdyU8n1iAq131nj-otFQ.woff2
+311098be73eac339128f0b5a6e33d72645b6f87488541fdf467c402152d297fd  ibm-plex-mono-500-cyrillic-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3twJwl1FgsAXHNlYzg.woff2
+d524dc8ff6dbf7ed69772f3b2ff4affaf5a89b5762b270e36c3f21da0d4e39f5  ibm-plex-mono-500-cyrillic.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3twJwlRFgsAXHNlYzg.woff2
+77f03e26f981c582bdba3a7abed4baa2d3149211c01366bb3ab3ba7622ec4ae5  ibm-plex-mono-500-latin-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3twJwl5FgsAXHNlYzg.woff2
+a76f53ca6612e7b3828eec2311098675b7f9849ae4169a8bcef6302aec02a6c0  ibm-plex-mono-500-latin.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3twJwlBFgsAXHNk.woff2
+b2529fba93fd07a50ffb8fc3d103eb04b0c298d4f6564d2833c44fde286de7e4  ibm-plex-mono-500-vietnamese.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3twJwl9FgsAXHNlYzg.woff2
+f746246b6b0b641f99d9e26e0bf4e42197bde692126857857f0195a94362d52a  ibm-plex-mono-600-cyrillic-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3vAOwl1FgsAXHNlYzg.woff2
+b814a03d7e57b0626a906f76911b9361d173a1aabc5544c40f72d6a35a1e4940  ibm-plex-mono-600-cyrillic.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3vAOwlRFgsAXHNlYzg.woff2
+1b6b18fd0fd240bc6d5850f4df621484722d4b5d3650ebdd1e3a8bbd81c75854  ibm-plex-mono-600-latin-ext.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3vAOwl5FgsAXHNlYzg.woff2
+ad4580d8cb4b5f627c2d18457656732f7f7b070f7837fbc380e08054157e6f6c  ibm-plex-mono-600-latin.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3vAOwlBFgsAXHNk.woff2
+69744cabbccc9faf77516ce9b744361e1e6be7f8081400006035a153797d2965  ibm-plex-mono-600-vietnamese.woff2  https://fonts.gstatic.com/s/ibmplexmono/v20/-F6qfjptAgt5VM-kVkqdyU8n3vAOwl9FgsAXHNlYzg.woff2
+c01b3de8c8058462caadd044a6b874a9f4d7098d7d71d6c70e6a278096b8640e  ibm-plex-sans-cyrillic-ext.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxTKYbSB4ZhRNU.woff2
+5bac72520e0a9a5669e08b15fa1e15be6f4da74aa0b2d4315a97c11e1465120a  ibm-plex-sans-cyrillic.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxaKYbSB4ZhRNU.woff2
+a29d4e6345cdb7e2b6daabf4961a6dcafcbc7ed1eac26186ca4a004cd32d64d8  ibm-plex-sans-greek.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxdKYbSB4ZhRNU.woff2
+ae1d854fefa1167a79071f1afe01d4d51b60c5840c1be36dd74bd5fe7375b405  ibm-plex-sans-latin-ext.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxQKYbSB4ZhRNU.woff2
+056e4e2459f57a0033c8c9c844ff19d6e42ac8602027803d4345823bcc939818  ibm-plex-sans-latin.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYbSB4Zh.woff2
+526a4dd36c3af41f73a623e852302d8947d7fd4c00ee3026d82ef1f24a412fcd  ibm-plex-sans-vietnamese.woff2  https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxRKYbSB4ZhRNU.woff2
+fccca918fea40089dacadc7045861314d1a6bc91f1f323cc1eeb22ebcdb321b5  inter-cyrillic-ext.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa2JL7W0Q5n-wU.woff2
+aebf2ab4a4ce6810d73c1ac7be7cafb4e5ec4cee2d6db5fb3e09691747ec4bd6  inter-cyrillic.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa0ZL7W0Q5n-wU.woff2
+a2e2c783ca6f9c20486e81e72a279203e86730bbf8f01ff6a5ee9dbd09e1c271  inter-greek-ext.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa2ZL7W0Q5n-wU.woff2
+46dd4cdca58c26ae87cc6927657bf83b2e8abfc39ffd0ab176e301a8d28d22bf  inter-greek.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1pL7W0Q5n-wU.woff2
+a28eb6d3ccb534ae0c94ca999371df024aab60b08c3c8a5720ee9e32fa0faaa2  inter-latin-ext.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa25L7W0Q5n-wU.woff2
+c940764593d0fe5d596be327ca7558855e018039fb78509aa21921fd3644c3e4  inter-latin.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7W0Q5nw.woff2
+8db00ff46c67b22cda8bed865acf7077651cac8d2841d5b40980556b48961931  inter-vietnamese.woff2  https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa2pL7W0Q5n-wU.woff2
+89e1d530cc551a0f1476bac4983b8c3f9d4842e414dc624fcff16e31acf17c35  newsreader-italic-latin-ext.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9XfjOCX1hbuyalUrK439vogqCz_goCYw7oRd6JFYgzbARA_n8IsQ.woff2
+e384e31812c1d580b5ae2217ade8ca5fe9e5135ea9c27423359d00a954c28488  newsreader-italic-latin.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9XfjOCX1hbuyalUrK439vogqCz_goCYw7oRd6JFYYzbARA_n8.woff2
+b2322735d7fe57fae3c4d2246860ea82241ba493f7ed7c0e0394fdcdb2c8b247  newsreader-italic-vietnamese.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9XfjOCX1hbuyalUrK439vogqCz_goCYw7oRd6JFYkzbARA_n8IsQ.woff2
+cbca001188852d514d8654be7ddc97868f039bdf986b926ec5c985c117853cfd  newsreader-normal-latin-ext.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9AfjOCX1hbuyalUrK439DyjIJFJpeBZQ.woff2
+01817351be3edfc1714fe6d60ddea6a22a169a5ebd033b50c7f9495e5d9c386a  newsreader-normal-latin.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9AfjOCX1hbuyalUrK4397yjIJFJpc.woff2
+68ef9a14f1462e2218ecd03c39d26236402ff6a9e78da39ba5591a430a229824  newsreader-normal-vietnamese.woff2  https://fonts.gstatic.com/s/newsreader/v26/cY9AfjOCX1hbuyalUrK439HyjIJFJpeBZQ.woff2

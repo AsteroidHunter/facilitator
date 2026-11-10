@@ -262,3 +262,55 @@ interface PassOptions {
   passWaitMs?: number;
   now?: () => number;
 }
+
+// the agent host (agent-host.js): one agent it runs, as its table names it (the adapter's
+// entry inside the pin folder, the variables the entry adds, and those of them that name a
+// place, which must be inside the pin folder); a request checked, ready to fork; one row of ps
+interface HostAgent {
+  package: string;
+  entry: string;
+  env: string[];
+  inside: string[];
+}
+interface HostStart {
+  agent: string;
+  pin: string;
+  entry: string;
+  cwd: string;
+  env: Record<string, string>;
+}
+interface ProcessRow {
+  pid: number;
+  ppid: number;
+  zombie: boolean;
+}
+// what the host forks with, and the part of electron's UtilityProcess it uses (a test passes a stand-in)
+interface HostForkOptions {
+  cwd: string;
+  env: Record<string, string>;
+  stdio: ["ignore", "pipe", "pipe"];
+  serviceName: string;
+}
+interface HostChild {
+  pid: number | undefined;
+  stdout: NodeJS.ReadableStream | null;
+  stderr: NodeJS.ReadableStream | null;
+  postMessage(message: unknown): void;
+  kill(): boolean;
+  on(event: "spawn", listener: () => void): unknown;
+  on(event: "exit", listener: (code: number) => void): unknown;
+  on(event: "error", listener: (type: string, location: string, report: string) => void): unknown;
+}
+// what the host is given: the board's folder, the home folder, agent-shim.js and the fork; a
+// test also passes its own signals, its own read of the processes, a shorter grace and a socket
+interface AgentHostOptions {
+  board: string;
+  home: string;
+  shim: string;
+  fork: (modulePath: string, args: string[], options: HostForkOptions) => HostChild;
+  log: Logger;
+  kill?: (pid: number, signal: NodeJS.Signals | 0) => void;
+  processes?: () => Promise<ProcessRow[] | null>;
+  graceMs?: number;
+  socket?: string;
+}

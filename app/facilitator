@@ -20,9 +20,7 @@
       or when it already was; when it cannot (Tailscale not connected, say) it
       prints one line saying the phone link is off and why, and the board is
       up all the same. With no password set it does nothing about the bridge.
-      When the board stopped itself after three days unused, run says so
-      first, in one line, once (see stop below). It never touches a lane or
-      an agent; a lane's tmux, instruction and prompt in run.config.json,
+      It never touches a lane or an agent; a lane's tmux, instruction and prompt in run.config.json,
       left from older versions, are not read.
       --dry-run says what it would do, the bridge step included, and does
       nothing.
@@ -61,15 +59,9 @@
       that leaves the server running leaves the bridge as it is. With no
       password set it only notes an active bridge. Touches no lane, no tmux
       session and no saved file. --dry-run says what it would do and does
-      nothing. The board also starts this command itself after three days
-      with no activity, with the from-board mark, and that stop prints
-      nothing anyone reads; the next run or status says
-      "The board stopped itself after three days unused." once. While the
-      Facilitator app runs the board, it never stops itself: quitting the
-      app is how it stops.
+      nothing.
   facilitator status
-      one-line board state, saying when the Facilitator app runs it; on a
-      board that is down after stopping itself, the line saying so first, once
+      one-line board state, saying when the Facilitator app runs it
   facilitator app install
       build the Facilitator Mac app from this checkout's desktop/electron and
       put it in ~/Applications; facilitator run opens it from then on. The app
@@ -154,7 +146,7 @@
   facilitator uninstall [--keep-data | --delete-data]
       remove what install made: the .venv, app/tests/node_modules and the
       generated config files, owned shell command, owned agent-skill links, and
-      the Claude Code status line entry install added. After its banner it
+      the Claude Code status line entry an older install added. After its banner it
       asks whether to keep the board's data in data/ (state.json,
       transcript.jsonl, settings.json, profile.json, run.config.json,
       attachments, magic boxes, logs, the phone sign-in, vapid-key.pem and
@@ -227,6 +219,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -257,17 +250,9 @@ LOG_KEEP = 30   # dated bridge files kept, oldest deleted
 # set by the board on an update it starts when the person says yes to its
 # pop-up (server.py, the update): the update then writes the stage it has
 # reached on lines of their own for the page's progress bar, and its restart
-# opens the app only as cmd_restart says. The board sets it too on the stop
-# it starts after three days unused (server.py, the idle stop)
+# opens the app only as cmd_restart says
 FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
-# the idle mark: set beside the from-board mark on the stop the board starts
-# after three days unused. While the app runs, that stop stops nothing and
-# exits IDLE_HELD (server.py, the idle stop, reads the status and starts the
-# three days again); a board no app holds is stopped as before
-IDLE_STOP_VARIABLE = "FACILITATOR_IDLE_STOP"
-IDLE_STOP = os.environ.get(IDLE_STOP_VARIABLE) == "1"
-IDLE_HELD = 75
 TAILSCALE_STATUS_TIMEOUT = 30
 TAILSCALE_CHANGE_TIMEOUT = 120
 # how long run waits for Tailscale's first answer before it leaves the phone
@@ -563,16 +548,33 @@ def on_app_env():
 # by an app update, a board restart and an app crash, and stopped with the board by
 # Quit and by `facilitator stop`. Its folder is data/operator (for this account
 # alone), holding mac.json (where the board is and where its agent key is), its
-# lock, state and log. It polls the board's own port with the agent key.
+# lock, state and log, and operator.key, which the operator makes and the board
+# reads: the operator polls the board's own port proving it holds that key,
+# without sending it, and acts only on answers the board sealed with it. A start
+# replaces an operator of an earlier version, so restart and run bring in the one
+# on disk, but not while one of its agents is in the middle of a turn: it is
+# replaced once none is. When this board belongs to a Facilitator app that has an
+# agent host, the app runs the agents' programs on its own Node through it, and
+# mac.json names its socket (agent_host, agent_host_socket) on every start,
+# however the operator was started, so an operator started from a terminal with
+# the app closed still uses the app's host once the app is open. A clone with no
+# app, or with an app built before the host came, leaves it out, and its operator
+# starts no agent until a host is named.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
 OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
+AGENT_HOST_PREFIX = "facilitator-"     # the host's socket folder: this and 12 digits of a SHA-256
+AGENT_HOST_MARK = b'"agent-host.js"'     # in a built app's app.asar header, when the app has the host
+ASAR_HEAD = 1024 * 1024                  # bytes of app.asar read for it: the header comes first
 
 
-def operator_command(*words):
+def operator_command(*words, agent_host=None):
     """The operator's own program, run for this Mac's folder, its words and
-    whether it said it worked: (ok, output)."""
+    whether it said it worked: (ok, output). agent_host, when given, is passed
+    as FACILITATOR_AGENT_HOST."""
     env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    if agent_host:
+        env["FACILITATOR_AGENT_HOST"] = str(agent_host)
     try:
         done = subprocess.run([server_python(), "-B", str(OPERATOR_PROGRAM), "--folder", str(OPERATOR_FOLDER), *words],
                               capture_output=True, text=True, timeout=OPERATOR_WAIT, env=env,
@@ -582,13 +584,54 @@ def operator_command(*words):
     return done.returncode == 0, (done.stdout or "").strip()
 
 
-def operator_set_up(port):
-    """data/operator and the file telling the operator where the board is, made
-    for this account alone; written again each time, since the board may have
-    moved to another pair."""
+def app_runs_agents():
+    """Whether this board's app runs the agents itself, through its agent host: a
+    downloaded app's board folder (the app copied it in), or a checkout whose
+    installed app (data/desktop-app.json names a bundle that is there) was built
+    with the host, its app.asar listing agent-host.js. An app built before the
+    host came leaves the operator starting the agents' programs itself until it
+    is built again (facilitator restart does, when the app's code changed)."""
+    if app_layout():
+        return True
+    bundle = (read_desktop_app() or {}).get("bundle")
+    if not (isinstance(bundle, str) and bundle and os.path.isdir(os.path.join(bundle, "Contents", "MacOS"))):
+        return False
+    try:
+        with open(os.path.join(bundle, "Contents", "Resources", "app.asar"), "rb") as f:
+            return AGENT_HOST_MARK in f.read(ASAR_HEAD)
+    except OSError:
+        return False
+
+
+def agent_host_socket():
+    """The socket the app's agent host listens on for this board, worked out as
+    the app works it out (desktop/electron/ts/agent-host.ts, socketFor):
+    agent-host.sock in a folder of this account's alone under macOS's per-user
+    temporary folder (getconf DARWIN_USER_TEMP_DIR, else TMPDIR), named after the
+    real path of data/operator, so the path stays short enough for a socket."""
+    try:
+        named = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+                               timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        named = ""
+    root = named if named.startswith("/") else tempfile.gettempdir()
+    digest = hashlib.sha256(os.path.realpath(str(OPERATOR_FOLDER)).encode("utf-8")).hexdigest()[:12]
+    return os.path.join(root, AGENT_HOST_PREFIX + digest, "agent-host.sock")
+
+
+def operator_set_up(port, agent_host=None):
+    """data/operator and the file telling the operator where the board is and,
+    when the board's app runs the agents (app_runs_agents, or the app's guard
+    names its host), where the app's agent host listens; made for this account
+    alone and written again each time, since the board may have moved to another
+    pair."""
     OPERATOR_FOLDER.mkdir(mode=0o700, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
-    record = json.dumps({"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}) + "\n"
+    fields = {"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}
+    host = agent_host or (agent_host_socket() if app_runs_agents() else None)
+    if host:
+        fields["agent_host"] = str(host)
+    record = json.dumps(fields) + "\n"
     target = OPERATOR_FOLDER / "mac.json"
     tmp = target.with_name("mac.json.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -597,14 +640,17 @@ def operator_set_up(port):
     os.replace(tmp, target)
 
 
-def start_operator(port):
+def start_operator(port, agent_host=None):
     """The operator running for the board on this port: one that runs already is
-    left as it is and finds the board's address afresh. True when it runs."""
+    left as it is and finds the board's address afresh, unless it is of an
+    earlier version, which is replaced once none of its agents is in the middle
+    of a turn. agent_host is the app's agent host, which the app's guard names.
+    True when it runs."""
     try:
-        operator_set_up(port)
+        operator_set_up(port, agent_host)
     except OSError:
         return False
-    return operator_command("start", "--quiet")[0]
+    return operator_command("start", "--quiet", agent_host=agent_host)[0]
 
 
 def stop_operator():
@@ -625,7 +671,7 @@ def start_server():
     because the server writes its own dated file and that file is the only
     place its output belongs. The mark of an update the board started stays
     with that update and is not handed to the board it starts."""
-    env = {k: v for k, v in os.environ.items() if k not in (FROM_BOARD_VARIABLE, IDLE_STOP_VARIABLE)}
+    env = {k: v for k, v in os.environ.items() if k != FROM_BOARD_VARIABLE}
     return subprocess.Popen([server_python(), str(HERE / "server.py")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True, env=env)
@@ -1988,27 +2034,6 @@ def new_window_pass(drop=None):
     return value
 
 
-# --- the idle stop: a board the Facilitator app does not run -----------------
-# The board stops itself after three days with no activity (server.py, the
-# idle stop) and writes this marker before it starts the stop; run and status
-# say so once and take it away, and every start of the board takes away one
-# still there. While the app runs the board, cmd_stop holds that stop
-# (IDLE_HELD): quitting the app is how the board stops.
-IDLE_STOP_MARK = DATA / "idle-stop.json"
-IDLE_STOP_LINE = "The board stopped itself after three days unused."
-
-
-def idle_stop_note():
-    """The line saying the board stopped itself, when it did, and never twice:
-    the marker is taken away as it is read, and one that cannot be taken away
-    is not said, since it would then be said every time."""
-    try:
-        IDLE_STOP_MARK.unlink()
-    except OSError:
-        return None
-    return IDLE_STOP_LINE
-
-
 def cmd_run(args):
     """The app, or the server, and nothing about any lane or agent. A real run says
     the board is up and, with no app installed, how to install it, since only
@@ -2016,16 +2041,14 @@ def cmd_run(args):
     board that had to move to a free pair gets one line more saying so, and
     the phone's link is pointed at the new pair with it. On a checkout with a
     phone password the link is then left on, silently when it is, and in one
-    line when it cannot be. A board that stopped itself after three days
-    unused is said first, once, before the board starts."""
+    line when it cannot be."""
     cfg = load_config()
     check_lanes(cfg)
     dry = "--dry-run" in args
-    if not dry:
-        # read before the board starts, since a start takes the marker away
-        said = idle_stop_note()
-        if said:
-            print(said)
+    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
+    # onto APP_PYTHON before anything starts the board on it; one a running
+    # board is on is left to restart
+    lift_env(dry)
     # on a Mac with this checkout's app installed, the app runs the board, and it is
     # the only window the board has on the Mac
     app = desktop_app()
@@ -2137,6 +2160,12 @@ def cmd_restart(args):
     if app["installed"]:
         app_looked_at = True
         app = bring_in_new_copy(app, int(port), dry)
+    # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
+    # onto APP_PYTHON next, built while the board still runs and put in place
+    # once the board is stopped, so the restart starts it on the new one. It
+    # comes after the app's step, so a new copy of the app takes over a board
+    # still running on the .venv it was started from
+    lift_env(dry, stop=True)
     # after the app's rebuild, which names its own stage, if one happened
     stage("restarting")
     if app["running"]:
@@ -2189,6 +2218,10 @@ def cmd_restart(args):
     if refusal:
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
+    # one that runs finds the board again by itself; one of an earlier version is
+    # replaced, as the app's restart does through its guard
+    if OPERATOR_PROGRAM.is_file() and not start_operator(port):
+        print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
 
     # on the Mac only the app shows the board, and it is not running here (a
     # running one restarted the board itself above), so nothing shows it now
@@ -2284,9 +2317,7 @@ def cmd_stop(args):
     """End this board's server, through the app while it runs. Nothing here
     touches a lane, a tmux session or a saved file. On a checkout with a phone
     password the phone link is taken off last, once the server is gone, and
-    left alone when the stop was refused. The stop the board starts itself
-    after three days unused, with the from-board mark, leaves out the
-    phone-link note, which nobody would read. Unknown words are refused rather
+    left alone when the stop was refused. Unknown words are refused rather
     than ignored."""
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
@@ -2297,8 +2328,6 @@ def cmd_stop(args):
     # app's own terminal that would end the very shell, so it says how instead
     app = desktop_app()
     if app["running"]:
-        if IDLE_STOP and FROM_BOARD:
-            sys.exit(IDLE_HELD)
         if os.environ.get("TERM_PROGRAM") == "Facilitator":
             sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
         if "--dry-run" in args:
@@ -2364,16 +2393,14 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    # the board's own idle stop ends it too, since only facilitator run brings that
-    # board back, and run starts it again; nobody reads that stop's output
-    if stop_operator() and not FROM_BOARD:
+    if stop_operator():
         print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)
         if said:
             print(said)
-    elif owner is not None and not FROM_BOARD:
+    elif owner is not None:
         try:
             note = bridge_note(port)
         except Exception:
@@ -2393,9 +2420,6 @@ def cmd_status():
     if st is REFUSED:
         sys.exit(f"server: {refused_line(cfg['port'])}")
     if st is None:
-        said = idle_stop_note()
-        if said:
-            print(said, flush=True)
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
         f"{ow}: " + ("attached" if st["listening"][ow]
@@ -2530,6 +2554,15 @@ that server again, with a newer skill. list shows each server and whether it
 is connected; remove forgets a server on this Mac."""
 
 
+# what the pairing line has python3 run on the server before anything else:
+# the setup program curl fetched runs only when its SHA-256 is the one the Mac
+# printed after it, so whoever else may answer at the Mac's tailnet address
+# runs nothing there. python3 works it out, as shasum and sha256sum are not on
+# every system
+PAIR_CHECK = ("import sys,hashlib as h;s=sys.stdin.buffer.read();h.sha256(s).hexdigest()==sys.argv.pop() "
+              "or sys.exit('The setup program did not match the one on your Mac, so nothing was run.');exec(s)")
+
+
 def board_call(method, route, timeout=5):
     """One local call to the board's own port: (status, answer), or (None,
     None) when nothing answers there."""
@@ -2565,6 +2598,10 @@ def remote_pair(words):
                          "Restart it with facilitator restart, then pair again.", blank=False))
     if status != 200 or not isinstance(said, dict) or not isinstance(said.get("code"), str):
         sys.exit(problem(f"The board gave no pairing code: {(said or {}).get('error', status)}.", blank=False))
+    setup = said.get("setup")
+    if not isinstance(setup, str) or not re.fullmatch(r"[0-9a-f]{64}", setup):
+        sys.exit(problem("The running board is older than this command.",
+                         "Restart it with facilitator restart, then pair again.", blank=False))
     addresses = [a for a in said.get("addresses") or [] if isinstance(a, str)]
     if not addresses:
         sys.exit(problem("The board is not listening on the tailnet yet.",
@@ -2574,7 +2611,7 @@ def remote_pair(words):
     url = f"http://{v4[0] if v4 else '[' + addresses[0] + ']'}:{said['port']}"
     print("On the server, logged in there yourself, run this line and paste the code when it asks:")
     print()
-    print(f"  curl -fsS --noproxy '*' {url}/remote/setup | python3 - {url}")
+    print(f"  curl -fsS --noproxy '*' {url}/remote/setup | python3 -c \"{PAIR_CHECK}\" {url} {setup}")
     print()
     print(f"Pairing code: {said['code']}   (works once, for {said.get('minutes', 10)} minutes)")
     print()
@@ -2612,6 +2649,9 @@ def remote_list():
         else:
             state = "not connected, " + heard_words(s.get("heard"))
         print(f"{s['name']}  {state}")
+        if running and s.get("outdated"):
+            # its operator is too old to start the agents of its projects (operator_link.runs_agents)
+            print(f"  Pair it again so its agents start by themselves: facilitator remote pair --name {shlex.quote(s['name'])}")
     if running and isinstance(door, dict) and not door.get("open"):
         print("⚠ The board is not listening on the tailnet, so no server can reach it: is Tailscale on?")
 
@@ -2627,8 +2667,9 @@ def remote_remove(named):
     status, said = board_call("POST", "/remote/forget?" + urlencode({"server": hit["id"]}))
     if status is None:
         # the board is down, so the file is the only record, and the board
-        # drops that server's keys when it starts
-        store.save_servers([s for s in servers if s is not hit])
+        # drops that server's keys when it starts; the server's operator is
+        # told it was forgotten, in an answer the board seals, once it polls
+        store.drop_server(hit["id"])
         ok(f"Removed {hit['name']}. It can no longer reach this board.")
         skipped("The board is not running; it starts without that server.")
     elif status == 200:
@@ -3253,19 +3294,22 @@ def follow_bridge(requested, port):
 # Neither ever removes this folder, and uninstall never
 # stops a running server: it refuses while one is up and says so.
 MIN_PYTHON = (3, 9)     # the floor this command runs on: the python3 macOS ships
-APP_PYTHON = "3.14"     # the one Python .venv is built on, which the board is tested on;
-                        # keep in step with MANAGED_PYTHON in install.sh
-UV_MIN = (0, 9, 0)      # the first uv that installs Python 3.14.0 rather than a release
-                        # candidate; keep in step with UV_MIN in install.sh
+APP_PYTHON = "3.14.10"  # the one Python .venv is built on, which the board is tested on,
+                        # and the oldest 3.14 a .venv may stay on: 3.14.10 is the first
+                        # whose ssl module distrusts the compromised eMudhra CA keys
+                        # (CVE-2026-115557). Keep in step with MANAGED_PYTHON in
+                        # install.sh and the floor in server.py
+UV_MIN = (0, 13, 6)     # the first uv that installs Python 3.14.10; keep in step with
+                        # UV_MIN in install.sh
 UV_HOME_BINS = ("~/.local/bin/uv", "~/.cargo/bin/uv")
 HELD_LINES = 10         # how many of a failed step's own last lines are shown;
                         # keep in step with HELD_LINES in install.sh
 # uv's own installer, locked to one release: it is run only when the file that
 # comes back has exactly this fingerprint. Move both together, here and in
 # install.sh, and take the fingerprint from a download of that exact address.
-UV_PIN = "0.12.22"
+UV_PIN = "0.13.7"
 UV_INSTALL_URL = f"https://astral.sh/uv/{UV_PIN}/install.sh"
-UV_INSTALL_SHA256 = "58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390"
+UV_INSTALL_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4"
 TESTS_DIR = HERE / "tests"
 INSTALL_RECORD = DATA / ".facilitator-install.json"
 # what install may make, by the names its record has always used; where each
@@ -3283,7 +3327,7 @@ UNINSTALL_HELP = """usage: facilitator uninstall [--keep-data | --delete-data]
 
 Remove what install made: data/.venv, app/tests/node_modules, generated
 config, owned command and agent-skill links, and the Claude Code status line
-entry install added. It also removes what facilitator app install made: the
+entry an older install added. It also removes what facilitator app install made: the
 Facilitator app, when it was built from this folder, and on every uninstall
 its build files in desktop/electron (node_modules, .cache and out). Never
 removes this folder or stops a running server. Quit the Facilitator app
@@ -3334,15 +3378,23 @@ def check_python():
 def find_uv():
     """The uv command: PATH first, then the two places uv's own installer puts
     it, so a uv installed here on a past run is found even when it never went
-    onto PATH."""
-    found = shutil.which("uv")
-    if found:
-        return found
+    onto PATH. When there are several, the first new enough to install Python
+    APP_PYTHON, so the one installed here wins over a too old one on PATH
+    (Homebrew's, which cannot update itself); with none new enough, the first."""
+    found = []
+    on_path = shutil.which("uv")
+    if on_path:
+        found.append(on_path)
     for candidate in UV_HOME_BINS:
         path = os.path.expanduser(candidate)
-        if os.access(path, os.X_OK):
-            return path
-    return None
+        if os.access(path, os.X_OK) and path not in found:
+            found.append(path)
+    if len(found) > 1:
+        for uv in found:
+            have = uv_version(uv)
+            if have is not None and have >= UV_MIN:
+                return uv
+    return found[0] if found else None
 
 
 def uv_installer_env(folder):
@@ -3364,20 +3416,25 @@ def uv_installer_env(folder):
     return env
 
 
-def install_uv():
+def install_uv(old=None):
     """Install uv and return its path, or stop. uv's own installer from
     astral.sh is the only way: locked to UV_PIN and run only when it has the
     expected fingerprint, into the home folder and told not to touch any shell
     profile. Under Rosetta it asks the Mac, not uname, and installs the uv
     built for Apple silicon. uv is required; there is no fallback to a plain
-    venv."""
+    venv. old names a uv already here that is too old, which is left as it
+    is."""
     if not shutil.which("curl"):
         sys.exit(problem("curl is needed to fetch the uv installer.",
                          "Install uv yourself, then run ./install.sh again."))
     global _after_intro
     _after_intro = False
-    print("uv is not installed. Installing it with the astral.sh installer")
-    print("into your home.")
+    if old:
+        print(f"{old} is too old to install Python {APP_PYTHON}.")
+        print(f"Installing uv {UV_PIN} with the astral.sh installer into your home.")
+    else:
+        print("uv is not installed. Installing it with the astral.sh installer")
+        print("into your home.")
     with tempfile.TemporaryDirectory() as folder:
         env = uv_installer_env(folder)
         if env is None:
@@ -3418,13 +3475,19 @@ def uv_version(uv):
 
 def ensure_uv(quiet=False):
     """The uv command, found or installed, and new enough to install Python
-    APP_PYTHON. An older one stops the run in one line: it is the tester's own
-    tool, so it is theirs to upgrade, and nothing has been changed yet."""
+    APP_PYTHON. With none here, or only one too old (or that cannot say its
+    version), uv's own installer puts UV_PIN in the home folder and that one is
+    used; the old one is left as it is, since Homebrew's cannot update itself.
+    One still too old after that stops the run in one line."""
     uv = find_uv()
-    installed = not uv
+    have = uv_version(uv) if uv else None
+    installed = have is None or have < UV_MIN
     if installed:
-        uv = install_uv()
-    have = uv_version(uv)
+        old = None
+        if uv:
+            old = f"uv {'.'.join(str(part) for part in have)}" if have else f"The uv at {uv}, whose version could not be read,"
+        uv = install_uv(old)
+        have = uv_version(uv)
     if have is None or have < UV_MIN:
         need = ".".join(str(part) for part in UV_MIN)
         which = f"uv {'.'.join(str(part) for part in have)}" if have else f"The uv at {uv}, whose version could not be read,"
@@ -3464,14 +3527,15 @@ def run_held(argv, cwd=DATA, env=None):
                           text=True, errors="replace", env=env)
 
 
-def env_python():
-    """The Python .venv is built on, as "3.14", read from .venv/pyvenv.cfg
-    without running anything. None when .venv/bin/python3 cannot be run (no
-    file, or a link whose Python was removed) or the file names no version."""
-    if not os.access(VENV_PYTHON, os.X_OK):
+def env_python(venv=VENV):
+    """The Python .venv (or the environment given) is built on, as "3.14.10",
+    read from its pyvenv.cfg without running anything; a file that names no
+    patch reads as patch 0. None when its bin/python3 cannot be run (no file,
+    or a link whose Python was removed) or the file names no version."""
+    if not os.access(venv / "bin" / "python3", os.X_OK):
         return None
     try:
-        lines = (VENV / "pyvenv.cfg").read_text().splitlines()
+        lines = (venv / "pyvenv.cfg").read_text().splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     for line in lines:
@@ -3479,8 +3543,19 @@ def env_python():
         if key.strip() in ("version_info", "version"):
             parts = value.strip().split(".")
             if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-                return f"{int(parts[0])}.{int(parts[1])}"
+                patch = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                return f"{int(parts[0])}.{int(parts[1])}.{patch}"
     return None
+
+
+def env_python_kept(have):
+    """Whether a .venv on that Python, as env_python reads it, may stay: the
+    minor APP_PYTHON names, at APP_PYTHON's patch or newer."""
+    if have is None:
+        return False
+    numbers = tuple(int(part) for part in have.split("."))
+    floor = tuple(int(part) for part in APP_PYTHON.split("."))
+    return numbers[:2] == floor[:2] and numbers >= floor
 
 
 # set once ensure_env has stopped this folder's board to rebuild .venv, so a
@@ -3553,7 +3628,7 @@ def build_env(uv, have, quiet):
                          *held_lines("uv", done.stdout, done.stderr),
                          "See the output above, then run ./install.sh again."))
     got = env_python()
-    if got != APP_PYTHON:
+    if not env_python_kept(got):
         made = f"on Python {got}" if got else "but its Python could not be read"
         sys.exit(problem(f"uv made .venv {made}, not on Python {APP_PYTHON}.",
                          "See the output above, then run ./install.sh again."))
@@ -3562,10 +3637,19 @@ def build_env(uv, have, quiet):
     return stopped
 
 
+# what every sync adds so the tools that build a package from source are
+# checked too: http-ece comes as source only, and building it fetches
+# setuptools, which --require-hashes does not cover. build-constraints.txt pins
+# each such tool with its fingerprints and says why
+BUILD_PINS = ("--require-build-hashes", "--build-constraints", str(HERE / "build-constraints.txt"))
+
+
 def ensure_env(uv, quiet=False):
     """Make .venv stand on Python APP_PYTHON with the pinned packages in it,
-    each file checked against the fingerprint requirements.txt gives it, so
-    nothing unlisted or changed goes in. A .venv already on it is kept; one that is missing, broken or on any other
+    each file checked against the fingerprint requirements.txt gives it (and
+    each build tool against build-constraints.txt), so nothing unlisted or
+    changed goes in. A .venv already on it, or on a newer
+    3.14, is kept; one that is missing, broken, on an older 3.14 or on any other
     Python is built again, so every checkout runs the Python the board is tested
     on. The sync runs either way because it is idempotent and is how a changed
     requirements file is picked up. quiet prints nothing unless a step fails or
@@ -3575,12 +3659,12 @@ def ensure_env(uv, quiet=False):
     make_data()
     have = env_python()
     stopped = False
-    if have == APP_PYTHON:
+    if env_python_kept(have):
         if not quiet:
-            ok(f"Environment found in .venv (Python {APP_PYTHON}).")
+            ok(f"Environment found in .venv (Python {have}).")
     else:
         stopped = build_env(uv, have, quiet)
-    done = run_held([uv, "pip", "sync", "--require-hashes", "--python", ".venv/bin/python",
+    done = run_held([uv, "pip", "sync", "--require-hashes", *BUILD_PINS, "--python", ".venv/bin/python",
                      str(HERE / "requirements.txt")])
     if done.returncode != 0:
         sys.exit(problem("uv could not sync requirements.txt.",
@@ -3589,6 +3673,98 @@ def ensure_env(uv, quiet=False):
     if not quiet:
         ok("Packages installed.")
     return stopped
+
+
+# where lift_env builds the new .venv, and where the old one goes for the moment
+# of the swap; named as install's own records are, so uninstall never takes a
+# leftover one for the board's data
+VENV_NEW = DATA / ".facilitator-venv-new"
+VENV_OLD = DATA / ".facilitator-venv-old"
+
+
+def lift_env(dry=False, stop=False):
+    """Before run or restart starts the board: a .venv on a 3.14 older than
+    APP_PYTHON (the server warns on one) is built again on APP_PYTHON, the
+    way install builds it, but beside the old one, while the board still runs,
+    and put in its place only once it is complete. With stop (restart) this
+    folder's board is stopped just before that, as install stops it
+    (stop_for_rebuild), and restart then starts it on the new one: once .venv
+    points at the new Python, neither this command nor the app can tell a
+    server still running on the old one is this folder's, so nothing could
+    stop or take it over. run, which does not restart a running board, leaves
+    the .venv of one that runs to restart. When the build fails, the old .venv
+    is left as it was, one line says so, and the board starts on it as before.
+    A .venv on any other Python, or a link, is left to install."""
+    have = env_python()
+    if (have is None or VENV.is_symlink() or env_python_kept(have)
+            or have.split(".")[:2] != APP_PYTHON.split(".")[:2]):
+        return
+    if not stop and board_on_env() is not None:
+        return
+    if dry:
+        print(f"env: would rebuild .venv on Python {APP_PYTHON}: it is on Python {have}")
+        return
+    print(f"Rebuilding .venv on Python {APP_PYTHON}: it was on Python {have}.")
+    why = build_beside(stop)
+    if why:
+        print(f"⚠ The board starts on Python {have} for now: {why}. Run ./install.sh to rebuild .venv.")
+        return
+    ok(f"Python {APP_PYTHON} environment ready.")
+
+
+def first_said(stop, fallback):
+    """The first line of what a step stopped with, as part of a sentence: it
+    follows a colon, so it starts lowercase."""
+    said = str(stop.code or "").strip().splitlines()
+    if not said:
+        return fallback
+    line = said[0].lstrip("⚠ ").rstrip(".")
+    return line[:1].lower() + line[1:]
+
+
+def build_beside(stop=False):
+    """lift_env's build: None once the new environment is in .venv's place,
+    else what stopped it, with the new one taken away and .venv untouched.
+    With stop, this folder's board is stopped once the new one is complete
+    and before it goes in."""
+    try:
+        uv = ensure_uv(quiet=True)
+    except SystemExit as refused:
+        return first_said(refused, "uv could not be made ready")
+    shutil.rmtree(VENV_NEW, ignore_errors=True)
+    for argv, said in (
+            ([uv, "python", "install", "--no-bin", APP_PYTHON], f"uv could not install Python {APP_PYTHON}"),
+            ([uv, "venv", "--relocatable", "--managed-python", "--python", APP_PYTHON, VENV_NEW.name],
+             "uv could not create the new .venv"),
+            ([uv, "pip", "sync", "--require-hashes", *BUILD_PINS, "--python", f"{VENV_NEW.name}/bin/python",
+              str(HERE / "requirements.txt")], "uv could not sync requirements.txt")):
+        if run_held(argv).returncode != 0:
+            shutil.rmtree(VENV_NEW, ignore_errors=True)
+            return said
+    got = env_python(VENV_NEW)
+    if not env_python_kept(got):
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f"uv made it on Python {got}" if got else "uv made it, but its Python could not be read"
+    if stop:
+        try:
+            stop_for_rebuild()
+        except SystemExit as refused:
+            shutil.rmtree(VENV_NEW, ignore_errors=True)
+            return first_said(refused, "the board could not be stopped")
+    shutil.rmtree(VENV_OLD, ignore_errors=True)
+    try:
+        os.rename(VENV, VENV_OLD)
+    except OSError as e:
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f".venv could not be moved aside ({e.strerror})"
+    try:
+        os.rename(VENV_NEW, VENV)
+    except OSError as e:
+        os.rename(VENV_OLD, VENV)
+        shutil.rmtree(VENV_NEW, ignore_errors=True)
+        return f"the new .venv could not be put in place ({e.strerror})"
+    shutil.rmtree(VENV_OLD, ignore_errors=True)
+    return None
 
 
 def ensure_config():
@@ -4101,35 +4277,39 @@ Bring this checkout up to date. Stops, changing nothing, when the checkout has
 uncommitted changes, is not on a branch, or has no upstream. Fetches that
 upstream and moves forward only (a fast-forward), and only as far as the newest
 commit on its first-parent line signed by a key in app/update-signers, as that
-file stands in the version installed here; a signed commit's own list counts
-for the commits after it. Newer commits that are not signed wait for the next
-signed one. When the upstream has a newer version and nothing newer is signed,
-it stops and changes nothing. The check needs git 2.34 or newer. Then runs the
-pulled code's update steps. On a checkout from before data/, they first move
-the board's files into data/, once: everything is backed up into data/backups,
-copied and checked by checksum, and the old copies are removed only after the
-board, started again on the new code, shows every card it had. The board cannot
-start until the move is done; running facilitator update again finishes a move
-that was cut off. Then they sync the .venv to requirements.txt, and run each
-numbered step in app/updates/ that has not run here yet. A .venv that is
-missing, broken or not on Python 3.14 is built again on it first; that needs uv
-0.9.0 or newer, and an older uv stops the update with one line. A board running
-on the old .venv is stopped before the rebuild and started again after.
-Otherwise restarts the board only when it is running and the pull changed the
-board's own code (a Python file in app/ or a requirements file) or update steps
-ran; when only pages changed, the board keeps running and a reload shows them."""
+file stands in the version installed here. A signed commit is taken, and its
+own list counts for the commits after it, only when every change to that list
+since the last commit taken was made in a commit signed by a listed key, so a
+key added by an unsigned commit, even inside a signed merge, never counts.
+Newer commits that are not signed wait for the next signed one. When the
+upstream has a newer version and nothing newer is signed, it stops and changes
+nothing. The check needs git 2.34 or newer. Then runs the pulled code's update
+steps. On a checkout from before data/, they first move the board's files into
+data/, once: everything is backed up into data/backups, copied and checked by
+checksum, and the old copies are removed only after the board, started again on
+the new code, shows every card it had. The board cannot start until the move is
+done; running facilitator update again finishes a move that was cut off. Then
+they sync the .venv to requirements.txt, and run each numbered step in
+app/updates/ that has not run here yet. A .venv that is missing, broken or not
+on Python 3.14 is built again on it first; that needs uv 0.9.0 or newer, and an
+older uv stops the update with one line. A board running on the old .venv is
+stopped before the rebuild and started again after. Otherwise restarts the
+board only when it is running and the pull changed the board's own code (a
+Python file in app/ or a requirements file) or update steps ran; when only
+pages changed, the board keeps running and a reload shows them."""
 
 
-def run_git(*args, env=None):
-    """One git command in this checkout with its output captured. On a Mac
-    without Apple's developer tools /usr/bin/git is a stand-in that opens a
-    window, so it counts as missing (mac_tools.py)."""
+def run_git(*args, env=None, given=None):
+    """One git command in this checkout with its output captured, and given
+    as its standard input when there is any. On a Mac without Apple's
+    developer tools /usr/bin/git is a stand-in that opens a window, so it
+    counts as missing (mac_tools.py)."""
     import mac_tools
     git = mac_tools.real_git()
     if git is None:
         raise FileNotFoundError("git")
     return subprocess.run([git, "-C", str(CLONE), *args], capture_output=True,
-                          text=True, errors="replace", env=env)
+                          text=True, errors="replace", env=env, input=given)
 
 
 def stage(name):
@@ -4243,12 +4423,42 @@ def version_at(commit):
     return found.group(1).strip() if found else None
 
 
+def list_kept_signed(last, commit, check):
+    """Whether the signers file in that commit came there only through
+    commits signed by a key on the list in force, counting from last, the
+    commit taken before it, whose file is that list. Walking the commits after
+    last, parents first, a commit's file is trusted when it is the list in
+    force, when a parent after last has the same file and it was trusted
+    there, or, when no parent has the same file and so the commit made it,
+    when the commit is signed by a key on the list in force (check: git's
+    settings for verify-commit). A parent from before last hands on only the
+    list in force. So a key an unsigned commit added stays untrusted in every
+    commit that keeps it, a signed merge among them."""
+    walked = [row.split() for row in run_git("rev-list", "--topo-order", "--reverse", "--parents",
+                                               commit, f"^{last}").stdout.splitlines()]
+    named = sorted({last, *(c for row in walked for c in row)})
+    found = run_git("cat-file", "--batch-check=%(objectname)", given="".join(f"{c}:{SIGNERS}\n" for c in named))
+    rows = found.stdout.splitlines()
+    if found.returncode != 0 or len(rows) != len(named):
+        return False
+    files = {c: None if row.endswith(" missing") else row for c, row in zip(named, rows)}
+    trusted = {}
+    for made, *parents in walked:
+        kept = [p for p in parents if files[p] == files[made]]
+        trusted[made] = (files[made] == files[last] or any(trusted.get(p, False) for p in kept)
+                         or (not kept and run_git(*check, "verify-commit", made).returncode == 0))
+    return trusted.get(commit, False)
+
+
 def newest_signed(before, tip, signers, keygen):
     """Walk the first-parent line from this checkout's commit to the tip,
     oldest first, keeping only commits this checkout can move forward to. A
-    commit signed by a key on the list in force is taken, and its own list is
-    in force for the commits after it: so the list changes only through a
-    commit a listed key signed, and a key taken off is refused from there on.
+    commit signed by a key on the list in force is taken when its own list is
+    that list or came to it only through commits a key on that list signed
+    (list_kept_signed), and its own list is then in force for the commits
+    after it: so the list changes only through a commit a listed key signed,
+    never through an unsigned one a signed merge brings in, and a key taken
+    off is refused from there on.
     Every setting that could change git's answer is fixed here (SSH signatures
     only, checked by ssh-keygen against a copy of the list, nothing revoked but
     by leaving the list, any trust level), so the person's own git settings
@@ -4266,11 +4476,21 @@ def newest_signed(before, tip, signers, keygen):
                  f"gpg.ssh.revocationFile={revoked}", "gpg.minTrustLevel=undefined",
                  "gpg.openpgp.program=false", "gpg.x509.program=false"]
         check = [word for setting in fixed for word in ("-c", setting)]
+        force, last = signers, before
         for place, commit in enumerate(line):
             if run_git(*check, "verify-commit", commit).returncode == 0:
-                taken, waiting = commit, len(line) - place - 1
-                listed.write_text(signers_at(commit))
+                own = signers_at(commit)
+                if own == force or list_kept_signed(last, commit, check):
+                    taken, waiting, last, force = commit, len(line) - place - 1, commit, own
+                    listed.write_text(own)
     return taken, waiting
+
+
+def find_keygen():
+    """The ssh-keygen git checks signatures with (never run by this code
+    itself), or None."""
+    keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else shutil.which("ssh-keygen")
+    return keygen
 
 
 def waiting_line(count, upstream):
@@ -4314,7 +4534,7 @@ def pull_forward(remote, upstream):
         sys.exit(problem(f"git {found[0] if found else '(unknown version)'} cannot check signed "
                          "updates: Facilitator needs git 2.34 or newer.",
                          "Update git, then run facilitator update again. Nothing was changed."))
-    keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else shutil.which("ssh-keygen")
+    keygen = find_keygen()
     if not keygen:
         sys.exit(problem("ssh-keygen was not found, so the update cannot be checked.",
                          "Nothing was changed."))
@@ -4336,6 +4556,66 @@ def pull_forward(remote, upstream):
     if waiting:
         skipped(waiting_line(waiting, upstream))
     return before, after
+
+
+def release_base(commit, tag):
+    """The commit whose signers list is in force for a release: the newest
+    earlier version tag that is an ancestor of the commit, or, for the first
+    release, the commit's first parent."""
+    listed = run_git("tag", "--list", "v[0-9]*", "--merged", commit, "--sort=-version:refname").stdout.split()
+    for name in listed:
+        if name == tag:
+            continue
+        found = run_git("rev-parse", "--verify", "-q", f"{name}^{{commit}}").stdout.strip()
+        if found and found != commit:
+            return found, name
+    parent = run_git("rev-parse", "--verify", "-q", f"{commit}^1").stdout.strip()
+    return parent, None
+
+
+def cmd_release_check(args):
+    """The internal `_release-check <commit> [--tag <tag>]`, for the release job
+    on GitHub: exit 0 and one JSON line only when that commit is one a release
+    key signed, judged as `facilitator update` judges it (newest_signed) against
+    the list the previous release tag holds, so a key added by an unsigned
+    commit, or by the commit itself, signs nothing; and, with --tag, when the tag
+    is vMAJOR.MINOR.PATCH and equals the version label in that commit."""
+    words = args[1:]
+    tag = None
+    if "--tag" in words:
+        at = words.index("--tag")
+        tag = words[at + 1] if at + 1 < len(words) else ""
+        words = words[:at] + words[at + 2:]
+    if len(words) != 1:
+        sys.exit("usage: facilitator _release-check <commit> [--tag <tag>]")
+    commit = run_git("rev-parse", "--verify", "-q", f"{words[0]}^{{commit}}").stdout.strip()
+
+    def refuse(reason):
+        print(json.dumps({"ok": False, "reason": reason}))
+        sys.exit(1)
+
+    if not commit:
+        refuse(f"{words[0]} is not a commit here")
+    label = version_at(commit)
+    if tag is not None:
+        if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            refuse(f"{tag!r} is not a version tag (vMAJOR.MINOR.PATCH)")
+        if label != tag:
+            refuse(f"tag {tag} does not equal the version label {label} in {commit[:12]}")
+    base, base_tag = release_base(commit, tag)
+    if not base:
+        refuse("the commit has no earlier commit whose signers list could judge it")
+    signers = signers_at(base)
+    if not lists_a_key(signers):
+        refuse(f"no release signing key is listed in {SIGNERS} at {base[:12]}")
+    keygen = find_keygen()
+    if not keygen:
+        refuse("ssh-keygen was not found")
+    taken, _ = newest_signed(base, commit, signers, keygen)
+    if taken != commit:
+        refuse(f"{commit[:12]} is not signed by a key listed at {base[:12]}"
+               " or is not on the first-parent line from there")
+    print(json.dumps({"ok": True, "commit": commit, "version": label, "base": base, "base_tag": base_tag}))
 
 
 def cmd_update(args):
@@ -4514,206 +4794,21 @@ def say_move(kind, *words):
         ok("Moved .venv into data/.")
 
 
-def old_statusline_pattern(old):
-    """Matches the old script's path as a word of a command, so another
-    checkout's path, or a longer file name after it, is not taken for it."""
-    return re.compile(r"(?<![\w./~-])" + re.escape(str(old)) + r"(?![\w./-])")
-
-
-def rewrite_command_literal(raw, old, new):
-    """raw, the JSON string literal of a status line command, with only the old
-    script's path changed to the new one; None when the command does not run
-    the old script. The literal is edited in place when the path is written out
-    plainly in it, so everything else in it stays as it was."""
-    pattern = old_statusline_pattern(old)
-    command = json.loads(raw)
-    if not isinstance(command, str) or not pattern.search(command):
-        return None
-    changed = pattern.sub(lambda found: str(new), command)
-    for ascii_only in (True, False):
-        spelled_old = json.dumps(str(old), ensure_ascii=ascii_only)[1:-1]
-        spelled_new = json.dumps(str(new), ensure_ascii=ascii_only)[1:-1]
-        edited = re.sub(r"(?<![\w./~-])" + re.escape(spelled_old) + r"(?![\w./-])",
-                        lambda found: spelled_new, raw)
-        if edited != raw and json.loads(edited) == changed:
-            return edited
-    return json.dumps(changed, ensure_ascii=False)
-
-
-def back_up_settings(settings):
-    """A copy of the settings file in data/backups, beside the move's own
-    backups, private like them; its name. Nothing reads or removes it."""
-    import data_folder
-    backups = DATA / data_folder.BACKUPS
-    backups.mkdir(mode=0o700, parents=True, exist_ok=True)
-    stem = "claude-settings-before-statusline-move-" + time.strftime("%Y%m%d-%H%M%S")
-    name, count = stem + ".json", 0
-    while (backups / name).exists() or (backups / name).is_symlink():
-        count += 1
-        name = f"{stem}-{count}.json"
-    content = Path(os.path.realpath(settings)).read_bytes()
-    descriptor = os.open(backups / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as out:
-        out.write(content)
-    if (backups / name).read_bytes() != content:
-        raise OSError("the backup copy does not match")
-    return name
-
-
-def fix_statusline_file(settings, old, new):
-    """Change the old script's path in the status line command of settings to
-    the new one, after backing the file up, and say so. Returns "fixed", "none"
-    when there is nothing to change, or "hint" when the file names the old path
-    and could not be changed, with the file as it was."""
+def statusline_retire(old, clone):
+    """The move's status line step: the Claude Code status line entry the old
+    folder's install added, which ran its claude-statusline.py, is taken out,
+    or the status line it was wrapped around given back, as uninstall does
+    (shell_integration.statusline_uninstall, with the record the move copied
+    into data/, which names the old folder's script), and one with no record
+    that runs that script in the plain form it was run in, as one added by
+    hand does (statusline_unrecorded); the home page's limits come from the
+    agents the operator starts. An entry it cannot take out is left as it is.
+    Prints nothing and says nothing."""
     import shell_integration
-    try:
-        text = shell_integration.read_settings(settings)
-    except (OSError, ValueError):
-        # not JSON, or not readable: it is only worth a word if it names the path
-        try:
-            named = str(old) in settings.read_bytes().decode("utf-8", "replace")
-        except OSError:
-            named = False
-        return "hint" if named else "none"
-    if text is None:
-        return "none"
-    try:
-        _, span = shell_integration.statusline_spans(text)
-        edited = None if span is None else rewrite_command_literal(text[span[0]:span[1]], old, new)
-    except ValueError:
-        return "none"
-    if edited is None:
-        return "none"
-    try:
-        name = back_up_settings(settings)
-        shell_integration.write_settings(settings, text[:span[0]] + edited + text[span[1]:])
-    except OSError:
-        return "hint"
-    ok(f"Changed the status line command in {settings} to run {new}. "
-       f"The file before is in data/backups/{name}.")
-    return "fixed"
-
-
-def update_statusline_record(old, new):
-    """The status line record, with the old script's path changed to the new
-    one wherever it holds it, once the settings file it names shows the new
-    entry, so uninstall still finds the entry as install wrote it."""
-    import shell_integration
-    try:
-        record = shell_integration.statusline_record()
-        if record is None:
-            return
-        pattern = old_statusline_pattern(old)
-        entry = dict(record["entry"])
-        command = entry.get("command")
-        if record["script"] != str(old) and not (isinstance(command, str) and pattern.search(command)):
-            return
-        if isinstance(command, str):
-            entry["command"] = pattern.sub(lambda found: str(new), command)
-        swapped = dict(record, entry=entry)
-        if record["script"] == str(old):
-            swapped["script"] = str(new)
-        text = shell_integration.read_settings(Path(record["settings"]))
-        whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
-        if whole is None or json.loads(text[whole[0]:whole[1]]) != entry:
-            return
-        temporary = shell_integration.STATUSLINE_RECORD.with_suffix(".tmp")
-        temporary.write_text(json.dumps(swapped, indent=2) + "\n")
-        os.replace(temporary, shell_integration.STATUSLINE_RECORD)
-    except (OSError, ValueError):
-        return
-
-
-def statusline_fix():
-    """Keep Claude Code's status line running after the script moved into
-    app/. A status line command that runs this checkout's old
-    <checkout>/claude-statusline.py gets only that path changed, in Claude
-    Code's settings and in the file the status line record names; any other
-    command is left alone. When a file cannot be changed, say how to by hand."""
-    import shell_integration
-    root = os.environ.get("CLAUDE_CONFIG_DIR")
-    files = [(Path(root).expanduser() if root else Path.home() / ".claude") / "settings.json"]
-    try:
-        record = shell_integration.statusline_record()
-    except (OSError, ValueError):
-        record = None
-    if record:
-        files.insert(0, Path(record["settings"]))
-    old, new = CLONE / "claude-statusline.py", HERE / "claude-statusline.py"
-    seen = set()
-    for settings in files:
-        key = os.path.realpath(settings)
-        if key in seen:
-            continue
-        seen.add(key)
-        if fix_statusline_file(settings, old, new) == "hint":
-            print(f"Claude Code's status line still runs {old}, which is now {new}.")
-            print(f"Change it in {settings} so the home page's limits stay current.")
-    update_statusline_record(old, new)
-
-
-def statusline_repoint(old, clone):
-    """The move's status line step: a status line command that runs the old
-    folder's script (at its top, or in its app/) and its Python is changed to run
-    this folder's, in Claude Code's settings and in the record the move copied
-    into data/, each file backed up first. Any other command is left alone.
-    Prints nothing; answers the settings files that still name the old folder,
-    for the caller to say."""
-    import shell_integration
-    root = os.environ.get("CLAUDE_CONFIG_DIR")
-    files = [(Path(root).expanduser() if root else Path.home() / ".claude") / "settings.json"]
-    # the record the move copied names the old script, so it is read as plain JSON
-    record = None
-    try:
-        record = json.loads(shell_integration.STATUSLINE_RECORD.read_text())
-        files.insert(0, Path(record["settings"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        record = None
-    new_script = HERE / "claude-statusline.py"
-    pairs = [(Path(old) / "app" / "claude-statusline.py", new_script),
-             (Path(old) / "claude-statusline.py", new_script),
-             (Path(old) / "data" / ".venv" / "bin" / "python3", clone / "data" / ".venv" / "bin" / "python3")]
-    left, seen = [], set()
-    for settings in files:
-        key = os.path.realpath(settings)
-        if key in seen:
-            continue
-        seen.add(key)
-        with contextlib.redirect_stdout(io.StringIO()):
-            results = [fix_statusline_file(settings, a, b) for a, b in pairs]
-        # a file that could not be changed, or that still names the old folder after the
-        # rewrite (a form of the command the rewrite does not know), is told to the person
-        still = "hint" in results
-        try:
-            text = shell_integration.read_settings(settings)
-            whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
-            still = still or (whole is not None and str(old) in text[whole[0]:whole[1]])
-        except (OSError, ValueError):
-            pass
-        if still:
-            left.append(str(settings))
-    if isinstance(record, dict) and isinstance(record.get("entry"), dict):
-        entry = dict(record["entry"])
-        command = entry.get("command")
-        if isinstance(command, str):
-            for a, b in pairs:
-                command = old_statusline_pattern(a).sub(lambda found: str(b), command)
-            entry["command"] = command
-        swapped = dict(record, entry=entry)
-        for a, b in pairs[:2]:
-            if swapped.get("script") == str(a):
-                swapped["script"] = str(b)
-        if swapped != record:
-            try:
-                text = shell_integration.read_settings(Path(record["settings"]))
-                whole, _ = shell_integration.statusline_spans(text) if text is not None else (None, None)
-                if whole is not None and json.loads(text[whole[0]:whole[1]]) == entry:
-                    temporary = shell_integration.STATUSLINE_RECORD.with_suffix(".tmp")
-                    temporary.write_text(json.dumps(swapped, indent=2) + "\n")
-                    os.replace(temporary, shell_integration.STATUSLINE_RECORD)
-            except (OSError, ValueError):
-                left.append(str(record["settings"]))
-    return list(dict.fromkeys(left))
+    scripts = (Path(old) / "app" / "claude-statusline.py", Path(old) / "claude-statusline.py")
+    with contextlib.redirect_stdout(io.StringIO()):
+        shell_integration.statusline_uninstall(scripts=scripts)
+        shell_integration.statusline_unrecorded(scripts=scripts)
 
 
 def cmd_move_from(args):
@@ -4724,13 +4819,11 @@ def cmd_move_from(args):
     if len(args) != 2:
         sys.exit("usage: facilitator _move-from <old folder>")
     try:
-        record = app_move.move_from(args[1], CLONE, statusline=statusline_repoint)
+        app_move.move_from(args[1], CLONE, statusline=statusline_retire)
     except app_move.Refused as refused:
         print(refused.headline, file=sys.stderr)
         sys.exit(refused.code)
     print(MOVED_LINE)
-    for settings in record.get("statusline_not_changed", []):
-        print(STATUSLINE_LEFT_LINE.format(settings=settings, script=HERE / "claude-statusline.py"))
 
 
 def cmd_move_check(args):
@@ -4739,10 +4832,8 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
-# drafts, shown by the app's setup after a board was moved in
-STATUSLINE_LEFT_LINE = ("Claude Code's status line in {settings} still runs the old folder. "
-                        "Change it to run {script}, or the old folder keeps being written to.")
-MOVED_LINE = "Your cards and settings are now in the Facilitator app."
+# a draft, shown by the app's setup after a board was moved in
+MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
 
 def move_data(number):
@@ -4757,7 +4848,6 @@ def move_data(number):
     if where == "pending":
         print("The board's files are in data/. The old copies are removed once the\n"
               "board shows your cards from there.\n")
-        statusline_fix()
         return {"shown": True, "finish": True, "stopped": False, "running_before": None}
     print("The board's files move into data/ in this folder, once. Everything is\n"
           "backed up first, every copy is checked, and nothing old is removed\n"
@@ -4788,7 +4878,6 @@ def move_data(number):
             sys.exit(problem(f"The move into data/ stopped part way: {why}.", "Nothing old was removed.",
                              f"{then}: it carries on from here."))
         sys.exit(problem(f"The move into data/ did not start: {why}.", f"Nothing was moved. {then}."))
-    statusline_fix()
     return {"shown": True, "finish": True, "stopped": stopped, "running_before": stopped}
 
 
@@ -4984,6 +5073,106 @@ def bring_in_app_after_pull(pulled):
     return False
 
 
+SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+class Spinner:
+    """One line, a frame and a label, redrawn in place until stop, which clears
+    the whole line. Only on a terminal: elsewhere it prints the plain line once, so
+    a pipe or a log still shows the download starting."""
+
+    def __init__(self, label):
+        self.label = label
+        self.live = sys.stdout.isatty()
+        self.done = threading.Event()
+        self.thread = None
+
+    def start(self):
+        if self.live:
+            self.draw(0)
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+        else:
+            print(self.label + ".", flush=True)
+
+    def draw(self, n):
+        sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
+        sys.stdout.flush()
+
+    def run(self):
+        n = 1
+        while not self.done.wait(0.1):
+            self.draw(n)
+            n += 1
+
+    def stop(self):
+        if self.live:
+            self.done.set()
+            self.thread.join()
+            sys.stdout.write("\r\033[2K")
+            sys.stdout.flush()
+            self.live = False
+
+
+def cmd_agents(args):
+    """Setup's download of Facilitator's own copies of Claude Code and Codex, for
+    the agents the person answered y to (_agents --claude y|n --codex y|n). It
+    runs the operator's own `agents` command for data/operator and shows what it
+    says as it comes: its lines that a copy is ready get the installer's tick, a
+    line that starts with the warning sign is shown as a stop on standard error.
+    Exits 0 when every chosen copy is ready and 1 when setup has to stop, 130 on
+    Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
+    again."""
+    words = args[1:]
+    if (len(words) != 4 or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
+            or words[0] == words[2] or any(a not in ("y", "n") for a in (words[1], words[3]))):
+        sys.exit("usage: facilitator _agents --claude y|n --codex y|n")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    OPERATOR_FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(OPERATOR_FOLDER, 0o700)
+    env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    try:
+        child = subprocess.Popen([server_python(), "-B", str(OPERATOR_PROGRAM), "agents", *words,
+                                  "--folder", str(OPERATOR_FOLDER)],
+                                 stdout=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
+    except OSError as why:
+        sys.exit(problem("Could not start the download of the agent copies: %s." % (why.strerror or type(why).__name__)))
+    stopped = False
+    spinner = None
+    try:
+        for line in child.stdout:
+            line = line.rstrip("\n")
+            if spinner is not None:
+                spinner.stop()
+                spinner = None
+            if line.startswith("Downloading ") and line.endswith("."):
+                # one line while it downloads, which the next line replaces
+                spinner = Spinner(line[:-1])
+                spinner.start()
+                continue
+            if line.startswith("\N{WARNING SIGN} "):
+                stopped = True
+                print(line, file=sys.stderr)
+            elif line.endswith(" is ready."):
+                ok(line)
+            else:
+                print(line)
+        code = child.wait()
+    except KeyboardInterrupt:
+        if spinner is not None:
+            spinner.stop()
+        child.terminate()
+        child.wait()
+        raise
+    if spinner is not None:
+        spinner.stop()
+    if code != 0:
+        if not stopped:
+            print("\N{WARNING SIGN} The download of the agent copies did not finish.", file=sys.stderr)
+        sys.exit(1)
+
+
 def installer_step(step, *args, **kwargs):
     """Run one step that install.sh hands to this command. Ctrl+C ends it
     quietly with the interrupted exit status, not a traceback; install.sh's own
@@ -5000,7 +5189,7 @@ def installer_step(step, *args, **kwargs):
 # seed.json beside the real cards. Only update, which does the move, and help
 # go ahead.
 GUARDED = frozenset({"run", "restart", "stop", "status", "magic", "bridge", "password",
-                     "_password-setup", "_install", "uninstall", "remote", "app"})
+                     "_password-setup", "_install", "_agents", "uninstall", "remote", "app"})
 
 
 # the commands that start a board here; with this folder's board moved into the
@@ -5051,6 +5240,8 @@ def main():
         installer_step(cmd_password, args, installer=True)
     elif cmd == "_install" and os.environ.get("FACILITATOR_INTERNAL_INSTALL") == "1":
         installer_step(cmd_install, args)
+    elif cmd == "_agents" and os.environ.get("FACILITATOR_INTERNAL_INSTALL") == "1":
+        installer_step(cmd_agents, args)
     elif cmd == "uninstall":
         cmd_uninstall(args)
     elif cmd == "app":
@@ -5059,6 +5250,8 @@ def main():
         cmd_update(args)
     elif cmd == "_move-from":
         cmd_move_from(args)
+    elif cmd == "_release-check":
+        cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":

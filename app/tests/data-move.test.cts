@@ -109,10 +109,10 @@ function script(file: string, text: string) {
 // and its package sync does nothing; it says a version new enough
 const FAKE_UV = `#!/bin/sh
 case "$1" in
-  --version) echo "uv 0.11.18 (fake)" ;;
+  --version) echo "uv 0.13.7 (fake)" ;;
   venv)
     mkdir -p .venv/bin
-    printf 'home = /fake\\nversion_info = 3.14.0\\n' > .venv/pyvenv.cfg
+    printf 'home = /fake\\nversion_info = 3.14.10\\n' > .venv/pyvenv.cfg
     printf '#!/bin/sh\\nexec "%s" "$@"\\n' ${JSON.stringify(PYTHON)} > .venv/bin/python3
     cp .venv/bin/python3 .venv/bin/python
     chmod +x .venv/bin/python .venv/bin/python3 ;;
@@ -246,7 +246,7 @@ function fillOldBoard(w: DataMoveWorld) {
   fs.mkdirSync(path.join(w.user, "tests", "__pycache__"), { recursive: true });
   fs.writeFileSync(path.join(w.user, "tests", "__pycache__", "test_profile.cpython-314.pyc"), "bytecode");
   fs.mkdirSync(path.join(w.user, ".venv", "bin"), { recursive: true });
-  fs.writeFileSync(path.join(w.user, ".venv", "pyvenv.cfg"), "home = /fake\nversion_info = 3.14.0\n");
+  fs.writeFileSync(path.join(w.user, ".venv", "pyvenv.cfg"), "home = /fake\nversion_info = 3.14.10\n");
   script(path.join(w.user, ".venv", "bin", "python3"), `#!/bin/sh\nexec ${JSON.stringify(PYTHON)} "$@"\n`);
   fs.copyFileSync(path.join(w.user, ".venv", "bin", "python3"), path.join(w.user, ".venv", "bin", "python"));
 }
@@ -436,7 +436,7 @@ test("an older checkout with its board running moves every file into data/ throu
   process.kill(newBoardPid(w), "SIGTERM");
 });
 
-test("the move points Claude Code's status line at app/ and a second update leaves it alone", async () => {
+test("an update takes out the status line an older install added, as uninstall does, saying nothing, and a second one leaves it", async () => {
   const w = await makeWorld();
   fillOldBoard(w);
   // what an older install left: the status line, wrapped around another command, and its record at the top
@@ -449,26 +449,24 @@ test("the move points Claude Code's status line at app/ and a second update leav
   fs.writeFileSync(path.join(w.user, ".facilitator-statusline.json"), JSON.stringify(
     { version: 1, settings, script: oldScript, created: false, original: JSON.stringify("echo mine"), entry }, null, 2) + "\n");
   w.pushNew();
+  // the update step that retires it, as the checkout ships it
+  const step = "0001-retire-the-claude-status-line.py";
+  fs.copyFileSync(path.join(ROOT, "updates", step), path.join(w.dev, "app", "updates", step));
+  w.git(w.dev, "add", "-A");
+  w.git(w.dev, "commit", "-qm", "The step that retires the status line");
+  w.git(w.dev, "push", "-q", "origin", "main");
 
   const res = await w.update();
   assert.equal(res.code, 0, res.stdout + res.stderr);
-  const newScript = path.join(w.user, "app", "claude-statusline.py");
-  const lines = res.stdout.split("\n").filter(line => /status line/i.test(line));
-  assert.equal(lines.length, 1, res.stdout);
-  assert.match(lines[0], new RegExp(`^✓ Changed the status line command in ${settings} to run ${newScript}\\. The file before is in data/backups/claude-settings-before-statusline-move-\\d{8}-\\d{6}\\.json\\.$`));
-  assert.equal(fs.readFileSync(settings, "utf8"), written.split(oldScript).join(newScript));
-  const backups = fs.readdirSync(path.join(w.data, "backups")).filter(name => name.endsWith(".json"));
-  assert.equal(backups.length, 1);
-  assert.equal(fs.readFileSync(path.join(w.data, "backups", backups[0]), "utf8"), written);
-  const record = JSON.parse(fs.readFileSync(path.join(w.data, ".facilitator-statusline.json"), "utf8"));
-  assert.equal(record.script, newScript);
-  assert.equal(record.entry.command, `python3 ${newScript} 'echo mine'`);
-  assert.equal(record.original, JSON.stringify("echo mine"));
+  assert.match(res.stdout, new RegExp(`Running ${step.replace(/\./g, "\\.")}\\.`));
+  assert.doesNotMatch(res.stdout, /status line/i);
+  assert.equal(fs.readFileSync(settings, "utf8"), written.split(JSON.stringify(entry.command)).join(JSON.stringify("echo mine")));
+  assert.equal(fs.existsSync(path.join(w.data, ".facilitator-statusline.json")), false);
 
   const again = await w.update();
   assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.doesNotMatch(again.stdout, /status line/i);
-  assert.equal(fs.readFileSync(settings, "utf8"), written.split(oldScript).join(newScript));
+  assert.equal(fs.readFileSync(settings, "utf8"), written.split(JSON.stringify(entry.command)).join(JSON.stringify("echo mine")));
 });
 
 for (const point of ["backup", "copy", "before-record"]) {

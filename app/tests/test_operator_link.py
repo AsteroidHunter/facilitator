@@ -13,9 +13,13 @@ board asks a server's link and the answers it takes back.
             starts with the board
   pairing   a code works once, runs out, is refused when wrong, and ten wrong
             codes in a minute shut pairing for the rest of it; a refused body
-            leaves the code alone; no code is made without a name from the
-            Mac, the host name a server sends is never its name, and pairing
-            a name again keeps its record and replaces its key
+            leaves the code alone; the code is proven over a challenge good
+            once, for a pairing alone, for its minute, and for that call, body
+            and nonce; the answer is sealed with the code and this pairing's
+            key exchange, and both sides make the same proof, keys and stream;
+            no code is made without a name from the Mac, the host name a
+            server sends is never its name, and pairing a name again keeps
+            its record and replaces its key
   link      a question reaches a poll and its answer comes back; a server that
             is not connected, a question past its time and a question that is
             not one of the three are refused; an answer not in the picker's
@@ -28,8 +32,10 @@ board asks a server's link and the answers it takes back.
 """
 
 import asyncio
+import importlib.util
 import json
 import os
+import secrets
 import shutil
 import socket
 import stat
@@ -44,6 +50,11 @@ HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent))
 import operator_link  # noqa: E402
+
+# the setup program, as the server runs it, for its half of a pairing
+_spec = importlib.util.spec_from_file_location("pair_under_test", HERE.parent / "agent_operator" / "pair.py")
+PAIR = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PAIR)
 
 
 def scratch(prefix):
@@ -179,9 +190,17 @@ class Fade(unittest.TestCase):
         self.assertEqual(ch.state(1001.0), {"name": "lab", "up": False, "faded": False})
         self.assertFalse(ch.state(1029.9)["faded"])
         self.assertTrue(ch.state(1030.0)["faded"])
-        # a poll held is up, however long
-        ch.heard, ch.held, ch.seen = True, 1, 2000.0
+        # a poll held is up, however long (its operator one that starts agents, so not to be paired again)
+        ch.heard, ch.held, ch.seen, ch.version = True, 1, 2000.0, str(operator_link.AGENTS_VERSION)
+        ch.proven = True
         self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
+        # a link of before the operator, an operator too old to start agents, or one whose poll did not
+        # prove itself, is to be paired again
+        for old, proven in ((None, True), (str(operator_link.AGENTS_VERSION - 1), True),
+                            (str(operator_link.AGENTS_VERSION), False)):
+            ch.version, ch.proven = old, proven
+            self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False, "outdated": True})
+        ch.version, ch.proven = str(operator_link.AGENTS_VERSION), True
         # one that ended is up for GRACE more, then down, then faded at 30
         ch.held, ch.seen = 0, 3000.0
         self.assertTrue(ch.state(3000.0 + operator_link.GRACE - 0.1)["up"])
@@ -236,10 +255,30 @@ class Board(unittest.TestCase):
 class Pairing(Board):
     ASKED = {"host": "bob.example.org", "home": "/home/you", "top": "/data/home/you"}
 
+    def trade(self, typed, asked=None, raw=None, challenge=None, nonce=None, target="/remote/pair"):
+        """A pairing as the setup program makes it, against the board's Remote:
+        (status, the answer opened when it is 200, else as given). What the call
+        carried, (said, nonce, raw), is kept in self.last."""
+        challenge = challenge or self.remote.pair_challenge()["challenge"]
+        nonce = nonce or secrets.token_hex(16)
+        mine = 2 + secrets.randbelow((PAIR.DH_P - 1) // 2 - 2)
+        half = "%0512x" % pow(PAIR.DH_G, mine, PAIR.DH_P)
+        if raw is None:
+            raw = json.dumps({**(self.ASKED if asked is None else asked), "share": half}).encode()
+        said = challenge + " " + PAIR.pairing_proof(PAIR.code_key(typed), challenge, nonce, "POST", target, raw)
+        self.last = (said, nonce, raw)
+        status, answer = self.remote.pair(said, nonce, raw)
+        if status != 200:
+            return status, answer
+        self.sealed = answer
+        plain = PAIR.opened(PAIR.code_key(typed), mine, challenge, nonce, half, answer)
+        self.assertIsNotNone(plain, "the answer does not open with the code")
+        return status, json.loads(plain)
+
     def test_a_code_works_once(self):
         code = self.remote.new_code("bench")
         self.assertRegex(code, r"^[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{4}$")
-        status, said = self.remote.pair(code.lower().replace("-", " "), self.ASKED)   # however it is typed
+        status, said = self.trade(code.lower().replace("-", " "))   # however it is typed
         self.assertEqual(status, 200, said)
         self.assertEqual((said["server"], said["name"]), ("bench", "bench"))
         self.assertEqual(self.remote.server_of_key(said["key"])["id"], "bench")
@@ -248,32 +287,101 @@ class Pairing(Board):
         self.assertNotIn(said["key"], saved)
         rec = next(s for s in self.remote.store.servers() if s["id"] == "bench")
         self.assertEqual((rec["home"], rec["top"]), ("/home/you", "/data/home/you"))
-        self.assertEqual(self.remote.pair(code, self.ASKED)[0], 401)
+        # used: refused over a new challenge too
+        self.assertEqual(self.trade(code)[0], 401)
 
     def test_a_wrong_or_spent_code_is_refused(self):
-        self.assertEqual(self.remote.pair("", self.ASKED)[0], 401)
-        self.assertEqual(self.remote.pair("AAAA-BBBB-CCCC", self.ASKED)[0], 401)
+        self.assertEqual(self.trade("")[0], 401)
+        self.assertEqual(self.trade("AAAA-BBBB-CCCC")[0], 401)
         code = self.remote.new_code("bench")
         for entry in self.remote._codes.values():
             entry["ends"] = time.monotonic() - 1   # its ten minutes are over
-        self.assertEqual(self.remote.pair(code, self.ASKED)[0], 401)
+        status, said = self.trade(code)
+        self.assertEqual(status, 401)
+        self.assertIn("has run out", said["error"])
+        self.assertEqual(self.remote._codes, {})
 
     def test_ten_wrong_codes_shut_pairing_for_the_minute(self):
         code = self.remote.new_code("bench")
         for _ in range(operator_link.PAIR_TRIES):
-            self.assertEqual(self.remote.pair("WRONG-CODE-HERE", self.ASKED)[0], 401)
-        status, said = self.remote.pair(code, self.ASKED)
+            self.assertEqual(self.trade("WRONG-CODE-HERE")[0], 401)
+        status, said = self.trade(code)
         self.assertEqual(status, 429)
         self.assertIn("wait a minute", said["error"])
         self.remote._wrong = [t - 61 for t in self.remote._wrong]
-        self.assertEqual(self.remote.pair(code, self.ASKED)[0], 200)   # the code was never spent
+        self.assertEqual(self.trade(code)[0], 200)   # the code was never spent
 
     def test_a_refused_body_leaves_the_code(self):
         code = self.remote.new_code("bench")
-        for bad in (None, [], {"home": "home/you", "top": "/x"}, {"home": "/h"}, {"home": "/h\n", "top": "/h"}):
+        good = {"home": "/h", "top": "/h", "share": "%0512x" % pow(2, 12345, operator_link.DH_P)}
+        for bad in (None, [], {"home": "home/you", "top": "/x"}, {"home": "/h"}, {"home": "/h\n", "top": "/h"},
+                    {**good, "share": None}, {**good, "share": "00"}, {**good, "share": "0" * 511 + "1"},
+                    {**good, "share": "%0512x" % (operator_link.DH_P - 1)}, {**good, "share": "F" * 512}):
             with self.subTest(body=bad):
-                self.assertEqual(self.remote.pair(code, bad)[0], 400)
-        self.assertEqual(self.remote.pair(code, self.ASKED)[0], 200)
+                self.assertEqual(self.trade(code, raw=json.dumps(bad).encode())[0], 400)
+        self.assertEqual(self.trade(code, raw=b"[")[0], 400)
+        self.assertEqual(self.trade(code)[0], 200)
+        self.assertEqual(self.remote._wrong, [])
+
+    def test_a_proof_is_good_once_for_its_own_call_and_challenge(self):
+        code = self.remote.new_code("bench")
+        # a challenge that is not one the board made for a pairing (the Mac operator's, a server's, one
+        # with another mark) or one past its minute is turned away with a new one, and no code is checked
+        challenge = self.remote.pair_challenge()["challenge"]
+        made, _, mark = challenge.rpartition(".")
+        old = "%d.%s" % (int(time.monotonic()) - int(operator_link.CHALLENGE_LIFE) - 2, secrets.token_hex(16))
+        for other in (self.remote.mac_challenge(), self.remote.mac_challenge("lab"),
+                      made + "." + ("0" if mark[0] != "0" else "1") + mark[1:],
+                      old + "." + self.remote._mark(old, operator_link.PAIRING)):
+            with self.subTest(challenge=other):
+                status, said = self.trade(code, challenge=other)
+                self.assertEqual(status, 401)
+                self.assertTrue(self.remote.pair_live(said["challenge"] + " " + "0" * 64, "0" * 32))
+        self.assertEqual(self.remote._wrong, [])
+        # a proof over another body, nonce or call is a wrong code
+        raw = json.dumps({**self.ASKED, "share": "%0512x" % pow(2, 99991, operator_link.DH_P)}).encode()
+        other = json.dumps({**json.loads(raw), "home": "/elsewhere"}).encode()
+        for sent, nonce, target in ((other, None, "/remote/pair"), (raw, secrets.token_hex(16), "/remote/pair"),
+                                    (raw, None, "/remote/pair?again=1")):
+            challenge, proven = self.remote.pair_challenge()["challenge"], secrets.token_hex(16)
+            said = challenge + " " + PAIR.pairing_proof(PAIR.code_key(code), challenge, proven, "POST", target, raw)
+            self.assertEqual(self.remote.pair(said, nonce or proven, sent)[0], 401)
+        self.assertEqual(len(self.remote._wrong), 3)
+        # the right one works once; made again, it is refused, and so is its challenge with a new proof
+        status, _ = self.trade(code)
+        self.assertEqual(status, 200)
+        said, nonce, raw = self.last
+        self.assertEqual(self.remote.pair(said, nonce, raw)[0], 401)
+        again = self.remote.new_code("bench")
+        self.assertEqual(self.trade(again, challenge=said.partition(" ")[0])[0], 401)
+        self.assertEqual(self.trade(again)[0], 200)
+
+    def test_the_answer_is_sealed_with_the_code(self):
+        code = self.remote.new_code("bench")
+        status, said = self.trade(code)
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(self.sealed), ["nonce", "seal", "sealed", "share"])
+        heard = json.dumps(self.sealed)
+        for secret in (said["key"], said["operator_key"], "agent_operator.py"):
+            self.assertNotIn(secret, heard)
+        # whoever answers for the board without the code cannot seal it: another code's seal does not open
+        _, nonce, raw = self.last
+        challenge = self.last[0].partition(" ")[0]
+        half = json.loads(raw)["share"]
+        forged = operator_link.seal_pairing(operator_link.code_key("OTHER-CODE-HERE"), challenge, nonce, half,
+                                            b'{"key": "x"}')
+        for exponent in (1, 2, secrets.randbelow(operator_link.DH_P)):
+            self.assertIsNone(PAIR.opened(PAIR.code_key(code), exponent, challenge, nonce, half, forged))
+        # and the code alone, without this pairing's half of the exchange, opens nothing
+        self.assertIsNone(PAIR.opened(PAIR.code_key(code), 2, challenge, nonce, half, self.sealed))
+        # both sides make the same keys and stream
+        key, secret = operator_link.code_key(code), 7 ** 300 % operator_link.DH_P
+        self.assertEqual(operator_link.pairing_keys(key, secret, challenge, nonce, "a" * 32, half, half),
+                         PAIR.pairing_keys(key, secret, challenge, nonce, "a" * 32, half, half))
+        self.assertEqual(operator_link.pairing_stream(b"k" * 32, b"x" * 100), PAIR.pairing_stream(b"k" * 32, b"x" * 100))
+        self.assertEqual(operator_link.pairing_proof(key, challenge, nonce, "POST", "/remote/pair", raw),
+                         PAIR.pairing_proof(key, challenge, nonce, "POST", "/remote/pair", raw))
+        self.assertEqual(operator_link.DH_P, PAIR.DH_P)
 
     def test_no_code_without_a_name_from_the_mac(self):
         before = self.remote.store.servers_file.read_text()
@@ -292,25 +400,25 @@ class Pairing(Board):
     def test_the_host_name_a_server_sends_is_never_its_name(self):
         # a server that calls itself lab, the name of one already paired,
         # pairs under the name the Mac gave its code and leaves lab alone
-        said = self.remote.pair(self.remote.new_code("bench"), {**self.ASKED, "host": "lab"})[1]
+        said = self.trade(self.remote.new_code("bench"), {**self.ASKED, "host": "lab"})[1]
         self.assertEqual((said["server"], said["name"]), ("bench", "bench"))
         self.assertEqual(self.remote.server_of_key("server-key")["id"], "lab")
         self.assertEqual(sorted(s["id"] for s in self.remote.store.servers()), ["bench", "lab"])
 
     def test_a_name_given_on_the_mac_and_pairing_it_again(self):
         # a new name pairs a new server
-        first = self.remote.pair(self.remote.new_code("Lab box"), self.ASKED)[1]
+        first = self.trade(self.remote.new_code("Lab box"))[1]
         self.assertEqual((first["server"], first["name"]), ("lab-box", "Lab box"))
         self.assertEqual(self.remote.server_of_key("server-key")["id"], "lab")
         # the same name again, in any case, is that server paired again
-        again = self.remote.pair(self.remote.new_code("lab BOX"), {**self.ASKED, "host": "elsewhere"})[1]
+        again = self.trade(self.remote.new_code("lab BOX"), {**self.ASKED, "host": "elsewhere"})[1]
         self.assertEqual(again["server"], "lab-box")
         self.assertIsNone(self.remote.server_of_key(first["key"]))   # the old key is over
         self.assertEqual(self.remote.server_of_key(again["key"])["id"], "lab-box")
         self.assertEqual([s["id"] for s in self.remote.store.servers()].count("lab-box"), 1)
         # and so is the name of a server paired before, given on the Mac
         lab = next(s for s in self.remote.store.servers() if s["id"] == "lab")
-        other = self.remote.pair(self.remote.new_code("lab"), {**self.ASKED, "host": "bob.example.org"})[1]
+        other = self.trade(self.remote.new_code("lab"), {**self.ASKED, "host": "bob.example.org"})[1]
         self.assertEqual((other["server"], other["name"]), ("lab", "lab"))
         self.assertIsNone(self.remote.server_of_key("server-key"))
         self.assertEqual(self.remote.server_of_key(other["key"])["id"], "lab")
@@ -321,8 +429,8 @@ class Pairing(Board):
     def test_only_a_few_codes_wait_at_once(self):
         codes = [self.remote.new_code(f"bench {n}") for n in range(operator_link.CODES_HELD + 3)]
         self.assertEqual(len(self.remote._codes), operator_link.CODES_HELD)
-        self.assertEqual(self.remote.pair(codes[0], self.ASKED)[0], 401)   # the oldest went first
-        self.assertEqual(self.remote.pair(codes[-1], self.ASKED)[0], 200)
+        self.assertEqual(self.trade(codes[0])[0], 401)   # the oldest went first
+        self.assertEqual(self.trade(codes[-1])[0], 200)
 
 
 LISTING = {"path": "/home/you", "name": "you", "short": "~", "top": "/home/you", "parent": None,
@@ -501,11 +609,6 @@ class Lanes(unittest.TestCase):
         self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="web")[0], ["app-web"])
         self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="nope"), ([], "project_unknown"))
 
-    def test_presence_reads_as_the_helper_reads_it(self):
-        self.assertEqual(operator_link.presence_status({"busy": "m3"}), "claim_held")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": True}), "listener_present")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 12}), "listener_present")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 300}), "ready")
 
 
 if __name__ == "__main__":

@@ -5,8 +5,9 @@ The facilitator command is the Mac's, and the board is there; on a server,
 where the setup program (app/agent_operator/pair.py) put this skill in
 ~/.facilitator/skill with remote.json beside it, this takes the same words
 and sends them to the board's agent door, as the runbook's curl lines go,
-with the key of the lane whose card it names, kept in
-~/.facilitator/agents/<lane>.key since that lane's agent joined. The door
+with the key of the lane whose card it names, which the server's operator
+keeps in ~/.facilitator/operator/lanes/<lane>.key for the agent it started
+there. The door
 lets a lane's key reach that lane's cards alone. The content is read here,
 so the board is handed bytes and never a path. Prints the board's answer as
 one JSON line, or exits 1 with the board's words; never a key or the
@@ -79,9 +80,10 @@ def remote_record():
 
 
 def lane_keys(rec):
-    """The lane keys this account holds, in their lanes' order."""
+    """The lane keys this server's operator keeps, in their lanes' order."""
     out = []
-    for held in sorted((Path(rec["home"]) / "agents").glob("*.key")):
+    top = Path(rec["home"])
+    for held in sorted((top / "operator" / "lanes").glob("*.key")):
         if not LANE_ID.fullmatch(held.stem):
             continue
         try:
@@ -249,7 +251,7 @@ def main(argv):
         sys.exit("magic: this is not one of the person's servers; on the Mac run facilitator magic")
     keys = lane_keys(rec)
     if not keys:
-        sys.exit("magic: no lane on this server has a key yet: onboard first")
+        sys.exit("magic: this server's operator holds no lane's key yet")
     look = "/magic?" + urllib.parse.urlencode({"box": card})
     try:
         # the door lets only the card's own lane's key read its box, so each

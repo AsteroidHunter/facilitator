@@ -11,20 +11,110 @@ the few steps the operator needs:
     client.initialize()
     client.new_session("/an/absolute/folder")
     client.set_model("haiku")
+    client.set_mode("auto")                 # the mode the agent is in after, which may differ
+    client.set_option("thought_level", "xhigh")
     turn = client.prompt("a message")      # turn.stop_reason, turn.messages
     client.close()
 
+The session's mode is tracked from the agent's answers and its updates
+(current_mode_update, and config_option_update for the mode option), since
+session/set_mode answers nothing and the agent may put the session in another
+mode than the one asked for: the Claude agent puts a session asked for "auto"
+in "acceptEdits" when the model does not support auto mode, says so with
+current_mode_update, and writes a quoted line of its own beginning
+AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
+
+A conversation the agent already holds is picked up again after the program
+was ended and started anew (resume_session): with session/resume when the agent
+offers it, which sends no history, else with session/load, which sends the
+whole history back as session/update messages; those are read and thrown away,
+and neither the callback nor any turn sees them (way_back says which the agent
+offers). An agent that no longer knows the conversation answers with ACP's
+Resource not found error (NOT_FOUND), which both the Claude agent and Codex
+give for an unknown session; not_found says whether a refusal was that one.
+
+A prompt can also be sent without waiting for its turn to end (start_prompt),
+which is how the operator hands a second card to an agent whose first turn is
+still open: the Claude agent queues the prompt and, if the first turn is only
+held open for a worker it started, ends that turn first. The agent works its
+prompts in the order they were sent, so what it streams belongs to the oldest
+turn that has not ended.
+
 It tells the agent it offers no file reading, file writing or terminals, so
 the agent does its own file work and runs its own commands. A request from
-the agent for permission is refused with the agent's own "reject once"
-option (or answered "cancelled" when it offers none); any other request from
-the agent is answered "method not found". The program's standard error is
-kept, a tail of it only, for the sentences that say what went wrong, and is
-never written anywhere whole."""
+the agent for permission (session/request_permission) is not answered at
+once: it is kept, with its tool call and its options in the agent's order,
+and handed to on_permission off the reader thread, in the order the requests
+came (Request). It is answered with answer_permission(id, optionId); cancel()
+sends session/cancel and then answers every request still open "cancelled",
+as ACP asks of a client that cancels (the Claude agent withdraws its own
+request first, with $/cancel_request). A $/cancel_request from the agent, or
+its program ending, drops a request. A request that offers no option is
+answered "cancelled", the only answer it leaves.
 
+A step that auto mode blocked (the Claude agent's tool_call_update with
+status failed, and either _meta.claudeCode.toolResponse.decisionReasonType
+"classifier" or a _meta.claudeCode.nonExecutionKind starting "automode") is
+counted once per tool call, since two updates come for each and the first can
+go missing: its title is the one the call's own tool_call gave, its reason the
+words after "Permission denied: ". A step Codex's Auto review blocked is its
+review's own tool call (an id starting "guardian_assessment:") ending failed:
+its title is the review's "Action:" line, its reason the "Rationale:" line.
+Either goes to the oldest open turn's blocked list, or to on_blocked when no
+turn is open (the Claude agent can start work of its own after a background
+task ends).
+
+A step the agent started in a turn can end after that turn closed: a
+background command, or a subagent. The agent then reports a tool call ending
+(completed or failed) with no prompt open, which goes to on_late with the tag
+of the turn the step was started in (a subagent's end names its thread, which
+the call that started it named), or None when that turn is not known.
+
+The client also keeps what the operator needs to tell whether the agent is
+quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
+tool calls seen starting whose end has not come (open_calls, a subagent's and a
+background terminal's included), when the last session/update came (idle_seconds),
+and, for an agent whose background shells it is not told the end of, the
+processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
+new_processes) and are its work. A process is work when the one at the head
+of its branch started while one of the agent's commands ran: a tool call of
+kind execute (the Claude agent's Bash) or of a tool in COMMAND_TOOLS, from
+when the call was first seen to its end, COMMAND_SLACK seconds either side.
+A process's head is found by going up from it while the parent is new and is
+not a direct child of the program. So a server Claude Code starts for the
+session after it was ready (an MCP server, which can come up seconds later),
+and everything that server starts at any time, is the agent's own and not
+work; a command left running in the background, and everything below it, is.
+The times of the newest COMMANDS_KEPT commands are kept. close_session sends
+session/close when the agent offers it.
+
+Any other request from the agent is answered "method not found". The program's
+standard error is kept, a tail of it only, for the sentences that say what went
+wrong, and is never written anywhere whole.
+
+In the Mac app the agent's program is not started here: the app's agent host
+(desktop/electron/ts/agent-host.ts) runs it on the app's own Node, and the client
+talks to it through the host's socket (Client's host, HostProcess), which carries
+the same lines. The client proves to the host that it is the board's operator,
+answering the host's challenge with an HMAC under the key the operator shares
+with the board (operator.key), and acts on no answer that does not carry the
+host's seal made with the same key. The host is told which agent, its pin
+folder, the working folder and the environment, and answers with the process id
+the quiet check walks, the program's lines, its standard error and its end. Ending the program is the host's
+work then: the client asks for it, and the host ends the program's input, then
+its process and every one below it. A host that does not answer, or that goes
+while the program runs (the app closed or crashed, or is between its old and new
+copy), is told apart from the program ending on its own (HostGone, host_gone)."""
+
+import hashlib
+import hmac
 import json
 import os
+import queue
+import re
+import secrets
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -34,20 +124,145 @@ CLIENT_NAME = "facilitator-operator"
 CLIENT_VERSION = "0"
 
 # what the program may know of the caller, and no more: never a key, never the
-# variables a Claude Code session sets for its own children
-KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR")
+# variables a Claude Code session sets for its own children. CODEX_HOME is the
+# folder Codex keeps its sign-in and settings in, passed on only when it is set
+KEEP = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "TMPDIR", "CODEX_HOME")
 
 STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
+TITLE_SHOWN = 300       # characters of a step's title that are kept, the rest marked cut
+REASON_SHOWN = 200      # characters of the reason auto mode gave for blocking a step
+CALLS_KEPT = 500        # tool calls whose titles, and blocked steps whose ids, are remembered
+PICK_UP_SECONDS = 120   # how long session/resume or session/load may take
+NOT_FOUND = -32002      # ACP's Resource not found: the agent's answer for a session it does not know
 METHOD_NOT_FOUND = -32601
+DENIED = "Permission denied: "     # how the Claude agent's report of a blocked step begins
+REVIEW = "guardian_assessment:"     # how the id of the tool call of a Codex Auto review begins
+REVIEW_ACTION = "Action: "          # the lines of its text naming the step and the reason
+REVIEW_REASON = "Rationale: "
+REVIEW_SOURCES = ("shell ", "exec ")    # how Codex starts the action of a command, before the command
+ENDED = ("completed", "failed")     # the statuses a tool call ends with
+CLOSE_SECONDS = 5       # how long session/close may take
+COMMAND_TOOLS = ("Monitor",)    # the Claude agent's tools besides Bash (kind execute) that start a process
+COMMAND_SLACK = 2.0     # seconds either side of a command's tool call that a process it started may start in
+COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
+# how the Claude agent's own line saying it put the session in Accept edits in place of
+# auto mode begins (its session-mode.js, written as an agent message when the client
+# does not take notices, as a blockquote paragraph: session-notices.js, transcriptBlock)
+AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
+# the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
+# "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
+# unifiedWindows.five_hour and unifiedWindows.seven_day, each there only when the API's answer
+# carried that window's headers (one can come alone), each {utilization (a fraction,
+# 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
+# (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
+# about one window, so it is not read. The home page's box reads them as
+# used_percentage from 0 to 100 and resets_at in seconds (app/limits.py).
+RATE_LIMIT_META = "_claude/rateLimit"
+LIMIT_WINDOWS = ("five_hour", "seven_day")
+_limits_lock = threading.Lock()
+HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
+HOST_START_SECONDS = 30     # how long the host may take to answer a start
+HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
+HOST_CHALLENGE = re.compile(r"[0-9a-f]{32}")     # the shape of the host's challenge
+HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
+                            # grace of 4 seconds after SIGTERM, then sends SIGKILL)
 
 
 class AcpError(Exception):
-    """Something went wrong talking to the agent; the message says what, in plain words."""
+    """Something went wrong talking to the agent; the message says what, in plain words.
+    code is the JSON-RPC error code of a request the agent refused, else None."""
+
+    def __init__(self, *args, code=None):
+        super().__init__(*args)
+        self.code = code
 
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+class HostGone(AcpError):
+    """The Mac app's agent host does not answer: the app is closed, or between
+    its old and new copy."""
+
+
+def clock():
+    """Seconds on a clock that only goes forward; one function, so a test can move it."""
+    return time.monotonic()
+
+
+def descendant_pids(root):
+    """{pid: state} of the processes below the process root, found by parent
+    process id from one read of ps (a shell a program starts in a session of its
+    own is still its child); None when ps could not be read."""
+    found = processes_below(root)
+    return None if found is None else {pid: seen[1] for pid, seen in found.items()}
+
+
+def processes_below(root):
+    """{pid: (parent pid, state, when it started)} of the processes below the
+    process root, as descendant_pids finds them, when it started being epoch
+    seconds from ps's elapsed time (up to a second late), or None when ps did
+    not say; None when ps could not be read."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,etime="], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    read_at = time.time()
+    children = {}
+    seen = {}
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+            elapsed = _elapsed(parts[3]) if len(parts) >= 4 else None
+            seen[int(parts[0])] = (int(parts[1]), parts[2], None if elapsed is None else read_at - elapsed)
+    found = {}
+    waiting = [root]
+    while waiting:
+        for pid in children.get(waiting.pop(), []):
+            if pid not in found and pid != root:
+                found[pid] = seen[pid]
+                waiting.append(pid)
+    return found
+
+
+def _elapsed(text):
+    """Seconds in ps's elapsed time, [[dd-]hh:]mm:ss, or None."""
+    days, _, clock_part = text.rpartition("-")
+    parts = clock_part.split(":")
+    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts) or (days and not days.isdigit()):
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return seconds + int(days or 0) * 86400
+
+
+def work_below(found, baseline, root, spans):
+    """How many processes in found (processes_below(root)) are work: not in
+    baseline (the pids below root when the agent was ready), not a zombie, and
+    the head of their branch started within one of spans ((from, to) epoch
+    seconds, slack included). A process's head is found by going up from it
+    while the parent is not in baseline and is not a direct child of root (see
+    the top of this file). A start ps did not give counts as within."""
+    def head(pid):
+        for _ in range(len(found)):
+            parent = found[pid][0]
+            if parent not in found or parent in baseline or found[parent][0] == root:
+                break
+            pid = parent
+        return pid
+
+    def within(started):
+        return started is None or any(start <= started <= end for start, end in spans)
+
+    return sum(1 for pid, (_, state, _) in found.items()
+               if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2]))
 
 
 def clean_environment(extra=None, environ=None):
@@ -62,35 +277,53 @@ def clean_environment(extra=None, environ=None):
 
 def model_options(config_options):
     """The select options whose category is model, in the order given."""
-    return [o for o in config_options or [] if isinstance(o, dict) and o.get("category") == "model"
-            and isinstance(o.get("options"), list)]
+    return options_of(config_options, "model")
+
+
+def _items(option):
+    """The choices of a select option, grouped ones flattened: dicts with a
+    string value."""
+    found = []
+    for item in option.get("options") or []:
+        if isinstance(item, dict) and isinstance(item.get("options"), list):
+            found.extend(_items(item))
+        elif isinstance(item, dict) and isinstance(item.get("value"), str):
+            found.append(item)
+    return found
 
 
 def _values(option):
     """The (value, name) pairs of a select option, grouped ones flattened."""
-    found = []
-    for item in option.get("options") or []:
-        if isinstance(item, dict) and isinstance(item.get("options"), list):
-            found.extend(_values(item))
-        elif isinstance(item, dict) and isinstance(item.get("value"), str):
-            found.append((item["value"], str(item.get("name") or "")))
-    return found
+    return [(item["value"], str(item.get("name") or "")) for item in _items(option)]
+
+
+def options_of(config_options, category):
+    """The select options of a category (model, mode, thought_level, ...), in the order given."""
+    return [o for o in config_options or [] if isinstance(o, dict) and o.get("category") == category
+            and isinstance(o.get("options"), list)]
 
 
 def choose_model(config_options, wanted):
     """(option id, value, name) of the model whose id or name holds the wanted
-    word, an exact id first. Raises AcpError when the agent offers no model
-    option or no such model."""
+    word: an exact id first, then an exact name (which is how a recorded model,
+    kept by its name, is found again), then a word inside either. Raises
+    AcpError when the agent offers no model option or no such model."""
     options = model_options(config_options)
     if not options:
         raise AcpError("the agent offers no model option, so the model cannot be chosen")
     word = wanted.strip().lower()
     if not word:
         raise AcpError("no model was asked for")
-    for exact in (True, False):
+    for how in ("id", "name", "inside"):
         for option in options:
             for value, name in _values(option):
-                if (value.lower() == word) if exact else (word in value.lower() or word in name.lower()):
+                if how == "id":
+                    found = value.lower() == word
+                elif how == "name":
+                    found = name.lower() == word
+                else:
+                    found = word in value.lower() or word in name.lower()
+                if found:
                     return option.get("id"), value, name
     offered = ", ".join(value for option in options for value, _ in _values(option))
     raise AcpError("the agent offers no model with %r in its id or name (it offers: %s)" % (wanted, offered))
@@ -98,23 +331,234 @@ def choose_model(config_options, wanted):
 
 def current_model(config_options):
     """(value, name) of the model the agent is set to, or None."""
-    for option in model_options(config_options):
-        for value, name in _values(option):
-            if value == option.get("currentValue"):
-                return value, name
+    item = current_item(config_options, "model")
+    return (item["value"], str(item.get("name") or "")) if item is not None else None
+
+
+def current_item(config_options, category):
+    """The choice the agent is set to in the first option of a category (a dict
+    with value, name and maybe description), or None."""
+    for option in options_of(config_options, category):
+        for item in _items(option):
+            if item["value"] == option.get("currentValue"):
+                return item
+        return None
     return None
+
+
+def _words(text):
+    return re.findall(r"[a-z]+|[0-9]+", str(text or "").lower())
+
+
+def names(text, wanted):
+    """Whether text names wanted: wanted's words and numbers, side by side and in
+    order, are among text's ("Opus 5.5" is named by "Opus 5.5 (1M context)" and
+    by "claude-opus-5-5", not by "Opus 5" or "Opus 15.5")."""
+    have, want = _words(text), _words(wanted)
+    return bool(want) and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
+
+
+def model_named(config_options, wanted, alias=None):
+    """(option id, value, name) of the model the agent offers that is wanted
+    (such as "Opus 5.5", or Codex's "gpt-6-astra"): the one whose id is wanted
+    exactly; else the one whose id is alias, when its name or description names
+    wanted; else the first whose id or name names it; else None."""
+    for how in ("id", "alias", "named"):
+        for option in model_options(config_options):
+            for item in _items(option):
+                value, name = item["value"], str(item.get("name") or "")
+                if how == "id":
+                    found = value == wanted
+                elif how == "alias":
+                    found = alias is not None and value == alias and (
+                        names(name, wanted) or names(item.get("description"), wanted))
+                else:
+                    found = names(value, wanted) or names(name, wanted)
+                if found:
+                    return option.get("id"), value, name
+    return None
+
+
+def one_line(text, most):
+    """text with every run of white space made one space, cut to most characters
+    with the cut marked."""
+    plain = " ".join(str(text or "").split())
+    return plain if len(plain) <= most else plain[:most - 1].rstrip() + "\u2026"
+
+
+def auto_blocked(update):
+    """Whether a session update reports a step that auto mode blocked, in either
+    of the two shapes the Claude agent sends."""
+    if update.get("sessionUpdate") != "tool_call_update" or update.get("status") != "failed":
+        return False
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    response = claude.get("toolResponse") if isinstance(claude.get("toolResponse"), dict) else {}
+    kind = claude.get("nonExecutionKind")
+    return response.get("decisionReasonType") == "classifier" or (isinstance(kind, str) and kind.startswith("automode"))
+
+
+def is_command(update):
+    """Whether a tool call update is of a command, which can leave a process
+    running: kind execute, or a tool in COMMAND_TOOLS (_meta.claudeCode.toolName)."""
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    return update.get("kind") == "execute" or claude.get("toolName") in COMMAND_TOOLS
+
+
+def review_blocked(update):
+    """Whether a session update reports a step Codex's Auto review blocked: its
+    review's tool call ending failed (denied, aborted or timed out)."""
+    ident = update.get("toolCallId")
+    return (update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("status") == "failed"
+            and isinstance(ident, str) and ident.startswith(REVIEW))
+
+
+def review_parts(update):
+    """(the step, the reason) a Codex review's text names on its "Action:" and
+    "Rationale:" lines, each on one line and cut, or None for one it does not
+    name. A command's step is the command, without the word Codex puts before
+    it. The reason is the review's last line and may run on past it."""
+    action = reason = None
+    for item in update.get("content") or []:
+        inner = item.get("content") if isinstance(item, dict) else None
+        text = inner.get("text") if isinstance(inner, dict) else None
+        if not isinstance(text, str):
+            continue
+        lines = text.split("\n")
+        for n, line in enumerate(lines):
+            if line.startswith(REVIEW_ACTION) and action is None:
+                action = line[len(REVIEW_ACTION):]
+                for source in REVIEW_SOURCES:
+                    if action.startswith(source):
+                        action = action[len(source):]
+                        break
+            elif line.startswith(REVIEW_REASON) and reason is None:
+                reason = " ".join([line[len(REVIEW_REASON):]] + lines[n + 1:])
+    action = one_line(action, TITLE_SHOWN) if action and action.strip() else None
+    reason = one_line(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
+    return action, reason
+
+
+def denied_reason(update):
+    """The words after "Permission denied: " in an update's text content, or None."""
+    for item in update.get("content") or []:
+        inner = item.get("content") if isinstance(item, dict) else None
+        text = inner.get("text") if isinstance(inner, dict) else None
+        if isinstance(text, str) and text.startswith(DENIED):
+            reason = one_line(text[len(DENIED):], REASON_SHOWN).rstrip(".")
+            return reason or None
+    return None
+
+
+def way_back(capabilities):
+    """How an agent offers to pick up a conversation it holds, from the
+    capabilities it gave at initialize: "resume" (session/resume, no history
+    sent back) when it offers that, else "load" (session/load, the whole history
+    sent back), else None."""
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    offered = caps.get("sessionCapabilities")
+    if isinstance(offered, dict) and isinstance(offered.get("resume"), dict):
+        return "resume"
+    if caps.get("loadSession") is True:
+        return "load"
+    return None
+
+
+def not_found(problem):
+    """Whether the agent refused a request with ACP's Resource not found, as it
+    answers session/resume or session/load for a conversation it does not know.
+    A timeout, a program that ended or any other refusal is not."""
+    return isinstance(problem, AcpError) and not isinstance(problem, AcpClosed) and problem.code == NOT_FOUND
+
+
+def _finite(value):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return ok and value == value and abs(value) != float("inf")
+
+
+def limit_window(update):
+    """{window name: {"used_percentage", "resets_at"}} for each of the five hour and
+    seven day limits a usage_update carries in unifiedWindows, empty when it carries
+    none. A window whose utilization is not a number of 0 or more or whose resetsAt
+    is not a number is left out."""
+    meta = update.get("_meta") if isinstance(update, dict) else None
+    info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
+    windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    found = {}
+    if not isinstance(windows, dict):
+        return found
+    for name in LIMIT_WINDOWS:
+        window = windows.get(name)
+        if not isinstance(window, dict):
+            continue
+        used, resets = window.get("utilization"), window.get("resetsAt")
+        if _finite(used) and used >= 0 and _finite(resets):
+            found[name] = {"used_percentage": min(round(used * 100, 4), 100), "resets_at": resets}
+    return found
+
+
+def write_limit(path, update):
+    """Keep the limit windows a usage_update carries in the limits file (the board's
+    data/claude-limits.json, which app/limits.py reads): only those windows are
+    replaced, the other stays, and the file is written whole, mode 600, and moved
+    into place. Anything else the update holds is left alone, and so is a file
+    that cannot be written."""
+    found = limit_window(update)
+    if not found or not path:
+        return False
+    path = str(path)
+    with _limits_lock:
+        try:
+            with open(path) as handle:
+                kept = json.load(handle)
+        except (OSError, ValueError):
+            kept = {}
+        windows = {key: kept[key] for key in LIMIT_WINDOWS
+                   if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
+        windows.update(found)
+        temp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as out:
+                os.fchmod(fd, 0o600)
+                out.write(json.dumps(windows, separators=(",", ":")))
+            os.replace(temp, path)
+        except OSError:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            return False
+    return True
 
 
 class Turn:
     """What one prompt gave back: the messages the agent wrote, in order, the
-    last usage report, and why the turn stopped."""
+    last usage report, the steps auto mode blocked, and why the turn stopped.
+    tag is whatever the caller gave start_prompt, kept with the turn, so a
+    request that comes while it is the oldest open can be tied back to it."""
 
-    def __init__(self):
+    def __init__(self, tag=None):
         self.stop_reason = None
         self.response = None    # the agent's whole answer to the prompt
         self.messages = []      # [{"id": messageId or None, "text": str}]
         self.usage = None       # the last usage_update
+        self.blocked = []       # each step auto mode blocked while this turn was the oldest open: {id, title, reason}
+        self.tag = tag
+        self.done = threading.Event()
+        self.error = None
         self._last_chunk = False
+
+    def wait(self, timeout=None):
+        """This turn once it has ended. AcpError when the agent's program ended
+        first, or when timeout seconds passed (None waits for as long as it
+        takes: a turn held open for a worker can be hours)."""
+        if not self.done.wait(timeout):
+            raise AcpError("the agent did not finish its turn within %d seconds" % timeout)
+        if self.error is not None:
+            raise self.error
+        return self
 
     def add(self, update):
         kind = update.get("sessionUpdate")
@@ -126,6 +570,11 @@ class Turn:
         content = update.get("content")
         text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
         if not isinstance(text, str):
+            return
+        if text.lstrip().startswith(AUTO_UNAVAILABLE):
+            # the agent's own line about the mode, not words of its reply: the
+            # operator says so on the card in its own words
+            self._last_chunk = False
             return
         mid = update.get("messageId")
         mid = mid if isinstance(mid, str) and mid else None
@@ -148,34 +597,295 @@ class Turn:
         return ""
 
 
+class Request:
+    """A permission request the agent waits on (session/request_permission): its
+    JSON-RPC id, the tool call it is about, that call's title on one line (cut
+    to TITLE_SHOWN), the options it offers in the agent's order (each with its
+    optionId, name and kind), and turn, the oldest open turn when it came (None
+    when none was). done is set once it is no longer open, and ended says how:
+    "answered", "cancelled", "withdrawn" (by the agent) or "ended" (its program
+    ended)."""
+
+    def __init__(self, ident, params, turn):
+        self.id = ident
+        self.session_id = params.get("sessionId")
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        self.tool_call = call
+        self.title = one_line(call.get("title"), TITLE_SHOWN)
+        self.options = [o for o in params.get("options") or []
+                        if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
+        self.turn = turn
+        self.ended = None
+        self.done = threading.Event()
+
+    def close(self, how):
+        if not self.done.is_set():
+            self.ended = how
+            self.done.set()
+
+
 class _Waiter:
-    def __init__(self):
+    def __init__(self, turn=None):
         self.done = threading.Event()
         self.result = None
         self.error = None
+        self.turn = turn        # the Turn a session/prompt request is for
+
+
+def host_answers(path, seconds=HOST_PROBE_SECONDS):
+    """Whether the Mac app's agent host listens on its socket at path: a
+    connection is made and closed, asking for nothing."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(seconds)
+    try:
+        probe.connect(str(path))
+        return True
+    except (OSError, socket.timeout):
+        return False
+    finally:
+        probe.close()
+
+
+class _Lines:
+    """One of a hosted program's outputs, read as a pipe is: readline gives what
+    came, in order, and b"" once it has ended."""
+
+    def __init__(self):
+        self._items = queue.Queue()
+        self._ended = False
+
+    def put(self, data):
+        self._items.put(data)
+
+    def end(self):
+        self._items.put(b"")
+
+    def readline(self):
+        if self._ended:
+            return b""
+        item = self._items.get()
+        if item == b"":
+            self._ended = True
+        return item
+
+    def close(self):
+        pass
+
+
+class _HostInput:
+    """A hosted program's input, written as a pipe is: each line goes to the
+    host as {"in": line}."""
+
+    def __init__(self, proc):
+        self._proc = proc
+
+    def write(self, data):
+        for line in data.split(b"\n"):
+            if line:
+                self._proc.send({"in": line.decode("utf-8", "replace")})
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def host_mac(key, *parts):
+    """board.py's proofs and seals: an HMAC-SHA256 under the key of the parts, one
+    per line, in hex."""
+    return hmac.new(key.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+class HostProcess:
+    """An agent program the Mac app's agent host runs for the client, with what
+    the client uses of a program it starts itself: stdin, stdout and stderr,
+    pid (the program's utility process, below which the quiet check looks),
+    poll() and wait(). request is {agent, folder, cwd, env}, sent with the proof
+    that the client holds key, the operator's. Raises HostGone when the host does
+    not answer, or answers with no seal of the same key (it is not this board's
+    host, or the app is closing), and AcpError when it refuses, with its reason.
+    gone says, once the program has ended, that it ended because the host went
+    (the connection closed with no end said) or because the app's own quit ended
+    it, not on its own."""
+
+    def __init__(self, path, request, key, seconds=HOST_START_SECONDS):
+        self.pid = None
+        self.returncode = None
+        self.gone = False
+        self._done = threading.Event()
+        self._send_lock = threading.Lock()
+        self.stdin = _HostInput(self)
+        self.stdout = _Lines()
+        self.stderr = _Lines()
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.settimeout(seconds)
+        try:
+            self._sock.connect(str(path))
+        except (OSError, socket.timeout) as problem:
+            self._sock.close()
+            raise HostGone("the Facilitator app's agent host does not answer (%s)"
+                           % (getattr(problem, "strerror", None) or type(problem).__name__))
+        self._reader = self._sock.makefile("rb")
+        nonce = secrets.token_hex(16)
+        try:
+            said = self._next()
+            challenge = said.get("challenge") if said is not None else None
+            if not (isinstance(challenge, str) and HOST_CHALLENGE.fullmatch(challenge)):
+                raise AcpError("no challenge")
+            self.send(dict(request, nonce=nonce, proof=host_mac(key, "facilitator-agent-host-start", challenge, nonce)))
+            first = self._next()
+            while first is not None and "pid" not in first and "refused" not in first and "exit" not in first:
+                first = self._next()
+        except (OSError, socket.timeout, AcpError) as problem:
+            self._shut()
+            raise HostGone("the Facilitator app's agent host did not answer the start (%s)"
+                           % (getattr(problem, "strerror", None) or problem))
+        if first is None:
+            self._shut()
+            raise HostGone("the Facilitator app's agent host closed the connection before the agent started")
+        seal = first.get("seal")
+        if not (key and isinstance(seal, str)
+                and hmac.compare_digest(seal, host_mac(key, "facilitator-agent-host-answer", nonce, challenge))):
+            self._shut()
+            raise HostGone("the program on the agent host's socket did not answer as this board's agent host"
+                           + (" (the Facilitator app is closing)" if first.get("closing") is True else ""))
+        if "refused" in first:
+            self._shut()
+            raise AcpError("the Facilitator app's agent host would not start it: %s" % one_line(first["refused"], 200))
+        if "exit" in first or not isinstance(first.get("pid"), int) or isinstance(first.get("pid"), bool):
+            self._shut()
+            raise AcpError("the agent's program did not start in the Facilitator app")
+        self.pid = first["pid"]
+        self._sock.settimeout(None)
+        threading.Thread(target=self._relay, daemon=True).start()
+
+    def send(self, message):
+        """One line to the host; OSError when the connection is gone."""
+        data = (json.dumps(message) + "\n").encode("utf-8")
+        with self._send_lock:
+            self._sock.sendall(data)
+
+    def _next(self):
+        """The host's next object, or None once the connection has ended."""
+        while True:
+            line = self._reader.readline()
+            if not line:
+                return None
+            try:
+                said = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(said, dict):
+                return said
+
+    def _relay(self):
+        try:
+            while True:
+                said = self._next()
+                if said is None:
+                    break
+                if isinstance(said.get("out"), str):
+                    self.stdout.put((said["out"] + "\n").encode("utf-8"))
+                elif isinstance(said.get("err"), str):
+                    self.stderr.put(said["err"].encode("utf-8"))
+                elif "exit" in said:
+                    code = said.get("exit")
+                    self.returncode = code if isinstance(code, int) and not isinstance(code, bool) else -1
+                    self.gone = said.get("closing") is True
+        except (OSError, ValueError):
+            pass
+        if self.returncode is None:
+            self.returncode = -1
+            self.gone = True     # the connection ended with no end said: the host went
+        self.stdout.end()
+        self.stderr.end()
+        self._done.set()
+        self._shut()
+
+    def _shut(self):
+        for part in (self._reader if hasattr(self, "_reader") else None, self._sock):
+            try:
+                if part is not None:
+                    part.close()
+            except OSError:
+                pass
+
+    def poll(self):
+        return self.returncode if self._done.is_set() else None
+
+    def wait(self, timeout=None):
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired("agent host", timeout)
+        return self.returncode
+
+    def end(self, seconds=HOST_END_SECONDS):
+        """Ask the host to end the program, and wait for it to say it has; the
+        connection is closed then, which ends the program too."""
+        try:
+            self.send({"end": True})
+        except OSError:
+            pass
+        self._done.wait(seconds)
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self._shut()
 
 
 class Client:
-    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None):
+    def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
+                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None):
         self.argv = list(argv)
+        # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
+        self.host = host
+        self.host_gone = False              # the program ended because the host went, or the app's quit ended it
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
+        self.on_permission = on_permission  # called with each Request as it comes, on a thread of its own
+        self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
+        self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
+        self.on_ended = on_ended            # called with this client once the program's output has ended
+        self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
         self.session_id = None
         self.config_options = []
+        self.mode_id = None                 # the session's mode, from the agent's answers and updates
         self.capabilities = {}
         self.pgid = None
         self._proc = None
         self._lock = threading.RLock()      # the program's input, and the tables below
         self._next_id = 0
         self._pending = {}
-        self._turn = None
+        self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
+        self._replaying = False             # a session/load is under way: its history is read and dropped
         self._stderr = ""
         self._threads = []
+        self._asking = {}                   # the permission requests open now, by id, oldest first
+        self._untold = []                   # requests not handed to on_permission yet, oldest first
+        self._telling = False
+        self._titles = {}                   # tool call id -> its title, the newest CALLS_KEPT
+        self._blocked = {}                  # tool call id -> its blocked step, the newest CALLS_KEPT
+        self._tags = {}                     # tool call id, or "thread " and a subagent's thread id -> the tag of
+                                            # the turn the call was started in, the newest CALLS_KEPT
+        self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
+        self._seen_at = clock()             # when the last session/update came
+        self._baseline = None               # the pids below the program when it was ready
+        self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
 
     # -- the program
     def start(self):
+        if self.host is not None:
+            self._proc = HostProcess(self.host["socket"], {"agent": self.host["agent"], "folder": self.host["folder"],
+                                                          "cwd": self.cwd, "env": self.env}, self.host.get("key") or "")
+            self.pgid = None
+            for target in (self._read, self._read_stderr):
+                thread = threading.Thread(target=target, daemon=True)
+                thread.start()
+                self._threads.append(thread)
+            return
         try:
             self._proc = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -193,6 +903,8 @@ class Client:
             return self._stderr[-STDERR_SHOWN:].strip()
 
     def _ended_words(self):
+        if self.host_gone:
+            return "the Facilitator app closed, which ended the agent's program"
         tail = self.stderr_tail()
         code = self._proc.poll() if self._proc else None
         words = "the agent's program ended" + (" (exit %s)" % code if code is not None else "")
@@ -207,8 +919,9 @@ class Client:
             pass
 
     def _read(self):
+        proc = self._proc
         try:
-            for line in iter(self._proc.stdout.readline, b""):
+            for line in iter(proc.stdout.readline, b""):
                 try:
                     message = json.loads(line.decode("utf-8", "replace"))
                 except ValueError:
@@ -221,13 +934,44 @@ class Client:
         except (OSError, ValueError):
             pass
         # the program has closed its output: whatever waits is told, once
-        self._proc.poll()
+        proc.poll()
+        if self.host is not None:
+            try:
+                proc.wait(HOST_END_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            self.host_gone = bool(proc.gone)
         with self._lock:
             self._ended = True
             waiting, self._pending = list(self._pending.values()), {}
+            asked, self._asking = list(self._asking.values()), {}
+        for request in asked:
+            request.close("ended")
         for waiter in waiting:
             waiter.error = AcpClosed(self._ended_words())
+            self._finish(waiter)
             waiter.done.set()
+        if self.on_ended is not None:
+            try:
+                self.on_ended(self)
+            except Exception:
+                pass
+
+    def _finish(self, waiter):
+        """The agent's answer to a prompt (or the end of its program) is in
+        waiter: the turn it was for is over."""
+        turn = waiter.turn
+        if turn is None:
+            return
+        with self._lock:
+            if turn in self._turns:
+                self._turns.remove(turn)
+        if waiter.error is not None:
+            turn.error = waiter.error
+        else:
+            turn.response = waiter.result
+            turn.stop_reason = waiter.result.get("stopReason")
+        turn.done.set()
 
     def _dispatch(self, message):
         method = message.get("method")
@@ -237,38 +981,292 @@ class Client:
             if waiter is not None:
                 if isinstance(message.get("error"), dict):
                     error = message["error"]
-                    waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")))
+                    code = error.get("code") if isinstance(error.get("code"), int) else None
+                    waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")),
+                                            code=code)
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
+                self._finish(waiter)
                 waiter.done.set()
         elif "id" in message:
             self._answer_request(message)
+        elif method == "$/cancel_request" and isinstance(message.get("params"), dict):
+            with self._lock:
+                request = self._asking.pop(message["params"].get("requestId"), None)
+            if request is not None:
+                request.close("withdrawn")
         elif method == "session/update" and isinstance(message.get("params"), dict):
             self._on_update(message["params"])
 
     def _on_update(self, params):
         update = params.get("update")
         if isinstance(update, dict):
-            turn = self._turn
+            with self._lock:
+                if self._replaying:
+                    return      # the history of a conversation being loaded: read, and thrown away
+                turn = self._turns[0] if self._turns else None
+            step = late = None
+            if params.get("sessionId") == self.session_id:
+                if self.limits_file and update.get("sessionUpdate") == "usage_update":
+                    write_limit(self.limits_file, update)
+                self._seen(update)
+                self._follow(update)
+                step = self._step(update)
+                late = self._late(update, turn)
             if turn is not None and params.get("sessionId") == self.session_id:
                 turn.add(update)
+                if step is not None:
+                    turn.blocked.append(step)
+            elif step is not None and self.on_blocked is not None:
+                try:
+                    self.on_blocked(step)
+                except Exception:
+                    pass
+            elif late is not None and self.on_late is not None:
+                try:
+                    self.on_late(update, late[0])
+                except Exception:
+                    pass
             if self.on_update is not None:
                 try:
                     self.on_update(params)
                 except Exception:
                     pass
 
+    def _step(self, update):
+        """A new blocked step this update reports ({id, title, reason}), or None.
+        Every tool call's title is remembered on the way, and a step seen before
+        only gets the reason it lacked."""
+        ident = update.get("toolCallId")
+        if not isinstance(ident, str) or not ident:
+            return None
+        with self._lock:
+            if update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("title"):
+                self._titles[ident] = one_line(update["title"], TITLE_SHOWN)
+                _trim(self._titles)
+            if review_blocked(update):
+                if ident in self._blocked:
+                    return None
+                title, reason = review_parts(update)
+                step = self._blocked[ident] = {"id": ident, "title": title or "", "reason": reason}
+                _trim(self._blocked)
+                return step
+            if not auto_blocked(update):
+                return None
+            reason = denied_reason(update)
+            seen = self._blocked.get(ident)
+            if seen is not None:
+                if reason and not seen["reason"]:
+                    seen["reason"] = reason
+                return None
+            step = self._blocked[ident] = {"id": ident, "title": self._titles.get(ident, ""), "reason": reason}
+            _trim(self._blocked)
+            return step
+
+    def _seen(self, update):
+        """An update of the session: the quiet's clock starts again, a tool
+        call is open from its start to its end (completed or failed), and a
+        command's times are kept (see the top of this file)."""
+        ident = update.get("toolCallId")
+        with self._lock:
+            self._seen_at = clock()
+            if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
+                    or not ident or ident.startswith(REVIEW):
+                return
+            status = update.get("status")
+            if status in ENDED:
+                self._open.pop(ident, None)
+            elif update.get("sessionUpdate") == "tool_call" or isinstance(status, str):
+                self._open[ident] = True
+                _trim(self._open)
+            command = self._commands.get(ident)
+            if command is None and is_command(update):
+                command = self._commands[ident] = [time.time(), None]
+                _trim(self._commands, COMMANDS_KEPT)
+            if command is not None and status in ENDED and command[1] is None:
+                command[1] = time.time()
+
+    def turns_open(self):
+        """How many prompts were sent and not ended."""
+        with self._lock:
+            return len(self._turns)
+
+    def open_calls(self):
+        """How many tool calls were seen starting and not ending."""
+        with self._lock:
+            return len(self._open)
+
+    def idle_seconds(self):
+        """Seconds since the agent's last session/update (or since it was ready)."""
+        with self._lock:
+            return clock() - self._seen_at
+
+    def mark_ready(self):
+        """The program is set up: its quiet clock starts, and the processes below
+        it now are the ones it needs."""
+        with self._lock:
+            self._seen_at = clock()
+        self._baseline = descendant_pids(self._proc.pid) if self._walked() else None
+
+    def _walked(self):
+        """Whether the processes below the program can be looked at: one this
+        client started, or the host's, once it said its pid."""
+        return bool(self.pgid) or (self.host is not None and self._proc is not None and bool(self._proc.pid))
+
+    def new_processes(self):
+        """How many processes below it that were not there at mark_ready are
+        its work, as the top of this file says (a
+        zombie does not count); None when that cannot be told."""
+        if self._baseline is None or not self._walked():
+            return None
+        now = processes_below(self._proc.pid)
+        if now is None:
+            return None
+        with self._lock:
+            ends = time.time()
+            spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
+                     for start, end in self._commands.values()]
+        return work_below(now, self._baseline, self._proc.pid, spans)
+
+    def close_session(self):
+        """Ask the agent to close the session (session/close) when it offers that.
+        True when it answered; never raises."""
+        offered = self.capabilities.get("sessionCapabilities") if isinstance(self.capabilities, dict) else None
+        if not isinstance(offered, dict) or not isinstance(offered.get("close"), dict) or self.session_id is None:
+            return False
+        try:
+            self.request("session/close", {"sessionId": self.session_id}, timeout=CLOSE_SECONDS)
+        except AcpError:
+            return False
+        return True
+
+    def _late(self, update, turn):
+        """For a tool call update: while a turn is open, the call (and each
+        subagent thread it names) is remembered with that turn's tag, and None
+        is given back; with none open, a call ending (completed or failed) that
+        is not a review gives back a one-item tuple, the tag of the turn it was
+        started in (None when that is not known); anything else gives None."""
+        ident = update.get("toolCallId")
+        if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
+                or not ident or ident.startswith(REVIEW):
+            return None
+        raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        with self._lock:
+            if turn is not None:
+                self._tags[ident] = turn.tag
+                threads = raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else []
+                for thread in threads:
+                    if isinstance(thread, str) and thread:
+                        self._tags["thread " + thread] = turn.tag
+                _trim(self._tags)
+                return None
+            if update.get("status") not in ENDED:
+                return None
+            if ident in self._tags:
+                return (self._tags[ident],)
+            thread = raw.get("agentThreadId")
+            return (self._tags.get("thread " + thread) if isinstance(thread, str) and thread else None,)
+
+    def _follow(self, update):
+        """The session's options and mode, as the agent changes them."""
+        kind = update.get("sessionUpdate")
+        if kind == "config_option_update" and isinstance(update.get("configOptions"), list):
+            self._options(update["configOptions"])
+        elif kind == "current_mode_update" and isinstance(update.get("currentModeId"), str):
+            self.mode_id = update["currentModeId"]
+
+    def _options(self, config_options, modes=None):
+        """The session's options as the agent gave them, and its mode: the one in
+        modes (an answer's modes field) when given, else the mode option's."""
+        self.config_options = config_options or []
+        current = modes.get("currentModeId") if isinstance(modes, dict) else None
+        if not isinstance(current, str):
+            for option in options_of(self.config_options, "mode"):
+                current = option.get("currentValue")
+                break
+        if isinstance(current, str):
+            self.mode_id = current
+
     def _answer_request(self, message):
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
-        if message.get("method") == "session/request_permission":
-            options = [o for o in params.get("options") or [] if isinstance(o, dict)]
-            refuse = next((o for o in options if o.get("kind") == "reject_once" and o.get("optionId")), None)
-            outcome = ({"outcome": "selected", "optionId": refuse["optionId"]} if refuse
-                       else {"outcome": "cancelled"})
-            self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}})
-        else:
+        if message.get("method") != "session/request_permission":
             self._send({"jsonrpc": "2.0", "id": message["id"],
                         "error": {"code": METHOD_NOT_FOUND, "message": "Method not found"}})
+            return
+        with self._lock:
+            request = Request(message["id"], params, self._turns[0] if self._turns else None)
+            if request.options:
+                self._asking[request.id] = request
+        if not request.options:
+            request.close("cancelled")
+            self._send({"jsonrpc": "2.0", "id": request.id, "result": {"outcome": {"outcome": "cancelled"}}})
+            return
+        if self.on_permission is not None:
+            with self._lock:
+                self._untold.append(request)
+                if self._telling:
+                    return
+                self._telling = True
+            threading.Thread(target=self._tell, daemon=True).start()
+
+    def _tell(self):
+        """Hand each request to on_permission, in the order the requests came, off
+        the reader thread."""
+        while True:
+            with self._lock:
+                if not self._untold:
+                    self._telling = False
+                    return
+                request = self._untold.pop(0)
+            try:
+                self.on_permission(request)
+            except Exception:
+                pass
+
+    def title(self, ident):
+        """The title the agent last gave the tool call ident, on one line and cut, or ''."""
+        with self._lock:
+            return self._titles.get(ident, "")
+
+    def asking(self):
+        """The permission requests open now, oldest first."""
+        with self._lock:
+            return list(self._asking.values())
+
+    def answer_permission(self, ident, option_id):
+        """Answer the open request ident with its option option_id. True when the
+        answer was sent; False when the request is no longer open (answered,
+        withdrawn, or its program ended). AcpError for an option the request
+        does not offer."""
+        with self._lock:
+            request = self._asking.get(ident)
+            if request is None:
+                return False
+            if option_id not in [o["optionId"] for o in request.options]:
+                raise AcpError("the request offers no option %r" % (option_id,))
+            del self._asking[ident]
+        request.close("answered")
+        self._send({"jsonrpc": "2.0", "id": ident,
+                    "result": {"outcome": {"outcome": "selected", "optionId": option_id}}})
+        return True
+
+    def cancel(self):
+        """Stop the session's work (session/cancel), then answer every request
+        still open "cancelled", as ACP asks of a client that cancels. The prompts
+        sent before it end "cancelled", the ones still queued behind the turn
+        that is running included. AcpError when the program has ended."""
+        if self.session_id is None:
+            raise AcpError("there is no session to cancel")
+        self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
+        with self._lock:
+            self._open = {}     # the work a cancel stops reports no end
+            asked, self._asking = list(self._asking.values()), {}
+        for request in asked:
+            request.close("cancelled")
+            try:
+                self._send({"jsonrpc": "2.0", "id": request.id, "result": {"outcome": {"outcome": "cancelled"}}})
+            except AcpError:
+                pass
 
     def _send(self, message):
         line = (json.dumps(message) + "\n").encode("utf-8")
@@ -328,7 +1326,35 @@ class Client:
         if not isinstance(result.get("sessionId"), str):
             raise AcpError("the agent gave no session id")
         self.session_id = result["sessionId"]
-        self.config_options = result.get("configOptions") or []
+        self.mode_id = None
+        self._options(result.get("configOptions"), result.get("modes"))
+        return result
+
+    def resume_session(self, session_id, folder, how, meta=None):
+        """Pick up the conversation session_id, which this agent held before its
+        program was ended, in folder: how is "resume" or "load" (way_back). The
+        history a load sends back is read and thrown away. Raises AcpError when
+        the agent will not (it no longer knows the conversation, say)."""
+        if how not in ("resume", "load"):
+            raise AcpError("the agent offers neither session/resume nor session/load")
+        if not isinstance(folder, str) or not os.path.isabs(folder):
+            raise AcpError("a session needs an absolute folder")
+        if not isinstance(session_id, str) or not session_id:
+            raise AcpError("there is no recorded conversation to pick up")
+        params = {"sessionId": session_id, "cwd": folder, "mcpServers": []}
+        if meta:
+            params["_meta"] = meta
+        self.session_id = session_id
+        with self._lock:
+            self._replaying = how == "load"
+        try:
+            result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
+        finally:
+            # the program sends the history before it answers, and this reads in order
+            with self._lock:
+                self._replaying = False
+        self.mode_id = None
+        self._options(result.get("configOptions"), result.get("modes"))
         return result
 
     def model(self):
@@ -340,27 +1366,94 @@ class Client:
         Raises AcpError, and nothing is set, when there is none; and when the
         agent's answer does not show the choice as the current one."""
         option_id, value, _ = choose_model(self.config_options, wanted)
-        result = self.request("session/set_config_option",
-                              {"sessionId": self.session_id, "configId": option_id, "value": value})
-        if isinstance(result.get("configOptions"), list):
-            self.config_options = result["configOptions"]
+        self._set_config(option_id, value)
         now = self.model()
         if now is None or now[0] != value:
             raise AcpError("the agent did not switch to the %s model" % wanted)
         return now
 
-    def prompt(self, text, timeout=300):
-        """One turn: the text as one text block. Returns a Turn."""
-        turn = Turn()
-        self._turn = turn
+    def _set_config(self, option_id, value):
+        result = self.request("session/set_config_option",
+                              {"sessionId": self.session_id, "configId": option_id, "value": value})
+        if isinstance(result.get("configOptions"), list):
+            self._options(result["configOptions"])
+
+    def mode(self):
+        """The id of the mode the session is in, or None when the agent never said."""
+        return self.mode_id
+
+    def set_mode(self, mode_id):
+        """Ask the agent to put the session in mode_id (session/set_mode) and
+        return the mode it is in after, which may be another: the agent's
+        updates sent before its answer are read by then. Raises AcpError when
+        the agent refuses."""
+        self.request("session/set_mode", {"sessionId": self.session_id, "modeId": mode_id})
+        return self.mode_id
+
+    def option(self, category):
+        """The value the session is set to in the option of a category, or None."""
+        item = current_item(self.config_options, category)
+        return item["value"] if item is not None else None
+
+    def offers(self, category):
+        """The values the agent offers in the option of a category, in order."""
+        return [item["value"] for option in options_of(self.config_options, category) for item in _items(option)]
+
+    def set_option(self, category, value):
+        """Set the session's option of a category (thought_level for the effort,
+        say) to value, exactly as the agent names it. Raises AcpError, and nothing
+        is set, when the agent offers no such option or no such value; and when
+        its answer does not show the value as the current one."""
+        options = options_of(self.config_options, category)
+        if not options:
+            raise AcpError("the agent offers no %s option" % category)
+        if value not in [item["value"] for item in _items(options[0])]:
+            raise AcpError("the agent offers no %s %r (it offers: %s)"
+                           % (category, value, ", ".join(item["value"] for item in _items(options[0]))))
+        self._set_config(options[0].get("id"), value)
+        if self.option(category) != value:
+            raise AcpError("the agent did not set its %s to %s" % (category, value))
+        return value
+
+    def start_prompt(self, text, tag=None):
+        """Send one prompt and return its Turn at once, not waiting for the
+        agent. turn.wait() gives it back when the turn has ended. tag is kept as
+        turn.tag before the prompt goes."""
+        if self.session_id is None:
+            raise AcpError("there is no session to prompt")
+        turn = Turn(tag)
+        waiter = _Waiter(turn)
+        with self._lock:
+            if self._ended:
+                raise AcpClosed(self._ended_words())
+            self._next_id += 1
+            ident = self._next_id
+            self._pending[ident] = waiter
+            self._turns.append(turn)
         try:
-            result = self.request("session/prompt", {"sessionId": self.session_id,
-                                                     "prompt": [{"type": "text", "text": text}]}, timeout=timeout)
-        finally:
-            self._turn = None
-        turn.stop_reason = result.get("stopReason")
-        turn.response = result
+            self._send({"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
+                        "params": {"sessionId": self.session_id,
+                                   "prompt": [{"type": "text", "text": text}]}})
+        except AcpError:
+            with self._lock:
+                self._pending.pop(ident, None)
+                if turn in self._turns:
+                    self._turns.remove(turn)
+            raise
         return turn
+
+    def prompt(self, text, timeout=300, tag=None):
+        """One turn: the text as one text block, waited for. Returns a Turn.
+        timeout=None waits for as long as the turn takes."""
+        turn = self.start_prompt(text, tag)
+        try:
+            return turn.wait(timeout)
+        except AcpError:
+            if not turn.done.is_set():
+                with self._lock:
+                    if turn in self._turns:
+                        self._turns.remove(turn)
+            raise
 
     # -- the end
     def _group_alive(self):
@@ -380,9 +1473,16 @@ class Client:
 
     def close(self, grace=4.0):
         """End the program's whole process group, TERM first and KILL after the
-        grace, and reap it. Safe to call twice."""
+        grace, and reap it; a program the host runs, the host ends (HostProcess.end).
+        Safe to call twice."""
         proc = self._proc
         if proc is None:
+            return
+        if self.host is not None:
+            proc.end()
+            for thread in self._threads:
+                thread.join(timeout=2)
+            self._proc = None
             return
         try:
             proc.stdin.close()
@@ -409,3 +1509,9 @@ class Client:
             except (OSError, ValueError):
                 pass
         self._proc = None
+
+
+def _trim(kept, most=None):
+    """Drop the oldest entries of a dict past most, or past CALLS_KEPT."""
+    while len(kept) > (CALLS_KEPT if most is None else most):
+        del kept[next(iter(kept))]

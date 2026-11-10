@@ -70,7 +70,7 @@ function fixture() {
     dropResponseScroll: () => calls.push("stop-scroll"),
     unselectShown: () => calls.push("unselect"),
     homeShow: () => calls.push("home-show"), renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {},
-    paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null,
+    paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null, releaseHeldOrder() {},
     paintPhonePane: () => { calls.push("paint-tickets"); return false; }, syncSpinner() {},
     tikTravelIntent: null, tikShownView: "todo", curView: () => "todo", moveTicketSheet() {},
     TICKET_VIEWS: ["todo", "docked", "deferred", "done"],
@@ -121,7 +121,7 @@ test("the ticket button cannot open a project's list on Home", () => {
 
 test("the plus is switched off on Home with the ticket and makes no card there", () => {
   const f = fixture();
-  f.run(between("function createCard(){", "// older replies:"));
+  f.run(between("function createCard(e){", "// older replies:"));
   Object.assign(f.context, { validOwners: new Set(["project"]), pendingCreate: () => null,
     mintOp: () => { f.calls.push("mint"); return { id: "op" }; }, catchTitle: () => f.calls.push("catch-title"),
     createDiagnostics: { clear() {}, set() {} }, drawCreatePending() {}, runOps() {} });

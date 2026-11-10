@@ -1,4 +1,5 @@
-"""The agent programs the operator may start, and what each one needs.
+"""The agent programs the operator may start, where each one comes from, and
+what each one needs before it starts.
 
 The table below is the whole list. Nothing the board sends can add to it: a
 request names an agent, and the operator looks the name up here. The code that
@@ -7,24 +8,164 @@ so a test can pass its own.
 
 An entry says:
 
-  label      what to call the agent in a message
-  node       the oldest Node major version its program runs on; leave it out
-             for a program that is started directly
-  program    the file to start, absolute or relative to this folder
-  args       arguments after the program (optional)
-  env        variables the program is started with, besides the few every
-             program gets (see acp.clean_environment)
-  install    the line that installs it, said when the program is missing
+  label        what to call the agent in a message
+  node         the oldest Node major version its program runs on; leave it out
+               for a program that is started directly
+  package      for a program installed from an npm package: its folder, relative
+               to this one, holding the pinned package.json and its
+               package-lock.json. program and claude_code are then paths inside
+               the folder the package is installed in
+  program      the file to start; without a package, absolute or relative to
+               this folder
+  args         arguments after the program (optional)
+  env          variables the program is started with, besides the few every
+               program gets (see acp.clean_environment)
+  claude_code  Claude Code inside the installed package, whose sign-in is read
+               before every start; {platform} is this system and chip, such as
+               darwin-arm64
+  codex_native Codex's own program inside the installed package, whose sign-in
+               is read before every start and which the adapter is told to run
+               (CODEX_PATH); {platform} is this system and chip as above, {triple}
+               the target triple Codex names its build by, such as
+               aarch64-apple-darwin
+  model        the model an agent is started on when none is asked for, as its
+               family and version ("Opus 5.5"), which is also what the agent
+               model setting's Default means (lanes.py): the agent's model whose id is
+               model_alias, when its name or description names it, else the
+               first whose id or name does (acp.model_named); when the agent
+               offers none, it stays on its own default model (optional)
+  model_alias  the agent's short id for that model ("opus"), tried first
+  pick_env     the variable that names a model by its id for the agent, so it
+               offers that model though its own list lacks it; a session the
+               agent model setting picks a model for is opened with it set to
+               the model's id, in the session's _meta.claudeCode.options.env
+               (the Claude agent's options for Claude Code) (optional). Claude
+               Code's own is
+               ANTHROPIC_CUSTOM_MODEL_OPTION, its custom model option, which
+               adds the model to its list (code.claude.com/docs/en/model-config)
+  effort       the effort it is set to (its thought_level option), when the
+               model offers it; otherwise the model's own default (optional)
+  mode         the mode every session is put in (MODE when left out)
+  manual_mode  the mode a session is put in when the agent will not take mode,
+               one that asks before every step that needs an OK (MANUAL_MODE
+               when left out); never one that accepts edits or skips the asking
+  mode_by      how a mode is set: "set_mode" (session/set_mode, which the Claude
+               agent answers with the mode it put the session in; the default),
+               or "option", the session's option of category mode
+               (session/set_config_option), for an agent that answers
+               session/set_mode with nothing, so its mode can be read back only
+               from the option
+  words        how the agent takes words in answer to its request for the
+               person's OK (WORDS when left out): "cancel", its turn is stopped
+               (session/cancel, which also answers the request) and the words
+               are sent as its next message; "option:<optionId>", the request is
+               answered with that option, which ends the agent's turn itself
+               (Codex's "No, and tell Codex what to do differently"), and the
+               words are sent as its next message; a request that does not offer
+               the option is dealt with as "cancel"
+  cancel_ends_queued  whether session/cancel also ends the prompts sent after the
+               turn it stops (True when left out: the Claude agent queues them
+               and ends them with it, so the operator sends them again; Codex
+               starts each only once the turn before it has ended, and a cancel
+               leaves them be)
+  late_work    what the operator does when a step the agent started in a turn
+               ends after that turn closed (a background command, a subagent),
+               which the agent reports as a tool call update with no prompt
+               open: "wake", the agent never starts a turn by itself, so it is
+               sent one message naming the card the turn was for and the work
+               that ended (lanes.py); left out, nothing, as for the Claude
+               agent, which starts a turn of its own for such work
+  group_check  True when the agent reports no end of a background shell it
+               started (the Claude agent), so the operator counts a process
+               below the agent that one of its commands started (acp.py,
+               new_processes) as work still going, and does not take the
+               agent off while one runs (lanes.py, quiet); left out, only the
+               calls the agent reports are counted
 
-A refusal (AgentUnavailable) is a plain sentence that names what is missing.
+Starting an agent (launch) goes in this order: the name is looked up, Node is
+found (to run the adapter), the installed package is found or installed, the
+sign-in is read, and the command line is given back. In the Mac app no Node is
+looked for: the app's agent host runs the adapter on the app's own Node, from
+the installed package (launch_from's host), so only the package and the sign-in
+are needed.
+
+Which agent a project gets when none is named and the agent model setting
+picks none (lanes.py), its Default (choose): the first of CHOICE
+that the person said yes to at setup (agents/chosen.json in the operator folder,
+see chosen) and that can start here, Claude Code when it is signed in with a
+Claude plan, else Codex when it is signed in with ChatGPT; an agent answered no
+is never tried, installed or started. A board set up before setup asked has no
+record, and is never asked: when it has run agents before, the operator tells
+which the person uses by which is signed in (detect) and records those; until
+then, or when the person is signed in to neither, both are tried (unanswered).
+When none can start, a refusal naming the reasons, or one, when they all need
+the Node that is missing.
+
+On a paired server the only Node is the one it downloaded (fetch.install_node, in
+the operator folder's node/, only when its stamp says it came from the pinned
+tarball), and none at all until it is there. On the Mac the app's agent host
+runs every agent, and no Node of the Mac's is looked for: a program is started
+as a child process there only by the tests and the live runs, on the Node they
+name in FACILITATOR_NODE.
+
+The installed package is the operator folder's agents/<agent>/<pin>, pin being
+the first PIN_CHARS hex digits of the pinned lockfile's SHA-256, when its stamp
+says it was installed from that lockfile and it holds the program; nowhere else.
+When there is none, the operator installs the package into it (install): it
+copies package.json and package-lock.json there and has fetch.py download each
+package of the lockfile from the npm registry, checked against the lockfile's
+integrity, with no npm and no Node, one install at a time (a lock file). A
+stamp file then holds the lockfile's SHA-256; a folder with no stamp is never
+started from. Setup does this first (the agents command in agent_operator.py);
+the operator only finishes or repairs what setup chose (lanes.py).
+
+Each pin has a folder of its own, so a new pin, which a pull or a merge brings
+while agents run, installs beside the folder those agents run from and never
+into it. tidy removes the folders of other pins once no agent uses them; the
+operator says which ones its agents use (lanes.py).
+
+The sign-in is read from Claude Code itself, `claude auth status --json`, in
+the clean environment, for at most SIGN_IN_SECONDS, and the answer is kept for
+SIGN_IN_KEPT seconds. Only a Claude plan's sign-in (loggedIn true, authMethod
+claude.ai) lets the agent start: API keys are never used.
+
+Codex's sign-in is read the same way from the Codex that came with its package,
+`codex login status`, run as Codex's own program (no Node). Codex's docs say it prints the
+active authentication mode and exits 0 when logged in, and it exits 0 for an
+API key too, so its words are read: only the line "Logged in using ChatGPT" (on
+standard error) lets the agent start. "API key configured", an access token and
+every other way are refused, as is any exit but 0.
+
+Codex's adapter starts the Codex that came with it with Node, unless CODEX_PATH
+names the program to run; the operator always names the one in the pin folder
+(never one from its own environment), with the two variables Codex's own
+bin/codex.js sets for an npm install (CODEX_MANAGED_BY_NPM, which tells Codex
+npm manages it so its update hints say so, and CODEX_MANAGED_PACKAGE_ROOT, the
+package folder it reports as its own).
+
+A refusal (AgentUnavailable) is a plain sentence that names what is missing
+and, where one command fixes it, that command. It also reaches the person: the
+operator answers the project's waiting card with it when the agent it starts by
+itself cannot start (lanes.py). Its kind says which step refused: "node",
+"install", "sign-in", or None.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import fcntl
+import hashlib
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
+
+import acp
+import fetch
 
 HERE = Path(__file__).resolve().parent
 
@@ -32,70 +173,709 @@ KNOWN = {
     "claude": {
         "label": "Claude Code",
         "node": 22,
-        "program": "agents/claude/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
+        "package": "agents/claude",
+        "program": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
+        "claude_code": "node_modules/@anthropic-ai/claude-agent-sdk-{platform}/claude",
         "env": {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"},
-        "install": "npm ci --prefix app/agent_operator/agents/claude",
+        "model": "Opus 5.5",
+        "model_alias": "opus",
+        # Claude Code lists only its own lineup and the account's extra models when the person's
+        # settings turn its model catalog off (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), which can
+        # leave out a model the account has, such as Fable 5.2: named here, it is listed too
+        "pick_env": "ANTHROPIC_CUSTOM_MODEL_OPTION",
+        "effort": "xhigh",
+        "mode": "auto",
+        "manual_mode": "default",
+        "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
+        "group_check": True,    # it reports no end of a background shell: its group is looked at
+    },
+    "codex": {
+        "label": "Codex",
+        "node": 22,
+        "package": "agents/codex",
+        # the adapter runs the Codex that came with it (@openai/codex, its per-platform program an
+        # optional package with no install script): launch_from names that program in CODEX_PATH,
+        # and a CODEX_PATH from the operator's own environment is never passed on
+        "program": "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
+        "codex_native": "node_modules/@openai/codex-{platform}/vendor/{triple}/bin/codex",
+        "codex_package": "node_modules/@openai/codex",
+        # INITIAL_AGENT_MODE: every session opens in Auto review (the mode is set again all the
+        # same); NO_BROWSER: the adapter offers no browser sign-in. CODEX_HOME reaches it only
+        # when the operator's own environment holds it (acp.KEEP)
+        "env": {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"},
+        "model": "gpt-6-astra",
+        "effort": "xhigh",
+        "mode": "agent",                # Auto review: there is no mode called auto
+        "manual_mode": "workspace-write",   # the person approves; never agent-full-access
+        "mode_by": "option",            # session/set_mode answers nothing and sends no update
+        "words": "option:cancel",       # "No, and tell Codex what to do differently" ends the turn
+        "cancel_ends_queued": False,
+        "late_work": "wake",
     },
 }
 
+# which agent a project gets when none is named: the first that can start here
+CHOICE = ("claude", "codex")
+
+MODE = "auto"               # the mode a session is put in when the entry names none
+MANUAL_MODE = "default"     # and the one when that mode is refused: the Claude agent's Manual
+WORDS = "cancel"            # how an agent takes words in answer to a request, when its entry names none
+WORDS_OPTION = "option:"    # words answered with the option named after it, which ends the turn
+LATE_WAKE = "wake"          # late_work: the agent is sent a message when work ends after its turn
+UNREAD = "could not be read"        # in a sign-in reader's answer when it could not tell, rather than said no
+CODEX_SIGNED_IN = "Logged in using ChatGPT"     # the line `codex login status` gives for a ChatGPT sign-in
+
+NODE_SECONDS = 15           # a node's answer to --version
+PACKAGE_FILES = ("package.json", "package-lock.json")
+STAMP = "installed-lock.sha256"     # in an install folder: the SHA-256 of the lockfile it was installed from
+PIN_CHARS = 16                      # hex digits of that SHA-256 naming an install folder
+PIN_NAME = re.compile(r"[0-9a-f]{%d}" % PIN_CHARS)
+INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
+OLD_NPM_FOLDERS = ("npm-cache", "npm-logs")     # in the operator folder's agents/: what installs made before fetch.py left
+CHOSEN_FILE = "chosen.json"         # in the operator folder's agents/: {"claude": bool, "codex": bool}
+INSTALL_SECONDS = 600
+SIGN_IN_SECONDS = 20
+SIGN_IN_KEPT = 60           # seconds a sign-in answer is used again
+PLATFORMS = {"darwin": "darwin", "linux": "linux"}
+CHIPS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}
+# the target triple Codex names its builds by, for each system and chip (bin/codex.js)
+TRIPLES = {"darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin",
+           "linux-arm64": "aarch64-unknown-linux-musl", "linux-x64": "x86_64-unknown-linux-musl"}
+
+_signed_in = {}             # Claude Code's path -> (time.monotonic() it was read, the refusal or None)
+_signed_in_lock = threading.Lock()
+
 
 class AgentUnavailable(Exception):
-    """The agent cannot be started here; the message says why, in plain words."""
+    """The agent cannot be started here; the message says why, in plain words.
+    kind: "node" (no Node new enough), "install" (the package could not be
+    installed), "sign-in" (not signed in the one way allowed), or None.
+    programs: for a sign-in, the program whose sign-in was read, {"claude" or
+    "codex": its path}, which a paired server's card names its fix by
+    (server_words)."""
+
+    def __init__(self, message, kind=None, programs=None):
+        super().__init__(message)
+        self.kind = kind
+        self.programs = dict(programs or {})
 
 
-def find_node(environ=None):
-    """The path of the node to use: FACILITATOR_NODE when it is set, else the
-    first node on PATH. None when there is none."""
+# ---- Node ---------------------------------------------------------------------------
+
+def node_places(environ=None, node_from=None):
+    """The node to try, as a list of none or one. node_from is the operator
+    folder of a paired server: its own downloaded Node (fetch.node_program), and
+    none until it is there. Anywhere else, the node a test or a live run names
+    in FACILITATOR_NODE; no other is looked for."""
+    if node_from is not None:
+        own = fetch.node_program(node_from)
+        return [str(own)] if own is not None else []
     env = os.environ if environ is None else environ
     named = (env.get("FACILITATOR_NODE") or "").strip()
-    if named:
-        return named if os.access(named, os.X_OK) else None
-    return shutil.which("node", path=env.get("PATH") or os.defpath)
+    return [named] if named else []
 
 
 def node_major(node):
     """The major version of this node, or None when it does not say."""
     try:
         done = subprocess.run([node, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=15)
+                              stderr=subprocess.DEVNULL, timeout=NODE_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
     found = re.match(r"v(\d+)\.", done.stdout.decode("utf-8", "replace").strip())
     return int(found.group(1)) if found else None
 
 
-def launch(name, table=None, environ=None, base=None):
+def find_node(floor, environ=None, node_from=None):
+    """(the path of the first node whose major version is at least floor, or
+    None; what was seen of the others, a list of (path, major or None))."""
+    seen = []
+    for place in node_places(environ, node_from):
+        if not (os.path.isfile(place) and os.access(place, os.X_OK)):
+            continue
+        major = node_major(place)
+        if major is not None and major >= floor:
+            return place, seen
+        seen.append((place, major))
+    return None, seen
+
+
+# on a paired server, whose agents run only on the Node it downloaded (node_from): that Node not
+# there yet, its download failed (the server's operator fills in the reason, lanes.py), and the
+# Node there that does not run. NODE_SERVER in the last two is the server's name, filled in the same
+# way (server_words), so the Mac's words for a Node of the Mac's never reach a server's card
+NODE_NOT_DOWNLOADED = "Node 22 is not downloaded yet."
+NODE_FAILED = "Node 22 could not be downloaded on %s: %s."
+NODE_DOES_NOT_RUN = "The Node 22 Facilitator downloaded on %s does not run there (%s), so no agent can start on %s."
+NODE_SERVER = "this server"
+
+
+def _server_node(seen):
+    """The refusal for no Node on a paired server: not downloaded yet, or, when
+    the downloaded one is there, why it does not run (it gave no version, or an
+    older one than it should)."""
+    if not seen:
+        return NODE_NOT_DOWNLOADED
+    major = seen[0][1]
+    why = "it did not say its version" if major is None else "it says it is Node %d" % major
+    return NODE_DOES_NOT_RUN % (NODE_SERVER, why, NODE_SERVER)
+
+
+def _no_node(label, floor, seen, several=False):
+    """The refusal for no Node new enough off the app's agent host and off a
+    paired server, where only the node named in FACILITATOR_NODE is used (tests
+    and live runs). several: label names more than one agent."""
+    majors = [m for _, m in seen if m is not None]
+    if majors:
+        found = "the node named in FACILITATOR_NODE is Node %s" % max(majors)
+    elif seen:
+        found = "the node at %s did not say its version" % seen[0][0]
+    else:
+        found = "no node is found where FACILITATOR_NODE points"
+    return "%s %s Node %s or newer, and %s." % (label, "need" if several else "needs", floor, found)
+
+
+# ---- the installed package ------------------------------------------------------------
+
+def copy_of(label):
+    """How a message names Facilitator's own copy of an agent."""
+    return "Facilitator's copy of %s" % label
+
+
+def platform_names():
+    """This system and chip as npm's packages name them, such as darwin-arm64;
+    on Linux the musl build too."""
+    system, chip = machine()
+    name = "%s-%s" % (system, chip)
+    return [name, name + "-musl"] if system == "linux" else [name]
+
+
+def machine():
+    """(system, chip) as npm names them: darwin or linux, arm64 or x64."""
+    system = PLATFORMS.get(sys.platform) or sys.platform
+    chip = os.uname().machine
+    return system, CHIPS.get(chip, chip)
+
+
+def lock_sha256(source):
+    """The SHA-256 of the package's pinned lockfile, or None when it cannot be read."""
+    try:
+        return hashlib.sha256((Path(source) / "package-lock.json").read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _stamp(folder):
+    try:
+        return (Path(folder) / STAMP).read_text().strip()
+    except OSError:
+        return None
+
+
+def pin_folder(name, folder, sha):
+    """The operator folder's install folder for the lockfile whose SHA-256 is sha."""
+    return Path(folder) / "agents" / name / sha[:PIN_CHARS]
+
+
+def installed(name, entry, environ=None, base=None, folder=None):
+    """The folder the entry's package is installed in, or None: the operator
+    folder's agents/<name>/<pin> for the pinned lockfile, when its stamp says so
+    and it holds the program. Nowhere else (see the top of this file)."""
+    program = entry["program"]
+    wanted = lock_sha256(Path(base or HERE) / entry["package"])
+    if folder is not None and wanted is not None:
+        mine = pin_folder(name, folder, wanted)
+        if (mine / program).is_file() and _stamp(mine) == wanted:
+            return mine
+    return None
+
+
+def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS):
+    """Install the entry's pinned package into the operator folder's
+    agents/<name>/<pin> (fetch.py: no npm, no Node), and return that folder. One
+    install at a time: a second waits for the first, then finds its work done.
+    Raises AgentUnavailable, with the reason, when it cannot."""
+    label = entry.get("label") or name
+    source = Path(base or HERE) / entry["package"]
+    wanted = lock_sha256(source)
+    if wanted is None:
+        raise AgentUnavailable("%s cannot be installed: its pinned package files are missing from %s."
+                               % (label, source), "install")
+    room = Path(folder) / "agents"
+    target = pin_folder(name, folder, wanted)
+    try:
+        room.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as problem:
+        raise AgentUnavailable("%s cannot be downloaded: %s cannot be written (%s)."
+                               % (copy_of(label), room, problem.strerror or type(problem).__name__), "install")
+    try:
+        ends = time.monotonic() + seconds + 60
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > ends:
+                    raise AgentUnavailable("%s cannot be downloaded now: another download is still running." % copy_of(label),
+                                           "install")
+                time.sleep(0.2)
+        if (target / entry["program"]).is_file() and _stamp(target) == wanted:
+            return target       # installed by a start that held the lock first
+        try:
+            # made under the lock, which tidy takes too, so the folder of a pin that stopped
+            # being the current one while this waited is not removed from under the install
+            target.parent.mkdir(mode=0o700, exist_ok=True)
+            target.mkdir(mode=0o700, exist_ok=True)
+            try:
+                (target / STAMP).unlink()
+            except FileNotFoundError:
+                pass
+            for part in PACKAGE_FILES:
+                shutil.copyfile(str(source / part), str(target / part))
+        except OSError as problem:
+            raise AgentUnavailable("%s cannot be downloaded: its package files could not be copied (%s)."
+                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install")
+        try:
+            fetch.install_pin(source, target, machine(), seconds=seconds)
+        except fetch.FetchError as problem:
+            raise AgentUnavailable("%s could not be downloaded: %s." % (copy_of(label), problem), "install")
+        if not (target / entry["program"]).is_file():
+            raise AgentUnavailable("%s was downloaded, but %s is missing from it." % (copy_of(label), entry["program"]),
+                                   "install")
+        try:
+            _private_write(target / STAMP, wanted + "\n")
+        except OSError as problem:
+            # no agent starts from a folder with no stamp, so the next start may install into it again
+            raise AgentUnavailable("%s was downloaded, but the stamp saying so could not be written (%s)."
+                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install")
+        return target
+    finally:
+        os.close(lock)
+
+
+def tidy(name, entry, folder, keep=(), base=None):
+    """Remove the operator folder's installs of the entry's package
+    (agents/<name>/<pin>) that are not of the pinned lockfile now and are not
+    in keep, the folders the operator's agents use. Nothing is removed when the
+    lockfile cannot be read, and nothing while an install runs (it holds the
+    lock, which this takes too). It also removes, whatever the entry, the npm-cache
+    and npm-logs folders that installs made with npm left in agents/. Returns the
+    pin folders removed."""
+    wanted = lock_sha256(Path(base or HERE) / entry["package"])
+    room = Path(folder) / "agents"
+    for old in OLD_NPM_FOLDERS:
+        if (room / old).is_dir() and not (room / old).is_symlink():
+            shutil.rmtree(str(room / old), ignore_errors=True)
+    mine = room / name
+    if wanted is None or not mine.is_dir():
+        return []
+    used = {os.path.realpath(str(k)) for k in keep if k}
+    try:
+        lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return []
+    removed = []
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return []
+        for child in sorted(mine.iterdir()):
+            if not PIN_NAME.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
+                continue
+            if child.name == wanted[:PIN_CHARS] or os.path.realpath(str(child)) in used:
+                continue
+            shutil.rmtree(str(child), ignore_errors=True)
+            if not child.exists():
+                removed.append(child)
+    finally:
+        os.close(lock)
+    return removed
+
+
+def _private_write(path, text):
+    """Written whole, for this account alone."""
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(text)
+    os.replace(str(tmp), str(path))
+
+
+# ---- the sign-in ----------------------------------------------------------------------
+
+def claude_code(entry, folder):
+    """Claude Code inside the installed package, or None when it is not there."""
+    for platform in platform_names():
+        path = Path(folder) / entry["claude_code"].format(platform=platform)
+        if path.is_file() and os.access(str(path), os.X_OK):
+            return path
+    return None
+
+
+def read_sign_in(program, environ=None, seconds=SIGN_IN_SECONDS):
+    """Why Claude Code at program may not start an agent, in plain words, or None
+    when it is signed in with a Claude plan. Its docs say of auth status: "Exits
+    with code 0 if logged in, 1 if not." Each answer is kept for SIGN_IN_KEPT
+    seconds."""
+    key = str(program)
+    now = time.monotonic()
+    with _signed_in_lock:
+        kept = _signed_in.get(key)
+        if kept is not None and now - kept[0] < SIGN_IN_KEPT:
+            return kept[1]
+    why = _ask_sign_in(key, environ, seconds)
+    with _signed_in_lock:
+        _signed_in[key] = (time.monotonic(), why)
+    return why
+
+
+def _ask_sign_in(program, environ, seconds):
+    try:
+        done = subprocess.run([program, "auth", "status", "--json"], env=acp.clean_environment(None, environ),
+                              cwd=os.path.dirname(program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=seconds, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return "Claude Code's sign-in could not be read: it did not answer within %d seconds." % seconds
+    except OSError as problem:
+        return "Claude Code's sign-in could not be read: it did not start (%s)." % (
+            problem.strerror or type(problem).__name__)
+    try:
+        said = json.loads(done.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        said = None
+    if done.returncode == 1 or (isinstance(said, dict) and said.get("loggedIn") is False):
+        return "Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth login."
+    if done.returncode != 0 or not isinstance(said, dict) or said.get("loggedIn") is not True:
+        return "Claude Code's sign-in could not be read: its answer was not one it gives."
+    method = said.get("authMethod")
+    if method != "claude.ai":
+        return ("Claude Code is signed in with %s, not a Claude plan, and Facilitator never uses API keys. "
+                "Sign in with a Claude plan: run claude auth login."
+                % (json.dumps(str(method)[:40]) if method else "no named method"))
+    return None
+
+
+def codex_native(entry, folder):
+    """Codex's own program inside the installed package, or None when it is not
+    there and runnable."""
+    for platform in platform_names():
+        triple = TRIPLES.get(platform)
+        if triple is None:
+            continue
+        path = Path(folder) / entry["codex_native"].format(platform=platform, triple=triple)
+        if path.is_file() and os.access(str(path), os.X_OK):
+            return path
+    return None
+
+
+def read_codex_sign_in(program, environ=None, seconds=SIGN_IN_SECONDS):
+    """Why Codex, its own program at program, may not start an agent, in plain
+    words, or None when it is signed in with ChatGPT. Each answer is kept for
+    SIGN_IN_KEPT seconds."""
+    key = str(program)
+    now = time.monotonic()
+    with _signed_in_lock:
+        kept = _signed_in.get(key)
+        if kept is not None and now - kept[0] < SIGN_IN_KEPT:
+            return kept[1]
+    why = _ask_codex_sign_in(key, environ, seconds)
+    with _signed_in_lock:
+        _signed_in[key] = (time.monotonic(), why)
+    return why
+
+
+def _ask_codex_sign_in(program, environ, seconds):
+    try:
+        done = subprocess.run([program, "login", "status"], env=acp.clean_environment(None, environ),
+                              cwd=os.path.dirname(program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=seconds, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return "Codex's sign-in could not be read: it did not answer within %d seconds." % seconds
+    except OSError as problem:
+        return "Codex's sign-in could not be read: it did not start (%s)." % (problem.strerror or type(problem).__name__)
+    lines = [" ".join(line.split()) for raw in (done.stderr, done.stdout)
+             for line in raw.decode("utf-8", "replace").splitlines()]
+    lines = [line for line in lines if line]
+    if done.returncode == 0 and CODEX_SIGNED_IN in lines:
+        return None
+    if any(line.startswith("API key configured") for line in lines):
+        return ("Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. "
+                "Sign in with ChatGPT: run codex login.")
+    said = next((line for line in lines if line.startswith("Logged in using ")
+                 and not line.startswith(CODEX_SIGNED_IN)), None)
+    if done.returncode == 0 and said is not None:
+        return ("Codex is signed in another way (%s), not with ChatGPT. Sign in with ChatGPT: run codex login."
+                % json.dumps(said[len("Logged in using "):][:40]))
+    if "Not logged in" in lines or (done.returncode != 0 and not any(
+            line.startswith("Error checking login status") for line in lines)):
+        return "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
+    return "Codex's sign-in could not be read: its answer was not one it gives."
+
+
+# the sign-in refusals' fixes and their place, as a paired server's operator words them for a
+# card (server_words): the person signs in on that server, not on the Mac the card is read on,
+# and with Facilitator's own copy there, named by its path, since that copy is on no PATH there
+# and the person may have no claude or codex of their own on it
+CLAUDE_FIX = "Sign in with a Claude plan: run claude auth login."
+CODEX_FIX = "Sign in with ChatGPT: run codex login."
+CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run %s auth login."
+CODEX_FIX_ON = "Log in to %s and sign in there with ChatGPT: run %s login."
+HERE_WORDS = "on this machine"
+
+
+def typed_path(path):
+    """A program's path as the person types it in a shell on that machine: ~
+    for this account's home, and quoted where the shell would read it otherwise."""
+    text = str(path)
+    home = os.path.expanduser("~").rstrip("/")
+    if home and text.startswith(home + "/"):
+        return "~/" + shlex.quote(text[len(home) + 1:])
+    return shlex.quote(text)
+
+
+def server_words(text, name, programs=None):
+    """A refusal's words as a paired server's card says them, name being the
+    server's name on the board and programs the refusal's (AgentUnavailable):
+    "on this machine" names the server, each sign-in's fix says to log in there
+    and run Facilitator's copy that refused, by its path, and the server's own
+    Node lines name it. Every other word is the Mac's."""
+    name = str(name or "").strip() or NODE_SERVER
+    programs = programs or {}
+    if programs.get("claude"):
+        text = text.replace(CLAUDE_FIX, CLAUDE_FIX_ON % (name, typed_path(programs["claude"])))
+    if programs.get("codex"):
+        text = text.replace(CODEX_FIX, CODEX_FIX_ON % (name, typed_path(programs["codex"])))
+    return text.replace(HERE_WORDS, "on " + name).replace(NODE_SERVER, name)
+
+
+# ---- starting -------------------------------------------------------------------------
+
+def launch(name, table=None, environ=None, base=None, folder=None, node_from=None):
     """What it takes to start the agent called name: (argv, extra environment).
-    Raises AgentUnavailable, with the reason in plain words, when the name is
-    not in the table, Node is missing or too old, or the program is not
-    installed."""
+    folder is the operator's own folder, which an npm package is installed into
+    when it is not installed yet; base is where the table's relative paths start
+    (this folder by default). Raises AgentUnavailable, with the reason in plain
+    words, when the name is not in the table, Node is missing or too old, the
+    program is not installed and cannot be, Claude Code is not signed in with a
+    Claude plan, or Codex is not signed in with ChatGPT."""
+    argv, env, _ = launch_from(name, table, environ, base, folder, node_from=node_from)
+    return argv, env
+
+
+def launch_from(name, table=None, environ=None, base=None, folder=None, host=False, node_from=None):
+    """launch's (argv, extra environment) and the folder the program is
+    started from: the folder its package is installed in, or None for a
+    program that is not an npm package. The operator keeps that folder while
+    the agent runs, so tidy leaves it alone. host: the Mac app's agent host runs
+    the program, on its own Node, from that folder: no Node is looked for, and
+    argv names the program alone (the host goes by the agent's name and the
+    folder, never by argv). node_from: a paired server's operator folder, whose
+    downloaded Node is the only one used."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
         raise AgentUnavailable("this operator does not know an agent called %r" % (name,))
     label = entry.get("label") or name
-    install = entry.get("install")
-    how = " Install it with: %s" % install if install else ""
-    program = Path(entry["program"])
-    if not program.is_absolute():
-        program = Path(base or HERE) / program
-    argv = []
-    if entry.get("node"):
-        node = find_node(environ)
+    argv, extra = [], {}
+    node = where = None
+    if entry.get("node") and not host:
+        node, seen = find_node(entry["node"], environ, node_from)
+        if node is None and node_from is not None:
+            # never the Mac's words, which name a Node a server never uses
+            raise AgentUnavailable(_server_node(seen), "node")
         if node is None:
-            raise AgentUnavailable("%s needs Node %s or newer, and there is no node on this machine "
-                                   "(set FACILITATOR_NODE to its path if it is somewhere else)."
-                                   % (label, entry["node"]))
-        major = node_major(node)
-        if major is None:
-            raise AgentUnavailable("%s needs Node %s or newer, and the node at %s did not say its version."
-                                   % (label, entry["node"], node))
-        if major < entry["node"]:
-            raise AgentUnavailable("%s needs Node %s or newer, and this machine has Node %s."
-                                   % (label, entry["node"], major))
+            raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
-    if not program.exists():
-        raise AgentUnavailable("%s is not installed here: %s is missing.%s" % (label, program, how))
+    if entry.get("package"):
+        where = installed(name, entry, environ, base, folder)
+        if where is None:
+            if folder is None:
+                raise AgentUnavailable("%s is not installed here." % label)
+            where = install(name, entry, folder, base)
+        program = where / entry["program"]
+        if entry.get("claude_code"):
+            claude = claude_code(entry, where)
+            if claude is None:
+                raise AgentUnavailable("%s is installed, but its own copy of Claude Code for %s is missing from it."
+                                       % (label, " or ".join(platform_names())))
+            why = read_sign_in(claude, environ)
+            if why is not None:
+                raise AgentUnavailable(why, "sign-in", {"claude": str(claude)})
+        if entry.get("codex_native"):
+            codex = codex_native(entry, where)
+            if codex is None:
+                raise AgentUnavailable("%s is installed, but its own Codex program for %s is missing from it."
+                                       % (label, " or ".join(platform_names())))
+            why = read_codex_sign_in(codex, environ)
+            if why is not None:
+                raise AgentUnavailable(why, "sign-in", {"codex": str(codex)})
+            # codex-acp starts process.execPath with codex.js unless CODEX_PATH names the program,
+            # which under the Mac app's own Node is the app's helper; the two MANAGED variables are
+            # the ones bin/codex.js itself sets for an npm install. Never from the environment.
+            extra.update({"CODEX_PATH": str(codex), "CODEX_MANAGED_BY_NPM": "1",
+                          "CODEX_MANAGED_PACKAGE_ROOT": str(where / entry.get("codex_package", "node_modules/@openai/codex"))})
+    else:
+        program = Path(entry["program"])
+        if not program.is_absolute():
+            program = Path(base or HERE) / program
+        if not program.exists():
+            raise AgentUnavailable("%s is not installed here: %s is missing." % (label, program))
     argv.append(str(program))
     argv.extend(entry.get("args") or [])
-    return argv, dict(entry.get("env") or {})
+    return argv, dict(entry.get("env") or {}, **extra), where
+
+
+NEITHER = "Neither %s nor %s can start on this machine. One of them is enough:"
+NEITHER_REASON = "- %s"
+
+
+def chosen(folder):
+    """The person's answers from setup, {"claude": bool, "codex": bool}, or None
+    when this operator folder has none (a board set up before setup asked, or an
+    unreadable or odd record)."""
+    if folder is None:
+        return None
+    try:
+        said = json.loads((Path(folder) / "agents" / CHOSEN_FILE).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, dict) or not all(isinstance(said.get(n), bool) for n in CHOICE):
+        return None
+    return {n: said[n] for n in CHOICE}
+
+
+def write_chosen(folder, answers):
+    """Record the answers whole, for this account alone (mode 600)."""
+    room = Path(folder) / "agents"
+    room.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _private_write(room / CHOSEN_FILE, json.dumps({n: bool(answers[n]) for n in CHOICE}, sort_keys=True) + "\n")
+
+
+def unanswered(known):
+    """The agents a board with no recorded answers may start, in order: every one
+    in the table, Claude Code first, which installs when a start needs it, as the
+    operator did before setup asked. Only a board where detect found no agent the
+    person is signed in to, or could not tell yet, is left to this."""
+    return [name for name in CHOICE if name in known]
+
+
+def used_before(folder):
+    """Whether this operator folder has run agents before: the record of them
+    (agents.json) or a pin folder from an earlier install is there. Only such a
+    board, set up before setup asked, is told by detect which agents its person
+    uses; one that never ran an agent has nothing to go by."""
+    room = Path(folder) / "agents"
+    if (Path(folder) / "agents.json").is_file():
+        return True
+    try:
+        return any(PIN_NAME.fullmatch(pin.name) and pin.is_dir() for kind in room.iterdir() if kind.is_dir()
+                   for pin in kind.iterdir())
+    except OSError:
+        return False
+
+
+PERSON_PLACES = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")     # besides PATH, which the app fixes short
+
+
+def persons_own(name, environ=None):
+    """The person's own installed program for the agent (claude or codex): the
+    first runnable one on PATH, then in PERSON_PLACES, or None. It is only ever
+    asked for a status, never started as an agent."""
+    env = os.environ if environ is None else environ
+    home = env.get("HOME") or os.path.expanduser("~")
+    folders = [f for f in (env.get("PATH") or "").split(os.pathsep) if f]
+    folders += [home + f[1:] if f.startswith("~") else f for f in PERSON_PLACES]
+    for folder in folders:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return Path(path)
+    return None
+
+
+def sign_in_of(name, entry, environ=None, base=None, folder=None):
+    """(found, why) for one agent: whether a program to ask exists, and the
+    sign-in reader's answer from it (None when signed in). The question is put to
+    Facilitator's own copy when one is installed, else to the person's own program
+    (persons_own), which gives the same answer since our copies share their
+    sign-in. Nothing is downloaded, only a status is asked, and no sign-in file is
+    read. (False, None) when there is no program, or the entry has no way to ask."""
+    if not isinstance(entry, dict) or not entry.get("package") \
+            or not (entry.get("claude_code") or entry.get("codex_native")):
+        return False, None
+    where = installed(name, entry, environ, base, folder)
+    reader = read_sign_in if entry.get("claude_code") else read_codex_sign_in
+    program = None
+    if where is not None:
+        program = claude_code(entry, where) if entry.get("claude_code") else codex_native(entry, where)
+    program = program or persons_own(name, environ)
+    if program is None:
+        return False, None
+    return True, reader(program, environ)
+
+
+def detect(table=None, environ=None, base=None, folder=None):
+    """For a board set up before setup asked its two questions, which agents the
+    person already uses, told by which of them is signed in the one way allowed
+    (sign_in_of): an agent with no program to ask counts as not used.
+    {"claude": bool, "codex": bool}, or None when nothing can be recorded yet: a
+    sign-in could not be read (an answer of "could not be read", not of "not
+    signed in"), or the person is signed in to neither, so they are asked about
+    nothing and the board keeps trying both (unanswered)."""
+    known = KNOWN if table is None else table
+    found = {}
+    for name in CHOICE:
+        there, why = sign_in_of(name, known.get(name), environ, base, folder)
+        if there and why is not None and UNREAD in why:
+            return None
+        found[name] = there and why is None
+    return found if any(found.values()) else None
+
+
+def wanted_names(known, folder):
+    """The agents to try, in order: those answered yes; every one when there are
+    no answers (unanswered)."""
+    said = chosen(folder)
+    if said is None:
+        return unanswered(known)
+    return [name for name in CHOICE if name in known and said[name]]
+
+
+def choose(table=None, environ=None, base=None, folder=None, host=False, node_from=None):
+    """The agent a project gets when none is named: the first of CHOICE in the
+    table that can start here (launch_from, which installs it when it is not
+    installed yet and reads its sign-in; host and node_from as there). Raises
+    AgentUnavailable naming each one's reason, one to a line, when none can;
+    when no Node new enough for any of them is found, that one reason, naming
+    them all (on a paired server, the one reason its own Node gives). Its kind
+    is the reasons' when they are all of one kind."""
+    known = KNOWN if table is None else table
+    reasons = []
+    for name in wanted_names(known, folder):
+        try:
+            launch_from(name, known, environ, base, folder, host, node_from=node_from)
+            return name
+        except AgentUnavailable as refused:
+            reasons.append((name, known[name].get("label") or name, refused))
+    if not reasons:
+        raise AgentUnavailable("this operator knows no agent it can choose")
+    if len(reasons) == 1:
+        raise reasons[0][2]
+    labels = [label for _, label, _ in reasons]
+    kinds = {refused.kind for _, _, refused in reasons}
+    if kinds == {"node"}:
+        floor = max(known[name]["node"] for name, _, _ in reasons)
+        _, seen = find_node(floor, environ, node_from)
+        if node_from is not None:
+            raise AgentUnavailable(_server_node(seen), "node")
+        raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,
+                                        several=True), "node")
+    programs = {}
+    for _, _, refused in reasons:
+        programs.update(refused.programs)
+    raise AgentUnavailable("\n".join([NEITHER % (", ".join(labels[:-1]), labels[-1])]
+                                     + [NEITHER_REASON % refused for _, _, refused in reasons]),
+                           kinds.pop() if len(kinds) == 1 else None, programs)
+

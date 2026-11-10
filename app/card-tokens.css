@@ -1152,6 +1152,31 @@
   border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
+/* a choice from a list (settingsPick in card-logic.js) is that field as a button: its
+   white, edge, corner, type and room, with the chosen entry's name and the page's own
+   chevron (its next mark, turned down) in the sub ink, as wide as its longest name.
+   its list is the board's menu (.app-link-menu below): the card's white, the line's
+   edge, the menu's corner, shadow and room, each entry in the field's type and its
+   words straight under the field's, with the ink's press shade under a pointer and
+   held on the chosen one */
+.sp-pane .setrow .setpick{flex:none; display:flex; align-items:center; gap:8px; text-align:left; cursor:pointer}
+.setpicknames{display:grid}
+.setpickname{grid-area:1 / 1; visibility:hidden; white-space:nowrap}
+.setpickname.on{visibility:visible}
+.setpickchev{flex:none; display:flex; color:var(--sub); transform:rotate(90deg)}
+.setpickchev svg{display:block}
+.setpicklist{position:absolute; z-index:5; box-sizing:border-box; overflow-y:auto;
+  background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
+  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px}
+.setpickitem{display:block; width:100%; box-sizing:border-box; margin:0; text-align:left; border:none;
+  background:none; white-space:nowrap; font:14px/1.35 var(--sans); color:var(--ink); padding:6px;
+  border-radius:5px; cursor:pointer}
+.setpickitem:hover, .setpickitem:focus-visible, .setpickitem.on{
+  background:color-mix(in srgb, var(--ink) 8%, transparent); outline:none}
+/* narrow (the phone's drawer, a small window): the field takes a line of its own
+   under the words, the width of the box, as the feedback box does under its own */
+.sp-page[data-narrow] .setrow.setpickrow{flex-direction:column; align-items:stretch; gap:10px}
+.sp-page[data-narrow] .setpickrow .setpick{justify-content:space-between}
 /* a value that is only shown stands where a control would, in the sub ink,
    and words with nothing to click are not drawn as clickable */
 .sp-pane .setrow .setvalue{flex:none; max-width:60%; font:14px/1.35 var(--sans); color:var(--sub);

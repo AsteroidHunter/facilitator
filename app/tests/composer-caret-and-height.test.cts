@@ -164,7 +164,7 @@ async function openBoard(page: import("puppeteer-core").Page, { formatted, await
     await page.setRequestInterception(true);
     page.on("request", r => {
       const u = r.url();
-      if (u.includes("fonts.googleapis.com") || u.includes("fonts.gstatic.com")) {
+      if (new URL(u).pathname.startsWith("/fonts/")) {
         r.abort().catch(() => {}); return;
       }
       r.continue().catch(() => {});

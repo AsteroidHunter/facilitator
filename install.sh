@@ -6,17 +6,15 @@ set -euo pipefail
 CLONE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$CLONE/app"
 
-CLAUDE_URL='https://code.claude.com/docs/en/overview'
-CODEX_URL='https://developers.openai.com/codex/cli'
 # uv's own installer, locked to one release and run only when what comes back
 # has exactly this fingerprint; keep both in step with UV_PIN and
 # UV_INSTALL_SHA256 in app/facilitator.
-UV_PIN='0.12.22'
+UV_PIN='0.13.7'
 UV_INSTALL_URL="https://astral.sh/uv/$UV_PIN/install.sh"
-UV_INSTALL_SHA256='58488ae8dbd0773134c92c85e901430e33f99d975bd7f929d26aa9ab0c2f9390'
+UV_INSTALL_SHA256='d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4'
 MIN_PYTHON='3.9'      # runs the setup and the command; keep in step with MIN_PYTHON in app/facilitator
-MANAGED_PYTHON='3.14' # the Python data/.venv is built on; keep in step with APP_PYTHON in app/facilitator
-UV_MIN='0.9.0'        # the first uv that installs Python 3.14.0; keep in step with UV_MIN in app/facilitator
+MANAGED_PYTHON='3.14.10' # the Python data/.venv is built on, and the oldest 3.14 it may stay on; keep in step with APP_PYTHON in app/facilitator
+UV_MIN='0.13.6'       # the first uv that installs Python 3.14.10; keep in step with UV_MIN in app/facilitator
 HELD_LINES=10         # how many of a failed step's own last lines are shown; keep in step with app/facilitator
 
 DEV_FLAG=''
@@ -102,19 +100,28 @@ usable_python3() {
   "$found" -c "import sys; sys.exit(0 if sys.version_info >= (${MIN_PYTHON/./, }) else 1)" >/dev/null 2>&1
 }
 
+# find_uv: the uv on PATH, then the two places uv's own installer puts it.
+# When there are several, the first new enough to install Python
+# $MANAGED_PYTHON, so the one installed here wins over a too old one on PATH
+# (Homebrew's, which cannot update itself); with none new enough, the first.
 find_uv() {
-  local candidate
-  if command -v uv >/dev/null 2>&1; then
-    command -v uv
-    return 0
-  fi
+  local candidate found=()
+  candidate="$(command -v uv 2>/dev/null)" && found+=("$candidate")
   for candidate in "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
-    if [ -x "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return 0
+    if [ -x "$candidate" ] && [ "$candidate" != "${found[0]:-}" ]; then
+      found+=("$candidate")
     fi
   done
-  return 1
+  [ "${#found[@]}" -gt 0 ] || return 1
+  if [ "${#found[@]}" -gt 1 ]; then
+    for candidate in "${found[@]}"; do
+      if uv_new_enough "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+  printf '%s\n' "${found[0]}"
 }
 
 # sha256_of <file>: the file's SHA-256 as lowercase hex, from shasum (macOS)
@@ -135,15 +142,21 @@ sha256_of() {
 # It checks what it downloads against the fingerprints it carries only when a
 # sha256sum command exists, and macOS has shasum instead, so one is put first
 # on PATH for it. Under Rosetta it asks the Mac, not uname, and installs the
-# uv built for Apple silicon.
+# uv built for Apple silicon. $1, when given, names a uv already here that is
+# too old, which is left as it is.
 install_uv() {
   local dir file got out status=0
   command -v curl >/dev/null 2>&1 || stop 'curl is needed to fetch the uv installer.' 'Install uv yourself, then run ./install.sh again.'
   if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
     stop 'Cannot check what the uv installer downloads: neither sha256sum nor shasum is here.' 'Nothing was run. Install uv yourself, then run ./install.sh again.'
   fi
-  say 'uv is not installed. Installing it with the astral.sh installer'
-  say 'into your home.'
+  if [ -n "${1:-}" ]; then
+    say "$1 is too old to install Python $MANAGED_PYTHON."
+    say "Installing uv $UV_PIN with the astral.sh installer into your home."
+  else
+    say 'uv is not installed. Installing it with the astral.sh installer'
+    say 'into your home.'
+  fi
   dir="$(mktemp -d 2>/dev/null)" || stop 'Could not make a folder for the uv installer.' 'Install uv yourself, then run ./install.sh again.'
   file="$dir/install.sh"
   # curl's own error is held back and shown only if it fails
@@ -197,6 +210,14 @@ bootstrap_python() {
   if ! uv="$(find_uv)"; then
     found=0
     install_uv
+    uv="$(find_uv)" || stop 'uv is installed but still not found.' 'Open a new shell so it is on PATH, then run ./install.sh again.'
+  elif ! uv_new_enough "$uv"; then
+    # a uv too old to install the Python, such as Homebrew's, which cannot
+    # update itself: uv's own installer puts the pinned one in the home folder
+    local old="uv $UV_VERSION"
+    [ -n "$UV_VERSION" ] || old="The uv at $uv, whose version could not be read,"
+    found=0
+    install_uv "$old"
     uv="$(find_uv)" || stop 'uv is installed but still not found.' 'Open a new shell so it is on PATH, then run ./install.sh again.'
   fi
   if ! uv_new_enough "$uv"; then
@@ -262,28 +283,18 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 
 section '1. Claude Code or Codex'
-agent_found=0
-if command -v claude >/dev/null 2>&1; then
-  ok 'Claude Code found.'
-  agent_found=1
-fi
-if command -v codex >/dev/null 2>&1; then
-  ok 'Codex found.'
-  agent_found=1
-fi
-if [ "$agent_found" -eq 0 ]; then
-  AGAIN='Then run ./install.sh again. Nothing was changed.'
-  if [ "$APP_MODE" -eq 1 ]; then
-    AGAIN='Then press Check again. Nothing was changed.'
-    STOP_STATUS=3
-  fi
-  stop_plain 'Neither Claude Code nor Codex was found.' \
-    '' \
-    'Facilitator needs at least one of them. Install one:' \
-    "Claude Code: $CLAUDE_URL" \
-    "Codex: $CODEX_URL" \
-    '' \
-    "$AGAIN"
+say 'Facilitator currently works with Claude Code and Codex.'
+printf '\n'
+# one key each, y or n; the input ending before a key stops the run here, before
+# anything is changed
+USE_CLAUDE=''
+USE_CODEX=''
+ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
+  # in the app, status 3, which the window answers with its Check again button
+  if [ "$APP_MODE" -eq 1 ]; then STOP_STATUS=3; fi
+  stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
 
 PY=''
@@ -314,6 +325,9 @@ else
   fi
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 fi
+# Facilitator's own copy of each agent answered y, downloaded now, not at the
+# agent's first start; it says why and stops when one cannot be
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || exit 1
 
 mobile_app
 

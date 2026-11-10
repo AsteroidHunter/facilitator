@@ -1072,6 +1072,19 @@ const OPS_MAX = 50;
 // shared with the desktop in card-logic.js
 const OP_GIVE_UP_MS = 15 * 60 * 1000;
 const OP_ASK_MAX = 32;                       // receipts one reading may ask after, the board's own cap
+// a new card's request that did not get through is sent again only while it is still the press
+// that made it: this page has not been reloaded since, the project it was pressed on is the one
+// on screen, and the press is under CREATE_RESEND_MS old. past any of those the reader has moved
+// on, and a card landing then would be an empty one in a project they are no longer in. nothing
+// more is sent for it: it is kept as unsure, and every reading asks the board for its receipt, so
+// a card that did land after all is shown as any other late one is. a send is not held to this:
+// its words are the reader's own, and they are sent however long the retries take (OP_GIVE_UP_MS)
+const CREATE_RESEND_MS = 15 * 1000;
+const CREATE_MOVED_ON = "the reader moved on before the card was made";
+function createPressOver(op: PhoneOpOf<"create">){
+  if (op.fresh === false || homeOpen || activeOwner !== op.owner) return CREATE_MOVED_ON;
+  return Date.now() - op.ts > CREATE_RESEND_MS ? "no answer from the board for a few seconds" : "";
+}
 // pending: being sent and resent. unsure: no more sends, the outcome unknown,
 // kept and asked about. failed: the board refused it or has no receipt inside
 // the window where that proves it never landed
@@ -1148,6 +1161,10 @@ function runOps(lane: string){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
         if (!op) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
+        if (op.kind === "create"){
+          const over = createPressOver(op);
+          if (over){ markUnsure(op, over); continue; }
+        }
         if (await tryOp(op) === "retry"){
           op.waiting = true;
           drawOpState(op);
@@ -1166,7 +1183,7 @@ async function tryOp(op: PhoneOp){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id)
-    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id);
+    : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
   try {
@@ -1280,7 +1297,7 @@ function markUnsure(op: PhoneOp, why: string){
   if (op.kind === "create"){
     letGoTitleCatch();
     drawCreatePending();
-    drawerNote("Could not confirm the card was made; it will show here if it was");
+    if (why !== CREATE_MOVED_ON) drawerNote("Could not confirm the card was made; it will show here if it was");
   } else {
     const el = els[op.box];
     if (el) drawSent(el, op.box);
@@ -1298,12 +1315,13 @@ function failOp(op: PhoneOp, why: string, by?: string){
   tracePhone("note", "operation", { op: op.id, box: op.box, outcome: "failed" });
   if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
   op.advance = false;
+  const was = op.why;
   op.state = "failed"; op.why = why; op.by = by || "phone";
   if (op.kind === "create"){
     ops = ops.filter(o => o !== op);
     letGoTitleCatch();
     drawCreatePending();
-    drawerNote("The card could not be made: " + why);
+    if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why);
   } else {
     const el = els[op.box];
     if (el) drawSent(el, op.box);
@@ -1342,6 +1360,7 @@ function landSend(op: PhoneSendOp, result: OpResult){
 function landCreate(op: PhoneOp, result: OpResult){
   drawCreatePending();
   if (!result.id){ letGoTitleCatch(); return; }
+  handMadeNote(result.id);   // left with nothing typed, it is removed (handMadeLeave)
   if (Number.isSafeInteger(result.rev)){
     createRevFloor = createRevFloor == null ? result.rev! : Math.max(createRevFloor, result.rev!);
   }
@@ -1435,7 +1454,7 @@ function doSend(id: string, opts?: { advance?: boolean }){
   }
   tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
   op.followView = captureSentView(id);
-  holdListOrder(id);   // the list keeps the order on screen while the reader works
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
@@ -1450,6 +1469,27 @@ function doSend(id: string, opts?: { advance?: boolean }){
   runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
   return op;
+}
+// why the operations were last woken: the network coming back or the app coming to the
+// front, noted just ahead of resume's own listeners, which wake the retries. the request
+// that goes out within a moment of it says so in the board's log (createSource)
+let opWoke = "", opWokeAt = 0;
+const woken = (why: string) => { opWoke = why; opWokeAt = Date.now(); };
+window.addEventListener("online", () => woken("online"));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) woken("resume"); });
+window.addEventListener("pageshow", e => { if (e.persisted) woken("resume"); });
+// what a new card's request says of itself in the board's log (src, see CREATE_SRC in
+// server.py): what made it, and for one sent again, why, how long after the press, the
+// project it was pressed on and the one on screen now (a project's own name never goes
+// in a line, so a project that is not the tool's own is "project")
+function createSource(op: PhoneOpOf<"create">){
+  const made = op.src || "phone";
+  if (op.tries <= 1 && op.fresh !== false) return made;
+  const lane = (owner: string) => owner === "facilitator" ? owner : "project";
+  const here = homeOpen ? "home" : lane(activeOwner);
+  const why = op.fresh === false ? "reload" : Date.now() - opWokeAt < 3000 && opWoke || "retry";
+  return made + ",resent=" + why + ",after=" + Math.round((Date.now() - op.ts) / 1000) + "s,pressed=" + lane(op.owner) +
+    ",on=" + here + ",moved=" + (!homeOpen && activeOwner === op.owner ? 0 : 1);
 }
 // the Mac board puts the caret in a new card's name (editTitle, in card-logic.js).
 // the phone runs the same editTitle, but only once the board has answered, and the
@@ -1480,11 +1520,11 @@ function handOffTitleCatch(el: CardParts | null){
 // breathes until the board answers. once the card is there the next press is
 // a deliberate second card. home has no project to make it in, so there the
 // press, the key and any click on the switched off plus make nothing
-function createCard(){
+function createCard(e?: Event){
   const trace = tracePhone("begin", "create");
   if (homeOpen || !validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
   if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
-  const op = mintOp("create", { owner: activeOwner });
+  const op = mintOp("create", { owner: activeOwner, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
   catchTitle();   // still inside the tap: the card's name does not exist until the board answers
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });
@@ -1670,10 +1710,12 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   const shown = ensureCard(id);
   if (!shown){ endPhoneTrace(trace, { box: id }); return; }
   const chosen = !opts?.browse && !opts?.hop;
+  const left = id !== shownId;   // the card on screen changes
   cancelAutoNext();
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);
   selectedId = id; shownId = id; localStorage.setItem("selbox", id);
+  handMadeMoved();
   setBrowsing(!chosen);
   // a chosen card is read, but not while the home page covers it
   if (chosen && !homeOpen) markSeen(id);
@@ -1685,6 +1727,10 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
+  // the card left after a send takes its real place now (releaseHeldOrder,
+  // card-logic.js). a step, a swipe or a jump has read this card off the list
+  // with the sent card still in its place, so it is the one that stood beside it
+  if (left) releaseHeldOrder();
   for (const r of document.querySelectorAll("#tiklist .trow")){
     r.classList.toggle("on", r.dataset.id === id);
     if (chosen && r.dataset.id === id && r.classList.contains("yours") && !homeOpen) r.classList.add("seen");
@@ -1739,6 +1785,7 @@ function deselect(){
   document.getElementById("pane")!.classList.add("blank");
   for (const r of document.querySelectorAll("#tiklist .trow")) r.classList.remove("on");
   reachLater();
+  handMadeMoved();
 }
 // ---- the card's crossfade between projects ------------------------------------
 // the card being left is copied before the switch (stillCopy, card-logic.js),
@@ -1790,6 +1837,7 @@ let paneFadeGiven: ReturnType<typeof paneFadeTake> | undefined;
 function setTab(owner: string){
   if (macHost && parent.macPhoneProject && owner !== parent.macPhoneProject) return;
   if (!validOwners.has(owner)) return;
+  if (trustHold(lastState, owner, () => setTab(owner), null, trustPlace())) return;
   const fade = paneFadeGiven !== undefined ? paneFadeGiven : owner !== activeOwner ? paneFadeTake() : null;
   paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
@@ -1914,6 +1962,8 @@ function chooseRow(row: { dataset: DOMStringMap }){
   closeProjects();
   const ow = row.dataset.owner;
   if (!ow) return;
+  // the question first when the project's folder is not trusted yet; the list shuts as it asks
+  if (trustHold(lastState, ow, () => chooseRow(row), null, trustPlace())) return;
   // the card being left, for the crossfade, taken before home goes
   paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
   if (ow === activeOwner && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
@@ -1964,6 +2014,7 @@ async function addFolderProject(folder: ChosenFolder){
   // the same folder on the same machine: a server's or this Mac's
   const open = folderProject(st, folder);
   if (open){
+    trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
     if (!tabShut(st, open)) return "that folder is already open as " + labelOf(st!, open);
     const rec = tabRecord(st);
     await writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st!), closed: rec.closed.filter(ow => ow !== open) });
@@ -1975,11 +2026,13 @@ async function addFolderProject(folder: ChosenFolder){
   const pr = px ? await px.json().catch((): null => null) : null;
   if (!px) return "could not reach the board";
   if (!px.ok || !pr?.id) return folderRefusal(pr, st, folder);
+  trustedOwners.add(pr.id);
   await poll();   // the new lane arrives with its tab label and folder
   landOnProject(pr.id);
   return null;
 }
 function landOnProject(ow: string){
+  if (trustHold(lastState, ow, () => landOnProject(ow), null, trustPlace())) return;
   paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(ow);
@@ -2181,8 +2234,8 @@ function applySelection(state: PhoneBoard){
 // asked for when it opens and every few minutes while it stays open and in view.
 // The limits box under the panel is asked for every minute over the same time:
 // the server answers at once from the reading it keeps, renewing it in the
-// background every five minutes, so the minute picks up what Claude Code's
-// status line has written since and a renewal that has finished. The box keeps
+// background every five minutes, so the minute picks up what the operator has
+// written since from its agents' limits and a renewal that has finished. The box keeps
 // its last answer in this phone and draws it as soon as it is made, and its
 // "Last updated" line is counted again every few seconds while home is up. It
 // and the token panel are made from saved readings on load, then renewed at
@@ -2343,6 +2396,7 @@ function setHome(on: boolean){
     homeShow();
   }
   if (lastState) renderTabs(lastState);
+  handMadeMoved();
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -2568,9 +2622,9 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
     name.addEventListener("keyup", e => { if (e.key === "Enter" || e.key === " ") release(); });
   }
 }
-document.getElementById("tikadd")!.addEventListener("click", createCard);
-// the list held still after a send (holdListOrder) catches up on a tap in it; the
-// cards around the one on show are the new neighbours once it has
+document.getElementById("tikadd")!.addEventListener("click", e => { if (dockStill()) createCard(e); });
+// the card held in its place after a send (holdListOrder) takes its real place on
+// a tap in the list; the cards around the one on show are the new neighbours once it has
 installHeldOrder(document.getElementById("tickets"), () => {
   if (!lastState) return;
   renderTickets(lastState);
@@ -2929,8 +2983,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need
+    // onto current rows, and as far as they need. going back to the list is
+    // moving away from the card, so a card sent on is drawn in its real place
+    // (releaseHeldOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
+      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }
@@ -3821,6 +3878,7 @@ function apply(state: PhoneBoard){
   }
   if (selectedId && !state.boxes.some(b => b.id === selectedId && b.owner === activeOwner)) deselect();
   applySelection(state);
+  handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   syncSelectedHistory();
   renderTabs(state);
   renderTickets(state);
@@ -3849,12 +3907,24 @@ function apply(state: PhoneBoard){
 function appNameFor(title: string){
   return title === "facilitator" ? "Facilitator" : title;
 }
+// where the trust question stands: the folder picker's drop over the capsule
+function trustPlace(): FolderPickerOptions {
+  return { kind: "drop", anchor: projBtn, back: projBtn, span: [document.getElementById("tikbtn"), document.getElementById("setbtn")] };
+}
+let trustOnLoad = true;
 function validateOwners(state: PhoneBoard){
   // the onboarding's sample project is never opened (sampleLane in card-logic.js)
   validOwners = new Set(Object.keys(state.pwds || {}).filter(ow => ow !== "qchat" && !sampleLane(state, ow)));
   if (!validOwners.has(activeOwner)){
     localStorage.removeItem("activeproj");
     activeOwner = validOwners.has("facilitator") ? "facilitator" : ([...validOwners][0] || "facilitator");
+  }
+  // a page that opens on a project, as the last visit left it, asks the trust question
+  // first; on no it goes to the home page
+  if (trustOnLoad && !wantBox){
+    trustOnLoad = false;
+    if (!localStorage.getItem(HOME_KEY) && !(macHost && parent.macPhoneProject && activeOwner !== parent.macPhoneProject))
+      trustHold(state, activeOwner, () => {}, () => setHome(true), trustPlace());
   }
 }
 // a card asked for by a notification: its tab first, then the card itself
@@ -4936,6 +5006,13 @@ const DOCK_HIDE_MS = 400;   // the longest the move waits for the fade's end, wh
 const dockEl = document.getElementById("dock")!;
 const touchScreen = window.matchMedia! ? matchMedia("(pointer: coarse)") : { matches: false };
 let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockInset = 0, dockRise = 0, dockBand = 0;
+// the row takes no tap on its plus until it has been in one place for DOCK_STILL_MS: after a
+// send the keyboard goes down and the row comes back into its place under the finger of a
+// reader who is still moving on, and a tap landing then made a card nobody asked for. the
+// moment the row last came or went or moved is dockMovedAt
+const DOCK_STILL_MS = 450;
+let dockMovedAt = -Infinity;
+function dockStill(){ return !dockAway && !dockHeld() && performance.now() - dockMovedAt >= DOCK_STILL_MS; }
 // a field that takes typing; a switch or a button focused in the settings does not
 function typingFocus(){
   if (!document.hasFocus()) return false;   // back from another app the phone gives the page no keys until a tap, so a caret left in the box is not typing
@@ -4985,6 +5062,7 @@ function syncDock(obstructed: boolean | undefined, lifting: boolean, inset: numb
     typing && "field"].filter(Boolean).join("+"));
   if (away !== dockAway){
     dockAway = away;
+    dockMovedAt = performance.now();
     dockEl.classList.toggle("away", away);
     dockHidden = false;
     clearTimeout(dockTimer);
@@ -4999,6 +5077,7 @@ function placeDock(){
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
   dockRise = rise;
+  dockMovedAt = performance.now();
   dockEl.style.setProperty("--dock-rise", rise + "px");
 }
 // ---- the typing row: the plus steps aside for the text while the caret is in a card's box ----------
@@ -5832,6 +5911,40 @@ ComposeFormat.preload();
   sentCursesRead();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
+// Agents, Model: the model the agents the board starts run on, the board's agentmodel
+// setting, a value of the board's list (GET /agent-models) and absent for Default, so
+// the Mac and this phone show the same choice. Like the switches it is read from the
+// board when the page starts and again when its section is opened, and a choice goes
+// straight back to the board; one the board does not take goes back
+{
+  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
+    choose: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ agentmodel: value || null }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) model.show(models, kept); });
+    },
+  });
+  let models: PickEntry[] | null = null, kept = "", asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.agentmodel || "";
+    model.show(models, kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    Promise.all([fetch("/agent-models").then(r => r.ok ? r.json() : null).catch(() => null),
+                 fetch("/settings").then(r => r.ok ? r.json() : null).catch(() => null)])
+      .then(([list, answer]: [{ models?: PickEntry[] } | null, SettingsAnswer | null]) => {
+        if (mine !== asked) return;
+        if (list && Array.isArray(list.models)) models = list.models;
+        if (answer && answer.values) kept = answer.values.agentmodel || "";
+        model.show(models, kept);
+      });
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
 // the profile the Mac keeps (GET /profile): shown here and changed only on the
 // Mac, where it lives. Read when the page starts and again when its section is
 // opened. The picture is the one the Mac drew for it (none until the Mac has
@@ -6262,3 +6375,25 @@ setInterval(() => {
   if (document.hidden || window.macPhoneInactive || !lastState || listMoving() || cardsMoving()) return;
   renderTickets(lastState);
 }, LIST_TICK_MS);
+
+// a card made by hand and left with no title and nothing in its box is removed
+// (handMadeMoved, card-logic.js). the card on screen is not left, nor is one just made
+// and not yet drawn; none is on screen while the home page covers it. a card of another
+// project is not on screen however it came to be selected: one that lands after the
+// reader has moved to another project (a request kept and sent again later) is gone as
+// it lands. the phone also counts what the others cannot see: a send not yet confirmed,
+// and the words a card taken down left on the shelf. the app put in the background (another
+// app, a locked screen) leaves nothing: the reader may be copying something and coming
+// back, so the card is judged when they next move off it
+handMadeView = {
+  shown: () => {
+    const on: string[] = [];
+    if (homeOpen) return on;
+    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    if (shownId && here(shownId)) on.push(shownId);
+    if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
+    return on;
+  },
+  more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
+};
+addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });

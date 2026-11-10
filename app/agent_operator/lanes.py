@@ -1,0 +1,2717 @@
+"""The orchestrators this operator runs, one per project, and its record of them.
+
+The board's answer to each poll of this Mac's operator names the projects whose
+agent the operator is to start by itself (wanted: a card or a reminder waits
+on a project of this Mac, with no agent listening on its lane; server.py,
+agents started by themselves). Each also says whether the board trusts the
+project's folder (trusted; server.py, folder trust): the person said yes to Claude Code's own question about it in the
+board's folder picker, or Claude Code trusts it, or it was a project before
+the board asked. The operator never starts an agent in a folder that is not
+trusted: it posts nothing on the card, and its log says so once for what waits.
+For each other one it is not running or starting already, the operator (want),
+on a thread of its own:
+
+  - fences the project's folder (below);
+  - picks the agent's conversation up again when the record has one: the same
+    agent and name, its program started and the conversation given back, as a
+    reload does (below), and the model, mode and effort set again. An agent
+    that says it no longer knows the conversation (ACP's Resource not found,
+    acp.not_found) gets a new one, with a new name, as follows. A pick-up that
+    fails any other way (no answer in time, the program ending, another
+    refusal) is tried again with a new program, PICK_UP_TRIES in all; after
+    that the start has failed (below), and the record keeps the agent's name
+    and conversation for the next try;
+  - otherwise chooses the agent (agents.choose: Claude Code when it is signed
+    in with a Claude plan, else Codex when it is signed in with ChatGPT) and
+    starts it on the entry's defaults, or the agent and model the person
+    picked in Settings (below).
+
+A start that fails answers the card itself: the operator takes the lane's next
+card (a listen call and its confirmation, naming no agent, so the reply is
+credited to none) and replies with the reason in plain words and what fixes it
+(cards.start_failed_texts). That answers the card, so nothing loops, and the
+lane is started again only once a message or a reminder newer than what waited
+then comes (since, in the board's answer). The lane's other cards wait until then.
+
+An agent that fails while it holds a card (its program ends or breaks in the
+middle of the card's turn) leaves the lane's claim on it, which the board
+takes back after 15 minutes; the card then makes the lane wanted again, and the
+agent is picked up again and handed it. The record counts the failures on the
+card (failures: the card and how many times running), and once the agent has
+failed FAILS_PER_CARD times on the same card it is not handed it again: the
+operator posts what the agent last wrote on it, or lets the claim go with
+nothing posted (POST /release) when it wrote nothing, and starts the lane again
+only once something newer than that comes, as after a failed start. A turn on
+the card that ends without a failure clears the count, and a new conversation
+started for the lane (the agent no longer knew the old one) keeps it.
+
+A lane's cards go to one agent at a time: only the operator listens on a lane
+(the board refuses a listen call without its mark), so the agent it starts
+there is the lane's only one.
+
+Each program is started with MARK_ENV (FACILITATOR_OPERATOR_AGENT=1), by which
+the facilitator skill's inspect tells an agent the operator started from one
+started by hand, which it answers nothing.
+
+Starting one:
+
+  - looks the agent's name up in the agents table (agents.py), which nothing the
+    board sends can add to, finds Node, installs the agent's pinned program into
+    the operator's folder when it is not installed yet, and reads the agent's
+    sign-in; a name that is not in the table, no Node new enough, an install
+    that fails and a sign-in that is not a Claude plan's (for Claude Code) or
+    ChatGPT's (for Codex) are each refused in a plain sentence, which goes to
+    the operator's log as well. A start that names no agent gets the first that
+    can start here (agents.choose): Claude Code when it is signed in, else Codex;
+  - fences the project's folder as the folder picker does (folders.py): its real
+    path inside the home folder, no hidden folder, no link out of it;
+  - starts the agent's program (acp.py), opens a session in the folder, sets it
+    up (below) and writes the record. What the agent is (INTRO) rides at the top
+    of the first card it is handed, which saves the agent a turn; the record
+    says whether it went (introduced), so a conversation picked up before its
+    first card came is told then;
+  - then listens for the project's cards on its lane, one listen call for the
+    project, and hands each card to the agent as it comes (cards.py): the next
+    card is handed over as soon as the board gives it, even while the agent's
+    last turn is still open, since the Claude agent queues a prompt and ends a
+    turn that is only held open for a worker. The listen call names the agent
+    by its model's class (opus, sonnet, haiku, astra, ...; agent_names.py
+    beside this folder, the board's own rule), which the board shows on the
+    cards the agent answers.
+
+Setting a session up, after session/new and after every resume or load, goes
+model, then mode, then effort: a model switch can change the mode the agent
+allows, and the efforts it offers are the model's. The model is the one asked
+for, or the one recorded, or the one the agent model setting picks (below), or
+else the entry's default (agents.py: Opus 5.5 for Claude, gpt-6-astra for
+Codex), found in the agent's live list. A picked model is one the agent's
+pinned version knows (agent_names.MODELS). Claude Code can leave a model the
+account has off its list (agents.py, pick_env), so a session a model is
+picked for is opened naming that model by its id, which puts it on the list
+(Orchestrator._meta), and the model is found there by its id when the list
+has no row of its own for it. An agent that does not offer the picked model,
+or refuses it, refuses the set-up, with a line in the log naming the models it
+offers when it is not offered; no other model is ever set in its place. With
+no pick, an agent that offers no such default model
+stays on its own default, with a line in the log. The
+mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
+session/set_mode, or with the session's mode option for an agent that answers
+session/set_mode with nothing (Codex), and read back. An agent that will not
+take it, or puts the session in another mode (the Claude agent uses Accept
+edits when the model has no auto mode), is put in Manual mode (the entry's
+manual_mode: Claude's default, Codex's workspace-write), never one that
+accepts edits or skips the asking, and the first reply it posts says so in one
+line of the operator's own (cards.MANUAL_LINE); an agent that takes neither is
+not started. The effort is the one recorded, or the entry's default (xhigh),
+when the model offers it; when it does not, the model's own default stays,
+with a line in the log.
+
+The agent's name is the lane, its model's class and the UTC time its
+conversation first started, as facilitator-opus-20261106_221351Z. It is made at
+the start, which opens a new conversation, and kept for as long as that
+conversation goes on: a reload keeps it, and a switch of its model (below)
+changes only its class.
+
+The agent model setting. The board's answer to each poll carries the model the
+person picked in Settings (model: a value of agent_names.MODELS, or "" for
+Default, Facilitator's own choice), which the operator keeps (Lanes.follow).
+A pick names its agent; one of an agent the person did not say yes to at setup
+(agents/chosen.json), one not in the list, or one this operator's pinned agent
+does not know (agent_names.offered), counts as Default, whose agent is
+the first said yes to (Claude Code when both). A new conversation starts on the
+picked agent and model. A conversation set up before the setting changed (the
+record's follows is the setting it was set up by; Default for a record that has
+none) takes the new setting at the top of its next listen call once no turn of
+it is open and no request for the person's OK waits: a pick of its own agent,
+or Default with its own agent, switches the model of the conversation in place,
+model, mode and effort set again as above, and the next listen call names the
+new model's class, so the card's ticket follows it. A turn open when the
+setting changes ends on the model it began on, and a card handed over while it
+is still open is worked on that model too; the switch comes before the first
+card handed over with no turn open. When the setting changes, the listen call
+of each agent with no turn open is cut (cards.Board.cut) and opened again, so
+the switch comes before the next card, and so does a turn's end that leaves no
+turn open. A pick of the other agent ends this one, as going off does (below),
+once nothing of it runs, and the lane's next card or reminder starts the agent
+asked for in a new conversation; the old conversation's id goes to
+past_sessions. A pick the agent lists only in a session opened naming it (the
+session was not, and its list lacks the model) ends the agent the same way, and
+the lane's next card or reminder picks the conversation up opened naming it. A
+conversation picked up again after the setting changed (an agent that went
+off, was stopped or failed) is set up by the new setting as it is picked up,
+so a model the agent does not offer or refuses fails the pick-up, and the card
+is answered as for any start that failed (above): one reply, and no new try
+until a newer message or reminder. A switch in place that fails ends the
+agent, recorded failed with the reason and with nothing posted, and the lane's
+next message is answered so by its pick-up.
+
+A refusal is the plain reason, with the step that refused (Refusal.kind);
+nothing is recorded for one. A start that got as far as the program and then
+failed (the model, the mode) is recorded as failed, with the reason.
+
+The record is agents.json in the operator's folder, for this account alone,
+written whole each time: per agent its name, which agent, the ACP
+conversation id, the lane and folder, the folder its program was started from
+(program_folder), the cards it has been handed (ids only), the cards whose
+turns are open now (working, ids only), when it started (epoch seconds), the
+model (by its name), the effort (None when the model's own default stays), the
+mode, the agent model setting it was set up by (follows), the last token use,
+whether it was told what it is (introduced), the
+card it last failed on and how many times running (failures, or None), and its
+state (running, stopped, failed with the reason). It holds no key and no
+message text. A record written by an earlier operator, with the person's name
+for an agent and no effort or mode, is brought back with that name, and set to
+the default effort; one with no introduced was told in a turn of its own.
+
+Each pin of an agent's package is installed in a folder of its own (agents.py),
+so an agent keeps running from its folder while a new pin installs beside it.
+The folders of other pins are removed when the operator starts and after each
+start, but never one an agent of this operator uses or is still starting from,
+nor one the record says a running agent was started from (tidy).
+
+Going off. An agent that is quiet for QUIET_SECONDS (33 minutes), checked every
+QUIET_EVERY seconds, is ended and the record says off, keeping its conversation,
+name, model and effort; nothing is posted on any card for it, and the lane's
+next card or reminder starts it again on the same conversation as any wanted
+lane does. Quiet means nothing is running: no turn open (the Claude agent holds
+one open while a background subagent runs), no card being handed over or
+answered, no request for the person's OK, no step the operator owes a card, no
+tool call the agent reported starting and not ending (a subagent's and a
+background terminal's included), no session/update for the whole time, and for
+an agent whose entry says group_check (Claude Code, which reports no end of a
+background shell) no process below the program that one of its commands started
+after it was ready (acp.py, new_processes; a server Claude Code starts for the
+session is not one). Going off sends session/close when the agent offers it,
+then ends the program's whole process group and the listen call, and writes a
+line to the log.
+The record also keeps the ids of the conversations the lane had before
+(past_sessions, ids only), which the board reads to count their tokens as
+board use (tokens.py).
+
+Stopping one (Lanes.stop, which a test calls) ends its program's whole process
+group, cuts its listen call and records it stopped; its next card or reminder
+starts it again on the same conversation. When the operator itself ends, the
+programs are ended the same way and the record is left as it is, which says the
+agent was running and which cards it was in the middle of.
+
+When the operator starts again (reload), every agent the record says was running
+with a turn open or a request for the person's OK waiting is brought back (an
+agent the record says was running with nothing open is recorded off instead, and
+starts on its next card, which saves the memory of agents nobody is talking to
+after a restart of the Mac): its program is started, initialized, and given its conversation
+again, with session/resume when the agent offers that (no history comes back),
+else with session/load (the whole history comes back and is read and thrown
+away), else the agent is recorded as failed, with that reason. It is set up
+again with the model and effort recorded, and the agent is not told what it is
+a second time.
+The lane's claim on a card that was cut off still stands, since nothing answered
+it, so that card is handed to the agent again, with a line saying its earlier
+turn was lost. A card the lane no longer holds, with no words waiting on it, was
+answered by the agent itself before its turn was held open for a worker, which
+the restart ended: the agent is told so, in a message with no card attached, and
+finishes the card itself (cards.py). A card with words waiting is left to the
+board, which hands it out on its own. A program that cannot come back, a folder
+that cannot be used any more and a conversation the agent no longer knows are
+each recorded as failed, with the reason.
+
+A request the agent makes for the person's OK (session/request_permission) is
+asked on a card, one at a time; later ones wait in order. The card is the one
+whose turn was the oldest open when the request came; with no turn open (the
+Claude agent can start work of its own after a background task ends) it is the
+project's newest free Omni ticket (nothing waiting on it, no claim on it, not
+in Done, Docked or Deferred), or a new one. The request is posted there as a
+reply (cards.ask_text), which turns the card to the person and pushes to the
+phone like any reply, and lets go of the lane's claim on it. The record keeps
+asking: that card and the number of options, never the step's words.
+
+The person's answer is the next claim the lane gets on that card. One message
+of the person's own whose text is a listed number (cards.picked) goes back to
+the agent as that option, matched by its optionId; the claim then becomes the
+open turn's claim, so the turn's end posts the reply on it (with no turn open,
+the card is handed to the agent with a line saying which option was passed
+on). Anything else counts as No: words, a number not listed, several messages,
+a widget message, a reminder, or a message an agent sent. The agent's turn is
+stopped first, the way the agents table says the agent takes words: for the
+Claude agent with session/cancel, which also answers the request (a plain No
+does not end its turn); for Codex by answering the request with its option
+"No, and tell Codex what to do differently", which ends the turn itself. Then
+the whole claim goes to the agent as its next message, in the usual card form.
+Prompts the Claude agent had queued behind a turn stopped with session/cancel
+end with it, and are sent again; Codex starts each prompt only once the turn
+before it has ended, and they go on.
+While the lane holds a claim on another card (a card handed over while the
+request waited, which the agent works only after the waiting turn), the
+person's answer cannot be handed over, so the operator reads it off the
+board's state (GET /state) every WATCH_SECONDS and answers the same way. An
+answer read so for an earlier request on the card still waits there, first in
+line, so a later request is answered by the message after it. The state shows
+no widget message and no reminder, so the lane's count of what waits (GET
+/unread, which hands nothing over) is read with it, and a number one may wait
+beside counts as No (cards.beside). The claim of those answers, when the
+board hands it over later, becomes the turn's claim. A request the agent
+withdraws, or one lost to a restart (the record's asking survives it), leaves
+its card showing it: the next message there is handed to the agent with a
+line saying the request had ended, and what came.
+
+Each step auto mode blocked adds one line to the reply posted on its turn's
+card (cards.blocked_lines). A turn that wrote nothing posts those lines alone,
+and a reply the board kept refusing takes them with it. Steps from a turn whose
+card got no post from it (the agent answered the card itself) go out on their
+own on the same card when the turn ends, or with the card's next reply when
+the card was handed over again. Steps that come with no turn open are gathered
+for GATHER_SECONDS and posted on the agent's most recent card.
+
+Codex never starts a turn by itself, so work it started in a turn that ends
+after the turn closed (a background command, a subagent) would wait unseen
+until its next message. Such an end comes as a tool call ending with no turn
+open; for an agent whose entry says late_work "wake", the ends are gathered for
+LATE_SECONDS and the agent is sent one message per card, naming the card the
+turn was for (the agent's most recent card when that turn is not known) and
+each piece of work that ended, telling it to post on that card itself if the
+person needs to know (cards.late_text). The operator posts nothing for that
+message, as for a worker's result the Claude agent reports in a turn of its own.
+
+A turn cut short has what it wrote posted (cards.finish_card). A turn that
+leaves nothing to post (it wrote nothing, or the board kept refusing its reply)
+posts nothing, and the lane's claim on its card is let go (cards.release): the
+board keeps a claim for as long as the operator's listen call names it (by the
+receipt the claim was handed over with, while its turn is open), so a claim
+nothing answered would be held for good. A reply the board could not be reached
+for is posted once it can be, or the claim let go when there is nothing to post,
+while the lane still holds the card under the same claim: the post and the
+release name the claim, so a reply that reached the board with its answer lost
+is not posted a second time. Until then the turn stays
+open in the record, so an operator of a later version waits for it, and one
+that comes back after this one ended hands the card to the agent again. A
+listen call names only a claim this operator was handed, so a claim the
+operator before it held and nobody handed over again is left to the board's
+15 minute steal-back.
+
+In the Mac app, the app's agent host runs each agent's program, on the app's own
+Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
+only while the app is open. On the Mac no agent runs anywhere else: with no host
+named (a board with no app, or with an app built before the app ran agents) the
+operator starts none, on no Node of the Mac's (Lanes need_host), and waits as
+for a host that does not answer, with a line in its log. While the host does not answer, no agent starts or
+is brought back, and nothing is posted on any card: the lanes that wait go on
+waiting. An agent that the host's going ended (the app quit, crashed, or is
+between its old and new copy) has not failed: nothing is posted and no failure
+is counted; one with a turn open or a request for the person's OK waiting is
+left in the record as running, with its cards, and one with nothing open is
+recorded off. Once the host answers again, the agents left running are brought
+back as at a reload, and the cards their turns were on are handed to them
+again; the others start on their next card or reminder.
+
+On a paired server the server's operator runs the same lanes for that server's
+projects, which the board names in its answer to that operator's poll at the
+agent door, with the same rules for trust, defaults, the agent model setting
+(the Mac's, which the door's answer carries too), modes, requests, blocked
+steps, the quiet time, reloads and the replies for a start that failed. What
+differs: each lane's calls go through the door with the lane's own key, which
+the operator gets by joining the lane with the server's key (door.py), with no
+seal, and a listen call there is DOOR_WAIT_SECONDS long; the agents' programs
+are started as child processes on the Node the server downloaded and no other
+(node_from), and while the server's downloads still run nothing starts and
+nothing is posted; a start refused for want of that Node starts the downloads
+again; the replies for a start that failed name the server where the Mac's
+say this machine, and a sign-in's fix says to log in there
+(agents.server_words); each agent is started with the lane as well
+(door.LANE_ENV), by which onboard.py's inspect names the key file the operator
+keeps for it; and no limits file is written.
+
+Runs on python3 3.7 and newer, standard library only."""
+
+import importlib.util
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+import acp
+import agents
+import cards
+import folders
+from board import BACKOFF, KEY_FILE, read_secret
+
+HERE = Path(__file__).resolve().parent
+RECORD_FILE = "agents.json"
+LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
+CLASS_MAX = 16                  # characters of a model's class in an agent's name
+STAMP = "%Y%m%d_%H%M%S"         # the UTC time in an agent's name, which ends with Z
+NAME_MAX = 100 + 1 + CLASS_MAX + 1 + 15 + 1     # an agent's name for a lane of 100 characters
+MODEL_MAX = 64
+PROJECT_MAX = 80
+WAIT_SECONDS = 120              # one listen call
+DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agent door, short, so a call a
+                                # tailnet drop cut off is gone from the board before a card is handed to it
+WANTED_MAX = 64                 # lanes one answer of the board may want started
+REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
+AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
+HOST_KIND = "host"              # a start the app's agent host could not make, away or not named: nothing is posted
+CARDS_KEPT = 100                # cards a record names, the newest
+STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
+WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
+GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
+LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
+PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
+FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
+GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
+MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
+QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long goes off (a test shortens it)
+QUIET_EVERY = 60                # seconds between the checks
+PAST_KEPT = 500                 # past conversation ids a record keeps
+
+INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
+
+- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering.
+- You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
+- Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
+- Post a reply yourself only before your turn ends, such as a note that work went to a worker, or for a card that is not this turn's. A card you answered yourself is not answered again.
+- A message marked "typed in the small card" gets a reply of at most 100 words.
+- The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
+
+The first card for you follows. Answer it by these rules."""
+
+
+def _load_agent_names():
+    """The board's own rule for a model's class (agent_names.py, beside this
+    folder, or in it on a paired server, where pairing puts it), read from its
+    file, so this folder needs nothing on the import path."""
+    path = HERE / "agent_names.py"
+    if not path.is_file():
+        path = HERE.parent / "agent_names.py"
+    spec = importlib.util.spec_from_file_location("facilitator_agent_names", str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+agent_names = _load_agent_names()
+CLASSES = tuple(word for word, _ in agent_names.CLASSES)
+
+
+def now():
+    """Epoch seconds; one function, so a test can fix the clock."""
+    return time.time()
+
+
+def model_class(item):
+    """The class of a model the agent offers (item: its value, name and maybe
+    description): the first class of agent_names.CLASSES that its name, id or
+    description says (agent_names.agent_class), else its id cut to
+    letters and digits."""
+    item = item if isinstance(item, dict) else {}
+    for text in (item.get("name"), item.get("value"), item.get("description")):
+        found = agent_names.agent_class(text)
+        if found in CLASSES:
+            return found
+    plain = re.sub(r"[^a-z0-9]+", "", str(item.get("value") or item.get("name") or "").lower())
+    return plain[:CLASS_MAX] or "agent"
+
+
+def agent_name(lane, klass, started):
+    """lane-class-yyyymmdd_hhmmssZ, the time in UTC (facilitator-opus-20261106_221351Z)."""
+    return "%s-%s-%sZ" % (lane, klass, time.strftime(STAMP, time.gmtime(started)))
+
+
+class Refusal(Exception):
+    """The start is turned down; the message is the plain reason. kind is the
+    step that refused it: agents.AgentUnavailable's kinds ("node", "install",
+    "sign-in"), "folder", "stopped" for a program that did not get as far as
+    listening, or None. gone: the agent no longer knows the conversation it was
+    to pick up. programs: a sign-in's programs (agents.AgentUnavailable)."""
+
+    def __init__(self, message, kind=None, gone=False, programs=None):
+        super().__init__(message)
+        self.kind, self.gone = kind, gone
+        self.programs = dict(programs or {})
+
+
+def private_write(path, text):
+    """Written whole, for this account alone."""
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(text)
+    os.replace(str(tmp), str(path))
+
+
+# ---- the record -----------------------------------------------------------------------
+
+class Record:
+    """agents.json: one entry per project lane."""
+
+    def __init__(self, folder):
+        self.path = Path(folder) / RECORD_FILE
+        self._lock = threading.Lock()
+        self.entries = self._load()
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return []
+        items = data.get("agents") if isinstance(data, dict) else None
+        return [e for e in items or [] if isinstance(e, dict) and isinstance(e.get("lane"), str)]
+
+    def _save(self):
+        try:
+            private_write(self.path, json.dumps({"version": 1, "agents": self.entries}, indent=1) + "\n")
+        except OSError:
+            pass    # a record that could not be written is tried again at the next change
+
+    def get(self, lane):
+        with self._lock:
+            return next((dict(e) for e in self.entries if e["lane"] == lane), None)
+
+    def put(self, entry):
+        with self._lock:
+            self.entries = [e for e in self.entries if e["lane"] != entry["lane"]] + [dict(entry)]
+            self._save()
+
+    def update(self, lane, **fields):
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    entry.update(fields)
+                    self._save()
+                    return
+
+    def all(self):
+        with self._lock:
+            return [dict(e) for e in self.entries]
+
+    def add_card(self, lane, card):
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    entry["cards"] = (list(entry.get("cards") or []) + [card])[-CARDS_KEPT:]
+                    self._save()
+                    return
+
+    def start_turn(self, lane, card):
+        """A turn on this card is open now. One entry for each open turn, so a
+        card handed over again while its first turn is held has two."""
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    entry["working"] = (list(entry.get("working") or []) + [card])[-CARDS_KEPT:]
+                    self._save()
+                    return
+
+    def end_turn(self, lane, card):
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane and card in (entry.get("working") or []):
+                    working = list(entry["working"])
+                    working.remove(card)
+                    entry["working"] = working
+                    self._save()
+                    return
+
+
+def mid_turn(folder):
+    """The lanes of the agents the record in this folder says are in the middle of
+    a turn: running, with a turn open on a card. Read off the file, so another
+    process can ask it: the next version of the operator, deciding whether it
+    may replace this one."""
+    try:
+        data = json.loads((Path(folder) / RECORD_FILE).read_text())
+    except (OSError, ValueError):
+        return []
+    items = data.get("agents") if isinstance(data, dict) else None
+    return [e["lane"] for e in items or []
+            if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
+            and e.get("working")]
+
+
+# ---- one orchestrator -----------------------------------------------------------------
+
+class _Hand:
+    """One hand-over of a card to the agent: the claim its answer is posted on
+    (whose receipt changes when the person's answer to a request is bound to
+    it), the text last sent, every turn asked for it, and what can change its
+    course: superseded (an answer read off the board's state, or a newer
+    message, answers the card instead), resend (the agent cancelled its queued
+    prompt with a stopped turn, so it is sent again), bound (cleared while the
+    claim of an answer read off the board's state is owed to it), and asked (a
+    request posted on its card let its claim go, so a card the lane no longer
+    holds was not answered by the agent itself). mine is None for a message
+    with no claim (a worker the restart ended)."""
+
+    def __init__(self, claim, mine, text):
+        self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
+        self.turns = []
+        self.taken = []         # blocked steps earlier turns left for the card, taken for this one's post
+        self.superseded = False
+        self.resend = False
+        self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
+        self.finished = False
+        self.bound = threading.Event()
+        self.bound.set()
+        self._lock = threading.Lock()
+
+    def open(self):
+        """Whether a turn asked for it has not ended yet."""
+        return not self.finished and any(not turn.done.is_set() for turn in self.turns)
+
+    def take_resend(self):
+        with self._lock:
+            again, self.resend = self.resend, False
+            return again
+
+    def take(self, steps):
+        self.taken.extend(steps)
+        return steps
+
+
+class _Asking:
+    """A permission request asked on a card: the request, the card, and the
+    hand-over whose turn was the oldest open when it came (None when none was)."""
+
+    def __init__(self, request, card, hand):
+        self.request, self.card, self.hand = request, card, hand
+
+
+class _Early:
+    """An answer read off the board's state for a request on a card: the message
+    that answered it and the option it picked, and the hand-over owed the claim
+    of that message (None when no turn waits on it). A card keeps one for each
+    of its requests answered so, in order."""
+
+    def __init__(self, hand, text, title, number, name):
+        self.hand, self.text, self.title, self.number, self.name = hand, text, title, number, name
+
+
+class Orchestrator:
+    def __init__(self, owner, lane, agent, name, model, folder, project):
+        self.owner = owner              # the Lanes that holds it
+        self.lane, self.agent, self.name, self.model = lane, agent, name, model
+        self.folder, self.project = folder, project
+        self.word = None                # what the listen call names it by: its model's class
+        self._follows = None            # the agent model setting the session was set up by ("" for Default)
+        self._named = None              # the id of the model the session was opened naming (_meta), or None
+        self.notice = cards.Notice()    # a line the next reply posted carries
+        self.client = None
+        self.hosted = None              # the socket of the app's agent host that runs its program, or None
+        self.api = board_of(owner, lane)
+        self.stopping = threading.Event()
+        self._fail_lock = threading.Lock()
+        self.failed = None
+        self.reloaded_by = None         # "resume" or "load" once this agent was brought back
+        self._intro = None              # what the agent is, for the top of the first card it is handed
+        self._cut_off = []              # cards whose turns a restart cut off, to hand over again
+        self._threads = []
+        self._last_use = None
+        self._handed = {}               # card -> the number of its newest hand-over whose turn is not finished
+        self._handings = 0
+        self._handed_lock = threading.Lock()
+        self._kept = None               # (hand-over number, receipt) of the newest claim whose turn is open
+        self._open_hands = set()        # the hand-overs whose answer is not finished
+        self.launched = False           # whether program_folder says yet where its program is started from
+        self.program_folder = None      # that folder, or None for a program that is not an installed package
+        self.table = {}
+        self._last_card = None          # the card handed over last, where blocked steps of no turn go
+        self._ask_lock = threading.Lock()
+        self._ask_ready = threading.Condition(self._ask_lock)
+        self._requests = []             # permission requests waiting to be asked, oldest first
+        self._asking = None             # the request asked on a card now (_Asking)
+        self._ended = set()             # cards showing a request that ended unanswered (withdrawn, or lost to a restart)
+        self._early = {}                # card -> [_Early]: the answers read off the board's state, owed their claim
+        self._owed = {}                 # card -> blocked steps no post carried yet, for its next reply
+        self._stray = []                # blocked steps with no turn open, being gathered
+        self._gathering = False
+        self._late_work = []            # (card or None, title, status) of work that ended with no turn open
+        self._late_gathering = False
+        self._claiming = False          # a card was taken and is not handed over yet
+        self._listening = False         # set up and listening for its lane's cards (_go)
+        self._off_now = False           # the agent is going off: no card is taken from here
+
+    # -- starting
+    def start(self, table):
+        """Start the program, open the session, set it up, name the agent and
+        record it; what it is goes with the first card it is handed. Raises
+        Refusal, with the program ended, when it did not get as far as
+        listening."""
+        argv, env = self._launch(table)
+        self.table = table
+        self.client = self._client(argv, env)
+        reason = None
+        away = False
+        try:
+            entry = table.get(self.agent) or {}
+            self._follows = self.owner.setting or ""
+            pick = self.owner.pick_for(self.agent, self._follows)
+            self.client.start()
+            self.client.initialize()
+            self.client.new_session(self.folder, meta=self._meta(entry, pick))
+            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
+            started = int(now())
+            self.name = agent_name(self.lane, self.word, started)
+            fresh = {
+                "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
+                "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
+                "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
+                "usage": None, "asking": None, "introduced": False, "state": "running", "reason": None}
+            # the failures counted on a card go on into the new conversation, so a card the agent keeps
+            # failing on is let go after FAILS_PER_CARD however often its conversation was lost
+            before = self.owner.record.get(self.lane) or {}
+            failures = before.get("failures")
+            if failures is not None:
+                fresh["failures"] = failures
+            past = [x for x in before.get("past_sessions") or [] if isinstance(x, str)]
+            if isinstance(before.get("session"), str) and before["session"] != self.client.session_id:
+                past.append(before["session"])
+            if past:
+                fresh["past_sessions"] = past[-PAST_KEPT:]
+            self.owner.record.put(fresh)
+        except acp.AcpError as problem:
+            reason = _short(str(problem))
+            away = isinstance(problem, acp.HostGone) or self.client.host_gone
+        if reason is not None:
+            self.client.close()
+            if away:
+                raise Refusal(reason, HOST_KIND)
+            raise Refusal(cards.START_STOPPED % (self._label(table), reason), "stopped")
+        self._intro = INTRO.format(project=self.project, lane=self.lane)
+        self._go()
+
+    def _client(self, argv, env):
+        host = {"socket": self.hosted, "agent": self.agent, "folder": self.program_folder or "",
+                "key": read_secret(self.owner.seal_file)} if self.hosted else None
+        return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
+                          on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
+                          limits_file=self.owner.limits_file if self.agent == "claude" else None)
+
+    def _program_ended(self, client):
+        """The program's output ended. One the app's agent host's going ended is
+        cut off at once, with a turn open or not (_cut_off_by_host); any other end
+        is found, as before, by the next step that needs the program."""
+        if self._listening and client is self.client and client.host_gone and not self.stopping.is_set():
+            thread = threading.Thread(target=self._cut_off_by_host, daemon=True)
+            thread.start()
+
+    def _go(self):
+        """Listen for the lane's cards, ask the agent's requests on cards, and
+        watch for the agent to go quiet."""
+        self.client.mark_ready()
+        self._listening = True
+        for target in (self._listen, self._asker, self._quiet_watch):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            self._threads.append(thread)
+
+    def reload(self, table, entry, top):
+        """Bring this agent back from its record entry: start its program, pick
+        its conversation up again, set the model recorded, and listen. Raises
+        Refusal, with the program ended and the record saying failed with the
+        reason, when it cannot be brought back; nothing is recorded when the
+        operator ended meanwhile."""
+        self.table = table
+        # a record from before the setting was Default's: that is what the operator ran then
+        self._follows = entry["follows"] if isinstance(entry.get("follows"), str) else ""
+        asked = entry.get("asking") if isinstance(entry.get("asking"), dict) else {}
+        held = asked.get("card") if isinstance(asked.get("card"), str) else None
+        # the turn that waited for an answer on that card is lost: the answer, when it comes, is
+        # handed over with a line saying so, and the card is not taken for one cut off
+        self._cut_off = [c for c in entry.get("working") or [] if isinstance(c, str) and c != held]
+        if held is not None:
+            self._ended.add(held)
+            self.owner.record.update(self.lane, working=list(self._cut_off))
+        known = [c for c in entry.get("cards") or [] if isinstance(c, str)]
+        self._last_card = known[-1] if known else None
+        refused = self._come_back(table, entry, top)
+        if refused is None and self.stopping.is_set():
+            refused = Refusal("the operator ended first")
+        if refused is not None:
+            if self.client is not None:
+                self.client.close()
+            # one the app's agent host could not bring back, being away or not there at all, stays in
+            # the record as it was, for when the host answers
+            if not self.stopping.is_set() and refused.kind != HOST_KIND:
+                self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
+            raise refused
+        if entry.get("introduced") is False:
+            # the conversation never got as far as its first card: what the agent is goes with it
+            self._intro = INTRO.format(project=self.project, lane=self.lane)
+        self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder)
+        self._go()
+
+    def _come_back(self, table, entry, top):
+        """None when the conversation was picked up again, else a Refusal saying
+        why not, in plain words: gone when the agent no longer knows it, which
+        only its definite answer says (acp.not_found), or when it offers no way
+        back. A pick-up that fails any other way (no answer in time, the program
+        ending, another refusal) is tried again with a new program, up to
+        PICK_UP_TRIES in all; after that the Refusal is not gone, so the record
+        keeps the agent's name and conversation for the next try."""
+        real, why = folders.named(self.folder, "", top)
+        if real is None:
+            return Refusal("project folder unavailable: %s" % why, "folder")
+        self.folder = real
+        try:
+            argv, env = self._launch(table)
+        except Refusal as refused:
+            return Refusal(_short(refused), refused.kind)
+        self.owner.record.update(self.lane, program_folder=self.program_folder)
+        known = table.get(self.agent) or {}
+        # the setting the session is set up by: a changed one now (due), else the one it was set up by
+        due = self._setting_due()
+        meta = self._meta(known, due[1] if due is not None else self.owner.pick_for(self.agent, self._follows))
+        tries = 0
+        while True:
+            tries += 1
+            self.client = self._client(argv, env)
+            try:
+                self.client.start()
+                self.client.initialize()
+                how = acp.way_back(self.client.capabilities)
+                if how is None:
+                    return Refusal("%s offers neither session/resume nor session/load" % self._label(table),
+                                   "stopped", gone=True)
+                try:
+                    self.client.resume_session(entry.get("session"), self.folder, how, meta=meta)
+                except acp.AcpError as problem:
+                    if self.client.host_gone:
+                        return Refusal(_short(problem), HOST_KIND)
+                    if acp.not_found(problem):
+                        return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
+                    if tries >= PICK_UP_TRIES or self.stopping.is_set():
+                        raise
+                    self.owner.note("session/%s failed (lane %s, try %d of %d): %s; trying again with a new program"
+                                    % (how, self.lane, tries, PICK_UP_TRIES, _short(problem)))
+                    self.client.close()
+                    if self.stopping.wait(BACKOFF[min(tries - 1, len(BACKOFF) - 1)]):
+                        return Refusal("the operator ended first")
+                    continue
+                if due is None:
+                    effort = entry["effort"] if "effort" in entry else known.get("effort")
+                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
+                    self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
+                else:
+                    # set up by the setting now, as a switch would be after it, so a model the agent
+                    # does not offer fails the pick-up, whose refusal answers the card
+                    model, effort, mode = self._set_up(known, "", known.get("effort"), entry.get("mode"), due[1])
+                    self._took(due[0], model, effort, mode)
+                self.reloaded_by = how
+            except acp.AcpError as problem:
+                if isinstance(problem, acp.HostGone) or self.client.host_gone:
+                    return Refusal(_short(problem), HOST_KIND)
+                return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+            return None
+
+    def _set_up(self, entry, model, effort, was, pick=None):
+        """Set the session up: the model (the one asked for, else the one the
+        agent model setting picks, pick, an agent_names.MODELS entry, else the
+        entry's default), then the mode, then the effort, as the top of this
+        file says. was is the mode recorded before a reload (None at a start).
+        Returns the model's name, the effort set (None when the model's own
+        stays) and the mode. Raises AcpError when the model asked for, or the
+        one picked, is not offered or the agent takes neither mode."""
+        if model:
+            self.client.set_model(model)
+        else:
+            self._ask_model(entry, pick)
+        item = acp.current_item(self.client.config_options, "model") or {}
+        self.word = model_class(item)
+        mode = self._mode(entry, was)
+        if effort is not None and effort not in self.client.offers("thought_level"):
+            self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
+            effort = None
+        if effort is not None:
+            self.client.set_option("thought_level", effort)
+        name = str(item.get("name") or item.get("value") or model or "")
+        return name[:MODEL_MAX] or "default", effort, mode
+
+    def _ask_model(self, entry, pick):
+        """The session set to the picked model, found in the agent's live list
+        (_find), or, with no pick, to the entry's default, else left on the
+        agent's own with a line in the log. Raises AcpError when the agent does
+        not offer the picked model, with a line in the log naming the models it
+        offers, and when the agent refuses it; no other model is set in its
+        place. A session opened naming the model (_meta) lists it by its id."""
+        options = self.client.config_options
+        if pick is not None:
+            found = self._find(pick)
+            if found is None:
+                offered = ", ".join('%s "%s"' % (value, name) for option in acp.model_options(options)
+                                    for value, name in acp._values(option))
+                self.owner.note("the agent offers no %s model (lane %s); it offers %s"
+                                % (pick[2], self.lane, offered or "none"))
+                raise acp.AcpError("the agent offers no %s model" % pick[2])
+            self.client.set_model(found[1])
+        elif entry.get("model"):
+            found = acp.model_named(options, entry["model"], entry.get("model_alias"))
+            if found is None:
+                self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
+                                % (entry["model"], self.lane))
+            else:
+                self.client.set_model(found[1])
+
+    def _find(self, pick):
+        """(option id, value, name) of the picked model in the agent's live list,
+        or None: for a model the agent has a short id for (Claude's), the row its
+        list gives it under that id and its name first, as the agent offers it
+        in its own lineup, then the row of its id; for one with none (Codex's),
+        the row of its id first, then the one whose id or name names it."""
+        options = self.client.config_options
+        by_id, by_name = (pick[0], None), (pick[2], pick[3])
+        first, then = (by_name, by_id) if pick[3] else (by_id, by_name)
+        return acp.model_named(options, *first) or acp.model_named(options, *then)
+
+    def _meta(self, entry, pick):
+        """What a session is opened with: the Lanes' session_meta, and, when the
+        agent model setting picks a model (pick) and the entry names a
+        pick_env, that variable set to the model's id among the Claude agent's
+        options for Claude Code, so the agent lists the model by its id though
+        its own list lacks it (agents.py). The model so named is kept (named)."""
+        name = entry.get("pick_env")
+        self._named = pick[0] if pick is not None and name else None
+        meta = self.owner.session_meta
+        if self._named is None:
+            return meta
+        meta = json.loads(json.dumps(meta)) if isinstance(meta, dict) else {}     # the Lanes' own stays as it is
+        claude = meta["claudeCode"] = meta["claudeCode"] if isinstance(meta.get("claudeCode"), dict) else {}
+        options = claude["options"] = claude["options"] if isinstance(claude.get("options"), dict) else {}
+        env = options["env"] = options["env"] if isinstance(options.get("env"), dict) else {}
+        env[name] = self._named
+        return meta
+
+    def _unlisted(self, pick):
+        """Whether the picked model is one the agent lists only in a session
+        opened naming it (_meta), this session was not opened naming it, and its
+        list lacks it: the session cannot be switched to it in place."""
+        entry = self.table.get(self.agent) or {}
+        if pick is None or not entry.get("pick_env") or self._named == pick[0]:
+            return False
+        return self._find(pick) is None
+
+    def _mode(self, entry, was):
+        """Put the session in the entry's mode (auto), else in its Manual mode,
+        which puts MANUAL_LINE on the first reply unless the record already said
+        so. The mode it is in; AcpError when it takes neither."""
+        wanted = entry.get("mode") or agents.MODE
+        manual = entry.get("manual_mode") or agents.MANUAL_MODE
+        try:
+            got = self._put_mode(entry, wanted)
+        except acp.AcpError as problem:
+            got = "none (%s)" % _short(problem)
+        if got == wanted:
+            return wanted
+        self.owner.note("the agent is in %s mode, not %s, so it is put in %s mode (lane %s)"
+                        % (got, wanted, manual, self.lane))
+        try:
+            got = self._put_mode(entry, manual)
+        except acp.AcpError as problem:
+            raise acp.AcpError("it could not be put in %s mode or %s mode: %s" % (wanted, manual, problem))
+        if got != manual:
+            raise acp.AcpError("it could not be put in %s mode or %s mode (it is in %s mode)" % (wanted, manual, got))
+        if was != manual:
+            self.notice = cards.Notice(cards.MANUAL_LINE)
+        return manual
+
+    def _put_mode(self, entry, mode_id):
+        """Ask the agent for mode_id the entry's way (mode_by) and return the
+        mode the session is in after."""
+        if entry.get("mode_by") == "option":
+            self.client.set_option("mode", mode_id)
+            return self.client.mode()
+        return self.client.set_mode(mode_id)
+
+    def _label(self, table):
+        entry = table.get(self.agent)
+        return (entry or {}).get("label") or self.agent
+
+    def _launch(self, table):
+        """(argv, extra environment), with program_folder set to the folder the
+        program is started from; Refusal with the reason when it cannot start.
+        The environment carries MARK_ENV, by which the skill's inspect knows the
+        agent as one the operator started (see the top of this file)."""
+        self.hosted = self.owner.host_socket()
+        if self.hosted is None and self.owner.need_host:
+            raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
+        try:
+            argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
+                                                  folder=self.owner.folder, host=self.hosted is not None,
+                                                  node_from=getattr(self.owner, "node_from", None))
+        except agents.AgentUnavailable as refused:
+            raise Refusal(str(refused), refused.kind, programs=refused.programs)
+        self.program_folder = str(where) if where is not None else None
+        self.launched = True
+        return argv, {**env, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
+
+    # -- the lane
+    def _take_up_again(self):
+        """The cards a restart cut off. The card the lane still holds is handed
+        to the agent again; the agent is told, for each card it had answered itself
+        and held its turn open on for a worker, that the worker was ended. Tries
+        until the board answers or the agent is stopped."""
+        fails = 0
+        while not self.stopping.is_set():
+            try:
+                claim, told = cards.cut_off_cards(self.api, self.lane, self._cut_off)
+                break
+            except cards.BoardError as problem:
+                if self.stopping.is_set():
+                    return
+                if fails == 0:
+                    self.owner.note("could not read interrupted cards from the board (lane %s, cards %s): %s; trying again"
+                                    % (self.lane, ", ".join(self._cut_off), problem))
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        else:
+            return
+        self._cut_off = []
+        self.owner.record.update(self.lane, working=[])      # the hand-over below marks its own turn
+        if claim is None and not told:
+            self.owner.note("did not re-send interrupted cards (lane %s): already answered or left to the board" % self.lane)
+        if claim is not None:
+            self._hand_over(claim, cards.again_text(claim))
+        for card in told:
+            self._tell_worker_ended(card)
+
+    def _tell_worker_ended(self, card):
+        """Tell the agent, with no card attached, that the restart ended any worker
+        it started for this card. The lane holds no claim on the card (the agent's
+        own reply let it go), so the operator posts nothing for this turn: the agent
+        finishes the card itself. The turn is open in the record until it ends, so
+        a second restart tells the agent again."""
+        hand = _Hand({"box": card}, None, cards.worker_ended_text(card))
+        with self._handed_lock:
+            self._open_hands.add(hand)
+        self.owner.record.start_turn(self.lane, card)
+        try:
+            turn = self._prompt(hand, hand.text)
+        except acp.AcpError as problem:
+            self._finished(hand)
+            self._fail(str(problem))
+            return
+        thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _finish_told(self, hand, turn):
+        try:
+            turn = turn.wait()
+            while turn.stop_reason == "cancelled" and hand.take_resend():
+                turn = self._prompt(hand, hand.text).wait()
+            if not self.stopping.is_set():
+                steps = cards.steps_of(hand.turns)
+                if steps:
+                    self._post_steps(hand.card, steps)
+        except acp.AcpError as problem:
+            if not self.stopping.is_set():
+                self._fail(str(problem))
+            return
+        finally:
+            self._finished(hand)
+            if not self.stopping.is_set():
+                self.owner.record.end_turn(self.lane, hand.card)
+
+    def _listen(self):
+        """Listen for the lane's cards until the agent is stopped, each listen
+        call naming the receipt of the claim whose turn is open, so the board
+        keeps it (see the top of this file)."""
+        fails = 0
+        if self._cut_off:
+            self._take_up_again()
+        while not self.stopping.is_set():
+            if not self._follow():
+                return      # it ended: the agent model setting asks for the other agent
+            with self._handed_lock:
+                keep = self._kept[1] if self._kept is not None else None
+            try:
+                claim = cards.take_card(self.api, self.lane, self.word,
+                                        getattr(self.owner, "wait_seconds", WAIT_SECONDS), keep=keep)
+                fails = 0
+            except cards.Cut:
+                continue    # cut for the agent model setting (nudge): it is taken before the next call
+            except cards.BoardError as problem:
+                if self.stopping.is_set():
+                    return
+                if fails == 0:
+                    self.owner.note("an agent could not listen to the board (%s); trying again" % problem)
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+                continue
+            if claim is not None and not self._claim_taken(claim):
+                return      # the agent is going off: the card was let go
+            try:
+                self._after_take(claim)
+            finally:
+                self._claiming = False
+
+    # -- the agent model setting
+    def _due(self):
+        """Whether the agent model setting the board sent last is not the one
+        the session was set up by."""
+        setting = self.owner.setting
+        return setting is not None and self._follows is not None and setting != self._follows
+
+    def nudge(self):
+        """The setting changed, or a turn ended: when it is due and no turn is
+        open, the listen call open now is cut, and the loop takes the setting
+        (_follow) before it listens again."""
+        client = self.client
+        if self._listening and not self.stopping.is_set() and self._due() and client is not None \
+                and not client.turns_open():
+            self.api.cut(cards.WAIT_ROUTE)
+
+    def _follow(self):
+        """At the top of each listen call: the agent model setting, when it
+        changed since the session was set up, once no turn is open and no
+        request for the person's OK waits (else at a later call). A setting
+        for this agent switches the session's model in place (_switch), unless
+        the agent lists the model only in a session opened naming it
+        (_unlisted); that one, and one for the other agent, end this agent once
+        nothing of it runs, so the lane's next card picks its conversation up
+        naming the model, or starts the other agent (Lanes.moved_off). False
+        when the agent ended (it failed, or was ended for the setting)."""
+        if not self._due():
+            return True
+        client = self.client
+        if client is None or client.turns_open() or client.asking():
+            return True
+        with self._ask_lock:
+            if self._asking is not None or self._requests:
+                return True
+        setting = self.owner.setting
+        agent, pick = self.owner.wanted(setting)
+        mine = agent is None or agent == self.agent
+        if mine and not self._unlisted(pick):
+            return self._switch(setting, pick)
+        if not self._nothing_running():
+            return True
+        if self.owner.moved_off(self, pick[2] if mine else agent):
+            return False
+        return True
+
+    def _switch(self, setting, pick):
+        """Switch the session to the model the setting asks for (pick, or the
+        entry's default for Default), then the mode and the effort again, as a
+        set-up does, and record it, with the agent's name now carrying the new
+        model's class, which the next listen call names. False when the agent
+        failed on it."""
+        entry = self.table.get(self.agent) or {}
+        before = self.owner.record.get(self.lane) or {}
+        try:
+            model, effort, mode = self._set_up(entry, "", entry.get("effort"), before.get("mode"), pick)
+        except acp.AcpError as problem:
+            self._fail("switching the model failed: %s" % problem)
+            return False
+        self._took(setting, model, effort, mode)
+        return True
+
+    def _setting_due(self):
+        """(setting, pick) when the agent model setting the board sent last is
+        not the one the session was set up by and asks for this agent (a pick
+        of its own, or Default with it), so the session is to be set up by it;
+        else None."""
+        if not self._due():
+            return None
+        setting = self.owner.setting
+        agent, pick = self.owner.wanted(setting)
+        return (setting, pick) if agent is None or agent == self.agent else None
+
+    def _took(self, setting, model, effort, mode):
+        """The session was set up by the agent model setting: recorded, with the
+        agent's name now carrying the new model's class, which the next listen
+        call names."""
+        self._follows = setting
+        self.model = model
+        started = (self.owner.record.get(self.lane) or {}).get("started")
+        if isinstance(started, int) and not isinstance(started, bool):
+            self.name = agent_name(self.lane, self.word, started)
+        self.owner.record.update(self.lane, name=self.name, model=model, effort=effort, mode=mode, follows=setting)
+        self.owner.note("switched an agent to %s, as the agent model setting asks (lane %s)" % (model, self.lane))
+
+    def _claim_taken(self, claim):
+        """A card was taken. False, with the claim let go for the board to hand
+        out again, when the agent is going off; else the card is marked as being
+        handed over, which keeps the agent from going off before it is."""
+        with self._handed_lock:
+            going = self._off_now
+            self._claiming = not going
+        if going:
+            api = board_of(self.owner, self.lane)
+            try:
+                cards.release(api, claim["box"], claim.get("ack"))
+            except (cards.Refused, cards.BoardError):
+                pass    # the board takes the claim back after its 15 minutes
+        return not going
+
+    def _after_take(self, claim):
+        """What the listen does with a call's answer: the card, if any, to the
+        agent."""
+        if self.stopping.is_set():
+            return
+        if claim is None:
+            return
+        if not self._route(claim):
+            self._hand_over(claim)
+
+    def _prompt(self, hand, text):
+        """Send text to the agent for a hand-over, its turn tied to it, and return the turn."""
+        turn = self.client.start_prompt(text, tag=hand)
+        hand.turns.append(turn)
+        return turn
+
+    def _hand_over(self, claim, text=None):
+        """Send the card to the agent now, whatever the agent is still doing, and
+        have a thread of its own wait for the turn's end and post the answer.
+        The card is marked as handed over anew before the prompt goes, so an
+        earlier turn on the same card that this prompt ends posts nothing. The
+        listen calls name this claim's receipt until its turn is finished, so
+        the board keeps the claim through it. text is what to send when it is
+        not the card as it was claimed."""
+        card = claim["box"]
+        text = text if text is not None else cards.prompt_text(claim)
+        intro = self._intro
+        if intro:
+            text = intro + "\n\n" + text
+        with self._handed_lock:
+            self._handings += 1
+            mine = self._handed[card] = self._handings
+            if claim.get("ack"):
+                self._kept = (mine, claim["ack"])
+            hand = _Hand(claim, mine, text)
+            self._open_hands.add(hand)
+        self._last_card = card
+        self.owner.record.add_card(self.lane, card)
+        self.owner.record.start_turn(self.lane, card)
+        try:
+            first = self._prompt(hand, text)
+        except acp.AcpError as problem:
+            self._fail(str(problem), hand)
+            self._finished(hand)
+            return
+        if intro:
+            self._intro = None
+            self.owner.record.update(self.lane, introduced=True)
+        thread = threading.Thread(target=self._finish, args=(hand, first), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _finished(self, hand):
+        with self._handed_lock:
+            hand.finished = True
+            self._open_hands.discard(hand)
+            if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
+                self._kept = None
+
+    def _finish(self, hand, first):
+        card, mine = hand.card, hand.mine
+        turns = []
+
+        def settle(turn):
+            """A turn of this hand-over once it has ended. One the agent cancelled while
+            it was queued behind a turn whose request the person answered with words is
+            asked again; one whose request was answered off the board's state waits for
+            the claim of that answer, which its reply is posted on."""
+            turns.append(turn)
+            if turn.stop_reason == "cancelled" and hand.take_resend():
+                return settle(self._prompt(hand, hand.text).wait())
+            while not hand.bound.wait(1):
+                if self.stopping.is_set():
+                    raise acp.AcpError("the operator is ending")
+            return turn
+
+        def ask(text):
+            hand.text = text
+            return settle(self._prompt(hand, text).wait())
+
+        def newest():
+            with self._handed_lock:
+                return self._handed.get(card) == mine and not hand.superseded
+
+        unreached = None
+        try:
+            try:
+                done = cards.finish_card(self.api, self.lane, hand.claim, lambda: settle(first.wait()), ask, newest,
+                                         self.notice, owed=lambda: hand.take(self._take_owed(card)),
+                                         released=lambda: hand.asked)
+            except acp.AcpError as problem:
+                if not self.stopping.is_set():
+                    self._fail(str(problem), hand)
+                return
+            except cards.BoardError as problem:
+                unreached = problem
+            finally:
+                with self._handed_lock:
+                    if self._handed.get(card) == mine:
+                        del self._handed[card]
+            if self.stopping.is_set():
+                return
+            self._card_went_through(card)
+            if unreached is not None:
+                self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
+                self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
+            else:
+                if done["why"] and done["reply"] is not None:
+                    self.owner.note("an agent's turn gave no full reply (%s); what it gave was posted" % done["why"])
+                elif done["released"]:
+                    self.owner.note("nothing was posted for an agent's turn (%s); its claim on the card was let go"
+                                    % done["why"])
+                elif done["why"]:
+                    self.owner.note("an agent's card was left unposted: %s" % done["why"])
+                if done["unposted"] and done["again"]:
+                    self._owe(card, done["unposted"])       # they go with the newer turn's reply
+                elif done["unposted"]:
+                    self._post_steps(card, done["unposted"])
+        finally:
+            # the turn is over once its answer is posted or given up on, a later post included: until
+            # then the listen calls keep naming its claim and the record keeps it open, so an operator
+            # of a later version waits for it. A turn cut off by the operator's own end, a later post
+            # still waiting included, stays in the record: it is handed over again
+            self._finished(hand)
+            if not self.stopping.is_set():
+                self.owner.record.end_turn(self.lane, card)
+                self.nudge()        # a setting that waited for this turn is taken before the next card
+
+    def _post_later(self, claim, mine, turns, steps=()):
+        """The board could not be reached, or refused a post, while a card was
+        finished: once it answers, and while the lane still holds the card
+        under the same claim and it was not handed over again, what the last
+        turn wrote, cut short or not, is posted with the lines for steps auto
+        mode blocked (alone when the board turns those down), or those lines
+        alone for a turn that wrote nothing (cards.finish_card). With nothing to
+        post, or when the board turns what the turn wrote down again, nothing is
+        posted and the claim is let go. The post and the release name the
+        claim's receipt, so a reply that reached the board with its answer lost
+        (which let the claim go) is not posted a second time, and no newer
+        claim is let go, even when new words have since put the card back with
+        the lane. Tries until then or until the agent is stopped."""
+        card, receipt = claim["box"], claim.get("ack")
+        texts = _answer_texts(turns[-1].last_message(), steps)
+        fails = 0
+        while not self.stopping.is_set():
+            with self._handed_lock:
+                if self._handed.get(card) not in (None, mine):
+                    return          # handed over again: the newer turn answers it
+            try:
+                if texts:
+                    if cards.let_go(self.api, self.lane, card, texts[0], receipt):
+                        self.owner.note("posted on a card once the board answered again")
+                elif cards.release(self.api, card, receipt):
+                    self.owner.note("let a card's claim go with nothing posted once the board answered again")
+                return
+            except cards.Refused as problem:
+                if not texts:
+                    self.owner.note("the board did not let a card's claim go (%s)" % problem)
+                    return
+                texts.pop(0)
+                continue
+            except cards.BoardError:
+                pass
+            self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+            fails += 1
+
+    # -- requests for the person's OK
+    def _permission(self, request):
+        """The agent asks for the person's OK (on the client's thread for it): it
+        waits its turn to be asked on a card (_asker)."""
+        with self._ask_ready:
+            self._requests.append(request)
+            self._ask_ready.notify_all()
+
+    def _asker(self):
+        """Ask the agent's requests on cards, one at a time, in the order they came."""
+        while not self.stopping.is_set():
+            with self._ask_ready:
+                if not self._requests:
+                    self._ask_ready.wait(1)
+                    continue
+                request = self._requests.pop(0)
+            if request.done.is_set():
+                continue
+            try:
+                self._ask(request)
+            except Exception as problem:
+                self.owner.note("a request for an OK was not asked on a card (lane %s): unexpected %s"
+                                % (self.lane, type(problem).__name__))
+
+    def _ask(self, request):
+        """Post one request on its card (the top of this file says which) and
+        wait until it is answered or ends, reading the card off the board's
+        state meanwhile when the lane holds another card's claim."""
+        hand = request.turn.tag if request.turn is not None and isinstance(request.turn.tag, _Hand) else None
+        card = hand.card if hand is not None else self._omni(request)
+        if card is None:
+            return
+        # asked before it is posted, so an answer that comes the moment it lands finds it
+        asking = _Asking(request, card, hand)
+        with self._ask_lock:
+            self._asking = asking
+            self._ended.discard(card)
+        if not self._post_ask(card, request):
+            with self._ask_lock:
+                if self._asking is asking:
+                    self._asking = None
+            return
+        if hand is not None:
+            hand.asked = True
+        self.owner.record.update(self.lane, asking={"card": card, "options": len(request.options)})
+        self.owner.note("asked the person for an OK on a card (lane %s, %d options)" % (self.lane, len(request.options)))
+        while not request.done.wait(WATCH_SECONDS):
+            if self.stopping.is_set():
+                return
+            self._watch(asking)
+        with self._ask_lock:
+            if self._asking is not asking:
+                return
+            # it ended with no answer from the person (the agent withdrew it, or its turn was stopped):
+            # the card still shows it, so the next message there goes over with a line saying so
+            self._asking = None
+            self._ended.add(card)
+        self.owner.note("a request for an OK ended before an answer came (%s, lane %s)" % (request.ended, self.lane))
+
+    def _omni(self, request):
+        """The card for a request no turn was open for: the project's newest free
+        Omni ticket, or a new one (made once, however often the board is asked).
+        None when the request ended or the agent is stopped first."""
+        op, fails = secrets.token_hex(16), 0
+        while not self.stopping.is_set() and not request.done.is_set():
+            try:
+                return cards.free_omni(self.api, self.lane) or cards.new_omni(self.api, self.lane, op)
+            except cards.BoardError as problem:
+                if fails == 0:
+                    self.owner.note("could not find a card for a request for an OK (lane %s): %s; trying again"
+                                    % (self.lane, problem))
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        return None
+
+    def _post_ask(self, card, request):
+        """Post the request on the card; True once it is there. A board that turns
+        it down gets a shorter one; one that turns that down too leaves the agent
+        answered with its first option that rejects once (or its turn stopped,
+        when it offers none), since nobody can be asked: never with an option
+        that rejects or allows always."""
+        label = self._label(self.table)
+        texts = [cards.ask_text(label, request)]
+        short = cards.ask_text(label, request, short=True)
+        if short != texts[0]:
+            texts.append(short)
+        fails = 0
+        while not self.stopping.is_set() and not request.done.is_set():
+            try:
+                cards.post_ask(self.api, card, texts[0])
+                return True
+            except cards.Refused as problem:
+                texts.pop(0)
+                if texts:
+                    continue
+                self.owner.note("the board turned down a request for an OK (%s), so it was answered No (lane %s)"
+                                % (problem, self.lane))
+                reject = next((o for o in request.options if o.get("kind") == "reject_once"), None)
+                if reject is None:
+                    hand = request.turn.tag if request.turn is not None else None
+                    self._stop(hand if isinstance(hand, _Hand) else None)
+                    return False
+                try:
+                    self.client.answer_permission(request.id, reject["optionId"])
+                except acp.AcpError as broke:
+                    self._fail(str(broke))
+                return False
+            except cards.BoardError as problem:
+                if fails == 0:
+                    self.owner.note("could not post a request for an OK (lane %s): %s; trying again" % (self.lane, problem))
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        return False
+
+    def _watch(self, asking):
+        """While the lane holds another card's claim, the person's answer on the
+        request's card is not handed over (the lane holds one claim, and that
+        card's turn waits behind the request): it is read off the board's state.
+        The answers to the card's earlier requests read that way wait first in
+        line, so what comes after them answers this one. A widget message or a
+        reminder the state cannot show may wait beside it (cards.beside): then
+        it counts as No, as it would if it were handed over."""
+        with self._handed_lock:
+            kept = self._kept
+        if kept is None or (asking.hand is not None and kept[0] == asking.hand.mine):
+            return
+        try:
+            status, state = self.api.call("GET", "/state", timeout=60)
+        except cards.BoardError:
+            return
+        if status != 200 or not isinstance(state, dict):
+            return
+        busy = (state.get("busy") or {}).get(self.lane) if isinstance(state.get("busy"), dict) else None
+        if busy is None or busy == asking.card:
+            return
+        box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == asking.card), None)
+        texts, bys = list((box or {}).get("pendingTexts") or []), list((box or {}).get("pendingBy") or [])
+        with self._ask_lock:
+            used = [early.text for early in self._early.get(asking.card) or []]
+        if used and texts[:len(used)] == used:
+            texts, bys = texts[len(used):], bys[len(used):]     # the answers before, still waiting for their claim
+        if texts:
+            try:
+                status, unread = self.api.call("GET", "/unread", {"owner": self.lane}, timeout=60)
+            except cards.BoardError:
+                status = unread = None      # not read, or not sealed by an older board: unsure, so No
+            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True,
+                         beside=cards.beside(state, unread if status == 200 else None, self.lane, asking.card))
+
+    def _answer(self, asking, claim, early=False, beside=False):
+        """The person answered the request asked on a card: claim is the claim the
+        lane got on that card, or what waits on it, read off the board's state
+        (early), where beside says a widget message or a reminder may wait with
+        it, which counts as No. True when the claim was dealt with here."""
+        request, card, hand = asking.request, asking.card, asking.hand
+        with self._ask_lock:
+            if self._asking is not asking:
+                return False
+            self._asking = None
+        number = None if beside else cards.picked(claim, len(request.options))
+        if not (early and number is not None):
+            # an answer read off the board's state is kept in the record until its claim comes, so
+            # one cut off by a restart in between still reaches the agent with the line saying so
+            self.owner.record.update(self.lane, asking=None)
+        if number is None:
+            self.owner.note("the person answered a request for an OK with words, which count as No (lane %s)" % self.lane)
+            self._words(asking)
+            if early:
+                if hand is not None:
+                    hand.superseded = True      # the words wait on the card, and come over as the card again
+                return True
+            self._hand_over(claim)
+            return True
+        option = request.options[number - 1]
+        try:
+            sent = self.client.answer_permission(request.id, option["optionId"])
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+            return True
+        if not sent:
+            self.owner.note("a request for an OK ended before the person's answer reached it (lane %s)" % self.lane)
+            if early:
+                with self._ask_lock:
+                    self._ended.add(card)       # the record keeps asking: the answer goes over with the line
+                return True
+            self._hand_over(claim, cards.ended_text(claim))
+            return True
+        self.owner.note("passed the person's answer to a request for an OK to the agent (option %d of %d, lane %s)"
+                        % (number, len(request.options), self.lane))
+        name = " ".join(str(option.get("name") or option["optionId"]).split())
+        live = hand is not None and hand.mine is not None and hand.open()
+        if early:
+            if live:
+                hand.bound.clear()
+            with self._ask_lock:
+                answers = self._early.get(card)
+                first = answers is None
+                if first:
+                    answers = self._early[card] = []
+                answers.append(_Early(hand if live else None, claim["messages"][0], request.title, number, name))
+            if first:
+                thread = threading.Thread(target=self._wait_early, args=(card, answers), daemon=True)
+                thread.start()
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+            return True
+        if live:
+            self._bind(hand, claim)
+        else:
+            self._hand_over(claim, cards.answered_text(claim, [(request.title, number, name)]))
+        return True
+
+    def _words(self, asking):
+        """Words count as No: the agent's turn is stopped the way the agents
+        table says (words): session/cancel, which answers its open requests too,
+        or the request answered with the option that ends the turn. The words go
+        to it next."""
+        how = (self.table.get(self.agent) or {}).get("words") or agents.WORDS
+        if how.startswith(agents.WORDS_OPTION):
+            if self._end_with(asking.request, how[len(agents.WORDS_OPTION):]):
+                return
+        elif how != agents.WORDS:
+            self.owner.note("the agents table names no known way for %s to take words (%s), so its turn is stopped"
+                            % (self.agent, json.dumps(str(how)[:40])))
+        self._stop(asking.hand)
+
+    def _end_with(self, request, option_id):
+        """Answer the request with its option option_id, which ends the agent's
+        turn. False when the request offers no such option, or is no longer open."""
+        if option_id not in [o["optionId"] for o in request.options]:
+            self.owner.note("a request offered no %s option, so the agent's turn is stopped instead (lane %s)"
+                            % (json.dumps(option_id[:40]), self.lane))
+            return False
+        with self._ask_ready:
+            self._requests = []
+        if request.turn is not None and isinstance(request.turn.tag, _Hand):
+            # the words answer the card, as the card again: the turn they end posts nothing
+            request.turn.tag.superseded = True
+        try:
+            return self.client.answer_permission(request.id, option_id)
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+            return True
+
+    def _stop(self, hand):
+        """Stop the agent's turn (session/cancel, which answers its open requests
+        too). The prompts it had queued behind that turn end with it, so they are
+        sent again; hand's is not."""
+        if (self.table.get(self.agent) or {}).get("cancel_ends_queued", True):
+            with self._handed_lock:
+                for other in self._open_hands:
+                    if other is not hand and other.open():
+                        other.resend = True
+        with self._ask_ready:
+            self._requests = []
+        try:
+            self.client.cancel()
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+
+    def _bind(self, hand, claim):
+        """The person's answer to a request came as a claim: it becomes the claim
+        of the turn that waited, so that turn's end posts its reply on it."""
+        with self._handed_lock:
+            hand.claim["ack"] = claim.get("ack")
+            hand.asked = False
+            if claim.get("ack") and not hand.finished:
+                self._kept = (hand.mine, claim["ack"])
+
+    def _route(self, claim):
+        """A claim the listen call got that belongs to a request: the answer to the
+        one asked on its card, the claim owed to the answers read off the board's
+        state, or the next message on a card whose request ended unanswered. True
+        when it was dealt with here; False for a card to hand over as it is.
+
+        A claim owed to answers read off the board's state starts with their
+        messages, one per request, in order. With nothing after them it becomes
+        the claim of the turn that waited; a message after them answers the
+        request asked since, or goes to the agent as the card. One that does not
+        start so goes over as the card, and the turns that waited post nothing."""
+        card = claim["box"]
+        with self._ask_lock:
+            early = self._early.pop(card, None) or []
+            asking = self._asking if self._asking is not None and self._asking.card == card else None
+            was_ended = card in self._ended
+            ended = not early and asking is None and was_ended
+            self._ended.discard(card)
+        if early:
+            if asking is None:
+                self.owner.record.update(self.lane, asking=None)
+            count = len(early)
+            texts, bys = claim.get("messages") or [], claim.get("message_by") or []
+            head = texts[:count] == [answer.text for answer in early] and "agent" not in bys[:count]
+            rest = _after(claim, count) if head else claim
+            more = rest.get("messages") or claim.get("widget_messages") or claim.get("reminder_messages")
+            hands = [answer.hand for answer in early if answer.hand is not None]
+            if head and not more:
+                live = [hand for hand in hands if not hand.finished]
+                keep = live[-1] if live else None
+                if keep is not None:
+                    self._bind(keep, claim)
+                else:
+                    self._hand_over(claim, cards.answered_text(claim, [(answer.title, answer.number, answer.name)
+                                                                       for answer in early]))
+                _go_on(hands, keep)
+                return True
+            if head and asking is not None:
+                done = self._answer(asking, rest)       # the message after them answers the request asked since
+                _go_on(hands, asking.hand)
+                return done
+            _go_on(hands, None)     # more came with the answers: the card goes over again, and that answers it
+            if head:
+                self._hand_over(rest, cards.ended_text(rest) if was_ended else None)
+                return True
+        if asking is not None:
+            return self._answer(asking, claim)
+        if ended:
+            self.owner.record.update(self.lane, asking=None)
+            self._hand_over(claim, cards.ended_text(claim))
+            return True
+        return False
+
+    def _wait_early(self, card, early):
+        """The answers read off the board's state for a card's requests (early,
+        the card's list of them) wait for their claim. When the card no longer
+        has them waiting and the lane does not hold it (the messages were taken
+        off the card), the turns that waited post nothing on the card."""
+        while not self.stopping.wait(WATCH_SECONDS):
+            with self._ask_lock:
+                if self._early.get(card) is not early:
+                    return
+            try:
+                status, state = self.api.call("GET", "/state", timeout=60)
+            except cards.BoardError:
+                continue
+            if status != 200 or not isinstance(state, dict):
+                continue
+            busy = (state.get("busy") or {}).get(self.lane) if isinstance(state.get("busy"), dict) else None
+            box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
+            if busy == card or (box is not None and box.get("pendingTexts")):
+                continue
+            with self._ask_lock:
+                if self._early.get(card) is not early:
+                    return
+                del self._early[card]
+                cleared = self._asking is None or self._asking.card != card
+            if cleared:
+                self.owner.record.update(self.lane, asking=None)
+            _go_on([answer.hand for answer in early if answer.hand is not None], None)
+            return
+
+    # -- steps auto mode blocked
+    def _stray_step(self, step):
+        """A blocked step with no turn open (on the client's reader thread): gathered
+        for GATHER_SECONDS, then posted on the agent's most recent card."""
+        with self._ask_lock:
+            self._stray.append(step)
+            if self._gathering:
+                return
+            self._gathering = True
+        threading.Thread(target=self._post_stray, daemon=True).start()
+
+    def _post_stray(self):
+        self.stopping.wait(GATHER_SECONDS)
+        with self._ask_lock:
+            steps, self._stray, self._gathering = self._stray, [], False
+        if self.stopping.is_set() or not steps:
+            return
+        card = self._last_card
+        if card is None:
+            self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)" % (len(steps), self.lane))
+            return
+        with self._handed_lock:
+            busy = any(h.card == card and h.open() for h in self._open_hands)
+        if busy:
+            self._owe(card, steps)      # they go with the reply of the turn open on it
+        else:
+            self._post_steps(card, steps)
+
+    def _post_steps(self, card, steps):
+        """Post the lines for blocked steps on the card on their own, or keep them
+        for its next reply when the lane holds the card now or the board cannot
+        take them."""
+        try:
+            if cards.post_lines(self.api, self.lane, card, cards.blocked_lines(steps)):
+                return
+        except cards.BoardError as problem:
+            self.owner.note("could not post the steps auto mode blocked on a card (%s); they go with its next reply"
+                            % problem)
+        self._owe(card, steps)
+
+    def _owe(self, card, steps):
+        with self._ask_lock:
+            self._owed.setdefault(card, []).extend(steps)
+
+    def _take_owed(self, card):
+        with self._ask_lock:
+            return self._owed.pop(card, [])
+
+    # -- work that ended after its turn closed
+    def _late(self, update, tag):
+        """A tool call ended with no turn open (on the client's reader thread):
+        for an agent that never starts a turn by itself, it is gathered for
+        LATE_SECONDS, then the agent is told (_wake). tag is the hand-over of the
+        turn the call was started in, when known."""
+        if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
+            return
+        card = tag.card if isinstance(tag, _Hand) else None
+        title = acp.one_line(update.get("title") or self.client.title(update.get("toolCallId")), acp.TITLE_SHOWN)
+        with self._ask_lock:
+            self._late_work.append((card, title, update.get("status")))
+            if self._late_gathering:
+                return
+            self._late_gathering = True
+        threading.Thread(target=self._wake, daemon=True).start()
+
+    def _wake(self):
+        """Tell the agent, in one message per card with no card attached, what
+        work of that card's turn ended. The operator posts nothing for it (as for
+        a worker the restart ended, _finish_told)."""
+        self.stopping.wait(LATE_SECONDS)
+        with self._ask_lock:
+            work, self._late_work, self._late_gathering = self._late_work, [], False
+        if self.stopping.is_set() or not work:
+            return
+        by_card = {}
+        for card, title, status in work:
+            card = card or self._last_card
+            if card is None:
+                self.owner.note("work an agent started ended after its turn, with no card to name (lane %s)" % self.lane)
+                continue
+            by_card.setdefault(card, []).append((title, status))
+        for card, works in by_card.items():
+            self.owner.note("told an agent that %d piece(s) of work it started ended after its turn (lane %s)"
+                            % (len(works), self.lane))
+            hand = _Hand({"box": card}, None, cards.late_text(card, works))
+            with self._handed_lock:
+                self._open_hands.add(hand)
+            self.owner.record.start_turn(self.lane, card)
+            try:
+                turn = self._prompt(hand, hand.text)
+            except acp.AcpError as problem:
+                self._finished(hand)
+                self._fail(str(problem))
+                return
+            thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    # -- what the agent reports: every usage report is seen here as it arrives, in order,
+    # between turns as well, so the last one kept is the agent's latest
+    def _update(self, params):
+        update = params.get("update") if isinstance(params, dict) else None
+        if isinstance(update, dict) and update.get("sessionUpdate") == "usage_update":
+            self._usage(update)
+
+    def _usage(self, update):
+        """The agent's token use, kept in the record when it changed."""
+        if not isinstance(update, dict) or not isinstance(update.get("used"), int) \
+                or not isinstance(update.get("size"), int):
+            return
+        use = {"used": update["used"], "size": update["size"]}
+        if use != self._last_use:
+            self._last_use = use
+            self.owner.record.update(self.lane, usage=use)
+
+    # -- going off after a quiet time
+    def _quiet_watch(self):
+        """Every QUIET_EVERY seconds, until the agent ends: when nothing has run
+        for QUIET_SECONDS (quiet), the agent goes off (Lanes.went_off)."""
+        while not self.stopping.wait(QUIET_EVERY):
+            if self.quiet() and self.owner.went_off(self):
+                return
+
+    def quiet(self):
+        """Whether nothing is running, as the top of this file says, and so the
+        agent may go off. When it is, the agent takes no card from here on (a
+        card taken just now is let go): the caller goes on to end it, or calls
+        stay_on when it will not."""
+        client = self.client
+        if client is None or self.stopping.is_set():
+            return False
+        if client.idle_seconds() < QUIET_SECONDS:
+            return False
+        return self._nothing_running()
+
+    def _nothing_running(self):
+        """quiet without the quiet time: nothing runs, as the top of this file
+        says. When nothing does, the agent takes no card from here on, as
+        there; the caller ends it or calls stay_on."""
+        client = self.client
+        if client is None or self.stopping.is_set():
+            return False
+        if client.turns_open() or client.open_calls() or client.asking():
+            return False
+        with self._ask_lock:
+            if self._asking is not None or self._requests or self._early or self._owed or self._stray \
+                    or self._gathering or self._late_gathering or self._late_work:
+                return False
+        if (self.table.get(self.agent) or {}).get("group_check"):
+            # no end of a background shell is reported, so a process a command started is work
+            if client.new_processes() != 0:
+                return False
+        with self._handed_lock:
+            if self._open_hands or self._claiming or self._kept is not None or self._cut_off:
+                return False
+            self._off_now = True
+        return True
+
+    def stay_on(self):
+        """The agent will not go off after all: it takes cards again."""
+        with self._handed_lock:
+            self._off_now = False
+
+    def close_session(self):
+        """Ask the agent to close its session, when it offers that."""
+        if self.client is not None:
+            self.client.close_session()
+
+    # -- the end
+    def _fail(self, reason, hand=None):
+        """The agent's program ended or broke on its own: recorded as failed,
+        with the reason, and the listening stops. hand is the hand-over the
+        failure came in, when known. The card it failed on (_failing) is
+        counted in the record (failures: the card and how many times running
+        the agent failed on it); at FAILS_PER_CARD the operator answers that
+        card itself and lets its claim go (Lanes.give_up), so the card is not
+        handed to the agent again and again. An agent the app's agent host's
+        going ended has not failed (_cut_off_by_host)."""
+        if self.client is not None and self.client.host_gone:
+            self._cut_off_by_host()
+            return
+        with self._fail_lock:
+            if self.stopping.is_set():
+                return
+            failing = self._failing(hand)
+            self.failed = _short(reason)
+            self.stopping.set()
+        fields = {"state": "failed", "reason": self.failed, "working": []}
+        if failing is not None:
+            before = (self.owner.record.get(self.lane) or {}).get("failures")
+            count = 1
+            if isinstance(before, dict) and before.get("card") == failing.card \
+                    and isinstance(before.get("count"), int) and not isinstance(before["count"], bool):
+                count = before["count"] + 1
+            fields["failures"] = {"card": failing.card, "count": count}
+        self.owner.record.update(self.lane, **fields)
+        self.owner.note("an agent failed: %s" % self.failed)
+        self.api.abort()
+        self.client.close()
+        if failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
+            self.owner.give_up(self.lane, failing, fields["failures"]["count"])
+
+    def _cut_off_by_host(self):
+        """The app's agent host went while the agent ran (the app quit, crashed, or
+        is between its old and new copy), which ended its program: nothing is
+        posted and no failure counted. With a turn open or a request for the
+        person's OK waiting, the record is left saying running, with its cards,
+        so the agent is brought back once the host answers again (Lanes.host_lost);
+        with nothing open it is recorded off, and starts on its next card."""
+        with self._fail_lock:
+            if self.stopping.is_set():
+                return
+            self.stopping.set()
+        self.owner.host_lost(self)
+        entry = self.owner.record.get(self.lane) or {}
+        busy = bool(entry.get("working") or entry.get("asking"))
+        if not busy:
+            self.owner.record.update(self.lane, state="off", reason=None)
+        self.owner.note("the Facilitator app's agent host went, which ended an agent (%s, lane %s); %s"
+                        % (self.agent, self.lane, "it is brought back with its cut-off turn once the host answers again"
+                           if busy else "it starts on its next card"))
+        with self._ask_ready:
+            self._ask_ready.notify_all()
+        self.api.abort()
+        self.client.close()
+
+    def _failing(self, hand):
+        """The hand-over of the card the agent failed on: the one whose claim the
+        lane holds for it (the newest claim with its turn open), else hand when
+        it came with a claim; None when the failure came with no card held."""
+        with self._handed_lock:
+            kept = self._kept
+            held = next((h for h in self._open_hands if kept is not None and h.mine == kept[0]), None)
+        if held is None and hand is not None and hand.mine is not None:
+            held = hand
+        return held
+
+    def _card_went_through(self, card):
+        """A turn on the card ended without the agent failing: the failures
+        counted on it start again from none."""
+        failures = (self.owner.record.get(self.lane) or {}).get("failures")
+        if isinstance(failures, dict) and failures.get("card") == card:
+            self.owner.record.update(self.lane, failures=None)
+
+    def end(self, state=None):
+        """End the program's whole process group and cut the listen call; record
+        the state given, if any. Safe to call twice."""
+        self.stopping.set()
+        with self._ask_ready:
+            self._ask_ready.notify_all()
+        if self.client is not None:
+            self.client.close()
+        self.api.abort()
+        if state is not None and self.failed is None:
+            self.owner.record.update(self.lane, state=state, reason=None, working=[])
+        ends = time.monotonic() + STOP_JOIN
+        for thread in list(self._threads):
+            if thread is not threading.current_thread():
+                thread.join(max(0.1, ends - time.monotonic()))
+
+
+def _short(words):
+    return " ".join(str(words).split())[:200]
+
+
+def _answer_texts(reply, steps):
+    """What is posted for a turn's answer outside finish_card, in the order
+    tried: what the agent wrote with the lines for the steps auto mode blocked,
+    then what it wrote alone; the lines alone for a turn that wrote nothing;
+    nothing when there is neither."""
+    lines = cards.blocked_lines(steps)
+    if reply.strip():
+        return ([reply + "\n\n" + lines] if lines else []) + [reply]
+    return [lines] if lines else []
+
+
+def _after(claim, count):
+    """The claim without its first count messages (answers to requests read off
+    the board's state), its widget messages and reminders kept."""
+    rest = dict(claim)
+    for name in ("messages", "message_via", "message_by", "message_agent"):
+        rest[name] = list(claim.get(name) or [])[count:]
+    return rest
+
+
+def _go_on(hands, keep):
+    """The turns that waited for the claim of answers read off the board's
+    state go on to their end. Each but keep, whose course the claim already
+    set, posts nothing."""
+    for hand in hands:
+        if hand is not keep:
+            hand.superseded = True
+        hand.bound.set()
+
+
+# ---- all of them ----------------------------------------------------------------------
+
+class Lanes:
+    """The orchestrators of this operator.
+
+        lanes = Lanes(folder, base, key_file)
+        lanes.reload()          # the agents the record says were running, brought back
+        lanes.want(wanted)      # the board's wanted lanes, from its answer to a poll
+        lanes.close_all()       # the operator ends: every program ended
+
+    base and key_file are the board's address and the file holding its key, each
+    one or a function returning the current one; every answer to the calls made
+    for an agent must carry the board's seal made with the key the operator
+    shares with it, in seal_file (operator.key in folder by default). table is
+    the agents table (agents.KNOWN by default; a test passes its own), home the
+    folder every project folder must be inside (the account's home by default),
+    session_meta what each session is opened with (nothing by default; the live
+    test asks for no user settings), environ what Node, an installed agent
+    program and the agents' environment are looked for in, and note a function
+    that writes a line to the operator's log. agent and model are for a test
+    alone: the agent an agent started by itself gets in place of the one the
+    agent model setting or agents.choose picks, and a word in the model it is
+    started on in place of the setting's or the entry's default (the operator
+    itself passes neither). An agent program
+    is installed into folder's agents/ the first time it is needed (agents.py).
+    host is the socket of the Mac app's agent host that runs the agents, or a
+    function giving it now (None when the operator starts them itself); left
+    out, FACILITATOR_AGENT_HOST in environ names it (host_socket). A server's
+    operator gives a function that names none, so it never reads that. need_host is
+    the Mac operator's: with no host named, no agent starts, and none is brought
+    back, and nothing is posted, until one is (a test and a server's operator
+    start the programs themselves).
+
+    On a paired server (see the top of this file) door is the door.Door that
+    gives each lane its own key at the agent door, in place of base, key_file
+    and seal_file; node_from is the operator's folder, whose downloaded Node is
+    the only one the agents run on; machine is the server's name on the board,
+    which the replies for a start that failed name it by (agents.server_words);
+    waiting a function saying whether the server's downloads are still running,
+    while which no agent starts or is brought back, with nothing posted;
+    node_failed a function giving why the last download of Node failed, or
+    None; and fetch a function that starts the downloads again, which a start
+    refused for want of Node calls, so the next message tries with what it
+    brings."""
+
+    def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
+                 seal_file=None, agent=None, model=None, host=None, need_host=False, limits_file=None,
+                 door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None):
+        self.folder = Path(folder)
+        self.record = Record(folder)
+        self.base, self.key_file = base, key_file
+        self.seal_file = seal_file if seal_file is not None else Path(folder) / KEY_FILE
+        self.table = agents.KNOWN if table is None else table
+        self.home = home
+        self.session_meta = session_meta
+        self.environ = environ
+        self.agent, self.model = agent, model
+        self._note = note
+        self._lock = threading.Lock()
+        self._running = {}              # lane -> Orchestrator
+        self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
+        self._starting = set()
+        self._held_off = {}             # lane -> since of the waiting cards a start failed for
+        self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
+        self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
+        self._host = host
+        self.need_host = need_host
+        self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
+        self._host_away = False         # the app's agent host did not answer, or went while agents ran
+        self._host_said = False         # the log says it does not answer, until it answers again
+        self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
+        self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
+        self.machine = machine          # on a paired server: its name on the board
+        self.wait_seconds = DOOR_WAIT_SECONDS if door is not None else WAIT_SECONDS
+        self._waiting = waiting         # on a paired server: whether its downloads still run
+        self._node_failed = node_failed
+        self._fetch = fetch
+        self._wait_said = False         # the log says the downloads hold the starts up, until they are done
+        self.setting = None             # the agent model setting the board sent last ("" for Default), or None
+
+    def note(self, words):
+        if self._note is not None:
+            try:
+                self._note(words)
+            except Exception:
+                pass
+
+    # -- the board
+    def board_for(self, lane):
+        return board_of(self, lane)
+
+    def lane_env(self, lane):
+        return lane_env(self, lane)
+
+    # -- the Mac app's agent host
+    def host_socket(self):
+        """The socket of the Mac app's agent host that runs this operator's
+        agents, or None when the operator starts their programs itself: host as
+        given (a function is asked each time, since the operator reads mac.json
+        afresh at every poll), else FACILITATOR_AGENT_HOST in environ."""
+        if self._host is not None:
+            found = self._host() if callable(self._host) else self._host
+        else:
+            found = (self.environ if self.environ is not None else os.environ).get(acp.HOST_ENV)
+        return str(found) if found and os.path.isabs(str(found)) else None
+
+    def host_lost(self, mine=None):
+        """The app's agent host went, or did not answer a start: mine, an agent it
+        cut off, is no longer this operator's running one, and the agents left
+        running in the record are brought back once the host answers (_host_ready)."""
+        with self._lock:
+            if mine is not None and self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+            self._host_away = True
+
+    def _host_ready(self):
+        """Whether agents can be started now: always when the operator starts
+        their programs itself; with the app's agent host, while it answers. The
+        first time it answers after it was away, the agents left running in the
+        record are brought back (_reload). The log says once that it does not
+        answer, and once that it answers again. On a paired server, the same
+        while its downloads still run: nothing starts, nothing is posted, and
+        once they are done the agents left running are brought back."""
+        if self._waiting is not None and self._waiting():
+            with self._lock:
+                told, self._host_away, self._wait_said = self._wait_said, True, True
+            if not told:
+                self.note("Node or an agent copy is still downloading on this server, so no agent starts or is "
+                          "brought back until that is done")
+            return False
+        path = self.host_socket()
+        if path is None:
+            if not self.need_host:
+                with self._lock:
+                    back, self._host_away, self._wait_said = self._host_away, False, False
+                if back:
+                    self.note("the downloads on this server are done; agents whose turns were cut off are brought back")
+                    self._reload()
+                return True
+            # no host is named: as for one that does not answer, nothing starts and the lanes wait
+            with self._lock:
+                told, self._host_away, self._host_said = self._host_said, True, True
+            if not told:
+                self.note("no Facilitator app with an agent host is named for this board, so no agent starts or is "
+                          "brought back until one is")
+            return False
+        if acp.host_answers(path):
+            with self._lock:
+                back, self._host_away, self._host_said = self._host_away, False, False
+            if back:
+                self.note("the Facilitator app's agent host answers again; agents whose turns it cut off are brought back")
+                self._reload()
+            return True
+        with self._lock:
+            told, self._host_away, self._host_said = self._host_said, True, True
+        if not told:
+            self.note("the Facilitator app's agent host does not answer, so no agent starts until the app is open")
+        return False
+
+    # -- coming back
+    def reload(self):
+        """Bring back the agents the record says were running when the operator
+        last ended (see the top of this file), each on a thread of its own since
+        starting a program takes seconds. An agent already running or starting
+        here is left alone. While the app's agent host does not answer, nothing
+        is brought back yet (_host_ready). Returns the threads, which a test can
+        join."""
+        if not self._host_ready():
+            return []
+        return self._reload()
+
+    def _reload(self):
+        self.tidy()
+        with self._lock:
+            running = [e for e in self.record.all() if e.get("state") == "running"
+                       and e["lane"] not in self._running and e["lane"] not in self._starting]
+            # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
+            # it; one with nothing open is recorded off, and starts on its next card
+            todo = [e for e in running if e.get("working") or e.get("asking")]
+            for e in running:
+                if e not in todo:
+                    self.record.update(e["lane"], state="off", reason=None)
+                    self.note("an agent with nothing open is not brought back; it starts on its next card (lane %s)"
+                              % e["lane"])
+            self._starting.update(e["lane"] for e in todo)
+        threads = [threading.Thread(target=self._reload_one, args=(e,), daemon=True) for e in todo]
+        for thread in threads:
+            thread.start()
+        return threads
+
+    def finish_installs(self):
+        """Download, on a thread of its own, the current pin of each agent the
+        person said yes to at setup whose pin folder is missing (a new pin after
+        an update, or a download cut short). A board set up before setup asked
+        has no answers and has run agents before: it is told which agents the person is signed in to
+        (agents.detect), those are recorded as the answers, and nothing is shown
+        or asked; when that cannot be told yet, nothing is downloaded ahead and
+        it is tried again at the next start. A start of such an agent in the
+        meantime waits for the download under the install lock (agents.install),
+        and if this one failed, makes its own try. Returns the thread, which a
+        test can join."""
+        thread = threading.Thread(target=self._finish_installs, daemon=True)
+        thread.start()
+        return thread
+
+    def _finish_installs(self):
+        said = agents.chosen(self.folder)
+        if said is None:
+            if not agents.used_before(self.folder):
+                return      # nothing to go by: a first start downloads as before, and a later operator start tells
+            try:
+                said = agents.detect(self.table, self.environ, folder=self.folder)
+            except Exception as problem:
+                self.note("could not tell which agents this person uses: %s" % type(problem).__name__)
+                return
+            if said is None:
+                self.note("could not yet tell which agents this person uses; both stay open")
+                return
+            if agents.chosen(self.folder) is None and not self._closing.is_set():     # setup may have answered meanwhile
+                agents.write_chosen(self.folder, said)
+                self.note("recorded the agents this person is signed in to: %s"
+                          % ", ".join(n for n in agents.CHOICE if said[n]))
+        for name in agents.CHOICE:
+            entry = self.table.get(name)
+            if not said.get(name) or not isinstance(entry, dict) or not entry.get("package"):
+                continue
+            if self._closing.is_set():
+                return
+            if agents.installed(name, entry, self.environ, folder=self.folder) is not None:
+                continue
+            try:
+                agents.install(name, entry, self.folder)
+                self.note("downloaded the current copy of %s" % name)
+            except agents.AgentUnavailable as refused:
+                self.note("could not download the current copy of %s: %s" % (name, refused))
+            except Exception as problem:
+                self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
+
+    def _reload_one(self, entry):
+        lane = entry["lane"]
+        mine = None
+        try:
+            why = self._unusable(entry)
+            if why is not None:
+                self.record.update(lane, state="failed", reason=why, working=[])
+                self.note("could not reload an agent (lane %s): %s" % (lane, why))
+                return
+            top = self.home if self.home is not None else folders.top()
+            mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
+            with self._lock:
+                self._loading[lane] = mine
+            try:
+                mine.reload(self.table, entry, top)
+            except Refusal as refused:
+                if refused.kind == HOST_KIND:
+                    self.host_lost()
+                    self.note("did not reload an agent (lane %s): the Facilitator app's agent host is away; it is "
+                              "brought back once the host answers" % lane)
+                elif not mine.stopping.is_set():
+                    self.note("could not reload an agent (lane %s): %s" % (lane, refused))
+                mine = None
+                return
+            with self._lock:
+                self._loading.pop(lane, None)
+                self._running[lane] = mine
+            self.note("reloaded an agent (%s, lane %s, session %s) with session/%s"
+                      % (entry["agent"], lane, entry["session"], mine.reloaded_by))
+        except Exception as problem:
+            self.note("could not reload an agent (lane %s): unexpected %s" % (lane, type(problem).__name__))
+            ended = mine is not None and mine.stopping.is_set()
+            if mine is not None:
+                mine.end()
+            if not ended:
+                self.record.update(lane, state="failed", reason="reload failed: unexpected %s" % type(problem).__name__,
+                                   working=[])
+        finally:
+            with self._lock:
+                self._starting.discard(lane)
+                self._loading.pop(lane, None)
+            self.tidy()
+
+    def _unusable(self, entry):
+        """Why a record entry cannot be brought back, in plain words, or None."""
+        lane, name, model = entry.get("lane"), entry.get("name"), entry.get("model")
+        bad = "agent record field missing or invalid: %s"
+        if not isinstance(lane, str) or not LANE.fullmatch(lane):
+            return bad % "lane"
+        if not isinstance(entry.get("agent"), str) or entry["agent"] not in self.table:
+            return "this operator does not know an agent called %s" % json.dumps(str(entry.get("agent"))[:40])
+        if not isinstance(name, str) or not name.strip() or len(name) > NAME_MAX or _control(name):
+            return bad % "name"
+        if not isinstance(model, str) or not model.strip() or len(model) > MODEL_MAX or _control(model):
+            return bad % "model"
+        if "effort" in entry and entry["effort"] is not None and (
+                not isinstance(entry["effort"], str) or not entry["effort"] or _control(entry["effort"])):
+            return bad % "effort"
+        if not isinstance(entry.get("folder"), str) or not os.path.isabs(entry["folder"]):
+            return bad % "folder"
+        if not isinstance(entry.get("session"), str) or not entry["session"]:
+            return bad % "session"
+        return None
+
+    # -- the agent model setting
+    def follow(self, value):
+        """The agent model setting from the board's sealed answer to a poll: a
+        value of agent_names.MODELS, anything else being Default (""). Kept for
+        the starts and the agents (see the top of this file); when it changed,
+        each agent with no turn open has its listen call cut, so it takes the
+        setting before its next card (Orchestrator.nudge)."""
+        setting = value if agent_names.picked(value) is not None else ""
+        with self._lock:
+            changed, self.setting = setting != self.setting, setting
+            mine = list(self._running.values())
+        if changed:
+            self.note("the agent model setting is %s" % (setting or "Default"))
+            for one in mine:
+                one.nudge()
+
+    def wanted(self, setting=None):
+        """(agent, pick) for the agent model setting (setting, else the one the
+        board sent last): pick is the agent_names.MODELS entry it names, or None
+        for Default; agent is the agent the pick runs on, or for Default the
+        first the person said yes to at setup (agents.wanted_names: Claude Code
+        when both), or None when the table holds neither. A pick of an agent the
+        person did not say yes to, one the table does not hold, or one its
+        pinned version does not know (agent_names.picked), is Default."""
+        pick = agent_names.picked(self.setting if setting is None else setting)
+        names = agents.wanted_names(self.table, self.folder)
+        if pick is not None and pick[1] in names:
+            return pick[1], pick
+        return (names[0] if names else None), None
+
+    def pick_for(self, agent, setting=None):
+        """The MODELS entry the setting picks for an agent of this kind, or None."""
+        found, pick = self.wanted(setting)
+        return pick if pick is not None and found == agent else None
+
+    def _moved_on(self, entry):
+        """Whether the setting changed since the record's conversation was set up
+        and asks for another agent than the one it runs on: that conversation is
+        not picked up, and a new one starts on the agent asked for."""
+        if self.setting is None or self.agent:
+            return False
+        follows = entry["follows"] if isinstance(entry.get("follows"), str) else ""
+        if follows == self.setting:
+            return False
+        agent, _ = self.wanted()
+        return agent is not None and agent != entry.get("agent")
+
+    def moved_off(self, mine, agent):
+        """mine runs another agent than the setting asks for (agent), or a
+        session that cannot be switched to the model it asks for in place (agent
+        is then that model's name, Orchestrator._unlisted), and nothing of it
+        runs (Orchestrator._nothing_running): its session is closed when the
+        agent offers that, its program ended and the record says off, as going
+        off does, so the lane's next card or reminder starts the agent asked for
+        in a new conversation, or picks this conversation up opened naming the
+        model (_bring_up, _moved_on). Nothing is posted. False, with the agent
+        taking cards again, when it is no longer this operator's agent on its
+        lane."""
+        with self._lock:
+            if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
+                mine.stay_on()
+                return False
+        mine.close_session()
+        mine.end("off")
+        with self._lock:
+            if self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+        self.note("ended an agent (%s, lane %s), as the agent model setting asks for %s; the next card starts it"
+                  % (mine.agent, mine.lane, agent))
+        return True
+
+    # -- the agents the board wants started
+    def want(self, wanted):
+        """The board's wanted lanes, [{lane, folder, project, since, trusted}],
+        from its sealed answer to a poll (see the top of this file): an agent is
+        started, or its conversation picked up, on a thread of its own for each
+        lane this operator is not running or starting, unless a start failed
+        there, or its agent kept failing on a card (give_up), and nothing newer
+        than what waited then has come. No agent is ever started in a folder the
+        board does not trust (trusted is not true): nothing is posted for it,
+        and the log says so once for what waits. Called with every answer, so a
+        lane wanted again while its agent starts is left to that start. Returns
+        the threads, which a test can join."""
+        threads = []
+        if self._closing.is_set():
+            return threads
+        if not self._host_ready():
+            return threads      # the app is closed: the lanes wait, and nothing is posted
+        for item in wanted[:WANTED_MAX] if isinstance(wanted, list) else ():
+            if not isinstance(item, dict):
+                continue
+            lane, folder, project = item.get("lane"), item.get("folder"), item.get("project")
+            since = item.get("since")
+            if not isinstance(lane, str) or not LANE.fullmatch(lane) or not isinstance(folder, str) \
+                    or not os.path.isabs(folder) or not isinstance(project, str):
+                continue
+            if not isinstance(since, (int, float)) or isinstance(since, bool):
+                since = None
+            trusted = item.get("trusted") is True
+            with self._lock:
+                told = not trusted and lane in self._untrusted and self._untrusted[lane] == since
+                if trusted:
+                    self._untrusted.pop(lane, None)
+                else:
+                    self._untrusted[lane] = since
+                mine = self._running.get(lane)
+                held = self._held_off.get(lane)
+                start = trusted and not (lane in self._starting or (mine is not None and mine.failed is None)) \
+                    and (held is None or (since is not None and since > held))
+                if start:
+                    self._starting.add(lane)
+            if not trusted and not told:
+                self.note("did not start an agent (lane %s): the board does not trust the project's folder" % lane)
+            if not start:
+                continue
+            thread = threading.Thread(target=self._autostart, args=(lane, folder, project, since), daemon=True)
+            thread.start()
+            threads.append(thread)
+        return threads
+
+    def _autostart(self, lane, folder, project, since):
+        """One wanted lane: its agent brought up, or the card answered with why not."""
+        try:
+            try:
+                self._bring_up(lane, folder, project)
+                with self._lock:
+                    self._held_off.pop(lane, None)
+            except Refusal as refused:
+                if self._closing.is_set():
+                    return      # the operator ending cut the start short: nothing to tell the person
+                if refused.kind == HOST_KIND:
+                    # the app closed meanwhile: the lane waits for it, with nothing posted
+                    self.host_lost()
+                    self.note("did not start an agent (lane %s): the Facilitator app's agent host is away" % lane)
+                    return
+                refused = self._on_server(refused)
+                self.note("did not start an agent (lane %s): %s" % (lane, " ".join(str(refused).split())))
+                with self._lock:
+                    self._held_off[lane] = since if since is not None else now()
+                self._answer_refusal(lane, refused)
+        except Exception as problem:
+            self.note("starting an agent broke (lane %s): unexpected %s" % (lane, type(problem).__name__))
+        finally:
+            with self._lock:
+                self._starting.discard(lane)
+            self.tidy()
+
+    def _bring_up(self, lane, folder, project):
+        """Pick the lane's recorded conversation up again, or start a new one.
+        Raises Refusal with the reason."""
+        top = self.home if self.home is not None else folders.top()
+        real, why = folders.named(folder, "", top)
+        if real is None:
+            raise Refusal(cards.START_FOLDER % (folder, why), "folder")
+        project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
+        entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry) \
+                and self._pick_up(entry, real, project, top):
+            return
+        self._start(lane, self.agent or "", (self.model or "").strip(), real, project)
+
+    def _pick_up(self, entry, real, project, top):
+        """Bring the agent of a record entry back on its conversation, in real,
+        the project's folder now. True once it listens; False when the agent no
+        longer knows the conversation (a new one is to be started). Raises
+        Refusal otherwise."""
+        lane = entry["lane"]
+        with self._lock:
+            old = self._running.pop(lane, None)
+        if old is not None:
+            old.end()       # one that failed on its own is cleared away
+        mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], real, project)
+        with self._lock:
+            self._loading[lane] = mine
+        try:
+            mine.reload(self.table, entry, top)
+        except Refusal as refused:
+            if refused.gone and not mine.stopping.is_set():
+                self.note("the agent of lane %s no longer knows its conversation (%s); a new one is started"
+                          % (lane, refused))
+                return False
+            raise
+        finally:
+            with self._lock:
+                self._loading.pop(lane, None)
+        with self._lock:
+            self._running[lane] = mine
+        self.note("picked an agent's conversation up again (%s, lane %s, session %s) with session/%s"
+                  % (entry["agent"], lane, entry["session"], mine.reloaded_by))
+        return True
+
+    def _on_server(self, refused):
+        """A start's refusal as a paired server's card says it (none of this on
+        the Mac): its words name the server (agents.server_words); a Node that is
+        not there because its download failed says why; and a refusal for want of
+        Node starts the downloads again, so the next message or reminder tries
+        again with what they bring, and its reply says so."""
+        if self.door is None:
+            return refused
+        text = str(refused)
+        again = False
+        if refused.kind == "node":
+            failed = self._node_failed() if self._node_failed is not None else None
+            if text == agents.NODE_NOT_DOWNLOADED and failed:
+                text = agents.NODE_FAILED % (agents.NODE_SERVER, str(failed).rstrip("."))
+            if text == agents.NODE_NOT_DOWNLOADED or text.startswith(agents.NODE_FAILED.split("%s")[0]):
+                if self._fetch is not None:
+                    try:
+                        again = bool(self._fetch())
+                    except Exception as problem:
+                        self.note("could not start the downloads again: %s" % type(problem).__name__)
+        out = Refusal(agents.server_words(text, self.machine, refused.programs), refused.kind, refused.gone,
+                      refused.programs)
+        out.again = again
+        return out
+
+    def _answer_refusal(self, lane, refused):
+        """A start that failed answers the lane's next card itself: the card is
+        taken (a listen call naming no agent, and its confirmation) and
+        answered with the reason (cards.start_failed_texts). Nothing is posted
+        when no card comes within REFUSAL_WAIT; when the board turns each reply
+        down, the claim is let go with nothing posted."""
+        api = self.board_for(lane)
+        try:
+            claim = cards.take_card(api, lane, "", REFUSAL_WAIT)
+            if claim is None:
+                self.note("no card waited to answer with why the agent did not start (lane %s)" % lane)
+                return
+            again = refused.kind in AGAIN_KINDS or getattr(refused, "again", False)
+            for text in cards.start_failed_texts(str(refused), again):
+                try:
+                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack")):
+                        self.note("answered a card with why the agent did not start (lane %s)" % lane)
+                    return
+                except cards.Refused:
+                    continue
+            cards.release(api, claim["box"], claim.get("ack"))
+            self.note("the board turned down why the agent did not start, so a card was let go with nothing "
+                      "posted (lane %s)" % lane)
+        except cards.BoardError as problem:
+            self.note("could not answer a card with why the agent did not start (lane %s): %s" % (lane, problem))
+
+    # -- a card the agent kept failing on
+    def give_up(self, lane, hand, count):
+        """The lane's agent failed count times running on hand's card
+        (FAILS_PER_CARD or more): the card is answered with what the agent
+        wrote on it, or its claim let go when it wrote nothing (_give_up), and
+        the lane is not started again until something newer than now comes, as
+        after a start that failed. On a thread of its own."""
+        with self._lock:
+            self._held_off[lane] = now()
+        self.note("an agent failed %d times on the same card (lane %s), so the card is answered with what it wrote "
+                  "and not handed to it again" % (count, lane))
+        thread = threading.Thread(target=self._give_up, args=(lane, hand), daemon=True)
+        thread.start()
+        return thread
+
+    def _give_up(self, lane, hand):
+        """Post what the agent last wrote on the card, with the lines for the
+        steps auto mode blocked (alone when the board turns those down, or
+        alone for a turn that wrote nothing), naming the claim's receipt, so
+        nothing lands on a newer claim; with nothing to post, or when the board
+        turns each text down, the claim is let go (POST /release). No line of
+        the operator's own is added. Tries until the board answers, at most
+        GIVE_UP_TRIES times, or until the operator ends."""
+        card, receipt = hand.card, hand.claim.get("ack")
+        reply = hand.turns[-1].last_message() if hand.turns else ""
+        texts = _answer_texts(reply, list(hand.taken) + cards.steps_of(hand.turns))
+        api = self.board_for(lane)
+        fails = 0
+        while fails < GIVE_UP_TRIES and not self._closing.is_set():
+            try:
+                if texts:
+                    if cards.let_go(api, lane, card, texts[0], receipt):
+                        self.note("answered a card the agent kept failing on with what it wrote (lane %s)" % lane)
+                    else:
+                        self.note("a card the agent kept failing on was answered or taken back already (lane %s)"
+                                  % lane)
+                elif cards.release(api, card, receipt):
+                    self.note("let go of a card the agent kept failing on, with nothing posted (lane %s)" % lane)
+                else:
+                    self.note("a card the agent kept failing on was answered or taken back already (lane %s)" % lane)
+                return
+            except cards.Refused as problem:
+                if texts:
+                    texts.pop(0)
+                    continue
+                self.note("the board did not let a card's claim go (%s, lane %s)" % (problem, lane))
+                return
+            except cards.BoardError as problem:
+                if fails == 0:
+                    self.note("could not answer a card the agent kept failing on (lane %s): %s; trying again"
+                              % (lane, problem))
+            self._closing.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+            fails += 1
+
+    # -- going off after a quiet time
+    def went_off(self, mine):
+        """mine has been quiet for QUIET_SECONDS (Orchestrator.quiet): its session
+        is closed when the agent offers that, its program ended and the record
+        says off, keeping the conversation, name, model and effort, so the lane's
+        next card or reminder starts it on the same conversation. Nothing is
+        posted. False, with the agent taking cards again, when it is no longer
+        this operator's agent on its lane."""
+        with self._lock:
+            if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
+                mine.stay_on()
+                return False
+        mine.close_session()
+        mine.end("off")
+        with self._lock:
+            if self._running.get(mine.lane) is mine:
+                del self._running[mine.lane]
+        self.note("ended an agent that had nothing running for %d minutes (%s, lane %s)"
+                  % (QUIET_SECONDS // 60, mine.agent, mine.lane))
+        return True
+
+    # -- start and stop
+    def start(self, lane, agent, name, model, folder, project):
+        """Start the project's agent in a new conversation, on the model asked
+        for, or on the setting's or the entry's default when model is empty, as
+        a wanted lane's is when it has none to pick up (a test calls this). An
+        empty agent is the one the agent model setting picks, else chosen
+        (agents.choose): Claude Code when it can start here, else Codex.
+        name is not used: the operator names the agent itself (agent_name)."""
+        model, project = model.strip(), project.strip()
+        if not LANE.fullmatch(lane):
+            raise Refusal("that is not a project")
+        project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
+        top = self.home if self.home is not None else folders.top()
+        real, why = folders.named(folder, "", top)
+        if real is None:
+            raise Refusal("no agent is started in that project's folder: %s" % why, "folder")
+        with self._lock:
+            old = self._running.get(lane)
+            if lane in self._starting or (old is not None and old.failed is None):
+                raise Refusal("this project already has an agent. Stop it first.")
+            self._starting.add(lane)
+        try:
+            return self._start(lane, agent, model, real, project)
+        finally:
+            with self._lock:
+                self._starting.discard(lane)
+            self.tidy()
+
+    def _start(self, lane, agent, model, real, project):
+        """The start itself, for a lane marked starting by the caller, in its
+        fenced folder real. The lane is running here before the caller lets the
+        mark go, so it is never taken for neither."""
+        if self.need_host and self.host_socket() is None:
+            raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
+        if not agent:
+            _, pick = self.wanted()
+            if pick is not None:
+                agent = pick[1]     # the agent model setting picks it: no other is tried
+            else:
+                try:
+                    agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
+                                          host=self.host_socket() is not None, node_from=self.node_from)
+                except agents.AgentUnavailable as refused:
+                    raise Refusal(str(refused), refused.kind, programs=refused.programs)
+        if agent not in self.table:
+            raise Refusal("this operator does not know an agent called %s" % json.dumps(agent[:40]))
+        if len(model) > MODEL_MAX or _control(model):
+            raise Refusal("the model must be named in at most %d characters" % MODEL_MAX)
+        with self._lock:
+            old = self._running.pop(lane, None)
+        if old is not None:
+            old.end()       # one that failed on its own is cleared away
+        mine = Orchestrator(self, lane, agent, None, model, real, project)
+        with self._lock:
+            self._loading[lane] = mine
+        try:
+            mine.start(self.table)
+        finally:
+            with self._lock:
+                self._loading.pop(lane, None)
+        with self._lock:
+            self._running[lane] = mine
+        self.note("started an agent (%s, lane %s, as %s)" % (agent, lane, mine.name))
+        return {"state": "running", "agent": agent, "name": mine.name, "model": (self.record.get(lane) or {}).get("model")}
+
+    def stop(self, lane):
+        with self._lock:
+            if lane in self._starting:
+                raise Refusal("this project's agent is still starting. Try again in a moment.")
+            mine = self._running.pop(lane, None)
+        if mine is None:
+            raise Refusal("no agent is running for this project")
+        mine.end("stopped")
+        self.note("stopped an agent (%s)" % mine.agent)
+        return {"state": "stopped"}
+
+    # -- the installs of other pins
+    def tidy(self):
+        """Remove the operator folder's installs of pins other than the one each
+        package is pinned to now (agents.tidy), keeping every folder one of this
+        operator's agents was started from and every folder the record says a
+        running agent was started from. Nothing is removed while one of this
+        operator's agents is starting and has not got its folder yet. A failure
+        is only logged: a folder left behind is removed at a later tidy."""
+        try:
+            with self._lock:
+                mine = list(self._running.values()) + list(self._loading.values())
+            if any(not o.launched for o in mine):
+                return
+            keep = {o.program_folder for o in mine if o.program_folder}
+            keep.update(e["program_folder"] for e in self.record.all()
+                        if e.get("state") == "running" and isinstance(e.get("program_folder"), str))
+            for name, entry in sorted(self.table.items()):
+                if isinstance(entry, dict) and entry.get("package"):
+                    for gone in agents.tidy(name, entry, self.folder, keep):
+                        self.note("removed an unused install of %s (pin %s)" % (name, gone.name))
+        except Exception as problem:
+            self.note("could not remove unused agent installs: %s" % type(problem).__name__)
+
+    def close_all(self):
+        """The operator is ending: every program ended, in parallel, and the
+        record left as it is. A start under way is cut short, and nothing is
+        posted for it."""
+        self._closing.set()
+        with self._lock:
+            mine = list(self._running.values()) + list(self._loading.values())
+            self._running = {}
+        ends = [threading.Thread(target=o.end) for o in mine]
+        for t in ends:
+            t.start()
+        for t in ends:
+            t.join()
+
+    def running(self):
+        with self._lock:
+            return sorted(self._running)
+
+
+def _control(text):
+    return any(not c.isprintable() for c in text)
+
+
+def board_of(owner, lane):
+    """The board as the calls for a lane's agent reach it, owner being the
+    Lanes that holds the agent: on the Mac its own port, with the board's agent
+    key and the seal; on a paired server (owner.door) the agent door, with the
+    lane's own key (door.py)."""
+    door = getattr(owner, "door", None)
+    if door is not None:
+        return door.board(lane)
+    return cards.Board(owner.base, owner.key_file, owner.seal_file)
+
+
+def lane_env(owner, lane):
+    """What a lane's agent program is started with besides MARK_ENV:
+    on a paired server (owner.door), the lane, by which onboard.py's inspect
+    names the key file the operator keeps for it (door.LANE_ENV)."""
+    if getattr(owner, "door", None) is None:
+        return {}
+    import door as door_module
+    return {door_module.LANE_ENV: lane}

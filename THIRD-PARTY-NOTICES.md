@@ -1,27 +1,42 @@
 # Third-Party Notices
 
-`app/cm-markdown.js` is a prebuilt bundle of the CodeMirror 6 editor, built
-outside this repository from the packages listed below. Each is distributed
-under the MIT License, whose text and copyright notices follow.
+`app/cm-markdown.js` is a prebuilt bundle of the CodeMirror 6 editor, built in
+this repository by `tools/typescript/cm-markdown.mts` from the packages listed
+below, at the exact versions `tools/typescript/package.json` pins. Each is
+distributed under the MIT License, whose text and copyright notices follow.
 
 ## Bundled packages
 
-| Package | Version |
-| --- | --- |
-| @codemirror/state | 6.7.1 |
-| @codemirror/view | 6.43.9 |
-| @codemirror/commands | 6.11.0 |
-| @codemirror/language | 6.12.4 |
-| @codemirror/lang-markdown | 6.5.2 |
-| @codemirror/search | 6.7.1 |
-| @codemirror/autocomplete | 6.20.3 |
-| codemirror | 6.0.2 |
-| codemirror-live-markdown | 0.5.1-alpha.1 |
+| Package | Version | Licence |
+| --- | --- | --- |
+| @codemirror/state | 6.7.1 | MIT |
+| @codemirror/view | 6.43.9 | MIT |
+| @codemirror/commands | 6.11.0 | MIT |
+| @codemirror/language | 6.12.4 | MIT |
+| @codemirror/lang-markdown | 6.5.2 | MIT |
+| @codemirror/lang-css | 6.3.1 | MIT |
+| @codemirror/lang-html | 6.4.12 | MIT |
+| @codemirror/lang-javascript | 6.2.5 | MIT |
+| @codemirror/search | 6.7.1 | MIT |
+| @codemirror/autocomplete | 6.20.3 | MIT |
+| @lezer/common | 1.5.2 | MIT |
+| @lezer/css | 1.3.6 | MIT |
+| @lezer/highlight | 1.2.3 | MIT |
+| @lezer/html | 1.3.13 | MIT |
+| @lezer/javascript | 1.5.4 | MIT |
+| @lezer/lr | 1.4.10 | MIT |
+| @lezer/markdown | 1.7.2 | MIT |
+| @marijn/find-cluster-break | 1.0.4 | MIT |
+| crelt | 1.0.7 | MIT |
+| style-mod | 4.1.3 | MIT |
+| w3c-keyname | 2.2.8 | MIT |
+| codemirror-live-markdown | 0.5.1-alpha.1 | MIT |
 
 ## Copyright notices
 
-- CodeMirror (`@codemirror/*` and `codemirror`): Copyright (C) 2018 by Marijn
-  Haverbeke and others.
+- CodeMirror (`@codemirror/*`) and the packages it is built on (`@lezer/*`,
+  `crelt`, `style-mod`, `w3c-keyname`, `@marijn/find-cluster-break`):
+  Copyright (C) 2018 by Marijn Haverbeke and others.
 - `codemirror-live-markdown`: Copyright (C) the codemirror-live-markdown
   authors.
 
@@ -150,6 +165,24 @@ constant, a base64 WOFF2 file taken unchanged from Google Fonts (version 20,
 picture are drawn in Inter without the network. Inter is Copyright (c) 2016 The
 Inter Project Authors (`https://github.com/rsms/inter`) and is licensed under the
 SIL Open Font License, Version 1.1, `https://openfontlicense.org`.
+
+## Web fonts
+
+The pages are set in Newsreader, IBM Plex Sans, IBM Plex Mono and Inter, served
+from `app/fonts/` so no page asks another site for a typeface; the terminal
+panel carries its own copies of the IBM Plex files in
+`desktop/shared/terminal/fonts/`. The files are the WOFF2 files Google Fonts
+sends for these families, unchanged, and `app/fonts/README` gives each file's
+address and SHA-256. All four families are licensed under the SIL Open Font
+License, Version 1.1, `https://openfontlicense.org`, whose text is in
+`app/fonts/OFL-Inter.txt`, `app/fonts/OFL-Newsreader.txt` and
+`app/fonts/OFL-IBM-Plex.txt`, with these copyright notices:
+
+- Inter: Copyright 2020 The Inter Project Authors (`https://github.com/rsms/inter`).
+- Newsreader: Copyright 2020 The Newsreader Project Authors
+  (`http://github.com/productiontype/Newsreader`).
+- IBM Plex Sans and IBM Plex Mono: Copyright 2017 IBM Corp. with Reserved Font
+  Name "Plex".
 
 ## List of Dirty, Naughty, Obscene, and Otherwise Bad Words
 

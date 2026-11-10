@@ -3,8 +3,9 @@
 `facilitator _move-from <old folder>` (run by the app, by its update and by its
 first-open setup) is one step for both ways in. It stops the old board, copies
 the old folder's data/ into this folder's data/ with each file checked by
-SHA-256, re-points the command link, the two skill links and the status line at
-this folder, and leaves the old folder as it was except for one marker file in
+SHA-256, re-points the command link and the two skill links at this folder,
+takes out the Claude Code status line entry the old folder's install added,
+and leaves the old folder as it was except for one marker file in
 its data/. For 7 days after, every start of the app asks `facilitator
 _move-check` whether the old folder is still as it was left and its cards are
 all still here; after 7 good days the app moves the old folder to the Trash.
@@ -254,8 +255,9 @@ def repoint_records(old, clone):
 def move_from(old, clone, say=lambda text: None, statusline=None):
     """Move the old folder's board into clone (the app's board folder). Raises
     Refused with one line when it will not, with nothing changed except that the
-    old board may have been stopped. statusline(old, clone) re-points the status
-    line (the command owns those helpers); shell_integration re-points the links.
+    old board may have been stopped. statusline(old, clone) takes out the status
+    line entry the old folder's install added, saying nothing (the command owns
+    that step); shell_integration re-points the links.
     Returns the move's record."""
     old, clone = Path(old), Path(clone)
     old = Path(os.path.realpath(old)) if old.exists() else old
@@ -289,10 +291,8 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
     import shell_integration
     shell_integration.QUIET = True
     shell_integration.repoint_from(old)
-    left = statusline(old, clone) if statusline else []
-    if left:
-        record["statusline_not_changed"] = left
-        _write_json(data / RECORD, record)
+    if statusline:
+        statusline(old, clone)
     repoint_records(old, clone)
     _write_json(data / SETUP, {"version": 1, "moved_from": str(old), "at": record["moved"]})
     say("moved")

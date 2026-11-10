@@ -1,7 +1,8 @@
 # desktop/electron: Facilitator
 
 The board in a Mac app of its own, drawn by Electron (Chromium), named Facilitator
-(`local.facilitator.app`). The app owns the board, as an app that needs a background
+(`local.facilitator.app` for the test and owner builds; the release build people
+download is `com.theonetrueakash.facilitator`). The app owns the board, as an app that needs a background
 server owns it: it starts the board's server through the board guard
 (`../shared/board_guard.py`, with `--own-board`) using the board folder's own
 `data/.venv/bin/python3`, or takes over a board already running, shows "Starting the
@@ -16,6 +17,10 @@ port, the guard, the fixtures and the probes, is in `../shared/README.md`.
     npm --prefix desktop/electron run build:test         # out/test/Facilitator.app
     npm --prefix desktop/electron run build:owner [-- --checkout <folder>] [--install <folder>]
                                                          # out/owner/Facilitator.app
+    npm --prefix desktop/electron run build:release [-- --arch arm64|x64]
+                                                         # out/release-<arch>/Facilitator.app
+    npm --prefix desktop/electron run release [-- --arch arm64|x64] [--app <Facilitator.app>]
+                                                         # out/dist-<arch>/: disk image, zip, update file
     node desktop/electron/scripts/build.mjs stage|switch <folder>
                                                          # the two halves of --install
     node desktop/electron/scripts/source.mjs             # this checkout's fingerprints
@@ -44,15 +49,16 @@ icon and the menu bar item are made from; and `packages`, the lockfile's. The bo
 version label is left out, and so is the version in `package.json` and the lockfile,
 so a board that only changed brings no rebuild. No build bakes a port:
 the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
-leaves it. Each build is signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
+leaves it. Each kind of build (test, owner, release) takes its name, app ID, signing
+and inspect fuse from one table, `scripts/kinds.mjs`. The test and owner builds are signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
 code signing certificate (a self-signed "Facilitator Local" in the login keychain,
 made once in Keychain Access), with that identity, so macOS keeps its answers (the
 folders, the login item) across rebuilds; nothing depends on it. Each build is
-checked: the signature (ad hoc, or by that identity), no hardened runtime, no quarantine, the fuses, the
+checked: the signature (ad hoc, or by that identity), no hardened runtime (the release build requires it instead, below), no quarantine, the fuses, the
 plist (with the texts macOS shows for Apple Events from the terminal's programs and
 for the Desktop, Documents and Downloads folders), the version Electron reports
 (the archive's `package.json`) against the board's, the icon (made again from
-`app/assets/m-icon-512.png` when that is newer), the menu bar item's two template
+`app/assets/m-icon-phone-512.png`, the squid at 90%, when that is newer), the menu bar item's two template
 images beside the archive (`trayTemplate.png` and `@2x`, made by
 `../shared/icon/make_tray.py` from `app/assets/m-splash-squid.png` when that is
 newer), the archive holding only `package.json` and `src/`, the status and find pages beside it,
@@ -62,6 +68,240 @@ its license) beside it with `spawn-helper` executable, and no file the board wri
 anywhere in the bundle. node-pty 1.1.0 is published with `spawn-helper` lacking its
 execute bit; `node scripts/pty.mjs` sets it in `node_modules` (the unit tests run it
 first), and the build sets it in the bundle.
+
+### The release build
+
+`build:release` makes the app people download, for one chip at a time (`--arch arm64`,
+the default, or `--arch x64`; `fetch-electron -- --arch x64` fetches the Intel Electron
+into the same cache without unpacking it). It is packaged like the test build, under
+the app ID `com.theonetrueakash.facilitator` (the helpers' IDs follow it), with the
+inspect fuse off as in the owner build, and carries two folders beside the archive,
+copied in with `ditto` after packaging (the packager's own copy of extra resources
+turns relative links into absolute ones, and Python's `bin/` is made of links):
+
+- `Resources/python/`: python-build-standalone 3.14 `install_only_stripped` for the chip,
+  pinned by file name and SHA-256 in `scripts/python.mjs` (the sums are the ones in that
+  release's own `SHA256SUMS`; the download lands in `.cache/python/` and is refused when
+  the hash differs). The board's libraries from `app/requirements.txt` are installed into
+  it with `uv pip install --require-hashes` for the chip's platform (uv comes from PATH,
+  else `~/.local/bin` or `~/.cargo/bin`; its cache is `.cache/uv/`), and every `.py` is
+  compiled with `unchecked-hash` pycs, so Python never writes into the signed bundle. The
+  Intel copy uses `scripts/requirements-x64.txt` instead: cryptography 49 and later have
+  no macOS Intel wheel, so it carries 48.0.1 (universal2 wheel, thinned to the Intel half);
+  a unit test fails when any other line of the two files differs. A chip other than this
+  Mac's is compiled by this Mac's own copy of the same pinned build
+  (`out/staging/python-tool-<chip>/`).
+- `Resources/board/`: the board's program from `git ls-files` (the launchers,
+  `install.sh`, `uninstall.sh`, the two notice files, `app/` without `tests/` and `ts/`,
+  and `.agents/`), with `program.json`: `{"layout": "app", "version", "files":
+  {path: sha256}}`.
+
+`facilitator-app.json` holds `{"layout": "app", source, packages}` and no checkout. The
+build is signed inside out with the hardened runtime by `@electron/osx-sign` (pinned in
+`package.json`), ad hoc unless `FACILITATOR_SIGN_IDENTITY` names an identity
+(`FACILITATOR_SIGN_KEYCHAIN` names its keychain when it is not on the search list):
+every Mach-O file on its own, from the deepest out, never with `--deep`. Files that are
+not Mach-O code (the archive, pictures, Python's bytecode) are left to the bundle's
+seal, so no signature is written into their extended attributes. The app and its
+helpers carry `scripts/entitlements.plist`: `com.apple.security.cs.allow-jit` (V8) and
+`com.apple.security.automation.apple-events` (the folder picker's `osascript`, and
+programs in the terminal). Every other Mach-O file carries none, and
+`com.apple.security.get-task-allow`, which Apple's notary service refuses, is never set.
+A secure timestamp goes with a Developer ID signature only.
+
+A signature with no Team ID (ad hoc, or a local or throwaway certificate) cannot load
+compiled code under the hardened runtime's library validation, which accepts only
+code "signed by Apple or signed with the same Team ID as the main executable" (Apple,
+Disable Library Validation Entitlement): the bundled Python starts, but refuses every
+compiled module it opens later ("mapping process and mapped file (non-platform) have
+different Team IDs"), and the app's own process and helpers would refuse node-pty's
+module and Chromium's graphics libraries the same way. Such a stand-in build therefore
+also carries `com.apple.security.cs.disable-library-validation` on the app, its helpers
+and `python3.14`, for testing only. Any identity not named `Developer ID Application:
+...` in full is treated as a stand-in. A build whose signature has a Team ID must not
+carry the exception, and its check fails if it does.
+
+The release build's checks add: the hardened runtime and the release ID on the
+bundle; every helper's ID following it; every Mach-O file verifying on its own with the
+hardened runtime; the entitlements above on each file; the Electron binary and every
+Mach-O file in `python/` for the asked chip alone (`lipo -archs`); the bundled Python
+importing the board's libraries and signing with the push key's curve (the Intel copy
+under Rosetta, or the line says the run was skipped); after that run, the bundle's file
+inventory unchanged; `python/` the staged one (its Mach-O files by name, since signing
+rewrites them, the rest byte for byte); and `board/` holding exactly the tracked
+program files, with the manifest's hashes and git's modes. A release build is never
+opened by the build; `out/release-<arch>/checked.json` records the checks.
+
+### Releasing
+
+`npm --prefix desktop/electron run release -- --arch arm64|x64` (`scripts/release.mjs`)
+makes every file of a release for one chip, from the release build in
+`out/release-<arch>/`, or from the app `--app` names (an unsigned build from another
+machine, for example). It refuses an app that is not a release build for that chip,
+copies it into `out/dist-<arch>/`, and runs these steps in Apple's order, each printing
+one JSON line:
+
+1. sign the copy as above, and verify it (`codesign --verify --deep --strict`, the
+   checks of a hardened signature);
+2. the disk image: dmgbuild 1.6.7 with ds-store and mac-alias (`scripts/requirements-dmg.txt`,
+   wheels pinned by SHA-256), installed with uv into an environment made from the pinned
+   Python of this Mac's chip, writes the window's layout into the image itself and
+   attaches the image only where Finder does not show it (`hdiutil -nobrowse`), so
+   nothing opens on screen. Volume "Facilitator", the app on the left, a link to
+   `/Applications` on the right, the app's icon as the volume's, and a background the
+   script draws (a pale ground, so the black names Finder writes under icons on a
+   background picture read in Light and Dark Mode, and one grey arrow). Then
+   `hdiutil verify`, and the image attached read only to check it holds the very app
+   just signed, the link, its background and its layout;
+3. sign the disk image (with an identity only);
+4. notarize: `xcrun notarytool submit <dmg> --key --key-id --issuer --wait`, when
+   `FACILITATOR_NOTARY_KEY` (an App Store Connect API key file), `FACILITATOR_NOTARY_KEY_ID`
+   and `FACILITATOR_NOTARY_ISSUER` are all set and an identity is given; a rejection
+   prints the service's log;
+5. `xcrun stapler staple` the disk image and the app (the service makes a ticket for the
+   image and for each file in it);
+6. zip the stapled app with `ditto -c -k --keepParent` (a zip cannot be stapled), and
+   unpack the zip again with `ditto` to check it holds the signed app alone;
+7. Gatekeeper's checks: `spctl` on the disk image and the app, and
+   `xcrun stapler validate` on both (only after notarization: Gatekeeper refuses any
+   build Apple has not notarized);
+8. the update file, in Squirrel.Mac's static JSON form: `{"currentRelease": V,
+   "releases": [{"version": V, "updateTo": {"version", "url", "name": "vV", "notes": "",
+   "pub_date"}}]}`, the URL being the chip's zip on the release tagged `updates`.
+
+A missing credential skips its steps with a line saying why; no credential is ever
+printed. The files, for version V:
+
+| File | For |
+| --- | --- |
+| `Facilitator-V.dmg` (Apple silicon), `Facilitator-V-intel.dmg` (Intel) | people downloading the app, from the version's own release (tag `vV`) |
+| `Facilitator-darwin-arm64.zip`, `Facilitator-darwin-x64.zip` | the app's updater, from the release tagged `updates` |
+| `Facilitator-darwin-arm64.json`, `Facilitator-darwin-x64.json` | the update file the updater reads, from the release tagged `updates` |
+
+The zips and the update files keep their names from one version to the next: the
+release tagged `updates` is a pre-release apart from the releases people download
+from, and each release replaces the four files on it, zips first and update files
+last. The names, the repository (`AsteroidHunter/facilitator`), the version's tag
+(`vV`), the tag `updates` and the address the updater's files are fetched from
+(`.../releases/download/updates/<file>`) are in `app/release-feed.json`, with
+`{version}`, `{arch}`, `{suffix}` (empty for Apple silicon, `-intel` for Intel),
+`{repository}`, `{update_tag}` and `{file}` to fill in. It sits in `app/` so the
+board, which travels in the app's program copy, reads the same file.
+
+### Releasing on GitHub
+
+`.github/workflows/release.yml` makes a release on GitHub's macOS runners. Nothing in it
+has run yet. It starts two ways.
+
+A real release: push a tag `vMAJOR.MINOR.PATCH` on a commit a release key signed. Two
+approvals in the `release` environment.
+
+1. `check` runs `facilitator _release-check <commit> --tag <tag>`: the signature is judged
+   as `facilitator update` judges one (`newest_signed`), against the signers list in the
+   previous `v*` tag's commit (the first release: the commit's first parent), and the tag
+   must equal the version label in `app/index.html`.
+2. `sign` waits for the first approval. It then builds both chips with no identity, puts
+   the certificate in a temporary keychain, runs `release` for both chips (sign, disk
+   image, notarize, staple, zip, Gatekeeper's checks, update file), and removes the
+   keychain. It uploads the four update files to a staging draft release
+   (`staging-<run id>`) and makes a draft release for the tag with the two disk images and
+   empty notes. The hashes of the four update files leave the job as a job output.
+3. `intel-check` downloads the signed Intel zip from the staging draft, checks it against
+   those hashes, unpacks it on an Intel runner and runs `codesign`, `spctl`,
+   `stapler validate` and the bundled Python's import check.
+4. `feed` (tag pushes only) waits for the second approval, the one that makes installed
+   apps update, and runs `.github/scripts/replace_updates.py`: each zip is uploaded as
+   `<name>.new.zip`, downloaded from its public address and compared with the build's
+   SHA-256, the old zip deleted and the new one renamed into its name at once (the rename
+   is retried; if it still fails the new file is uploaded under the name directly, and if
+   that fails the previous file is put back), then compared again; only then the same for
+   the two update files. It makes the pre-release tagged `updates` the first time. A
+   failure before the first zip is swapped leaves all four files as they were; a failure
+   after it can leave an update file naming a zip newer than its version, until "Re-run
+   failed jobs" runs `feed` again from the same files, skipping each file whose address
+   already serves the build's SHA-256.
+5. `cleanup` deletes the staging draft when `feed` succeeded or did not run (a practice
+   run, or a run that stopped before it); a failed or cancelled `feed` keeps it for a
+   re-run. A later run's `sign` deletes `staging-` drafts older than 14 days. Publishing
+   the draft release is a separate, manual step.
+
+A practice run: "Run workflow" on a branch. The same `check`, `sign` (the first approval)
+and `intel-check`, but the two disk images go to a draft release named
+`practice-<version>-run<number>` (seen only by people with write access; its tag is made
+only if a draft is published, which a practice draft should never be), and the run's
+summary says so. `feed` does not run, and the script refuses any event but a tag push, so
+the `updates` release is never read or changed. A failed signature check is a warning in a
+practice run. Delete the practice draft afterwards.
+
+No build output is a workflow artifact: anyone signed in to GitHub can download the
+artifacts of a public repository. The files pass between jobs through the staging draft,
+which only people with write access see. The token that can change releases is passed
+only to the steps that write a release; no checkout keeps credentials.
+
+GitHub adds its own two "Source code" links (zip and tar of the tagged commit) to every
+release page; they cannot be removed, so a release page shows those two beside the two
+disk images.
+
+Set up by hand, once, on GitHub (never on the board; set the secrets from a terminal with
+`gh secret set --env release`):
+
+- an environment named `release` with the maintainer as required reviewer (both approvals
+  use it); if it limits deployment branches and tags, allow `v*` tags and the branch a
+  practice run starts from;
+- the environment's six secrets: `FACILITATOR_CERT_P12_BASE64` (the Developer ID
+  Application certificate and key as a `.p12`, base64), `FACILITATOR_CERT_PASSWORD` (its
+  password), `FACILITATOR_KEYCHAIN_PASSWORD` (a new random password for the temporary
+  keychain), `FACILITATOR_NOTARY_KEY` (the text of the App Store Connect API key,
+  `AuthKey_<id>.p8`), `FACILITATOR_NOTARY_KEY_ID` and `FACILITATOR_NOTARY_ISSUER`.
+
+The maintainer's signing key is already listed in `app/update-signers`; no key line is
+needed.
+
+Not provable before the first run: that GitHub's runner trusts the certificate's chain
+with only this keychain added; Apple's notarization from a runner; that the Intel
+runner's `spctl` accepts the unpacked zip; that a draft release accepts uploads and
+downloads through the API as `staging.py` makes them; the public addresses answering as
+soon as an upload finishes (the script retries 8 times, 5 seconds apart); `gh release
+create --draft --target` with a tag that does not exist; the release asset rename keeping
+the file's content type; the repository's name in `app/release-feed.json` matching
+`GITHUB_REPOSITORY` in case; and the hardened runtime running the app (phase 2's deferred
+app run). `actionlint`, with `shellcheck`, finds nothing in the workflow but the
+intended word splitting of the keychain list.
+
+### A stand-in identity for tests
+
+Some proofs need a signature by a certificate rather than ad hoc (an update is accepted
+only when it is signed like the running app, which an ad hoc signature cannot show).
+Make a throwaway identity in a keychain of its own, use it, and delete it; never a
+personal keychain or identity. codesign does not use an untrusted self-signed identity
+unless its keychain is on the search list, so the keychain goes on the list only for
+the run, and the list is put back as it was (trusting the certificate instead would
+change the account's trust settings, and macOS asks for the password on screen):
+
+    dir=$(mktemp -d "$PWD/desktop/electron/out/stand-in.XXXXXX")     # mode 700
+    cd "$dir"
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Facilitator Stand-in" \
+      -keyout key.pem -out cert.pem -config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n')
+    /usr/bin/openssl rand -hex 24 > pass
+    /usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -name "Facilitator Stand-in" -out id.p12 -passout file:pass
+    saved=$(security list-keychains -d user | xargs)                  # the search list as it is
+    security create-keychain -p "$(cat pass)" "$dir/stand-in.keychain-db"
+    security list-keychains -d user -s $saved                         # in case creating it added it
+    security set-keychain-settings "$dir/stand-in.keychain-db"
+    security unlock-keychain -p "$(cat pass)" "$dir/stand-in.keychain-db"
+    security import id.p12 -k "$dir/stand-in.keychain-db" -P "$(cat pass)" -T /usr/bin/codesign
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$(cat pass)" "$dir/stand-in.keychain-db"
+    hash=$(security find-identity -p codesigning "$dir/stand-in.keychain-db" | awk '/Facilitator Stand-in/ {print $2; exit}')
+    cd - >/dev/null
+    trap 'security list-keychains -d user -s $saved' EXIT
+    security list-keychains -d user -s $saved "$dir/stand-in.keychain-db"
+    FACILITATOR_SIGN_IDENTITY=$hash FACILITATOR_SIGN_KEYCHAIN="$dir/stand-in.keychain-db" \
+      npm --prefix desktop/electron run release -- --arch arm64
+    security list-keychains -d user -s $saved; trap - EXIT
+    security delete-keychain "$dir/stand-in.keychain-db"; rm -rf "$dir"
+
+The identity is named by its hash; it has no Team ID, so the build carries the
+stand-in exception above, and notarization is skipped.
 
 ## Editing the code
 

@@ -1,0 +1,409 @@
+// The three ways a card was made that nobody meant, each stopped where it starts.
+//
+// 1. The phone saved a new card's request that failed to get through and sent it
+//    again later, on the project it was pressed on, after the reader had reloaded
+//    the page or moved to another project. Now it is sent again only while it is
+//    the press that made it (this page, this project, under 15 seconds old);
+//    otherwise it is kept as unsure, nothing more is sent for it, and the board's
+//    receipt settles it. A message keeps its retries exactly as before.
+// 2. The plus on the phone's bottom row took a tap while the row was still coming
+//    back after the keyboard went down. Now it takes none until the row has been
+//    in one place for DOCK_STILL_MS.
+// 3. On the Mac board the window losing focus a moment after Command+T shut the new
+//    card's empty name box, and the board named the card at random. Now the box
+//    stays open for that, and still closes on the reader's own action.
+//
+// m.html's saving loop and its row of buttons, and card-logic.js's editTitle, run in
+// a vm on a fake clock, with the network and the drawing as doubles.
+// No browser, no board, no network.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+
+const read: (name: string) => string = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
+const PHONE = read("m.html");
+const MAC = read("index.html");
+const LOGIC = read("card-logic.js");
+function between(source: string, start: string, end: string) {
+  const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a, start);
+  return source.slice(a, b);
+}
+const block = (source: string, start: string) => between(source, start, "\n}\n") + "\n}\n";
+const line = (source: string, start: string) => between(source, start, "\n") + "\n";
+const SECOND = 1000, MINUTE = 60 * SECOND;
+
+interface KeptOp {
+  id: string; kind: "send" | "create"; ts: number; tries: number; waiting: boolean; asked: number; state: string;
+  box?: string; text?: string; owner?: string; src?: string;
+}
+interface PhoneOps {
+  state: string; kind: string; id: string; fresh?: boolean; why?: string;
+}
+interface PhoneCtx {
+  activeOwner: string;
+  homeOpen: boolean;
+  mintOp(kind: string, fields: object): PhoneOps;
+  runOps(lane: string): void;
+  wakeOps(): void;
+  loadOps(): void;
+  reconcileOps(answer: Record<string, { status: string; result?: object }>): void;
+  pendingCreate(): PhoneOps | undefined;
+  drawerNote: (text: string) => unknown;
+  landCreate: (op: { id: string }) => unknown;
+  landSend: (op: { id: string }) => unknown;
+  drawSent: () => unknown;
+}
+
+// the phone's saving loop on a fake clock. kept is what the page left in its storage
+// before it loaded, as saveOps writes it
+function phone(kept: KeptOp[] = []) {
+  let now = 1_800_000_000_000;
+  const stored = new Map([["pendops", JSON.stringify(kept)]]);
+  const timers = new Map<number, () => void>();
+  let timer = 0;
+  const sent: string[] = [], notes: string[] = [], landed: string[] = [];
+  let answer: (url: string) => unknown = () => { throw new TypeError("Load failed"); };   // the board out of reach
+  const sandbox = {
+    Date: { now: () => now },
+    localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v) },
+    setTimeout(fn: () => void) { timers.set(++timer, fn); return timer; },
+    clearTimeout: (id: number) => timers.delete(id),
+    AbortSignal: { timeout: () => undefined },
+    crypto: { randomUUID: () => "minted-" + (++timer) },
+    async fetch(url: string) { sent.push(url); return answer(url); },
+    document: { getElementById: () => ({ classList: { toggle() {} }, setAttribute() {} }), addEventListener() {} },
+    window: { addEventListener() {} },
+    tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}),
+    phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {},
+    lastRev: null, poll() {},
+    els: { 1: { sentItems: [] } },
+    homeOpen: false, activeOwner: "facilitator",
+  };
+  const ctx = vm.createContext(sandbox) as PhoneCtx & import("node:vm").Context;
+  vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
+    line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId("), ctx);
+  vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), ctx);
+  vm.runInContext(between(PHONE, "let opWoke = ", "// the Mac board puts the caret"), ctx);
+  // what the page shows: the notes it says, the cards it lands
+  ctx.drawerNote = text => notes.push(text);
+  ctx.landCreate = op => landed.push(op.id);
+  ctx.landSend = op => landed.push(op.id);
+  ctx.drawSent = () => undefined;
+  const ops = (): PhoneOps[] => vm.runInContext("ops", ctx);
+  return {
+    ctx, sent, notes, landed, ops,
+    stored: (): KeptOp[] => JSON.parse(stored.get("pendops") || "[]"),
+    answerWith(fn: (url: string) => unknown) { answer = fn; },
+    tick(ms: number) { now += ms; },
+    now: () => now,
+    // the loop working one lane, to its end or to its next sleep
+    async settle() { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)); },
+    // the sleep between two tries ends: the network came back or the app came to the front
+    async wake() {
+      for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
+      ctx.wakeOps();
+      await this.settle();
+    },
+  };
+}
+const opOf: (url: string) => string | null = url => new URLSearchParams(url.split("?")[1]).get("op");
+const unsureNote = "Could not confirm the card was made; it will show here if it was";
+const noRecordNote = "The card could not be made: the board has no record of it";
+// the phone as the plus leaves it: a press that has just gone out and not got through
+async function pressed() {
+  const p = phone();
+  const op = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  op.fresh = true;
+  p.ctx.runOps("create");
+  await p.settle();
+  assert.equal(p.sent.length, 1, "the press did not go out at once");
+  assert.match(p.sent[0], /^\/create\?owner=facilitator&op=/);
+  return { p, op };
+}
+
+test("a new card's request is sent again while it is still the press: this page, this project, a few seconds old", async () => {
+  const { p, op } = await pressed();
+  p.tick(5 * SECOND);
+  await p.wake();
+  assert.equal(p.sent.length, 2, "the request was not sent again");
+  assert.equal(opOf(p.sent[1]), op.id, "the second request is under another operation id");
+  assert.match(p.sent[1], /src=phone-plus%2Cresent%3D/, "the board's log is not told it is a request sent again");
+  assert.equal(op.state, "pending");
+  assert.deepEqual(p.notes, []);
+});
+
+test("a new card's request is not sent again once the press is over 15 seconds old, and the reader is told once", async () => {
+  const { p, op } = await pressed();
+  p.tick(16 * SECOND);
+  await p.wake();
+  assert.equal(p.sent.length, 1, "the request went out again after 15 seconds");
+  assert.equal(op.state, "unsure");
+  assert.deepEqual(p.notes, [unsureNote]);
+  assert.equal(p.ctx.pendingCreate(), undefined, "the plus is still busy");
+  // however long the phone stays open, nothing more goes out
+  p.tick(30 * MINUTE);
+  await p.wake();
+  assert.equal(p.sent.length, 1);
+  // the board has no record of it: the card was never made, which the reader hears once
+  p.ctx.reconcileOps({ [op.id]: { status: "unknown" } });
+  assert.equal(p.ops().length, 0);
+  assert.deepEqual(p.notes, [unsureNote, noRecordNote]);
+  // and the next press makes a card as it always did
+  const next = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  next.fresh = true;
+  p.ctx.runOps("create");
+  await p.settle();
+  assert.equal(p.sent.length, 2);
+  assert.equal(opOf(p.sent[1]), next.id);
+});
+
+for (const [name, leave] of [
+  ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeOwner = "other"; }],
+  ["the home page opens", (p: ReturnType<typeof phone>) => { p.ctx.homeOpen = true; }],
+] as const) {
+  test(`a new card's request is not sent again after ${name}, and nothing is said about it`, async () => {
+    const { p, op } = await pressed();
+    p.tick(3 * SECOND);
+    leave(p);
+    p.tick(SECOND);
+    await p.wake();   // the network is back
+    assert.equal(p.sent.length, 1, "the request went out again after the reader moved on");
+    assert.equal(op.state, "unsure");
+    assert.deepEqual(p.notes, [], "the reader moved on and was told about a card");
+    p.ctx.reconcileOps({ [op.id]: { status: "unknown" } });
+    assert.equal(p.ops().length, 0, "the request is still kept after the board said it never came");
+    assert.deepEqual(p.notes, [], "the reader moved on and was told the card could not be made");
+  });
+}
+
+test("a new card's request kept across a reload is not sent again", async () => {
+  const p = phone([{ id: "kept-create", kind: "create", owner: "facilitator", src: "phone-plus",
+    ts: 1_800_000_000_000 - 3 * SECOND, tries: 2, waiting: true, asked: 0, state: "pending" }]);
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  assert.equal(p.sent.length, 0, "the page sent the card's request after a reload");
+  const [op] = p.ops();
+  assert.equal(op.state, "unsure");
+  assert.deepEqual(p.notes, []);
+  assert.deepEqual(p.stored().map(o => [o.id, o.state]), [["kept-create", "unsure"]], "the request is not kept for the next reload");
+  // the board is asked about it with the next reading, and says it never came
+  p.ctx.reconcileOps({ "kept-create": { status: "unknown" } });
+  assert.equal(p.ops().length, 0);
+  assert.deepEqual(p.stored(), []);
+  assert.deepEqual(p.notes, []);
+});
+
+test("a card that did land after all is shown from the board's receipt, not made twice", async () => {
+  const p = phone([{ id: "kept-landed-create", kind: "create", owner: "facilitator", src: "phone-plus",
+    ts: 1_800_000_000_000 - 3 * SECOND, tries: 1, waiting: false, asked: 0, state: "pending" }]);
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  assert.equal(p.sent.length, 0);
+  p.ctx.reconcileOps({ "kept-landed-create": { status: "applied", result: { id: "m7", rev: 9 } } });
+  assert.deepEqual(p.landed, ["kept-landed-create"]);
+  assert.equal(p.ops().length, 0);
+  assert.equal(p.sent.length, 0);
+});
+
+test("a message keeps its retries: after a reload, in another project, with home open, ten minutes on", async () => {
+  const p = phone([{ id: "kept-send", kind: "send", box: "1", text: "Typed with the network cut",
+    ts: 1_800_000_000_000 - 10 * MINUTE, tries: 6, waiting: true, asked: 0, state: "pending" }]);
+  p.ctx.activeOwner = "other";
+  p.ctx.homeOpen = true;
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  assert.equal(p.sent.length, 1, "the message was not sent");
+  assert.equal(p.sent[0], "/send?box=1&op=kept-send");
+  p.tick(2 * MINUTE);
+  await p.wake();
+  assert.equal(p.sent.length, 2, "the message was not tried again");
+  assert.equal(p.ops()[0].state, "pending");
+  p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+  await p.wake();
+  assert.deepEqual(p.landed, ["kept-send"]);
+});
+
+// ---- the plus on the bottom row ------------------------------------------------------
+
+function row({ touch = true } = {}) {
+  let now = 5_000;
+  const clicks: object[] = [];
+  const listeners: { type: string; fn: (e: object) => void }[] = [];
+  const state = { editing: false };
+  const dockEl = { classList: { toggle() {} }, addEventListener() {}, offsetHeight: 56, style: { setProperty() {} } };
+  const plus = { addEventListener: (type: string, fn: (e: object) => void) => listeners.push({ type, fn }) };
+  const sandbox = {
+    performance: { now: () => now },
+    setTimeout() { return 1; }, clearTimeout() {},
+    document: {
+      getElementById: (id: string) => id === "dock" ? dockEl : id === "tikadd" ? plus : null,
+      addEventListener() {}, hasFocus: () => true,
+      get activeElement() { return state.editing ? { matches: (s: string) => s === "textarea", isContentEditable: false } : null; },
+    },
+    window: { matchMedia: () => ({ matches: touch }) },
+    matchMedia: () => ({ matches: touch }),
+    getComputedStyle: () => ({ bottom: "10px" }),
+    page: {}, trailPhone() {},
+    createCard: (e: object) => clicks.push(e),
+  };
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext("let liftUntil = 0, dockBackAt = Infinity;", ctx);
+  vm.runInContext(between(PHONE, "const DOCK_HIDE_MS", "// ---- the typing row"), ctx);
+  vm.runInContext(line(PHONE, 'document.getElementById("tikadd").addEventListener("click"'), ctx);
+  const run = (code: string) => vm.runInContext(code, ctx);
+  return {
+    clicks,
+    // the reader taps the plus now
+    tap() { for (const l of listeners.filter(l => l.type === "click")) l.fn({ type: "click" }); return clicks.length; },
+    tick(ms: number) { now += ms; },
+    keyboardUp() { state.editing = true; run("syncDock(true, false, 336)"); },
+    keyboardDown() { state.editing = false; run("syncDock(false, false, 0)"); },
+    // a caret in the box with nothing lost from the screen: a mouse's page, or a paired keyboard
+    caretIn() { state.editing = true; run("syncDock(false, false, 0)"); },
+    caretOut() { state.editing = false; run("syncDock(false, false, 0)"); },
+    run,
+  };
+}
+
+test("the plus takes no tap while the row is coming back after the keyboard goes down, and takes one once it is still", () => {
+  const r = row();
+  assert.equal(r.tap(), 1, "a tap on a page where nothing has moved");
+  r.keyboardUp();
+  r.tick(2500);
+  assert.equal(r.tap(), 1, "a tap while the row is out of the way (it takes no touch)");
+  assert.equal(r.run("dockStill()"), false);
+  r.keyboardDown();
+  r.tick(40);
+  assert.equal(r.tap(), 1, "a tap 40 ms after the row came back made a card");
+  r.tick(300);
+  assert.equal(r.tap(), 1, "a tap 340 ms after the row came back made a card");
+  r.tick(110);
+  assert.equal(r.run("dockStill()"), true);
+  assert.equal(r.tap(), 2, "a tap once the row has been still did not make a card");
+  r.tick(10);
+  assert.equal(r.tap(), 3, "the next deliberate tap did not make a card");
+});
+
+test("the row moving by itself and the close's settle window both count as the row moving", () => {
+  const r = row();
+  r.keyboardUp();
+  r.run("dockHide()");   // the fade has ended: the row is out of sight and can be moved
+  r.run("syncDock(true, false, 336)");
+  r.tick(2000);
+  r.run("syncDock(true, false, 400)");
+  r.keyboardDown();
+  r.tick(1000);
+  assert.equal(r.run("dockStill()"), true);
+  r.run("liftUntil = performance.now() + 420");
+  assert.equal(r.run("dockStill()"), false, "the settle window after a keyboard edge is not still");
+  assert.equal(r.tap(), 0);
+  r.tick(500);
+  r.run("liftUntil = 0");
+  assert.equal(r.tap(), 1);
+});
+
+test("a page driven by a mouse never has its plus held", () => {
+  const r = row({ touch: false });
+  r.caretIn();
+  r.tick(1);
+  assert.equal(r.tap(), 1);
+  r.caretOut();
+  r.tick(1);
+  assert.equal(r.tap(), 2);
+});
+
+// ---- the new card's name box on the Mac board ------------------------------------------
+
+// one card on the Mac board with an empty title, the way the board makes a new card, and
+// the page's focus: windowFocused is document.hasFocus(), which the window losing the focus
+// turns false while the box stays document.activeElement
+function titleBox(typed = "") {
+  const state = { windowFocused: true, active: null as object | null };
+  const posts: { url: string; body: string | undefined }[] = [];
+  const title = {
+    name: "title", textContent: typed, isContentEditable: false,
+    onblur: null as null | (() => void), onkeydown: null as null | ((e: object) => void), oninput: null as null | (() => void),
+    setAttribute(n: string) { if (n === "contenteditable") this.isContentEditable = true; },
+    removeAttribute(n: string) { if (n === "contenteditable") this.isContentEditable = false; },
+    focus() { state.active = this; },
+  };
+  const context = vm.createContext({
+    Date, setTimeout, clearTimeout, setInterval, clearInterval,
+    document: {
+      get activeElement() { return state.active; },
+      hasFocus: () => state.windowFocused,
+      createRange: () => ({ selectNodeContents() {} }),
+      addEventListener() {},
+    },
+    getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    fetch: (url: string, init?: { body?: string }) => { posts.push({ url, body: init?.body }); return Promise.resolve({}); },
+    poll() {}, omniRetitleCard() {},
+    els: { 7: { titleEl: title, ta: { focus() {} } } },
+  });
+  vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
+  vm.runInContext("keyboardTitle = true;", context);
+  return {
+    title, posts, state,
+    edit(opts?: { keepOnLeave?: boolean }) { vm.runInContext("editTitle", context)("7", opts); },
+    // the window loses the focus: the box blurs, and still is the page's active element
+    windowLeaves() { state.windowFocused = false; title.onblur?.(); },
+    windowReturns() { state.windowFocused = true; },
+    // the reader clicks away inside the page: the box blurs and something else has the focus
+    clickAway() { state.active = null; title.onblur?.(); },
+  };
+}
+
+test("the Mac board's new card keeps its empty name box open when the window loses focus", () => {
+  const t = titleBox();
+  t.edit({ keepOnLeave: true });
+  assert.equal(t.title.isContentEditable, true);
+  t.windowLeaves();
+  assert.equal(t.title.isContentEditable, true, "the name box was shut by the window losing focus");
+  assert.equal(t.posts.length, 0, "the board was asked to name the card");
+  t.windowReturns();
+  t.title.textContent = "Typed on coming back";
+  t.title.onblur!.call(t.title);   // then leaves it by its own click
+  assert.equal(t.title.isContentEditable, false);
+  assert.deepEqual(t.posts.map(p => [p.url, p.body]), [["/title?box=7", "Typed on coming back"]]);
+});
+
+test("the reader's own action still closes that name box, as before", () => {
+  const t = titleBox();
+  t.edit({ keepOnLeave: true });
+  t.windowLeaves();
+  t.windowReturns();
+  t.clickAway();
+  assert.equal(t.title.isContentEditable, false);
+  assert.deepEqual(t.posts.map(p => [p.url, p.body]), [["/title?box=7", undefined]], "walking away asks the board for its name, as before");
+  const enter = titleBox();
+  enter.edit({ keepOnLeave: true });
+  enter.title.onkeydown!({ key: "Enter", altKey: false, preventDefault() {}, stopPropagation() {}, isComposing: false });
+  assert.equal(enter.title.isContentEditable, false, "Enter does not close the box");
+});
+
+test("a name already typed is kept when the window loses focus, and a box not made by Command+T closes as before", () => {
+  const typed = titleBox();
+  typed.edit({ keepOnLeave: true });
+  typed.title.textContent = "Half a name";
+  typed.windowLeaves();
+  assert.equal(typed.title.isContentEditable, false, "a typed name stayed in an open box");
+  assert.deepEqual(typed.posts.map(p => [p.url, p.body]), [["/title?box=7", "Half a name"]]);
+  const other = titleBox();
+  other.edit();
+  other.windowLeaves();
+  assert.equal(other.title.isContentEditable, false, "a box opened another way changed");
+  assert.deepEqual(other.posts.map(p => [p.url, p.body]), [["/title?box=7", undefined]]);
+});
+
+test("the Mac board asks for the kept box where it lands the caret in a new card, and nowhere else", () => {
+  const land = between(MAC, "function landFocus(){", "\n}\n");
+  assert.match(land, /editTitle\(fb, \{ keepOnLeave: true \}\)/);
+  assert.equal((MAC.match(/keepOnLeave/g) || []).length, 1, "another place keeps a name box open");
+  assert.equal((PHONE.match(/keepOnLeave/g) || []).length, 0, "the phone keeps a name box open");
+});

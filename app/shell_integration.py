@@ -1,8 +1,9 @@
-"""Own the command, shell block, personal skill links and Claude Code status line
-entry installed by ./install.sh."""
+"""Own the command, shell block and personal skill links installed by
+./install.sh, and take out the Claude Code status line entry an older install
+added."""
 import json
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -24,8 +25,16 @@ BIN = HOME / ".local" / "share" / "facilitator" / "bin" / "facilitator"
 PROFILE_RECORD = BIN.parent.parent / "profiles.json"
 SKILL = CLONE / ".agents" / "skills" / "facilitator"
 SKILL_RECORD = DATA / ".facilitator-skills.json"
+# An older install pointed Claude Code's status line at a script that wrote the
+# plan limits for the home page, and kept a record of what it changed. The
+# limits now come from the agents the operator starts, the script is gone, and
+# what is left of the entry is taken out (statusline_uninstall): by uninstall,
+# by the update step that retires it, and by the move into the app. The
+# script's path is still the one such a record names: in app/, or at the
+# checkout's top before app/. The update step and the move also take out an
+# entry with no record that runs the script in the plain form it was run in,
+# as one added by hand does (statusline_unrecorded).
 STATUSLINE = ROOT / "claude-statusline.py"
-# where the script was before app/, which a status line record from then names
 OLD_STATUSLINE = CLONE / "claude-statusline.py"
 STATUSLINE_RECORD = DATA / ".facilitator-statusline.json"
 BEGIN = b"# >>> Facilitator installer >>>"
@@ -190,7 +199,6 @@ def install():
         BIN.symlink_to(CLI)
         ok(f"Command linked at {BIN}.")
     skills_install()
-    statusline_add()
     # the block goes in even when the folder is on PATH already: that PATH is
     # this terminal's, and can come from a block an uninstall has since taken
     # out, which a new window would not read
@@ -472,33 +480,6 @@ def last_member(found, key):
     return next((m for m in reversed(found) if m[0] == key), None)
 
 
-def render(value, lead, colon, newline):
-    """value as JSON, laid out like the members around it."""
-    if "\n" in lead:
-        unit = lead.rsplit("\n", 1)[1]
-        text = json.dumps(value, indent=unit, ensure_ascii=False).replace("\n", "\n" + unit)
-        return text.replace("\n", newline)
-    separators = (", ", ": ") if " " in colon else (",", ":")
-    return json.dumps(value, separators=separators, ensure_ascii=False)
-
-
-def add_member(text, key, value):
-    """text with key: value added at the end of its top-level object."""
-    newline = "\r\n" if "\r\n" in text else "\n"
-    opened, found, closed = members_of(text)
-    if not found:
-        lead, colon = newline + "  ", ": "
-        return (text[:opened + 1] + lead + json.dumps(key) + colon
-                + render(value, lead, colon, newline) + newline + text[closed:])
-    _, key_start, key_end, start, end = found[-1]
-    before = key_start
-    while text[before - 1] in WHITESPACE:
-        before -= 1
-    lead, colon = text[before:key_start], text[key_end:start]
-    return (text[:end] + "," + lead + json.dumps(key) + colon
-            + render(value, lead, colon, newline) + text[end:])
-
-
 def remove_member(text, key):
     """text without the last member named key, and nothing else changed."""
     opened, found, closed = members_of(text)
@@ -553,21 +534,13 @@ def write_settings(path, text):
         raise
 
 
-def statusline_command(wrapped=None):
-    """The status line command: this checkout's own Python and the script, so
-    Claude Code never starts the /usr/bin/python3 a Mac without Apple's
-    developer tools opens a window for. Entries from before ran
-    `python3 <script>`; everything that looks for an entry finds it by the
-    script's path, so both forms are recognised."""
-    python = DATA / ".venv" / "bin" / "python3"
-    command = f"{shlex.quote(str(python))} {shlex.quote(str(STATUSLINE))}"
-    return command + (f" {shlex.quote(wrapped)}" if wrapped else "")
-
-
-def statusline_record():
+def statusline_record(scripts=None):
     """The saved record; None when there is none; ValueError when it is not
     one this checkout wrote. A record from before app/ names the script at the
-    checkout's top, and is this checkout's all the same."""
+    checkout's top, and is this checkout's all the same. scripts: the script
+    paths a record may name, for one an older folder wrote (the move into the
+    app); this checkout's two by default."""
+    scripts = [str(p) for p in (scripts or (STATUSLINE, OLD_STATUSLINE))]
     if STATUSLINE_RECORD.is_symlink():
         raise ValueError("link")
     if not STATUSLINE_RECORD.exists():
@@ -576,7 +549,7 @@ def statusline_record():
     if (not isinstance(record, dict) or record.get("version") != 1
             or not isinstance(record.get("settings"), str)
             or not Path(record["settings"]).is_absolute()
-            or record.get("script") not in (str(STATUSLINE), str(OLD_STATUSLINE))
+            or record.get("script") not in scripts
             or not isinstance(record.get("created"), bool)
             or not isinstance(record.get("entry"), dict)
             or not (record.get("original") is None
@@ -585,85 +558,19 @@ def statusline_record():
     return record
 
 
-def save_statusline_record(record):
-    temporary = STATUSLINE_RECORD.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n")
-    temporary.replace(STATUSLINE_RECORD)
-
-
-def statusline_add():
-    """Point the Claude Code status line at claude-statusline.py, wrapping a
-    command that is already there so it keeps showing. Safe to run again.
-    Whatever stops it is a line and not a failure: the rest of the install
-    goes on."""
-    settings = claude_dir() / "settings.json"
-    if not STATUSLINE.is_file():
-        skipped(f"Claude limits not added: {STATUSLINE} is missing.")
-        return
-    if not settings.parent.is_dir():
-        skipped(f"Claude limits not added: {settings.parent} is not there.")
-        return
+def statusline_uninstall(scripts=None):
+    """Take out the entry an older install added, or give a wrapped command
+    back, and only while the entry is still exactly what that install wrote.
+    scripts as statusline_record takes them. False when an entry may be left
+    that runs the script (the record or the settings file could not be read or
+    written, or the entry changed since); True otherwise."""
     try:
-        record = statusline_record()
-    except (OSError, ValueError):
-        skipped(f"Claude limits not added: {STATUSLINE_RECORD} is invalid.")
-        return
-    if record and record["settings"] != str(settings):
-        skipped(f"Claude limits were already added to {record['settings']}.")
-        return
-    try:
-        text = read_settings(settings)
-        whole, command = (None, None) if text is None else statusline_spans(text)
-        created = text is None
-        if created:
-            text = "{}\n"
-        original = None
-        if whole is None:
-            updated = add_member(text, "statusLine", {"type": "command", "command": statusline_command()})
-        else:
-            value = json.loads(text[whole[0]:whole[1]])
-            current = value.get("command") if isinstance(value, dict) else None
-            if (not isinstance(value, dict) or value.get("type") != "command"
-                    or not isinstance(current, str) or not current.strip() or command is None):
-                skipped(f"Claude limits not added: the statusLine in {settings} is not a command that can be wrapped.")
-                return
-            if str(STATUSLINE) in current:
-                ok("Claude limits already added.")
-                return
-            if "claude-statusline.py" in current:
-                skipped(f"Claude limits not added: the statusLine in {settings} runs another claude-statusline.py.")
-                return
-            original = text[command[0]:command[1]]
-            updated = text[:command[0]] + json.dumps(statusline_command(current), ensure_ascii=False) + text[command[1]:]
-        entry = json.loads(updated)["statusLine"]
-    except (OSError, ValueError):
-        skipped(f"Claude limits not added: {settings} could not be read as JSON.")
-        return
-    try:
-        save_statusline_record({"version": 1, "settings": str(settings), "script": str(STATUSLINE),
-                                "created": created, "original": original, "entry": entry})
-        try:
-            write_settings(settings, updated)
-        except OSError:
-            STATUSLINE_RECORD.unlink(missing_ok=True)
-            raise
-    except OSError as error:
-        skipped(f"Claude limits not added: could not write {settings} ({error.strerror or 'error'}).")
-        return
-    ok(f"Claude limits added to {settings}." if original is None
-       else f"Claude limits added to {settings}, around your status line.", loud=True)
-
-
-def statusline_uninstall():
-    """Take out the entry install added, or give a wrapped command back, and
-    only while the entry is still exactly what install wrote."""
-    try:
-        record = statusline_record()
+        record = statusline_record(scripts)
     except (OSError, ValueError):
         skipped(f"Kept {STATUSLINE_RECORD}: it is not a record this installer wrote.")
-        return
+        return False
     if record is None:
-        return
+        return True
     settings = Path(record["settings"])
     try:
         text = read_settings(settings)
@@ -671,12 +578,12 @@ def statusline_uninstall():
         current = None if whole is None else json.loads(text[whole[0]:whole[1]])
     except (OSError, ValueError):
         skipped(f"Kept the status line in {settings}: it could not be read as JSON.")
-        return
+        return False
     if current != record["entry"]:
         STATUSLINE_RECORD.unlink()
         if current is not None:
             skipped(f"Kept the status line in {settings}, which has changed since install.")
-        return
+        return current is None
     try:
         if record["original"] is not None:
             write_settings(settings, text[:command[0]] + record["original"] + text[command[1]:])
@@ -691,8 +598,85 @@ def statusline_uninstall():
                 ok(f"Removed the Claude limits status line from {settings}.")
     except OSError as error:
         skipped(f"Kept the status line in {settings}: could not write it ({error.strerror or 'error'}).")
-        return
+        return False
     STATUSLINE_RECORD.unlink()
+    return True
+
+
+# One word of a command, written so the shell hands it on exactly as it reads:
+# characters no shell reads as anything else, '...' quoting, and "..." quoting
+# with no $, ` or \ inside, in any run. shlex.quote writes only these.
+PLAIN_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^']*'|"[^"$`\\]*")+""")
+QUOTED = re.compile(r"""'([^']*)'|"([^"]*)"|([^'"]+)""")
+PYTHON_NAME = re.compile(r"python(3(\.[0-9]+)?)?")
+
+
+def plain_words(command):
+    """The words the shell would hand the program command starts, when it is
+    nothing but PLAIN_WORDs between spaces or tabs; None for anything more (a
+    pipe, a second command, a variable, a glob, a line break)."""
+    words, at = [], 0
+    while True:
+        while at < len(command) and command[at] in " \t":
+            at += 1
+        if at == len(command):
+            return words
+        found = PLAIN_WORD.match(command, at)
+        if not found or (found.end() < len(command) and command[found.end()] not in " \t"):
+            return None
+        words.append("".join(next(part for part in piece.groups() if part is not None)
+                             for piece in QUOTED.finditer(found.group())))
+        at = found.end()
+
+
+def statusline_wrapped(command, scripts):
+    """For a status line command that runs one of scripts with a Python, alone
+    or wrapping an earlier command given as its one argument: "" for alone, or
+    that earlier command. None for anything else, which is not ours to touch."""
+    words = plain_words(command) if isinstance(command, str) else None
+    if not words or len(words) not in (2, 3):
+        return None
+    python, script = words[0], words[1]
+    if not PYTHON_NAME.fullmatch(os.path.basename(python)) or ("/" in python and not os.path.isabs(python)):
+        return None
+    if not os.path.isabs(script) or os.path.realpath(script) not in {os.path.realpath(s) for s in scripts}:
+        return None
+    if len(words) == 2:
+        return ""
+    return words[2] if words[2].strip() else None
+
+
+def statusline_unrecorded(scripts=None):
+    """Take out an entry in Claude Code's settings file that runs one of
+    scripts (this checkout's two by default) though no record names it, as
+    one added by hand does: only when its command is the script alone, which
+    takes the entry out, or the script wrapping one earlier command, which is
+    given back as the entry's command (statusline_wrapped). Any other status
+    line is left alone, and a settings file that is not there, cannot be read
+    or is not a JSON object is never made or written. Nothing but that one
+    entry changes. Prints nothing."""
+    scripts = [str(p) for p in (scripts or (STATUSLINE, OLD_STATUSLINE))]
+    try:
+        settings = claude_dir() / "settings.json"
+    except SystemExit:
+        return
+    try:
+        text = read_settings(settings)
+        whole, command = (None, None) if text is None else statusline_spans(text)
+        if whole is None or command is None:
+            return
+        value = json.loads(text[whole[0]:whole[1]])
+        if not isinstance(value, dict) or value.get("type") != "command":
+            return
+        wrapped = statusline_wrapped(value.get("command"), scripts)
+        if wrapped is None:
+            return
+        if wrapped:
+            write_settings(settings, text[:command[0]] + json.dumps(wrapped, ensure_ascii=False) + text[command[1]:])
+        else:
+            write_settings(settings, remove_member(text, "statusLine"))
+    except (OSError, ValueError):
+        return
 
 
 if __name__ == "__main__":

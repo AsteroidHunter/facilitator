@@ -94,9 +94,9 @@ test("the phone drawer's selected tab wears no pill and reads by weight", async 
 
 test("the phone asks for Plex Sans at 700 so the selected weight is not faked", async () => {
   const phone = await read("m.html");
-  const sheet = /"(https:\/\/fonts\.googleapis\.com\/css2\?[^"]*IBM\+Plex\+Sans[^"]*)"/.exec(phone);
-  assert.ok(sheet, "the phone's font sheet is on the page");
-  assert.match(sheet[1], /IBM\+Plex\+Sans:wght@[\d;]*\b700\b/);
+  assert.ok(phone.includes('"/fonts/board.css"'), "the phone's font sheet is on the page");
+  const sheet = await read("fonts/board.css");
+  assert.match(sheet, /font-family: 'IBM Plex Sans';\s*font-style: normal;\s*font-weight: 700;/);
 });
 
 test("a press dips a phone tab for at least 80ms, by finger and by key", async () => {
@@ -203,7 +203,9 @@ test("the board is unchanged: capitalized names, no pill, and its list on the pa
   assert.equal(on["font-weight"], "700");
   assert.equal(on.background, "transparent");
   assert.equal(declsFor(rules, "#tikhead .tvb.pressed")["box-shadow"], DIP);
-  assert.match(board, /IBM\+Plex\+Sans:wght@[\d;]*\b700\b/);
+  // the board's font sheet holds Plex Sans at 700
+  assert.ok(board.includes('<link href="/fonts/board.css" rel="stylesheet">'));
+  assert.match(await read("fonts/board.css"), /font-family: 'IBM Plex Sans';\s*font-style: normal;\s*font-weight: 700;/);
   // the board's list stands on the paper: no fill, edge, corner or shade of its
   // own, still clipping the sheet of three sections
   const list = declsFor(rules, "#tiklist");

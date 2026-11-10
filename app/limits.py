@@ -18,9 +18,10 @@ sign-in file or calls a web endpoint.
           request waits on codex. A renewal that finds nothing keeps the last
           reading, and the time it was taken stays what it was. Each change of
           source is handed to `note`, with the reason codex gave nothing.
-  Claude  Claude Code hands its status line command the limits on stdin, and
-          claude-statusline.py beside this file writes the two windows to a
-          small file. That file is read here on every request.
+  Claude  The agents the operator starts report the limits Claude Code gives
+          them, and the operator writes the two windows to a small file
+          (agent_operator/acp.py, write_limit). That file is read here on
+          every request.
 
 A window is named by its length, never by its place in the reply: Codex has
 sent the weekly window as `primary` with no 5-hour window at all. A window
@@ -72,8 +73,8 @@ def codex_windows(snapshot) -> dict:
 
 
 def read_claude(path) -> dict:
-    """The windows the status line script wrote, or {} when there is no file
-    or nothing readable in it."""
+    """The windows the operator wrote, or {} when there is no file or nothing
+    readable in it."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError):
@@ -102,6 +103,19 @@ def settle(windows: dict, now: float) -> dict:
         out[name] = {"used": int(round(min(max(used, 0), 100))),
                      "resets": int(resets) if resets is not None else None}
     return out
+
+
+def stamp(times: dict, fallback):
+    """When the figures on the page were last refreshed. times is {tool: (when,
+    running)}, running meaning a window of that tool is still open. A tool whose
+    windows are all over shows 0 for good, so its age says nothing about what
+    is on the page: the answer is the oldest time among the tools still running,
+    or the newest of all when none is."""
+    running = [at for at, live in times.values() if live and at is not None]
+    if running:
+        return min(running)
+    every = [at for at, _ in times.values() if at is not None]
+    return max(every) if every else fallback
 
 
 def find_codex(path: str | None = None) -> str | None:
@@ -205,8 +219,8 @@ def ask_codex(command: str, timeout: float = TIMEOUT) -> dict:
 
 
 class Limits:
-    """What the page's limits box shows. claude_file is where the status line
-    script writes, logged() answers with the newest limits found in Codex's
+    """What the page's limits box shows. claude_file is where the operator
+    writes Claude's windows, logged() answers with the newest limits found in Codex's
     session logs (or None), and path is where `codex` is looked for (the
     environment's PATH when None). note(old, new, why), when given, is called
     each time the source changes, among "none", "log", "app-server" (codex
@@ -295,11 +309,19 @@ class Limits:
                 self.worker.start()
             codex, fetched, busy = self.codex, self.fetched, self.busy
         out = {}
-        for tool, windows in (("claude", read_claude(self.claude_file)), ("codex", codex)):
+        times = {}      # when each shown tool's figures were last refreshed
+        claude = read_claude(self.claude_file)
+        try:
+            claude_at = self.claude_file.stat().st_mtime if claude else None
+        except OSError:
+            claude_at = None
+        for tool, windows, at in (("claude", claude, claude_at), ("codex", codex, fetched)):
             shown = settle(windows, now)
             if shown:
                 out[tool] = shown
-        return out, fetched, busy, now
+                times[tool] = (at, any(w["resets"] is None or w["resets"] > now
+                                       for w in shown.values()))
+        return out, stamp(times, fetched), busy, now
 
     def read(self) -> dict:
         """{"claude": {"five_hour": {"used", "resets"}, "weekly": ...}, "codex":
@@ -307,8 +329,8 @@ class Limits:
         return self._view()[0]
 
     def answer(self) -> dict:
-        """read() plus three keys: "fetched", when codex was last read (None
-        before the first reading); "now", this clock's time, so a reader on
+        """read() plus three keys: "fetched", when the figures shown were last
+        refreshed (see stamp(); None before the first reading); "now", this clock's time, so a reader on
         another clock can tell how old the reading is; and "refreshing", true
         while a renewal is running."""
         out, fetched, busy, now = self._view()

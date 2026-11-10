@@ -5,14 +5,21 @@ touches the real board on 8877 or anything in the real home. Not a test.
 
     board = ScratchBoard(root)       # root: an empty folder, deleted by the caller
     board.start()
-    lane = board.add_project("demo", folder)     # folder: inside board.home
+    lane = board.add_project("demo", folder)     # folder: inside board.home, trusted first
     card = board.new_card(lane, "a title")
     board.say(card, "what the person types")     # sent as the board's page sends it
     board.stop()
+
+WindowBoard is the same board with its lock on, as a real board runs: its own port
+answers the board's window (the window cookie, with the board's own origin; the
+page=True calls) and an agent that carries the board's key (every other call), and
+nobody else. The test starts it with FACILITATOR_TEST_LOCK=1 in the environment.
 """
 
+import hashlib
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -73,8 +80,9 @@ class ScratchBoard:
         self.proc = None
 
     def start(self):
-        env = {**os.environ, "HOME": str(self.home), "FACILITATOR_TEST_PORT": str(self.port),
-               "FACILITATOR_LOG_DIR": str(self.logs), "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**os.environ, "HOME": str(self.home),
+               "FACILITATOR_TEST_PORT": str(self.port), "FACILITATOR_LOG_DIR": str(self.logs),
+               "PYTHONDONTWRITEBYTECODE": "1"}
         self.proc = subprocess.Popen([sys.executable, "-B", str(self.outer / "app" / "server.py")],
                                      cwd=str(self.outer / "app"), env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -109,7 +117,12 @@ class ScratchBoard:
         except (OSError, ValueError):
             return None, None
 
-    def add_project(self, name, folder):
+    def add_project(self, name, folder, trusted=True):
+        """A project on folder, made as the folder picker makes one: the folder
+        trusted first (POST /trust), unless trusted is False."""
+        if trusted:
+            status, said = self.call("POST", "/trust", str(folder), page=True)
+            assert status == 200, said
         status, made = self.call("POST", "/project?name=" + name, str(folder), page=True)
         assert status == 200, made
         return made["id"]
@@ -134,3 +147,48 @@ class ScratchBoard:
 
     def holds_claim(self, lane):
         return bool(self.state()["busy"].get(lane))
+
+
+class WindowBoard(ScratchBoard):
+    """The scratch board with its lock on. A page (page=True) is the board's
+    window: the window cookie and its own origin; anything else is an agent
+    with the board's key. The cookie's hash is put in the window keys file before
+    the board starts, as the app's board guard does."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.value = secrets.token_urlsafe(32)
+
+    def start(self):
+        (self.data / "window-keys.json").write_text(json.dumps({"keys": [
+            {"hash": hashlib.sha256(self.value.encode("latin-1")).hexdigest(), "made": int(time.time())}]}))
+        super().start()
+
+    def key(self):
+        try:
+            return self.key_file.read_text().strip()
+        except OSError:
+            return ""
+
+    def window(self):
+        return {"Cookie": "facilitator_window_%d=%s" % (self.port, self.value), "Origin": self.base,
+                "Sec-Fetch-Site": "same-origin"}
+
+    def agent(self):
+        return {"Authorization": "Bearer " + self.key()} if self.key() else {}
+
+    def call(self, method, route, body=None, page=False, headers=None):
+        head = headers if headers is not None else (self.window() if page else self.agent())
+        request = urllib.request.Request(self.base + route, method=method, headers=head,
+                                         data=body.encode() if isinstance(body, str) else body)
+        try:
+            with NO_PROXY.open(request, timeout=90) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as refused:
+            with refused:
+                try:
+                    return refused.code, json.load(refused)
+                except ValueError:
+                    return refused.code, None
+        except (OSError, ValueError):
+            return None, None

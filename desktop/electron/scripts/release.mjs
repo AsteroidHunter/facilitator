@@ -1,0 +1,631 @@
+// the release files for one chip: release.mjs --arch arm64|x64 [--app <Facilitator.app>].
+// it starts from the release build (out/release-<arch>/Facilitator.app, from
+// build.mjs release), or from the app --app names, such as one built unsigned on
+// another machine, copies it into out/dist-<arch>/ and makes every file there, in
+// Apple's order: the app signed inside out with the hardened runtime; the disk image
+// people download, holding the app and a link to Applications; the disk image signed;
+// the disk image sent to Apple's notary service, which makes a ticket for it and for
+// the app inside; the ticket stapled to both; the stapled app zipped for the app's
+// updater (a zip cannot be stapled, so it is made from the stapled app); Gatekeeper's
+// own checks of both; and the update file the updater reads. each step prints one JSON
+// line, as the build does. the credentials come from the environment and are never
+// printed:
+//   FACILITATOR_SIGN_IDENTITY  the signing identity (for a release, a Developer ID
+//                              Application certificate); unset signs ad hoc
+//   FACILITATOR_SIGN_KEYCHAIN  the keychain holding it, when it is not on the search list
+//   FACILITATOR_NOTARY_KEY, FACILITATOR_NOTARY_KEY_ID, FACILITATOR_NOTARY_ISSUER
+//                              an App Store Connect API key file, its key ID and its
+//                              issuer ID; all three, with an identity, notarize
+// a missing credential skips the steps that need it, with one line saying so. the
+// file names and the addresses they are published at come from app/release-feed.json,
+// which the board reads too. build.mjs signs the release build with signHardened and
+// checks it with hardenedChecks, and the unit tests read the plan and the names, so
+// only a run of this file itself makes a release
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath } from "node:url";
+import { ELECTRON_VERSION, PROJECT, WORKTREE, parseArch } from "./env.mjs";
+import { KINDS } from "./kinds.mjs";
+import { LIPO_ARCH, PYTHON_MINOR, UV_CACHE, binOf, fetchPython, findUv, hostChip, machOArchs } from "./python.mjs";
+
+export const RELEASE = KINDS.release;
+const OUT = path.join(PROJECT, "out");
+export const ENTITLEMENTS = path.join(PROJECT, "scripts", "entitlements.plist");
+// the disk image tool: dmgbuild and its two libraries, pinned with their hashes
+export const DMG_REQUIREMENTS = path.join(PROJECT, "scripts", "requirements-dmg.txt");
+export const FEED_FILE = path.join(WORKTREE, "app", "release-feed.json");
+export const NOTARY_VARIABLES = {
+  key: "FACILITATOR_NOTARY_KEY", keyId: "FACILITATOR_NOTARY_KEY_ID", issuer: "FACILITATOR_NOTARY_ISSUER",
+};
+// what every Mach-O file that is not the app's or a helper's own program is signed with
+const NO_ENTITLEMENTS = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' +
+  '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict/>\n</plist>\n';
+// a bundle's own program, which carries the bundle's entitlements
+const BUNDLE_PROGRAM = /(^|\.app\/)Contents\/MacOS\/[^/]+$/;
+// the bundled Python's program, in the app
+export const PYTHON_PROGRAM = `Contents/Resources/python/bin/python${PYTHON_MINOR}`;
+// the stand-in signature's one exception, for test builds only. under the hardened
+// runtime, library validation lets a program load only code "signed by Apple or signed
+// with the same Team ID as the main executable" (Apple, Disable Library Validation
+// Entitlement), and an ad hoc or self-signed signature has no Team ID: such a Python
+// refuses every compiled module it loads after starting ("mapping process and mapped
+// file (non-platform) have different Team IDs"; tried on the release build's own
+// cryptography module), and so would the app's main process with node-pty's module and
+// the helpers with Chromium's graphics libraries. a stand-in build therefore carries
+// disable-library-validation on the app, its helpers and the Python. a build signed
+// with a Developer ID never does: every file has its Team ID, and hardenedChecks
+// fails a build with a Team ID that carries it
+export const STAND_IN_EXCEPTION = "com.apple.security.cs.disable-library-validation";
+
+// the disk image's window, in points: a pale ground, so the black names Finder writes
+// under the icons on a background picture read in Light and Dark Mode alike; the app
+// on the left and the link to Applications on the right, each placed by its centre;
+// and one grey arrow between them. the background is drawn here (backgroundPng), so
+// the release carries no picture of its own
+export const DISK_IMAGE = {
+  volume: RELEASE.name,
+  format: "ULFO",
+  position: [200, 120],
+  size: [560, 340],
+  iconSize: 128,
+  textSize: 13,
+  app: [150, 145],
+  applications: [410, 145],
+  arrow: { from: 244, to: 316, head: 13, stroke: 5 },
+  ground: "#f5f5f7",
+  ink: "#8e8e93",
+};
+
+function run(cmd, args, options = {}) {
+  const got = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
+  return { status: got.status, out: ((got.stdout || "") + (got.stderr || "")).trim() };
+}
+
+function say(step, value) {
+  console.log(JSON.stringify({ step, ...value }));
+}
+
+function sha256(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+function plistValue(app, key, file = path.join(app, "Contents", "Info.plist")) {
+  const got = run("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", file]);
+  return got.status === 0 ? got.out : null;
+}
+
+// --- what is asked for, from the environment ---
+
+export function signingFrom(env = process.env) {
+  return { identity: env.FACILITATOR_SIGN_IDENTITY || "", keychain: env.FACILITATOR_SIGN_KEYCHAIN || "" };
+}
+
+export function notaryFrom(env = process.env) {
+  return { key: env[NOTARY_VARIABLES.key] || "", keyId: env[NOTARY_VARIABLES.keyId] || "", issuer: env[NOTARY_VARIABLES.issuer] || "" };
+}
+
+// the names of the notary variables that are not set
+export function notaryMissing(notary) {
+  return (["key", "keyId", "issuer"]).filter(field => !notary[field]).map(field => NOTARY_VARIABLES[field]);
+}
+
+// the steps of a release in their order, and which run: with no identity the app is
+// signed ad hoc and nothing goes to Apple; with an identity and no notary credentials it
+// is signed and the disk image too, and notarization and what needs it are skipped
+export function releasePlan(asked, notary) {
+  const identity = !!asked.identity;
+  const missing = notaryMissing(notary);
+  const notarize = identity && missing.length === 0;
+  const notNotarized = !identity ? "no signing identity, so nothing is sent to Apple (FACILITATOR_SIGN_IDENTITY is not set)"
+                                 : `the notary credentials are not all set (${missing.join(", ")})`;
+  const step = (name, runs, skipped) => runs ? { step: name, run: true } : { step: name, run: false, skipped };
+  return [
+    step("sign", true, ""),
+    step("verify", true, ""),
+    step("disk image", true, ""),
+    step("sign disk image", identity, "signed ad hoc: a disk image is signed only with an identity"),
+    step("notarize", notarize, notNotarized),
+    step("staple", notarize, "not notarized, so there is no ticket to staple"),
+    step("zip", true, ""),
+    step("check zip", true, ""),
+    step("gatekeeper", notarize, "not notarized: Gatekeeper accepts only a notarized Developer ID build"),
+    step("update file", true, ""),
+  ];
+}
+
+// whether a signature is the stand-in: anything but a Developer ID Application
+// identity, which is the only one with a Team ID (an identity named by its hash counts
+// as a stand-in, so a real release names it in full)
+export function isStandIn(asked) {
+  return !/^Developer ID Application: /.test(asked.identity);
+}
+
+// a secure timestamp goes with every signature of a build Apple notarizes (its notary
+// service requires one), and with any Developer ID signature; never with an ad hoc or
+// a local certificate's, which Apple's timestamp server is not for
+export function timestampWanted(asked, notarize) {
+  return notarize || /^Developer ID Application: /.test(asked.identity);
+}
+
+// --- the release feed: the file names and where they are published ---
+
+export function readFeed(file = FEED_FILE) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+function fill(pattern, values) {
+  return pattern.replace(/\{([a-z_]+)\}/g, (all, name) => {
+    if (!(name in values)) throw new Error(`the release feed names {${name}}, which nothing fills`);
+    return values[name];
+  });
+}
+
+// the names of a version's files for a chip, its tag, and the two addresses the app's
+// updater reads: the zip and the update file, both on the one release tagged "updates"
+// (kept apart from the releases people download from, so a fixed address finds them)
+export function releaseNames(version, arch, feed = readFeed()) {
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) throw new Error(`${version} is not a release version (major.minor.patch)`);
+  const values = { version, arch, suffix: feed.suffixes[arch], repository: feed.repository,
+                                     update_tag: feed.update_tag };
+  const tag = fill(feed.tag, values);
+  const diskImage = fill(feed.disk_image, values);
+  const zip = fill(feed.zip, values);
+  const updateFile = fill(feed.update_file, values);
+  return { tag, diskImage, zip, updateFile, zipUrl: fill(feed.update_address, { ...values, file: zip }),
+           updateUrl: fill(feed.update_address, { ...values, file: updateFile }) };
+}
+
+// the update file, in Squirrel.Mac's static JSON form: it reads the release whose
+// version is currentRelease, and updates when that is newer than the running app's
+export function updateFileBody(version, arch, pubDate, feed = readFeed()) {
+  const names = releaseNames(version, arch, feed);
+  return { currentRelease: version,
+           releases: [{ version, updateTo: { version, url: names.zipUrl, name: names.tag, notes: "", pub_date: pubDate } }] };
+}
+
+// --- signing ---
+
+export function isMachO(file) {
+  const fd = fs.openSync(file, "r");
+  const head = Buffer.alloc(4);
+  const read = fs.readSync(fd, head, 0, 4, 0);
+  fs.closeSync(fd);
+  return read === 4 && ["cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"]
+    .includes(head.toString("hex"));
+}
+
+// what @electron/osx-sign leaves alone: every file that is not Mach-O code. it would
+// otherwise sign each file it finds binary (the archive, pictures, Python's bytecode),
+// writing a signature into each one's extended attributes; those files are sealed by
+// the bundle's own signature instead
+export function leftUnsigned(file) {
+  let stat;
+  try { stat = fs.lstatSync(file); } catch (e) { return false; }
+  return stat.isFile() && !isMachO(file);
+}
+
+// an entitlements plist with one more key set to true
+function withKey(plist, key) {
+  const entry = `  <key>${key}</key>\n  <true/>\n`;
+  return plist.includes("<dict/>") ? plist.replace("<dict/>", `<dict>\n${entry}</dict>`) : plist.replace("</dict>", `${entry}</dict>`);
+}
+
+// the app signed inside out with the hardened runtime: the app and its helpers with
+// scripts/entitlements.plist, every other Mach-O file with none, and for the stand-in
+// signature STAND_IN_EXCEPTION added to the app, its helpers and the Python. ad hoc
+// when no identity is asked for. osx-sign verifies the whole bundle when it is done
+export async function signHardened(app, asked, timestamp) {
+  const { sign } = await import("@electron/osx-sign");
+  fs.mkdirSync(OUT, { recursive: true });
+  const scratch = fs.mkdtempSync(path.join(OUT, ".entitlements-"));
+  const standIn = isStandIn(asked);
+  const none = path.join(scratch, "none.plist");
+  const bundles = path.join(scratch, "bundles.plist");
+  const python = path.join(scratch, "python.plist");
+  const appEntitlements = fs.readFileSync(ENTITLEMENTS, "utf8");
+  fs.writeFileSync(none, NO_ENTITLEMENTS);
+  fs.writeFileSync(bundles, standIn ? withKey(appEntitlements, STAND_IN_EXCEPTION) : appEntitlements);
+  fs.writeFileSync(python, standIn ? withKey(NO_ENTITLEMENTS, STAND_IN_EXCEPTION) : NO_ENTITLEMENTS);
+  const pythonProgram = path.join(app, PYTHON_PROGRAM);
+  try {
+    await sign({
+      app, platform: "darwin", type: "distribution", version: ELECTRON_VERSION,
+      identity: asked.identity || "-", identityValidation: false, keychain: asked.keychain || undefined,
+      preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
+      ignore: leftUnsigned,
+      optionsForFile: (file) => ({
+        hardenedRuntime: true,
+        entitlements: file.endsWith(".app") || BUNDLE_PROGRAM.test(file) ? bundles : file === pythonProgram ? python : none,
+        timestamp: timestamp ? undefined : "none",
+      }),
+    });
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  return { identity: asked.identity ? "<FACILITATOR_SIGN_IDENTITY>" : "ad hoc",
+           keychain: asked.keychain ? "<FACILITATOR_SIGN_KEYCHAIN>" : null, timestamp, hardened_runtime: true,
+           stand_in_exception: standIn ? STAND_IN_EXCEPTION : null };
+}
+
+function flagsOf(shown) {
+  return ((/flags=\S*\(([^)]*)\)/.exec(shown) || [])[1] || "").split(",");
+}
+
+// the keys an entitlements plist sets to true
+function entitlementKeys(xml) {
+  return [...xml.matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map(match => match[1]).sort();
+}
+
+// the checks of a hardened signature: the bundle's own (the hardened runtime, the
+// kind's app ID), the helpers' IDs following it, every Mach-O file verifying on its own
+// with the hardened runtime, the app and its helpers carrying exactly
+// scripts/entitlements.plist, every other file none, and get-task-allow nowhere. with
+// no Team ID (the stand-in) the app, its helpers and the Python carry
+// STAND_IN_EXCEPTION too; with a Team ID nothing may
+export function hardenedChecks(app, kind = RELEASE) {
+  const results = {};
+  const shown = run("/usr/bin/codesign", ["-dv", "--verbose=4", app]);
+  results.runtime = flagsOf(shown.out).includes("runtime");
+  const identifier = (/^Identifier=(.*)$/m.exec(shown.out) || [])[1] || null;
+  results.identifier = identifier === kind.appId;
+  const frameworks = path.join(app, "Contents", "Frameworks");
+  const helpers = fs.readdirSync(frameworks).filter(name => name.endsWith(".app")).sort();
+  const helperIds = helpers.map(name => plistValue(app, "CFBundleIdentifier", path.join(frameworks, name, "Contents", "Info.plist")) || "");
+  results.helperIds = helpers.length > 0 &&
+                      helperIds.every(id => id === `${kind.appId}.helper` || id.startsWith(`${kind.appId}.helper.`));
+  const team = (/^TeamIdentifier=(.*)$/m.exec(shown.out) || [])[1] || null;
+  const standIn = team === null || team === "not set";
+  const extra = standIn ? [STAND_IN_EXCEPTION] : [];
+  const wanted = entitlementKeys(fs.readFileSync(ENTITLEMENTS, "utf8"));
+  const expected = (rel) => (BUNDLE_PROGRAM.test(rel) ? [...wanted, ...extra] : rel === PYTHON_PROGRAM ? extra : []).sort();
+  const files = [...machOArchs(app).keys()].sort();
+  const unverified = [];
+  const notHardened = [];
+  const wrongEntitlements = [];
+  let taskAllow = false;
+  for (const rel of files) {
+    const file = path.join(app, rel);
+    if (run("/usr/bin/codesign", ["--verify", "--strict", file]).status !== 0) unverified.push(rel);
+    if (!flagsOf(run("/usr/bin/codesign", ["-dv", file]).out).includes("runtime")) notHardened.push(rel);
+    const raw = run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", file]).out;
+    if (/<key>com\.apple\.security\.get-task-allow<\/key>/.test(raw)) taskAllow = true;
+    if (JSON.stringify(entitlementKeys(raw)) !== JSON.stringify(expected(rel))) wrongEntitlements.push(rel);
+  }
+  results.eachMachO = files.length > 0 && unverified.length === 0;
+  results.runtimeEverywhere = notHardened.length === 0;
+  results.entitlements = wrongEntitlements.length === 0;
+  results.noGetTaskAllow = !taskAllow;
+  const said = { flags: flagsOf(shown.out), identifier, team, stand_in_exception: standIn ? STAND_IN_EXCEPTION : null,
+                 helpers: helperIds, mach_o_files: files.length, unverified, not_hardened: notHardened,
+                 entitlements: wanted, wrong_entitlements: wrongEntitlements };
+  return { results, said };
+}
+
+// --- the disk image ---
+
+function colour(hex) {
+  return [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+}
+
+function segmentDistance(px, py, [ax, ay, bx, by]) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// the arrow as three strokes, in points: the shaft, and the two halves of its head
+export function arrowStrokes() {
+  const { from, to, head } = DISK_IMAGE.arrow;
+  const y = DISK_IMAGE.app[1];
+  return [[from, y, to, y], [to - head, y - head, to, y], [to - head, y + head, to, y]];
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(zlib.crc32(body) >>> 0);
+  return Buffer.concat([length, body, crc]);
+}
+
+// the window's background at a scale (1, or 2 for a Retina screen), as a PNG: the
+// ground, and the arrow's strokes with round ends, their edges smoothed by how much of
+// each pixel they cover. the same picture every time
+export function backgroundPng(scale) {
+  const [width, height] = DISK_IMAGE.size.map(points => points * scale);
+  const ground = colour(DISK_IMAGE.ground);
+  const ink = colour(DISK_IMAGE.ink);
+  const half = (DISK_IMAGE.arrow.stroke / 2) * scale;
+  const strokes = arrowStrokes().map(stroke => stroke.map(points => points * scale));
+  const stride = width * 3 + 1;
+  const rows = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const distance = Math.min(...strokes.map(stroke => segmentDistance(x + 0.5, y + 0.5, stroke)));
+      const cover = Math.max(0, Math.min(1, half + 0.5 - distance));
+      for (let c = 0; c < 3; c++) rows[y * stride + 1 + x * 3 + c] = Math.round(ground[c] + (ink[c] - ground[c]) * cover);
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;   // 8 bits a channel
+  header[9] = 2;   // red, green and blue
+  const density = Buffer.alloc(9);
+  const perMetre = Math.round((72 * scale) / 0.0254);
+  density.writeUInt32BE(perMetre, 0);
+  density.writeUInt32BE(perMetre, 4);
+  density[8] = 1;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk("IHDR", header),
+                        pngChunk("pHYs", density), pngChunk("IDAT", zlib.deflateSync(rows, { level: 9 })),
+                        pngChunk("IEND", Buffer.alloc(0))]);
+}
+
+// dmgbuild's settings for the image: the app and the link, where each sits, the
+// window, the background (background@2x.png beside it is found by dmgbuild and the
+// two joined into one picture), and the app's own icon as the volume's
+export function diskImageSettings(app, dmg, background) {
+  const iconFile = plistValue(app, "CFBundleIconFile");
+  const icon = iconFile ? path.join(app, "Contents", "Resources", iconFile) : "";
+  return {
+    filename: dmg, volume_name: DISK_IMAGE.volume, format: DISK_IMAGE.format, filesystem: "HFS+",
+    files: [[app, `${RELEASE.name}.app`]], symlinks: { Applications: "/Applications" },
+    icon: icon && fs.existsSync(icon) ? icon : null, background,
+    window_rect: [DISK_IMAGE.position, DISK_IMAGE.size], default_view: "icon-view",
+    icon_size: DISK_IMAGE.iconSize, text_size: DISK_IMAGE.textSize,
+    icon_locations: { [`${RELEASE.name}.app`]: DISK_IMAGE.app, Applications: DISK_IMAGE.applications },
+    show_status_bar: false, show_tab_view: false, show_toolbar: false, show_pathbar: false, show_sidebar: false,
+  };
+}
+
+// dmgbuild, in an environment of its own made from the pinned Python of this Mac's chip
+// (python.mjs, checked against its SHA-256) with uv, every library checked against
+// scripts/requirements-dmg.txt. dmgbuild writes the window's layout into the image
+// itself and attaches the image only where Finder does not show it (hdiutil -nobrowse),
+// so nothing opens on screen
+async function diskImageTool(staging) {
+  const uv = findUv();
+  if (!uv) throw new Error("uv was not found: install it first, https://docs.astral.sh/uv/");
+  const archive = await fetchPython(hostChip());
+  const base = path.join(staging, "python");
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.mkdirSync(base, { recursive: true });
+  const unpacked = run("/usr/bin/tar", ["-xzf", archive, "-C", base]);
+  if (unpacked.status !== 0) throw new Error("the disk image tool's Python could not be unpacked: " + unpacked.out);
+  const env = { ...process.env, UV_CACHE_DIR: UV_CACHE, UV_NO_PROGRESS: "1", UV_PYTHON_DOWNLOADS: "never" };
+  const venv = path.join(staging, "dmgbuild");
+  const made = run(uv, ["venv", "--no-config", "--python", binOf(path.join(base, "python")), venv], { env });
+  if (made.status !== 0) throw new Error("the disk image tool's environment could not be made: " + made.out.slice(-2000));
+  const python = path.join(venv, "bin", "python");
+  const installed = run(uv, ["pip", "install", "--no-config", "--require-hashes", "--only-binary", ":all:",
+                             "--python", python, "-r", DMG_REQUIREMENTS], { env });
+  if (installed.status !== 0) throw new Error("the disk image tool could not be installed: " + installed.out.slice(-2000));
+  return python;
+}
+
+// the image attached read only where Finder does not show it, at a folder of its own
+// under out/, for use; always detached afterwards
+function attached(dmg, use) {
+  fs.mkdirSync(OUT, { recursive: true });
+  const point = fs.mkdtempSync(path.join(OUT, ".mount-"));
+  const got = run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", point, dmg]);
+  if (got.status !== 0) {
+    fs.rmdirSync(point);
+    throw new Error("hdiutil could not attach the disk image: " + got.out);
+  }
+  try {
+    return use(point);
+  } finally {
+    if (run("/usr/bin/hdiutil", ["detach", point]).status !== 0) run("/usr/bin/hdiutil", ["detach", "-force", point]);
+    try { fs.rmdirSync(point); } catch (e) { /* still attached: left for hdiutil, never removed by hand */ }
+  }
+}
+
+const cdhash = (code) => (/^CDHash=(.*)$/m.exec(run("/usr/bin/codesign", ["-dv", "--verbose=4", code]).out) || [])[1] || null;
+
+// the disk image made, verified, and read back: it holds the very app signed above, the
+// link to Applications, its background and its layout
+async function makeDiskImage(app, dmg) {
+  const staging = fs.mkdtempSync(path.join(path.dirname(dmg), ".disk-image-"));
+  try {
+    const background = path.join(staging, "background.png");
+    fs.writeFileSync(background, backgroundPng(1));
+    fs.writeFileSync(path.join(staging, "background@2x.png"), backgroundPng(2));
+    const python = await diskImageTool(staging);
+    const settings = path.join(staging, "settings.json");
+    fs.writeFileSync(settings, JSON.stringify(diskImageSettings(app, dmg, background), null, 2) + "\n");
+    const code = "import json, sys\nfrom dmgbuild import build_dmg\n" +
+      "s = json.load(open(sys.argv[1]))\n" +
+      "s['files'] = [tuple(f) for f in s['files']]\n" +
+      "s['window_rect'] = tuple(tuple(v) for v in s['window_rect'])\n" +
+      "s['icon_locations'] = {k: tuple(v) for k, v in s['icon_locations'].items()}\n" +
+      "build_dmg(s.pop('filename'), s.pop('volume_name'), settings=s, lookForHiDPI=True)\n";
+    const tmp = path.join(staging, "tmp");
+    fs.mkdirSync(tmp);
+    fs.rmSync(dmg, { force: true });
+    // the image it writes into first is a temporary file, kept under out/ too
+    const built = run(python, ["-I", "-c", code, settings], { cwd: staging, env: { ...process.env, TMPDIR: tmp } });
+    if (built.status !== 0 || !fs.existsSync(dmg)) throw new Error("dmgbuild failed: " + built.out.slice(-2000));
+    const verified = run("/usr/bin/hdiutil", ["verify", dmg]);
+    if (verified.status !== 0) throw new Error("hdiutil verify failed: " + verified.out.slice(-2000));
+    const inside = attached(dmg, volume => {
+      const entries = fs.readdirSync(volume).sort();
+      const link = path.join(volume, "Applications");
+      const appInside = path.join(volume, `${RELEASE.name}.app`);
+      return { entries, applications_link: fs.lstatSync(link).isSymbolicLink() ? fs.readlinkSync(link) : null,
+               app_verifies: run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appInside]).status === 0,
+               same_signature: cdhash(appInside) !== null && cdhash(appInside) === cdhash(app) };
+    });
+    const ok = inside.applications_link === "/Applications" && inside.app_verifies && inside.same_signature &&
+               [`${RELEASE.name}.app`, ".DS_Store", ".background.tiff"].every(name => inside.entries.includes(name));
+    if (!ok) throw new Error("the disk image does not hold what it should: " + JSON.stringify(inside));
+    return { dmg: path.basename(dmg), volume: DISK_IMAGE.volume, format: DISK_IMAGE.format, hdiutil_verify: true, ...inside,
+             tool: fs.readFileSync(DMG_REQUIREMENTS, "utf8").match(/^[A-Za-z0-9_.-]+==\S+/gm) };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+// --- the steps' commands ---
+
+export function commandTools() {
+  return {
+    sign: (app, asked, timestamp) => signHardened(app, asked, timestamp),
+    verify(app, asked) {
+      const whole = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+      const shown = run("/usr/bin/codesign", ["-dv", "--verbose=4", app]);
+      const adhoc = flagsOf(shown.out).includes("adhoc");
+      const authority = (/^Authority=(.*)$/m.exec(shown.out) || [])[1] || null;
+      const checked = hardenedChecks(app);
+      const results = { ...checked.results, verify: whole.status === 0,
+                        signature: asked.identity ? !adhoc && !!authority : adhoc };
+      const ok = Object.values(results).every(Boolean);
+      if (!ok) throw new Error("the signed app's checks did not all pass: " + JSON.stringify({ results, ...checked.said }));
+      return { ok, results, kind: adhoc ? "ad hoc" : "identity", authority, ...checked.said };
+    },
+    diskImage: (app, dmg) => makeDiskImage(app, dmg),
+    signDiskImage(dmg, asked, timestamp) {
+      const args = ["--force", "--sign", asked.identity, ...(asked.keychain ? ["--keychain", asked.keychain] : []),
+                    timestamp ? "--timestamp" : "--timestamp=none", dmg];
+      const signed = run("/usr/bin/codesign", args);
+      if (signed.status !== 0) throw new Error("the disk image could not be signed: " + signed.out);
+      const verified = run("/usr/bin/codesign", ["--verify", "--strict", "--verbose=2", dmg]);
+      if (verified.status !== 0) throw new Error("the disk image's signature does not verify: " + verified.out);
+      return { identity: "<FACILITATOR_SIGN_IDENTITY>", timestamp, verify: true };
+    },
+    notarize(dmg, notary) {
+      const credentials = ["--key", notary.key, "--key-id", notary.keyId, "--issuer", notary.issuer];
+      const sent = run("/usr/bin/xcrun", ["notarytool", "submit", dmg, ...credentials, "--wait", "--output-format", "json"]);
+      let answer = {};
+      try { answer = JSON.parse(sent.out.slice(sent.out.indexOf("{"))); } catch (e) { answer = {}; }
+      if (sent.status !== 0 || answer.status !== "Accepted") {
+        const log = answer.id ? run("/usr/bin/xcrun", ["notarytool", "log", answer.id, ...credentials]).out : "";
+        throw new Error(`notarization ended ${answer.status || "with no answer"}: ${answer.message || sent.out.slice(-1000)} ${log.slice(-3000)}`);
+      }
+      return { id: answer.id, status: answer.status };
+    },
+    staple(files) {
+      const stapled = files.map(file => ({ file: path.basename(file), ...run("/usr/bin/xcrun", ["stapler", "staple", file]) }));
+      const failed = stapled.filter(one => one.status !== 0);
+      if (failed.length) throw new Error("stapling failed: " + JSON.stringify(failed));
+      return { stapled: stapled.map(one => one.file) };
+    },
+    zip(app, zip) {
+      fs.rmSync(zip, { force: true });
+      const zipped = run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip]);
+      if (zipped.status !== 0) throw new Error("ditto could not zip the app: " + zipped.out);
+      return { zip: path.basename(zip), bytes: fs.statSync(zip).size };
+    },
+    // the zip unpacked as the updater unpacks it (ditto), and the app in it checked
+    checkZip(zip) {
+      const scratch = fs.mkdtempSync(path.join(path.dirname(zip), ".zip-check-"));
+      try {
+        const unpacked = run("/usr/bin/ditto", ["-x", "-k", zip, scratch]);
+        const entries = fs.readdirSync(scratch);
+        const app = path.join(scratch, `${RELEASE.name}.app`);
+        const verify = unpacked.status === 0 && fs.existsSync(app) &&
+                       run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status === 0;
+        if (!verify || entries.length !== 1) throw new Error("the zip does not unpack to the signed app alone: " + JSON.stringify(entries));
+        return { entries, verify };
+      } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    gatekeeper(dmg, app) {
+      const checks = {
+        disk_image: run("/usr/sbin/spctl", ["-a", "-t", "open", "--context", "context:primary-signature", "-v", dmg]),
+        app: run("/usr/sbin/spctl", ["-a", "-t", "execute", "-v", app]),
+        disk_image_ticket: run("/usr/bin/xcrun", ["stapler", "validate", dmg]),
+        app_ticket: run("/usr/bin/xcrun", ["stapler", "validate", app]),
+      };
+      if (Object.values(checks).some(check => check.status !== 0)) throw new Error("Gatekeeper refused the release: " + JSON.stringify(checks));
+      return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, check.out]));
+    },
+    updateFile(file, body) {
+      fs.writeFileSync(file, JSON.stringify(body, null, 2) + "\n");
+      return { file: path.basename(file), ...body };
+    },
+  };
+}
+
+// --- the run ---
+
+function described(file) {
+  if (!fs.existsSync(file)) return { name: path.basename(file), missing: true };
+  return { name: path.basename(file), bytes: fs.statSync(file).size, sha256: sha256(fs.readFileSync(file)) };
+}
+
+// every step of the plan in its order, each line printed as it ends; a step that does
+// not run prints why
+export async function runRelease(job, asked, notary, tools,
+                                 print = say) {
+  const plan = releasePlan(asked, notary);
+  const timestamp = timestampWanted(asked, plan.some(step => step.step === "notarize" && step.run));
+  const steps = {
+    "sign": () => tools.sign(job.app, asked, timestamp),
+    "verify": () => tools.verify(job.app, asked),
+    "disk image": () => tools.diskImage(job.app, job.diskImage),
+    "sign disk image": () => tools.signDiskImage(job.diskImage, asked, timestamp),
+    "notarize": () => tools.notarize(job.diskImage, notary),
+    "staple": () => tools.staple([job.diskImage, job.app]),
+    "zip": () => tools.zip(job.app, job.zip),
+    "check zip": () => tools.checkZip(job.zip),
+    "gatekeeper": () => tools.gatekeeper(job.diskImage, job.app),
+    "update file": () => tools.updateFile(job.updateFile, updateFileBody(job.version, job.arch, job.pubDate)),
+  };
+  for (const { step, run: runs, skipped } of plan) print(step, runs ? await steps[step]() : { skipped });
+  const files = [job.diskImage, job.zip, job.updateFile].map(described);
+  print("files", { dist: job.dist, files });
+  return files;
+}
+
+function option(argv, name) {
+  const at = argv.indexOf(name);
+  return at >= 0 ? argv[at + 1] : undefined;
+}
+
+// the app to release, checked to be a release build for the chip, copied into
+// out/dist-<arch>/, where every file of the release is written
+export function releaseJob(arch, appOption, now = new Date()) {
+  const source = path.resolve(appOption || path.join(OUT, `release-${arch}`, `${RELEASE.name}.app`));
+  if (!fs.existsSync(path.join(source, "Contents", "Info.plist")))
+    throw new Error(`no app at ${source}; build it first: npm --prefix desktop/electron run build:release -- --arch ${arch}`);
+  const id = plistValue(source, "CFBundleIdentifier");
+  if (id !== RELEASE.appId) throw new Error(`${source} is built as ${id}, not as the release (${RELEASE.appId})`);
+  const chips = run("/usr/bin/lipo", ["-archs", path.join(source, "Contents", "MacOS", RELEASE.name)]).out;
+  if (chips !== LIPO_ARCH[arch]) throw new Error(`${source} is built for ${chips}, not for ${arch}`);
+  const version = plistValue(source, "CFBundleShortVersionString") || "";
+  const names = releaseNames(version, arch);
+  const dist = path.join(OUT, `dist-${arch}`);
+  if (!path.relative(dist, source).startsWith("..")) throw new Error(`name an app outside ${dist}`);
+  fs.rmSync(dist, { recursive: true, force: true });
+  fs.mkdirSync(dist, { recursive: true });
+  const app = path.join(dist, `${RELEASE.name}.app`);
+  const copied = run("/usr/bin/ditto", [source, app]);
+  if (copied.status !== 0) throw new Error("ditto could not copy the app: " + copied.out);
+  return { arch, version, app, dist, diskImage: path.join(dist, names.diskImage), zip: path.join(dist, names.zip),
+           updateFile: path.join(dist, names.updateFile), pubDate: now.toISOString() };
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    const argv = process.argv.slice(2);
+    const arch = parseArch(argv);
+    const asked = signingFrom();
+    const notary = notaryFrom();
+    const job = releaseJob(arch, option(argv, "--app"));
+    say("release", { arch, version: job.version, app: job.app, signing: asked.identity ? "identity" : "ad hoc",
+                     notary_missing: notaryMissing(notary),
+                     plan: releasePlan(asked, notary).map(step => (step.run ? step.step : `${step.step} (skipped)`)) });
+    const files = await runRelease(job, asked, notary, commandTools());
+    say("done", { dist: job.dist, files: files.map(file => file.name) });
+  } catch (error) {
+    say("error", { error: String((error && error.message) || error) });
+    process.exit(1);
+  }
+}

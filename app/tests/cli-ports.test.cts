@@ -416,8 +416,9 @@ test("the agent skill's helper follows the port the config names, on every call"
   // the skill sits at the checkout's top, beside app/, as in the repository
   fs.cpSync(path.join(box.ROOT, "..", ".agents"), path.join(mine.clone, ".agents"), { recursive: true });
   const helper = path.join(mine.clone, ".agents", "skills", "facilitator", "scripts", "onboard.py");
+  // as an agent the operator started runs it, which is the one caller it answers
   const inspect = async () => JSON.parse((await execFileAsync(box.PYTHON, [helper, "inspect", "--board", "facilitator"],
-                                                             { cwd: mine.app, env: box.env(mine) })).stdout);
+                                                             { cwd: mine.app, env: { ...box.env(mine), FACILITATOR_OPERATOR_AGENT: "1" } })).stdout);
   try {
     const myPort = box.readConfig(mine).port, theirPort = box.readConfig(theirs).port;
     const first = box.launch(mine);

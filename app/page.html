@@ -5,10 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>facilitator page</title>
 <link rel="icon" href="data:,">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="/fonts/page.css" rel="stylesheet">
+<link href="/fonts/page-inter.css" rel="stylesheet">
 <style>
   :root{
     --paper:#F5F4F1; --card:#FFFFFF; --ink:#211D17; --sub:#75695A;
@@ -1989,7 +1987,7 @@ function build(state){
       plus.addEventListener("click", async () => {
         const metaOwner = metaOwnerOf(key);
         if (!metaOwner) return;
-        const r = await fetch("/create?owner=" + metaOwner, { method: "POST" }).then(x => x.json()).catch(() => null);
+        const r = await fetch("/create?owner=" + metaOwner + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
         if (r?.id) localStorage.setItem("focusbox", r.id);
         poll();
       });
@@ -2194,7 +2192,7 @@ function addRows(){
     addBtn.addEventListener("click", async () => {
       const owner = metaOwnerOf(key);
       if (!owner) return;
-      const r = await fetch("/create?owner=" + owner, { method: "POST" }).then(x => x.json()).catch(() => null);
+      const r = await fetch("/create?owner=" + owner + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
       if (r?.id) localStorage.setItem("focusbox", r.id);  // survive the rebuild reload
       poll();  // unknown id triggers the rebuild
     });
@@ -2584,7 +2582,7 @@ function apply(state){
     document.getElementById("offline").textContent =
       "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
       Math.round(state.listenerGap[ow] / 60) + " min ago)").join(", ") +
-      ". Messages still queue safely; replies resume when that terminal side wakes.";
+      ". Messages still queue safely; replies resume when the project's agent is back.";
     live.textContent = offOwners.length === 2 ? "listeners offline" : laneName(offOwners[0]) + " offline";
   }
 }
@@ -3220,7 +3218,7 @@ addEventListener("keydown", e => {
     if (MOCK) return;   // the sandbox never creates a real card
     if (!ownerReady) return;
     if (draft) return;   // a choosing tab has no lane to put a card in yet
-    fetch("/create?owner=" + activeOwner, { method: "POST" })
+    fetch("/create?owner=" + activeOwner + "&src=page-key", { method: "POST" })
       .then(x => x.json())
       .then(r => { if (r?.id){ localStorage.setItem("focusbox", r.id); poll(); } })
       .catch(() => {});
@@ -4431,7 +4429,7 @@ async function docCompose(text){
   // message, and the title is made from its first words
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
-  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner),
+  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner) + "&src=page-chat",
                         { method: "POST", body: title }).then(x => x.json()).catch(() => null);
   if (!r || !r.id) return;
   const list = docTasks.load(activeOwner);
