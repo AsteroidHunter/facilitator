@@ -1,0 +1,10 @@
+{
+  "repository": "AsteroidHunter/facilitator",
+  "tag": "v{version}",
+  "update_tag": "updates",
+  "suffixes": {"arm64": "", "x64": "-intel"},
+  "disk_image": "Facilitator-{version}{suffix}.dmg",
+  "zip": "Facilitator-darwin-{arch}.zip",
+  "update_file": "Facilitator-darwin-{arch}.json",
+  "update_address": "https://github.com/{repository}/releases/download/{update_tag}/{file}"
+}

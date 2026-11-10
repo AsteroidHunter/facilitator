@@ -70,9 +70,10 @@ gives in the program's table entry:
   FAKE_ACP_MODES           how it takes modes: "no-auto" offers no auto mode (session/set_mode
                            with auto is an error); "accept-edits" offers auto but puts the session
                            in acceptEdits when asked for it, says so with current_mode_update,
-                           and writes the Claude agent's "**Auto mode unavailable:** ..." line
-                           as the first words of the next prompt's turn; "refuse" refuses every
-                           mode; "none" offers no modes at all (session/set_mode is not found)
+                           and writes the Claude agent's "> **Auto mode unavailable:** ..." line,
+                           a blockquote paragraph, as the first words of the next prompt's turn;
+                           "refuse" refuses every mode; "none" offers no modes at all
+                           (session/set_mode is not found)
   FAKE_ACP_MODELS          "named": the models are named as the Claude agent names them: default
                            ("Default (recommended)", described as Opus 5.5), haiku ("Haiku 5.5"),
                            opus ("Opus 5.5") and claude-opus-5-5[1m] ("Opus 5.5 (1M context)"),
@@ -160,8 +161,8 @@ CODEX = [{"value": "gpt-6-astra", "name": "6 Astra"}, {"value": "gpt-6.1-sol", "
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
-AUTO_UNAVAILABLE = ("**Auto mode unavailable:** the selected model does not support Auto mode; "
-                    "using Accept edits instead.")
+AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
+                    "using Accept edits instead.\n\n")
 
 
 def models():
