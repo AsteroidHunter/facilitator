@@ -48,10 +48,8 @@ const state: () => Promise<BoardState> = async () => (await api("/state")).body;
 const lane = (snapshot: BoardState, owner: string) => snapshot.boxes.filter(box => box.owner === owner);
 const TIPS = [
   "Pro-tip: **Command + T** is the niftiest way to create a new card!",
-  "Pro-tip: **Left and Right arrows** take you to the previous or next card.",
-  "Pro-tip: **Command + 1 to 9** jumps straight to any of your open projects.",
+  "Pro-tip: **Control + Shift + Left and Right arrows** move to the previous or next card, even while you type.",
   "Pro-tip: **Control + Shift + Backspace** marks a card Done, even while you type.",
-  "Pro-tip: **Control + Shift + Enter** sends your message and jumps to the card that has waited longest.",
 ];
 const GREETINGS = [
   "So, what is {name} all about?",

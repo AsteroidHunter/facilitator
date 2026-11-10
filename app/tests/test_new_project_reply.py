@@ -36,10 +36,8 @@ LOGS = Path(tempfile.mkdtemp(prefix="new-project-reply-logs-"))
 
 TIPS = (
     "Pro-tip: **Command + T** is the niftiest way to create a new card!",
-    "Pro-tip: **Left and Right arrows** take you to the previous or next card.",
-    "Pro-tip: **Command + 1 to 9** jumps straight to any of your open projects.",
+    "Pro-tip: **Control + Shift + Left and Right arrows** move to the previous or next card, even while you type.",
     "Pro-tip: **Control + Shift + Backspace** marks a card Done, even while you type.",
-    "Pro-tip: **Control + Shift + Enter** sends your message and jumps to the card that has waited longest.",
 )
 GREETINGS = (
     "So, what is {name} all about?",
@@ -182,7 +180,7 @@ class NewProjectReply(unittest.TestCase):
         for tip in TIPS:
             self.assertTrue(tip.startswith("Pro-tip: **") and "—" not in tip and not tip.endswith("..."))
 
-    def test_the_random_picks_stay_among_the_five_and_five(self):
+    def test_the_random_picks_stay_among_the_five_and_three(self):
         seen = {S._first_omni_reply("Atlas") for _ in range(2000)}
         self.assertEqual(seen, {g.replace("{name}", "Atlas") + "\n\n" + t for g in GREETINGS for t in TIPS})
 
