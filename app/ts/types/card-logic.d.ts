@@ -84,6 +84,8 @@ interface AnsweredPanel extends HTMLDivElement {
   // ends of the run on its way (openAnswered)
   answRun?: number;
   answView?: AnswerView | null;
+  // the refs its messages were drawn with, and the titles they named then (syncAnswered)
+  answRefs?: string;
   answSpan?: { from: number; to: number; band: number | null } | null;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
@@ -1133,6 +1135,13 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+}
+
+// the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
+// each a card's id, and the one the window stands on, -1 while there are none
+interface CardTrail {
+  steps: string[];
+  at: number;
 }
 
 // what a page tells handMadeMoved about itself (handMadeView): the cards on screen, and its

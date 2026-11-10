@@ -250,6 +250,12 @@
   // it): it is asked the id of each title the words write out, and answers null for
   // a title that is not to be drawn as one, "" for one no card has yet.
   let cardRefs = null;
+  // What a title drawn as a link reads: render() is handed, beside the refs, what
+  // answers the title the card has now, by its id, so a card renamed since the
+  // words were written reads by its new name (card-logic.js, cardTitleNow). The
+  // title as typed is drawn when none is handed, and when it answers no title: a
+  // card in the Bin or deleted. A waiting title is always drawn as typed.
+  let cardTitles = null;
   const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
   // The word and two colons that make a title a trajectory one: continues::, split from:: or
   // merged into::, with any spaces after them, in any case, and not after a letter or a
@@ -328,8 +334,9 @@
           const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
             Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
           if (named && card) {
+            const now = cardTitles ? cardTitles(card) : null;
             html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
-                    escapeHTML(named[1]) + "</span>" + closing;
+                    escapeHTML(typeof now === "string" && now ? now : named[1]) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }
@@ -753,13 +760,15 @@
     return html;
   }
 
-  function render(source, refs) {
-    const held = cardRefs;
+  function render(source, refs, titles) {
+    const held = cardRefs, heldTitles = cardTitles;
     cardRefs = refs && (typeof refs === "object" || typeof refs === "function") ? refs : null;
+    cardTitles = typeof titles === "function" ? titles : null;
     try {
       return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
     } finally {
       cardRefs = held;
+      cardTitles = heldTitles;
     }
   }
 

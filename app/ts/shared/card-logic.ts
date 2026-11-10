@@ -286,7 +286,8 @@ function installCardPageGuard(win = window){
 
 // ---- cards named in a message, and the list of cards under [[ ------------------------
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
-// that card when the board found the card as the words were written (CardRefs, fmt): a
+// that card when the board found the card as the words were written (CardRefs, fmt), with the
+// title the card has now, so a rename shows wherever the card is named (cardTitleNow): a
 // click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
 // opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
 // behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
@@ -482,6 +483,116 @@ function installCardLinks(win: Window){
   }, true);
   win.addEventListener("resize", cardLinkClose);
 }
+
+// ---- the cards a window has shown, for back and forward -----------------------------
+// Each window keeps the cards that came into view in it, in order, the way a browser keeps the
+// pages a tab has shown. Every card shown is one step, whichever way it came: a link in a
+// message, a row in the list or the drawer, the keys or a swipe, a new card, a search, a
+// project switch, the card a close or a send moves on to. Showing the card already in view is
+// none. cardTrailBack shows the card of the step before the one the window stands on, and
+// cardTrailForward the one after; another card shown after going back drops the steps ahead,
+// and neither adds a step. A step's card opens the way a link to it does (cardLinkOpen): its
+// project, its section and the card, selected. A card the window cannot open now, deleted, in
+// the Bin or in a project this window does not show, is passed over and kept in its place, so
+// it is a step again once it is back. The home page, the graph, Settings and a card's magic box
+// are not steps, and a box stands as its card left it, as it does whenever a card is shown.
+// The steps are this window's own: they are kept in the window's sessionStorage, which a
+// reload keeps and another window does not share (the Mac's narrow view, the phone page inside
+// the board's window, is the same window and shares them), and in memory alone where that
+// storage refuses. They hold the last CARD_TRAIL_MOST cards, the oldest dropped first, and
+// nothing of them goes to the board.
+// A button, a key or a menu item calls cardTrailBack() or cardTrailForward(), each answering
+// whether a card was opened, and reads cardTrailCanBack() and cardTrailCanForward().
+const CARD_TRAIL_MOST = 100;
+const CARD_TRAIL_KEY = "facilitator-card-trail";
+// cardTrailNow: the card a page has in view, or null while it has none (a lane with no card,
+// the home page). each page sets it; a page that does not keeps no steps
+let cardTrailNow: (() => string | null) | null = null;
+let cardTrailHeld: CardTrail = { steps: [], at: -1 };   // the steps as last read or written
+let cardTrailStored = true;      // false once the window's storage has refused
+let cardTrailLooking = false;    // a look at the card in view is waiting
+
+// the steps with id added after the one they stand on, the steps ahead of it dropped and the
+// oldest past most; the same steps when id is the card they stand on
+function cardTrailAdd(trail: CardTrail, id: string, most = CARD_TRAIL_MOST): CardTrail{
+  if (trail.steps[trail.at] === id) return trail;
+  const steps = trail.steps.slice(0, trail.at + 1).concat(id);
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: steps.length - 1 - over };
+}
+// the nearest step back (dir -1) or forward (1) whose card can be opened and is not the card
+// the steps stand on, or -1
+function cardTrailFind(trail: CardTrail, dir: number, can: (id: string) => boolean){
+  const here = trail.steps[trail.at];
+  for (let i = trail.at + dir; i >= 0 && i < trail.steps.length; i += dir)
+    if (trail.steps[i] !== here && can(trail.steps[i])) return i;
+  return -1;
+}
+// the steps written in text, or null for text that holds none
+function cardTrailParse(text: string | null, most = CARD_TRAIL_MOST): CardTrail | null{
+  let kept: Partial<CardTrail> | null = null;
+  try { kept = JSON.parse(text || "null"); } catch (_) { return null; }
+  const steps = kept && kept.steps, at = kept && kept.at;
+  if (!Array.isArray(steps) || !steps.every(id => typeof id === "string" && id !== "")) return null;
+  if (typeof at !== "number" || !Number.isInteger(at) || at < -1 || at >= steps.length || (at < 0) !== !steps.length) return null;
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: at < 0 ? -1 : Math.max(at - over, 0) };
+}
+// the steps as the window's storage holds them, or as held here while it holds none
+function cardTrailRead(){
+  if (cardTrailStored){
+    try {
+      const kept = cardTrailParse(sessionStorage.getItem(CARD_TRAIL_KEY));
+      if (kept) cardTrailHeld = kept;
+    } catch (_) { cardTrailStored = false; }
+  }
+  return cardTrailHeld;
+}
+function cardTrailWrite(trail: CardTrail){
+  cardTrailHeld = trail;
+  if (!cardTrailStored) return;
+  try { sessionStorage.setItem(CARD_TRAIL_KEY, JSON.stringify(trail)); }
+  catch (_) { cardTrailStored = false; }
+}
+// a page calls this wherever the card on screen may have changed. the look waits for the work
+// of the moment to end, so a step into another project, which shows that project's own card on
+// the way to the one asked for, is one step, to the card it ends on
+function cardTrailSaw(){
+  if (cardTrailLooking || !cardTrailNow) return;
+  cardTrailLooking = true;
+  queueMicrotask(cardTrailLook);
+}
+function cardTrailLook(){
+  cardTrailLooking = false;
+  // the page not on show, the Mac board behind its narrow view or that view behind the board,
+  // adds nothing
+  const id = cardTrailNow && !globalThis.macPhoneInactive ? cardTrailNow() : null;
+  if (!id) return;
+  const trail = cardTrailRead(), next = cardTrailAdd(trail, id);
+  if (next !== trail) cardTrailWrite(next);
+}
+// whether this window can open the card now: it is on the board, so not deleted or in the Bin,
+// and in a project this window shows, as the list under [[ offers it
+function cardTrailOpenable(id: string){
+  return cardLinkCardsNow().some(b => b.id === id);
+}
+// the step back or forward, opened. the steps stand on it before its card opens, so the look
+// that follows finds that card where they stand and adds none; a card that does not open leaves
+// them where they were
+function cardTrailGo(dir: number){
+  if (!cardLinkOpen || globalThis.macPhoneInactive) return false;
+  const trail = cardTrailRead(), to = cardTrailFind(trail, dir, cardTrailOpenable);
+  if (to < 0) return false;
+  cardTrailWrite({ steps: trail.steps, at: to });
+  let opened = false;
+  try { opened = !!cardLinkOpen(trail.steps[to]); }
+  finally { if (!opened) cardTrailWrite(trail); }
+  return opened;
+}
+function cardTrailBack(){ return cardTrailGo(-1); }
+function cardTrailForward(){ return cardTrailGo(1); }
+function cardTrailCanBack(){ return cardTrailFind(cardTrailRead(), -1, cardTrailOpenable) >= 0; }
+function cardTrailCanForward(){ return cardTrailFind(cardTrailRead(), 1, cardTrailOpenable) >= 0; }
 
 // ---- a card's picture, opened full screen ---------------------------------------
 // a picture in a card, in its reply or in the messages sent and answered, opens
@@ -1631,12 +1742,21 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, t
 // One renderer and one URL policy serve every card surface. The server exposes
 // short and full reply variants separately, so authored Markdown is never
 // inspected here for transport punctuation.
-function fmt(t: string | null | undefined, refs?: CardRefs | null){ return CardMarkdown.render(t || "", refs); }
+function fmt(t: string | null | undefined, refs?: CardRefs | null){ return CardMarkdown.render(t || "", refs, refs ? cardTitleNow : null); }
 function replyFull(b: HostBox){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
+// the title a link to a card is drawn with: the title the card has now, read off the cards the
+// page holds, so a card renamed since the words were written reads by its new name and follows the
+// next rename with the board's next reading. null, which draws the title as typed, for a card the
+// page does not hold (in the Bin or deleted) and for one not named yet
+function cardTitleNow(id: string): string | null{
+  const title = typeof lastState === "undefined" ? null : stateBoxOf(id)?.title;
+  return typeof title === "string" && title.trim() && title !== "…" ? title : null;
+}
 // the cards a reply names by [[title]], as the board found them when it was written
 // (server.py, cards named in messages): the card's own for the reply on it, and the
 // history entry's for a page of the history. fmt draws a title with an entry here as a
-// link, and every other [[ ]] as typed; an older board sends none
+// link, with the title the card has now (cardTitleNow), and every other [[ ]] as typed; an
+// older board sends none
 function replyRefs(b: HostBox | null | undefined): CardRefs | null{ return (b && b.replyRefs) || null; }
 function histRefs(list: HistoryList | null | undefined, step: number, lane?: string | null): CardRefs | null{
   const one = list && list.meta && list.meta[list.length - step];
@@ -1649,8 +1769,11 @@ function histRefs(list: HistoryList | null | undefined, step: number, lane?: str
   return now;
 }
 // what a drawn message was last drawn with, so a message whose words are the same and whose
-// refs have come in since (the board's copy of a send, after the page's own) is drawn again
-function refsKey(refs: CardRefs | null | undefined){ return refs ? JSON.stringify(refs) : ""; }
+// refs have come in since (the board's copy of a send, after the page's own), or which names a
+// card renamed since, is drawn again: the refs and the title each card named has now
+function refsKey(refs: CardRefs | null | undefined){
+  return refs ? JSON.stringify([refs, Object.values(refs).map(id => id ? cardTitleNow(id) : null)]) : "";
+}
 // a card's reply drawn into its place with the cards it names, and the refs it was drawn with kept
 // on it (dataset.refs), so a change in them alone can be seen
 function replyDraw(el: { reply: HTMLElement }, b: HostBox | null | undefined, text: string | null | undefined){
@@ -1659,10 +1782,14 @@ function replyDraw(el: { reply: HTMLElement }, b: HostBox | null | undefined, te
   el.reply.dataset.refs = refsKey(refs);
 }
 // the reply on show, drawn again in place when only the cards it names have changed: a card now has
-// a title the reply waited on, or has lost one. an older page of the history showing over it is
-// left alone (histExit draws the live reply again with the refs it has then)
+// a title the reply waited on, or has lost one, or a card it names has been renamed. an older page
+// of the history showing over it is drawn again in place the same way (histFollow), and the live
+// reply is left alone under it (histExit draws it again with the refs it has then)
 function replyRefsFollow(el: { reply: HTMLElement }, b: HostBox){
-  if (hist && hist.id === b.id) return;
+  if (hist && hist.id === b.id){
+    if (el === els[b.id]) histFollow(b.id);
+    return;
+  }
   if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b))) replyDraw(el, b, el.reply.dataset.raw);
 }
 
@@ -4308,12 +4435,22 @@ function dropAnswered(el: Partial<CardParts>, room: (() => void) | null){
 // room is who to tell once the panel's height has changed: the page's own
 // answeredRoomChanged unless the caller names another, and the small card
 // names nobody. a batch whose every message is blank has nothing to show and
-// shows no panel, the way an empty batch does
+// shows no panel, the way an empty batch does. the one change the same reply
+// brings is a card its messages name being renamed, or given a title one waited
+// on: only those messages are drawn again, in place (stackAnswered), and the
+// panel stands as it is
 function syncAnswered(el: Partial<CardParts>, meta: AnsweredMeta | null, room = answeredRoomChanged){
   if (!el || !el.answwrap) return;
   const batch = answeredBatch(meta);
   if (!batch || !batch.some(m => !ANSWERED_BLANK.test(answeredText(m)))){ dropAnswered(el, room); return; }
-  if (el.answ && el.answId === meta!.id) return;
+  const refs = batch.map(m => refsKey(m.refs)).join("\n");
+  if (el.answ && el.answId === meta!.id){
+    if (el.answ.answRefs !== refs){
+      el.answ.answRefs = refs;
+      stackAnswered(el.answ, batch);
+    }
+    return;
+  }
   if (!el.answ){
     el.answ = answeredPanel(room);
     // every message here has been answered by the reply under it, so the panel
@@ -4327,6 +4464,7 @@ function syncAnswered(el: Partial<CardParts>, meta: AnsweredMeta | null, room = 
     el.answwrap.appendChild(el.answ);
   }
   el.answId = meta!.id;
+  el.answ.answRefs = refs;
   fillAnswered(el.answ, batch);
   if (room) room();
 }
@@ -8805,7 +8943,7 @@ function jumpNextYellow(fromId: string | null, opts: { browse?: boolean; hop?: b
 // actual new reply changes the raw, which drops the cached history and snaps
 // the card back to live.
 const histCache: Record<string, Promise<HistoryList>> = {};   // box id -> promise of past agent replies, oldest first, live excluded
-let hist: { id: string; step: number } | null = null;        // {id, step} while an older reply shows; step 1 = one back from live
+let hist: { id: string; step: number; list?: HistoryList } | null = null;        // {id, step, list} while an older reply shows; step 1 = one back from live
 // what a history request that failed answers with. Every caller that only
 // walks the list sees the empty list it always saw, and a caller that has to
 // tell "nothing older" apart from "could not find out" compares against this
@@ -8880,9 +9018,11 @@ async function histStep(id: string | null, dir: number){   // +1 steps older, -1
   const step = Math.min(Math.max(cur + dir, 0), list.length);
   if (step === cur) return;
   if (!step){ histExit(id); return; }
-  hist = { id, step };
+  hist = { id, step, list };
   const el = els[id];
-  el.reply.innerHTML = fmt(list[list.length - step], histRefs(list, step, stateBoxOf(id)?.owner));
+  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  el.reply.innerHTML = fmt(list[list.length - step], refs);
+  el.reply.dataset.refs = refsKey(refs);
   scrollCardTop(el);   // the answer's own scroller back to its top
   // this page's own batch, so an older answer is read with the messages it was
   // actually given and never with the live card's
@@ -8891,6 +9031,21 @@ async function histStep(id: string | null, dir: number){   // +1 steps older, -1
   el.histPos.textContent = (list.length - step + 1) + " of " + (list.length + 1);
   el.histUp.disabled = step >= list.length;
   el.histDown.disabled = false;
+}
+
+// the older page on show, drawn again in place when only the cards it names have changed since it
+// was drawn: a card it names renamed, or given a title it waited on. the messages over it follow
+// the same way (syncAnswered). the page is not stepped, scrolled or marked again
+function histFollow(id: string){
+  const el = els[id];
+  if (!hist || hist.id !== id || !hist.list || !el) return;
+  const { list, step } = hist;
+  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  if ((el.reply.dataset.refs || "") !== refsKey(refs)){
+    el.reply.innerHTML = fmt(list[list.length - step], refs);
+    el.reply.dataset.refs = refsKey(refs);
+  }
+  syncAnswered(el, histAnswered(list, step));
 }
 
 // ---- the list's spinner ----------------------------------------------------------------

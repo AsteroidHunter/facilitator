@@ -1672,6 +1672,7 @@ function setHome(on: boolean){
   if (lastState) renderTabs(lastState);   // no row of the pill's list is the open one while home is up
   magicSync();   // a magic box goes with the board, and comes back with it
   handMadeMoved();
+  if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
@@ -2213,6 +2214,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   snapCard();
   requestAnimationFrame(snapCard);
   magicSync();   // this card's magic box, or none, in place of the last card's
+  cardTrailSaw();   // a step for back and forward (card-logic.js)
 }
 // the arrow keys and a tab switch: the card is shown and its ticket marked,
 // and nothing is selected or read. the card already on screen and selected
@@ -2323,7 +2325,7 @@ function applySelection(state: BoardReading){
   // load and any fallback pick, still lands on a card that was display:none a
   // moment ago and has never been measured. nobody chose it, so it is shown
   // browsed, and nothing on it is read until the reader selects it
-  if (moved){ shownId = selectedId; setBrowsing(true); requestAnimationFrame(snapCard); }
+  if (moved){ shownId = selectedId; setBrowsing(true); requestAnimationFrame(snapCard); cardTrailSaw(); }
 }
 
 function statusOf(b: BoardBox){
@@ -11044,6 +11046,8 @@ function openLinkedCard(id: string){
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
 cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveOwnerIds.has(b.owner!) && (!LOCKED || b.owner === LOCKED));
+// back and forward step through the cards this window has shown, and open each as a link does
+cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
 // nothing opens the sheet unless a mark with this id is put back
 const graphBtn = document.getElementById("graphbtn");

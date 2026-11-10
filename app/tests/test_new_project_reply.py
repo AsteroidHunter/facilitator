@@ -1,6 +1,6 @@
-"""A new project's Omni Ticket #1 starts with a reply saying to write on it,
-which starts the project's agent (server.py: _first_omni_reply, _post_project,
-_create_box_record),
+"""A new project's Omni Ticket #1 starts with a reply that is a greeting and a tip,
+picked at random; writing on the card starts the project's agent (server.py:
+_first_omni_reply, _post_project, _create_box_record),
 driven through the board's own application.
 
   first     the card added with a project holds a greeting and a tip as its reply, full
