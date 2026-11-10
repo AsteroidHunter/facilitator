@@ -217,11 +217,13 @@ approvals in the `release` environment.
    that fails the previous file is put back), then compared again; only then the same for
    the two update files. It makes the pre-release tagged `updates` the first time. A
    failure before the first zip is swapped leaves all four files as they were; a failure
-   after it can leave an update file naming a zip newer than its version, until a later
-   run replaces them.
-5. `cleanup` deletes the staging draft however the run ended, so a failed `feed` cannot be
-   re-run on its own: a new run builds and signs again. Publishing the draft release is a
-   separate, manual step.
+   after it can leave an update file naming a zip newer than its version, until "Re-run
+   failed jobs" runs `feed` again from the same files, skipping each file whose address
+   already serves the build's SHA-256.
+5. `cleanup` deletes the staging draft when `feed` succeeded or did not run (a practice
+   run, or a run that stopped before it); a failed or cancelled `feed` keeps it for a
+   re-run. A later run's `sign` deletes `staging-` drafts older than 14 days. Publishing
+   the draft release is a separate, manual step.
 
 A practice run: "Run workflow" on a branch. The same `check`, `sign` (the first approval)
 and `intel-check`, but the two disk images go to a draft release named
