@@ -253,6 +253,49 @@ class Replace(unittest.TestCase):
             self.go(hub, self.build("1.1.0"))
         self.assertFalse([line for line in hub.log if line.startswith("upload") and line.endswith(".json")])
 
+    def uploads(self, hub):
+        return [line for line in hub.log if line.startswith("upload")]
+
+    def test_a_run_again_after_a_stop_finishes_the_swap_and_skips_what_is_done(self):
+        hub = FakeGitHub()
+        old = self.installed(hub, "1.0.0")
+        new = self.build("1.1.0")
+        hub.corrupt.add(ru.temporary(ZIPS[1]))      # the second zip arrives wrong: the first run stops there
+        with self.assertRaises(ru.Stop):
+            self.go(hub, new)
+        self.assertEqual(hub.assets[hub.by_name(ZIPS[0])][1], (new / ZIPS[0]).read_bytes())   # done
+        self.assertEqual(hub.assets[hub.by_name(FEEDS[0])][1], (old / FEEDS[0]).read_bytes())  # feeds untouched
+        hub.corrupt.clear()
+        hub.log.clear()
+        self.go(hub, new)                            # "Re-run failed jobs": the same files
+        self.assertNotIn(f"upload {ru.temporary(ZIPS[0])}", hub.log)     # the first zip was not sent again
+        for name in ZIPS + FEEDS:
+            self.assertEqual(hub.assets[hub.by_name(name)][1], (new / name).read_bytes(), name)
+        self.assertEqual(sorted(a[0] for a in hub.assets.values()), sorted(ZIPS + FEEDS))
+
+    def test_a_run_again_after_everything_is_done_changes_nothing(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        new = self.build("1.1.0")
+        self.go(hub, new)
+        hub.log.clear()
+        self.go(hub, new)
+        self.assertEqual([l for l in hub.log if l.split()[0] in ("upload", "delete", "rename", "create")], [])
+
+    def test_a_run_again_after_a_stop_between_the_delete_and_the_rename(self):
+        hub = FakeGitHub()
+        self.installed(hub, "1.0.0")
+        new = self.build("1.1.0")
+        self.rename_fails(hub, 99, upload_fails=99)     # nothing can be put back: the zip's name is gone
+        with self.assertRaises(ru.Stop):
+            self.go(hub, new)
+        self.assertIsNone(hub.by_name(ZIPS[0]))
+        hub.rename, hub.upload = type(hub).rename.__get__(hub), type(hub).upload.__get__(hub)
+        self.go(hub, new)
+        for name in ZIPS + FEEDS:
+            self.assertEqual(hub.assets[hub.by_name(name)][1], (new / name).read_bytes(), name)
+        self.assertEqual(sorted(a[0] for a in hub.assets.values()), sorted(ZIPS + FEEDS))
+
     def test_a_late_address_is_waited_for(self):
         hub = FakeGitHub()
         self.installed(hub, "1.0.0")

@@ -143,6 +143,13 @@ jobs:
         with:
           enable-cache: false
 
+      - name: Delete staging drafts that an earlier run left behind
+        # a run whose `feed` failed keeps its draft so that job can be re-run; one
+        # older than 14 days is past any re-run and goes. Only drafts named staging-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/staging.py sweep --repo "$GITHUB_REPOSITORY" --days 14
+
       - name: Install the app's tools
         run: npm --prefix desktop/electron ci --ignore-scripts --no-audit --no-fund
 
@@ -353,8 +360,12 @@ jobs:
             --feed Facilitator-darwin-arm64.json --feed Facilitator-darwin-x64.json
 
   cleanup:
-    # Deletes the staging draft however the run ended
-    if: ${{ always() && needs.sign.outputs.staging != '' }}
+    # Deletes the staging draft once `feed` has succeeded, or when `feed` did not
+    # run (a practice run, or a run that stopped before it: skipped). It keeps the
+    # draft when `feed` failed or was cancelled, so "Re-run failed jobs" can finish
+    # the swap from the same files; `feed` skips what is already in place. An
+    # abandoned draft is swept by a later run's `sign`.
+    if: ${{ always() && needs.sign.outputs.staging != '' && (needs.feed.result == 'success' || needs.feed.result == 'skipped') }}
     needs: [sign, intel-check, feed]
     runs-on: ubuntu-latest
     timeout-minutes: 10

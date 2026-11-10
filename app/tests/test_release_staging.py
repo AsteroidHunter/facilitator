@@ -11,6 +11,7 @@ memory. No network, no gh, no browser.
     python3 -m unittest tests/test_release_staging.py
 """
 
+import datetime
 import importlib.util
 import json
 import shutil
@@ -26,7 +27,7 @@ spec.loader.exec_module(st)
 
 class FakeGh:
     def __init__(self, makes_draft=True):
-        self.releases = {7: {"id": 7, "draft": False, "name": "v1.0.0", "assets": []}}
+        self.releases = {7: {"id": 7, "draft": False, "name": "v1.0.0", "assets": [], "created_at": "2026-01-01T00:00:00Z"}}
         self.next = 100
         self.makes_draft = makes_draft
         self.calls = []
@@ -56,6 +57,8 @@ class FakeGh:
         if "/releases/assets/" in route:
             aid = int(route.rsplit("/", 1)[1])
             return next(a["data"] for r in self.releases.values() for a in r["assets"] if a["id"] == aid)
+        if route.endswith("releases?per_page=100"):
+            return json.dumps(list(self.releases.values())).encode()
         rid = int(route.rsplit("/", 1)[1])
         shown = self.releases[rid]
         return json.dumps({**shown, "assets": [{"id": a["id"], "name": a["name"]} for a in shown["assets"]]}).encode()
@@ -101,6 +104,20 @@ class Staging(unittest.TestCase):
         with self.assertRaises(st.Stop):
             st.delete("o/r", 8, gh=gh)
         self.assertIn(8, gh.releases)
+
+    def test_the_sweep_deletes_only_old_staging_drafts(self):
+        gh = FakeGh()
+        now = datetime.datetime(2026, 11, 30, tzinfo=datetime.timezone.utc)
+        gh.releases.update({
+            20: {"id": 20, "draft": True, "name": "staging-1", "assets": [], "created_at": "2026-11-01T00:00:00Z"},   # old
+            21: {"id": 21, "draft": True, "name": "staging-2", "assets": [], "created_at": "2026-11-28T00:00:00Z"},   # recent
+            22: {"id": 22, "draft": True, "name": "practice-1.0.0-run3", "assets": [], "created_at": "2026-01-01T00:00:00Z"},
+            23: {"id": 23, "draft": False, "name": "staging-3", "assets": [], "created_at": "2026-01-01T00:00:00Z"},
+            24: {"id": 24, "draft": True, "name": "staging-4", "assets": [], "created_at": "2026-01-01T00:00:00Z"},   # old but named
+        })
+        gone = st.sweep("o/r", 14, keep=24, gh=gh, now=now)
+        self.assertEqual(gone, [20])
+        self.assertEqual(sorted(gh.releases), [7, 21, 22, 23, 24])
 
 
 if __name__ == "__main__":

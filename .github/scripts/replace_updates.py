@@ -20,7 +20,10 @@ place:
      into its name at once, then downloaded under that name and compared again;
   3. only after every zip is in place and checked, each feed the same way.
 
-Any failure stops there and leaves the feeds as they were. It does nothing
+Any failure stops there and leaves the feeds as they were. Running it again
+with the same files from any halfway state finishes the swap: a file whose public
+address already serves the build's bytes is skipped, a temporary file left by a
+stopped run is cleared. It does nothing
 when it is not run by a push to a tag (GITHUB_EVENT_NAME), so a practice run
 cannot reach the release the installed apps read. The gh command does the
 talking (GH names another one); nothing is printed but file names.
@@ -140,6 +143,12 @@ def put_in_place(hub, repo, folder, name, sums, sleep):
     """One file: uploaded under a temporary name and checked there, then the old
     one deleted and the new one renamed into its place at once, then checked."""
     temp = temporary(name)
+    try:
+        if sha256(hub.fetch(address(repo, name))) == sums[name]:
+            print(f"already in place: {name}")      # a run that stopped halfway did this one
+            return
+    except Exception:
+        pass
     release = hub.release()
     for asset in release["assets"]:
         if asset["name"] == temp:       # left by a run that stopped

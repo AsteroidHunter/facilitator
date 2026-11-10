@@ -8,6 +8,7 @@ people with write access).
     staging.py upload   --repo OWNER/NAME --id ID FILE...
     staging.py download --repo OWNER/NAME --id ID --dir FOLDER
     staging.py delete   --repo OWNER/NAME --id ID
+    staging.py sweep    --repo OWNER/NAME --days N [--keep ID]
 
 It only ever makes a draft whose name starts with "staging-" and only deletes
 one: a release that is published, or not so named, is refused. The gh command
@@ -16,6 +17,7 @@ own environment and is never read or printed here.
 """
 
 import argparse
+import datetime
 import json
 import os
 import shutil
@@ -80,14 +82,36 @@ def delete(repo, release_id, gh=gh_run):
     gh("api", "-X", "DELETE", f"repos/{repo}/releases/{release_id}")
 
 
+def sweep(repo, days, keep=None, gh=gh_run, now=None):
+    """Delete the staging drafts that a run left behind more than that many days
+    ago (a run that failed in `feed` keeps its draft so it can be re-run, and
+    GitHub offers a re-run for a limited time). Only drafts named staging-...;
+    never the one named by keep. Returns the ids deleted."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    listed = json.loads(gh("api", f"repos/{repo}/releases?per_page=100"))
+    gone = []
+    for found in listed:
+        if found.get("draft") is not True or not str(found.get("name", "")).startswith(PREFIX):
+            continue
+        if keep is not None and str(found["id"]) == str(keep):
+            continue
+        made = datetime.datetime.fromisoformat(found["created_at"].replace("Z", "+00:00"))
+        if now - made > datetime.timedelta(days=days):
+            delete(repo, found["id"], gh=gh)
+            gone.append(found["id"])
+    return gone
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("command", choices=["create", "upload", "download", "delete"])
+    parser.add_argument("command", choices=["create", "upload", "download", "delete", "sweep"])
     parser.add_argument("--repo", required=True)
     parser.add_argument("--sha")
     parser.add_argument("--name")
     parser.add_argument("--id")
     parser.add_argument("--dir")
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--keep")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args(argv)
     try:
@@ -97,6 +121,9 @@ def main(argv=None):
             upload(args.repo, args.id, args.files)
         elif args.command == "download":
             download(args.repo, args.id, args.dir)
+        elif args.command == "sweep":
+            for gone in sweep(args.repo, args.days, args.keep):
+                print(f"deleted the abandoned staging draft {gone}")
         else:
             delete(args.repo, args.id)
     except Stop as stop:
