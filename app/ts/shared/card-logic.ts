@@ -9680,6 +9680,12 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
   root.replaceChildren(head, body);
 
   let current = sections[0], view = "list";
+  // whether the page was last worked with keys or with a pointer: a section opened by a
+  // key shows the focus ring where the focus lands, one opened by a press, a tap or the
+  // page's own script does not
+  let keyed = false;
+  root.addEventListener("keydown", () => { keyed = true; }, true);
+  root.addEventListener("pointerdown", () => { keyed = false; }, true);
   function paint(){
     const detail = narrow.matches && view === "pane";
     root.dataset.view = view;
@@ -9694,6 +9700,8 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
       else s.item.removeAttribute("aria-current");
     }
   }
+  // narrow, the focus goes to the back mark over the section; wide, a focus in the list
+  // goes to the section chosen, so the ring is never on one section while another shows
   function show(id: string){
     const next = sections.find(s => s.id === id);
     if (!next) return;
@@ -9701,7 +9709,9 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
     view = "pane";
     panes.scrollTop = 0;
     paint();
-    if (narrow.matches) back.focus({ preventScroll: true });
+    const held = root.ownerDocument.activeElement;
+    if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
+    else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
   }
   function toList(){
     view = "list";
@@ -9920,7 +9930,9 @@ function textSizeStart(control: HTMLElement | null, win: Window = window){
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
 // page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
-// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// its longest name, so it does not move as the choice changes, and where the page is
+// wide every field of one section is as wide as the longest name of any of them, so
+// they stand as one column. An entry is chosen by a
 // press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
 // Tab, a press anywhere else, a scroll of the page and a resize put the list away with
 // nothing chosen, and an Escape it spends does not reach the page. A choice goes to
@@ -9961,8 +9973,11 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.replaceChildren(...items);
   }
   // under the field, its left edge on the field's, and at least as wide; over it when
-  // there is more room above, and never past the page's edge: a list longer than the
-  // room scrolls
+  // only the room above holds it whole, and never past the page's edge. a list that
+  // neither side holds whole but the page does stands on the page's edge on the side
+  // with more room, over the field only as far as it must, so it shows whole; only a
+  // list longer than the page is cut, to the side with more room, and scrolls, the edge
+  // it can still scroll past fading out (edges)
   const EDGE = 8, GAP = 4;
   function place(host: HTMLElement){
     const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
@@ -9971,15 +9986,36 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.style.minWidth = b.width + "px";
     list.style.maxHeight = "";
     const tall = list.offsetHeight, wide = list.offsetWidth;
-    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
-    const down = tall <= below || below >= above;
-    const fits = Math.min(tall, down ? below : above);
+    const first = room.top + EDGE, last = room.bottom - EDGE;
+    const below = last - (b.bottom + GAP), above = b.top - GAP - first;
+    let top = b.bottom + GAP, fits = tall;
+    if (tall > below){
+      if (tall <= above) top = b.top - GAP - tall;
+      else if (tall <= last - first) top = below >= above ? last - tall : first;
+      else if (below >= above) fits = below;
+      else { fits = above; top = b.top - GAP - above; }
+    }
     if (fits < tall) list.style.maxHeight = fits + "px";
-    const top = down ? b.bottom + GAP : b.top - GAP - fits;
     const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
     // from the parent's padding edge, inside its border
     list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
     list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  // a list that scrolls is marked at each edge it can still scroll past (data-up,
+  // data-down), where its entries fade out into its white (.setpicklist in
+  // card-tokens.css), so the cut reads as more to come
+  function edges(){
+    list.toggleAttribute("data-up", list.scrollTop > 0);
+    list.toggleAttribute("data-down", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  }
+  list.addEventListener("scroll", edges);
+  // the entry the focus is on is kept in view, clear of the fades
+  const FADE = 22;
+  function reveal(item: HTMLElement){
+    const over = list.clientHeight < list.scrollHeight ? FADE : 0;
+    if (item.offsetTop - over < list.scrollTop) list.scrollTop = item.offsetTop - over;
+    else if (item.offsetTop + item.offsetHeight + over > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight + over - list.clientHeight;
   }
   function openList(){
     if (open || !entries.length) return;
@@ -9988,6 +10024,9 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     host.appendChild(list);
     button.setAttribute("aria-expanded", "true");
     place(host);
+    list.scrollTop = 0;
+    reveal(items[at()]);
+    edges();
     items[at()].focus({ preventScroll: true });
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("scroll", scrolled, true);
@@ -10029,6 +10068,7 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
       e.stopPropagation();
       const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
       items[next].focus({ preventScroll: true });
+      reveal(items[next]);
     } else if (e.key === "Escape" && !imeKey(e)){
       e.preventDefault();
       e.stopPropagation();
