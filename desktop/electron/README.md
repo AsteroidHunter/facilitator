@@ -215,10 +215,13 @@ approvals in the `release` environment.
    SHA-256, the old zip deleted and the new one renamed into its name at once (the rename
    is retried; if it still fails the new file is uploaded under the name directly, and if
    that fails the previous file is put back), then compared again; only then the same for
-   the two update files. It makes the pre-release tagged `updates` the first time. Any
-   failure stops with the update files untouched.
-5. `cleanup` deletes the staging draft however the run ended. Publishing the draft release
-   is a separate, manual step.
+   the two update files. It makes the pre-release tagged `updates` the first time. A
+   failure before the first zip is swapped leaves all four files as they were; a failure
+   after it can leave an update file naming a zip newer than its version, until a later
+   run replaces them.
+5. `cleanup` deletes the staging draft however the run ended, so a failed `feed` cannot be
+   re-run on its own: a new run builds and signs again. Publishing the draft release is a
+   separate, manual step.
 
 A practice run: "Run workflow" on a branch. The same `check`, `sign` (the first approval)
 and `intel-check`, but the two disk images go to a draft release named
@@ -260,8 +263,8 @@ soon as an upload finishes (the script retries 8 times, 5 seconds apart); `gh re
 create --draft --target` with a tag that does not exist; the release asset rename keeping
 the file's content type; the repository's name in `app/release-feed.json` matching
 `GITHUB_REPOSITORY` in case; and the hardened runtime running the app (phase 2's deferred
-app run). The workflow's syntax was checked by reading and by loading it as YAML only,
-since `actionlint` is not installed here.
+app run). `actionlint`, with `shellcheck`, finds nothing in the workflow but the
+intended word splitting of the keychain list.
 
 ### A stand-in identity for tests
 
