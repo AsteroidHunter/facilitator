@@ -14,7 +14,8 @@
 //   others    a card of the same lane with a message waiting, which its agent
 //             is not writing on, shows none
 //   reply     the reply landing takes them away on both pages, and words after
-//             it bring none back
+//             it bring none back, nor does a word under that claim coming late,
+//             once the card is claimed again
 //   gap       with no word more, they go a short while after the last one
 //   motion    a reader who asked for less motion has them stand still
 //
@@ -36,37 +37,58 @@ async function call(who: "agent" | "person", method: string, route: string, body
   return { status: answer.status, body: await answer.json().catch(() => null) };
 }
 
-// a card the lane's agent holds: the person's words on it, claimed and confirmed
-async function held(title: string, words: string): Promise<string> {
+// a card the lane's agent holds: the person's words on it, claimed and confirmed;
+// answers the card and the claim's receipt
+async function held(title: string, words: string): Promise<{ id: string; ack: string }> {
   const id = (await call("agent", "POST", "/create?owner=" + LANE, title)).body.id;
   assert.equal((await call("person", "POST", "/send?box=" + id, words)).status, 200);
-  await claim(id);
-  return id;
+  return { id, ack: await claim(id) };
 }
-// the lane's next claims taken until it is handed id; a card ahead of it is answered
-async function claim(id: string){
+// the lane's next claims taken until it is handed id, whose receipt is answered; a card
+// ahead of it is answered
+async function claim(id: string): Promise<string> {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline){
     const got = (await call("agent", "GET", `/wait?owner=${LANE}&agent=opus&timeout=10`)).body;
     if (!got || !got.box) continue;
     assert.equal((await call("agent", "POST", `/ack?owner=${LANE}&token=${got.ack}`)).status, 200);
-    if (got.box === id) return;
+    if (got.box === id) return got.ack;
     assert.equal((await call("agent", "POST", "/reply?box=" + got.box, "Answered.")).status, 200);
   }
   throw new Error("the lane was never handed " + id);
 }
 
-// the operator's word that the agent is writing, about every 700 ms until stopped
-function writing(id: string){
+// the operator's word that the agent is writing under the claim ack, about every 700 ms
+function writing(id: string, ack: string){
   let on = true;
   const said: number[] = [];
   const loop = (async () => {
     while (on){
-      said.push((await call("agent", "POST", "/agent-typing?box=" + id)).status);
+      said.push(await typed(id, ack));
       await settle(700);
     }
   })();
   return async () => { on = false; await loop; return said; };
+}
+async function typed(id: string, ack: string): Promise<number> {
+  return (await call("agent", "POST", `/agent-typing?box=${id}&claim=${ack}`)).status;
+}
+
+// every page at once, so a short showing of the dots on one is not missed while another is waited for
+function onEvery(pages: readonly (readonly [string, any])[], fn: () => boolean, what: string, timeout = 8000){
+  return Promise.all(pages.map(([name, page]) => until(page, fn, name + ": " + what, timeout)));
+}
+// the seat standing still: the newest bubble carries its word, and no two bubbles are joining,
+// so a page that is still taking a message in, or joining two bubbles, is waited for
+function settled(page: any, id: string, what: string){
+  return until(page, (cardId: string) => {
+    const wrap = document.querySelector(`#box-${cardId} .sentwrap`);
+    const bubbles = wrap ? [...wrap.children].filter(n => n.classList.contains("answered")) : [];
+    const last = bubbles[bubbles.length - 1];
+    return !!last && /Delivered|Read/.test(getComputedStyle(last, "::after").content) &&
+      !wrap!.querySelector(".sentgoo, .sentmorph, .sentflight") &&
+      !document.querySelector(".sentmorph");
+  }, what + ": the seat to stand still", 15000, id);
 }
 
 // the card's seat as it stands on screen
@@ -128,7 +150,7 @@ after(async () => { await fixture.stop(); });
 
 test("the dots on the Mac board and the phone, from the first word to the reply", async t => {
   await clearLane();
-  const id = await held("Typing dots", "Can you look at how the cards line up?");
+  const { id, ack } = await held("Typing dots", "Can you look at how the cards line up?");
   // another card of the lane, with the person's words waiting, which nobody is writing on
   const other = (await call("agent", "POST", "/create?owner=" + LANE, "Waiting card")).body.id;
   assert.equal((await call("person", "POST", "/send?box=" + other, "This one waits its turn")).status, 200);
@@ -143,13 +165,13 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
     for (const [name, page] of pages){
       await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentwrap .answered`),
                   name + ": the person's message to stand at the card's foot", 15000, id);
-      await settle(900);   // the word under the bubble comes in on its own run
+      await settled(page, id, name);   // the word under the bubble comes in on its own run
       before[name] = await seat(page, id);
       assert.equal(before[name].dots, null, name + ": dots before any word");
     }
 
     // placed: the first words
-    stop = writing(id);
+    stop = writing(id, ack);
     const shown: Record<string, any> = {};
     for (const [name, page] of pages){
       await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentdots`),
@@ -192,7 +214,7 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
         const text = document.querySelector(`#box-${cardId} .sentwrap`)!.textContent || "";
         return text.includes("Also the title row") && text.includes("And the spacing under it, please");
       }, name + ": both later messages to stand at the foot", 15000, id);
-      await settle(1500);   // the later bubbles' words come in and they join
+      await settled(page, id, name);   // the later bubbles' words come in and they join
       const at = await seat(page, id);
       standing(at, name + " after two more sends");
       same(at.dots, shown[name].dots, name + ": the dots moved after the sends");
@@ -204,8 +226,7 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
 
     // reply: the answer lands, and words after it bring nothing back
     assert.equal((await call("agent", "POST", "/reply?box=" + id, "The cards line up now.")).status, 200);
-    for (const [name, page] of pages)
-      await until(page, () => !document.querySelector(".sentdots"), name + ": the dots to go with the reply", 8000);
+    await onEvery(pages, () => !document.querySelector(".sentdots"), "the dots to go with the reply");
     await settle(2500);
     const said = await stop();
     stop = null;
@@ -218,24 +239,27 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
     await shot(mac.page, "agent-typing-mac-3");
     await shot(phone.page, "agent-typing-phone-3");
 
-    // gap: one word, then none
+    // late: the card claimed again, and the old claim's word coming a second late shows nothing
     assert.equal((await call("person", "POST", "/send?box=" + id, "One more thing")).status, 200);
-    await claim(id);
-    assert.equal((await call("agent", "POST", "/agent-typing?box=" + id)).status, 200);
+    const again = await claim(id);
+    assert.equal(await typed(id, ack), 409, "a word under the claim the reply ended was taken");
+    await settle(1500);
+    for (const [name, page] of pages) assert.equal((await seat(page, id)).dots, null, name + ": a late word brought the dots back");
+
+    // gap: one word, then none
+    assert.equal(await typed(id, again), 200);
     const from = Date.now();
-    for (const [name, page] of pages)
-      await until(page, () => !!document.querySelector(".sentdots"), name + ": the dots for one word", 8000);
-    for (const [name, page] of pages)
-      await until(page, () => !document.querySelector(".sentdots"), name + ": the dots to go after the last word", 8000);
+    await onEvery(pages, () => !!document.querySelector(".sentdots"), "the dots for one word");
+    await onEvery(pages, () => !document.querySelector(".sentdots"), "the dots to go after the last word");
     const gone = (Date.now() - from) / 1000;
     t.diagnostic("the dots went " + gone.toFixed(1) + " s after the one word");
     assert.ok(gone >= 1.5 && gone <= 5.5, "the dots went " + gone + " s after the last word");
 
     // motion: a reader who asked for less
     for (const [, page] of pages) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-    stop = writing(id);
+    stop = writing(id, again);
+    await onEvery(pages, () => !!document.querySelector(".sentdots"), "the dots, with less motion");
     for (const [name, page] of pages){
-      await until(page, () => !!document.querySelector(".sentdots"), name + ": the dots, with less motion", 8000);
       const at = await seat(page, id);
       standing(at, name + " with less motion");
       assert.equal(at.dots.animation, "none", name + ": the dots blink for a reader who asked for less motion");
