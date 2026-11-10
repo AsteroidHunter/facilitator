@@ -34,7 +34,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = Path(tempfile.mkdtemp(prefix="new-project-reply-logs-"))
 
-TIP = "Pro-tip: **Command + T** is the niftiest way to create a new card!"
+TIPS = (
+    "Pro-tip: **Command + T** is the niftiest way to create a new card!",
+    "Pro-tip: **Left and Right arrows** take you to the previous or next card.",
+    "Pro-tip: **Command + 1 to 9** jumps straight to any of your open projects.",
+    "Pro-tip: **Control + Shift + Backspace** marks a card Done, even while you type.",
+    "Pro-tip: **Control + Shift + Enter** sends your message and jumps to the card that has waited longest.",
+)
 GREETINGS = (
     "So, what is {name} all about?",
     "Hi, how can I help you today?",
@@ -42,8 +48,8 @@ GREETINGS = (
     "A fresh project. Where would you like to start?",
     "Hello! Tell me about {name}, and we can get going.",
 )
-# a card's reply is its greeting, a blank line and the pro-tip
-SHAPE = re.compile(r"\A(?P<greeting>[^\n]+)\n\n" + re.escape(TIP) + r"\Z")
+# a card's reply is its greeting, a blank line and one pro-tip
+SHAPE = re.compile(r"\A(?P<greeting>[^\n]+)\n\n" + "(?P<tip>" + "|".join(re.escape(t) for t in TIPS) + r")\Z")
 
 
 def starts_like_first_reply(text, name):
@@ -164,26 +170,30 @@ class NewProjectReply(unittest.TestCase):
         self.restart()
         self.assertEqual(self.board_lane(lane)[0]["replyFull"], steps)
 
-    def test_every_greeting_can_be_picked_and_the_tip_is_exact(self):
-        self.assertEqual(S.FIRST_OMNI_TIP, TIP)
+    def test_every_greeting_and_every_tip_can_be_picked(self):
+        self.assertEqual(S.FIRST_OMNI_TIPS, TIPS)
         self.assertEqual(S.FIRST_OMNI_GREETINGS, GREETINGS)
         for n, greeting in enumerate(GREETINGS):
-            got = S._first_omni_reply("Atlas", pick=lambda pool, n=n: pool[n])
-            self.assertEqual(got, greeting.replace("{name}", "Atlas") + "\n\n" + TIP)
-            self.assertNotIn("{", got)
+            for m, tip in enumerate(TIPS):
+                got = S._first_omni_reply("Atlas", pick=lambda pool, n=n: pool[n],
+                                          pick_tip=lambda pool, m=m: pool[m])
+                self.assertEqual(got, greeting.replace("{name}", "Atlas") + "\n\n" + tip)
+                self.assertNotIn("{", got)
+        for tip in TIPS:
+            self.assertTrue(tip.startswith("Pro-tip: **") and "—" not in tip and not tip.endswith("..."))
 
-    def test_the_random_pick_stays_among_the_five(self):
-        seen = {S._first_omni_reply("Atlas") for _ in range(400)}
-        self.assertEqual(seen, {g.replace("{name}", "Atlas") + "\n\n" + TIP for g in GREETINGS})
+    def test_the_random_picks_stay_among_the_five_and_five(self):
+        seen = {S._first_omni_reply("Atlas") for _ in range(2000)}
+        self.assertEqual(seen, {g.replace("{name}", "Atlas") + "\n\n" + t for g in GREETINGS for t in TIPS})
 
     def test_a_project_with_no_usable_name_gets_no_greeting_that_needs_one(self):
         free = [g for g in GREETINGS if "{name}" not in g]
         for name in ("", "   ", None):
             for n in range(len(free)):
-                got = S._first_omni_reply(name, pick=lambda pool, n=n: pool[n])
-                self.assertEqual(got, free[n] + "\n\n" + TIP)
-            seen = {S._first_omni_reply(name) for _ in range(200)}
-            self.assertEqual(seen, {g + "\n\n" + TIP for g in free})
+                got = S._first_omni_reply(name, pick=lambda pool, n=n: pool[n], pick_tip=lambda pool: pool[0])
+                self.assertEqual(got, free[n] + "\n\n" + TIPS[0])
+            seen = {S._first_omni_reply(name) for _ in range(500)}
+            self.assertEqual(seen, {g + "\n\n" + t for g in free for t in TIPS})
 
     def test_a_later_omni_card_starts_empty(self):
         lane = self.add_project("newer")

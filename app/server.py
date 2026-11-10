@@ -13499,7 +13499,8 @@ def _post_project_route(q: Query, text: str):
 
 
 # the starting reply on a new project's Omni Ticket #1, shown as markdown like
-# any reply: one greeting picked at random, a blank line, and a pro-tip. only
+# any reply: one greeting and one pro-tip, each picked at random, with a
+# blank line between. only
 # _post_project gives it; Omni cards made later start empty. {name} is the
 # project's name as the board shows it; a greeting with no {name} needs none
 FIRST_OMNI_GREETINGS = (
@@ -13509,16 +13510,22 @@ FIRST_OMNI_GREETINGS = (
     "A fresh project. Where would you like to start?",
     "Hello! Tell me about {name}, and we can get going.",
 )
-FIRST_OMNI_TIP = "Pro-tip: **Command + T** is the niftiest way to create a new card!"
+FIRST_OMNI_TIPS = (
+    "Pro-tip: **Command + T** is the niftiest way to create a new card!",
+    "Pro-tip: **Left and Right arrows** take you to the previous or next card.",
+    "Pro-tip: **Command + 1 to 9** jumps straight to any of your open projects.",
+    "Pro-tip: **Control + Shift + Backspace** marks a card Done, even while you type.",
+    "Pro-tip: **Control + Shift + Enter** sends your message and jumps to the card that has waited longest.",
+)
 
 
-def _first_omni_reply(name: str, pick=random.choice) -> str:
-    """The starting reply: pick(list) chooses the greeting, so a test can
-    choose each one. A project with no usable name is only given a greeting
+def _first_omni_reply(name: str, pick=random.choice, pick_tip=random.choice) -> str:
+    """The starting reply: pick(list) chooses the greeting and pick_tip(list)
+    the tip, each on its own, so a test can choose each one. A project with no usable name is only given a greeting
     that does not use it."""
     name = name.strip() if isinstance(name, str) else ""
     pool = [g for g in FIRST_OMNI_GREETINGS if name or "{name}" not in g]
-    return pick(pool).replace("{name}", name) + "\n\n" + FIRST_OMNI_TIP
+    return pick(pool).replace("{name}", name) + "\n\n" + pick_tip(FIRST_OMNI_TIPS)
 
 
 def _post_project(q: Query, text: str, found: dict | None = None, sample: bool = False):
