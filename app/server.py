@@ -15534,7 +15534,8 @@ def _post_update_later(q: Query, _):
 # new pin after an update, a board moved into the app, a download cut short), it
 # downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
 # until it is there. Each of its polls says how that stands (operator_link.setup_of),
-# and every reading carries it as setup while the operator is connected: {run, state:
+# and every reading carries it as setup while the operator is connected: {by, the
+# operator's own mark, which a run of an operator that replaced it differs by, run, state:
 # running, ready or failed, now: the copy downloading now or null, items: [{agent,
 # state}], done and total: bytes across all of them, total null when it cannot be
 # told, and for a failed run failed, the first copy that failed, and why: network,

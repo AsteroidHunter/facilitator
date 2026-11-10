@@ -1500,22 +1500,24 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 }
 
 /* ---- the downloads the agents wait on (setupView in card-logic.js) ----------
-   the update's progress view as one calm surface: the board's paper laid nearly
-   opaque over a deep blur, so nothing of the board, its white card column
-   included, reads through it, while the copies download and when a run failed
-   alike; in its middle the line in the update's stage words' type, centred and
-   balanced over as many lines as it needs, and the update's bar under it as
-   wide as the line, never narrower than 240px nor wider than 520px or the screen
-   less its margins. a run that failed has the update's glass box on the same
-   surface, Try again on the glass pill. each page sets where the cover stands
-   among its own layers (#setupcover in index.html and m.html) */
+   the update's progress view as one calm surface: the board's own paper, opaque,
+   so nothing of the board shows through it, while the copies download and when a
+   run failed alike; in its middle the line in the update's stage words' type,
+   centred and balanced over as many lines as it needs, and the update's bar under
+   it. the two share one width for the whole run, chosen from the space and not
+   from the line, so the bar never changes width as the line does: 480px where
+   there is room, else the screen less 60px each side, which on a phone is about
+   as wide as the line's wrapped lines. at ready the bar reads full at once (full).
+   a run that failed has the update's glass box on the same surface, Try again on
+   the glass pill. each page sets where the cover stands among its own layers
+   (#setupcover in index.html and m.html) */
 .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{
-  background-color:color-mix(in srgb, var(--paper) 94%, transparent);
-  backdrop-filter:blur(28px) saturate(120%); -webkit-backdrop-filter:blur(28px) saturate(120%);
-  transition:background-color .26s ease, backdrop-filter .26s ease, visibility 0s}
-.su-veil .su-work{align-items:stretch; width:max-content; min-width:240px; max-width:min(520px, calc(100vw - 48px))}
-.su-veil .su-work .up-bar{width:auto}
-.su-words{display:block; text-align:center; text-wrap:balance; overflow-wrap:break-word}
+  background-color:var(--paper); backdrop-filter:none; -webkit-backdrop-filter:none;
+  transition:background-color .26s ease, visibility 0s}
+.su-veil .su-work{align-items:center; width:min(480px, calc(100vw - 120px))}
+.su-veil .su-work .up-bar{width:100%}
+.su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
+.su-veil.full .up-fill{transition:none}
 @media (prefers-reduced-motion: reduce){
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
 }

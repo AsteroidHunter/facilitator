@@ -41,8 +41,13 @@ function fakeDocument() {
   doc.createElement = tag => {
     const classes = new Set<string>(), on: Record<string, (event: SetupViewFakeEvent) => void> = {}, kids: SetupViewFakeElement[] = [];
     const el: SetupViewFakeElement = {
-      tag, kids, on, parent: null, id: "", type: "", tabIndex: 0, dataset: {}, style: {}, attrs: {}, hidden: false,
-      isConnected: true, textContent: "",
+      tag, tagName: tag.toUpperCase(), inert: false, kids, on, parent: null, id: "", type: "", tabIndex: 0, dataset: {},
+      style: {}, attrs: {}, hidden: false, isConnected: true, textContent: "",
+      get children() { return kids; },
+      hasAttribute(k) {
+        const data = /^data-(.+)$/.exec(k);
+        return k in el.attrs || (!!data && data[1].replace(/-(.)/g, (_, c: string) => c.toUpperCase()) in el.dataset);
+      },
       set className(v) { classes.clear(); for (const c of String(v).split(/\s+/)) if (c) classes.add(c); },
       get className() { return [...classes].join(" "); },
       classList: {
@@ -91,7 +96,7 @@ function harness(source = LOGIC): SetupViewHarness {
   const [words, bar] = work.kids;
   const settle = () => new Promise<void>(done => setImmediate(done));
   return {
-    context, document, windowListeners, view, veil, box, work, words, bar, fill: bar.kids[0], title, why,
+    context, document, host, windowListeners, view, veil, box, work, words, bar, fill: bar.kids[0], title, why,
     close, again, asked: () => asked, refreshed: () => refreshed, spinners: () => spinners, settle,
     answerAgain: async status => { answer!(status); await settle(); },
     async pass(ms) {
@@ -185,13 +190,46 @@ test("the cover goes up over the board with no spinner, its line changing as the
   h.view.see({ ...ready(4), items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "ready" }] }, false);
   assert.equal(h.view.mode(), "done");
   assert.equal(h.fill.style.transform, "scaleX(1)");
+  assert.ok(h.veil.classList.contains("full"), "the bar glides to full, so it reads short at ready");
   assert.equal(plain(h.words.textContent), "Facilitator's copies of Claude Code and Codex are ready.");
   await h.pass(1199);
   assert.equal(h.view.mode(), "done");
   await h.pass(1);
   assert.equal(h.view.mode(), "shut");
   assert.equal(h.veil.classList.contains("open"), false);
+  assert.equal(h.veil.classList.contains("full"), false);
   assert.equal(h.document.activeElement, focusedBefore);
+});
+
+test("a run of an operator that replaced another is a new run, its bar from its own start", () => {
+  const h = harness();
+  h.view.see(running({ by: "aaaaaaaa", run: 1, done: 800 }), false);
+  assert.equal(h.fill.style.transform, "scaleX(0.8)");
+  h.view.see(running({ by: "bbbbbbbb", run: 1, done: 100 }), false);
+  assert.equal(h.fill.style.transform, "scaleX(0.1)", "the new operator's run kept the old one's bar");
+  h.view.see(running({ by: "bbbbbbbb", run: 1, done: 50 }), false);
+  assert.equal(h.fill.style.transform, "scaleX(0.1)", "the bar moved back within one run");
+});
+
+test("the board under it is inert while it shows, and given back exactly as it was", () => {
+  const h = harness();
+  const main = h.document.createElement("main"), aside = h.document.createElement("aside");
+  const script = h.document.createElement("script");
+  aside.inert = true;
+  h.host.append(main, aside, script);
+  h.view.see(running(), false);
+  assert.equal(main.inert, true, "the board under the cover can still be pressed");
+  assert.equal(h.veil.inert, false);
+  assert.equal(script.inert, false);
+  h.view.see(null, false);
+  assert.equal(main.inert, false, "the board stayed inert after the cover went");
+  assert.equal(aside.inert, true, "what was inert before was changed");
+  // the Mac's phone view takes the window while the cover shows: it keeps what it found
+  h.view.see(running(), false);
+  main.dataset.phoneInert = "1";
+  h.view.see(running(), true);
+  assert.equal(main.inert, true, "the phone view's own inert was taken off");
+  assert.equal(main.dataset.phoneInert, "0", "the phone view would give back the cover's inert");
 });
 
 test("a page that opens while a run is half way shows it as it stands", () => {
@@ -367,16 +405,17 @@ test("a press anywhere on the cover keeps the focus on it", () => {
   assert.equal(h.document.activeElement, h.again);
 });
 
-test("one calm surface in both views, the bar as wide as the line, and nothing glides for reduced motion", () => {
+test("one opaque surface in both views, one bar width for the run, and nothing glides for reduced motion", () => {
   const rule = (selector: string) => {
     const at = TOKENS.indexOf(selector + "{");
     assert.ok(at >= 0, "no rule for " + selector);
     return TOKENS.slice(at, TOKENS.indexOf("}", at));
   };
   const surface = rule(".sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost");
-  assert.match(surface, /background-color:color-mix\(in srgb, var\(--paper\) 94%, transparent\)/);
-  assert.match(surface, /backdrop-filter:blur\(28px\)/);
-  assert.match(rule(".su-veil .su-work"), /width:max-content; min-width:240px; max-width:min\(520px, calc\(100vw - 48px\)\)/);
+  assert.match(surface, /background-color:var\(--paper\); backdrop-filter:none/, "the board shows through the cover");
+  assert.match(rule(".su-veil .su-work"), /width:min\(480px, calc\(100vw - 120px\)\)/, "the bar's width follows the line");
+  assert.match(rule(".su-veil .su-work .up-bar"), /width:100%/);
+  assert.match(rule(".su-veil.full .up-fill"), /transition:none/);
   assert.match(rule(".su-words"), /text-wrap:balance/);
   const calm = TOKENS.slice(TOKENS.indexOf("@media (prefers-reduced-motion: reduce){\n  .sp-veil.up-veil.su-veil.open"));
   assert.match(calm.slice(0, 200), /transition-duration:0s/);

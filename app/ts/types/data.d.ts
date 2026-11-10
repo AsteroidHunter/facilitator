@@ -162,11 +162,12 @@ interface SetupItem {
   state: "waiting" | "downloading" | "ready" | "failed";
 }
 // the downloads the agents wait on, on every reading while this Mac's operator says
-// there are some (_setup_reading): the run, how it stands, the copy downloading now,
+// there are some (_setup_reading): the operator's own mark and the run, how it stands, the copy downloading now,
 // every copy it brings, the bytes brought and to bring (total null when that cannot
 // be told), and for a failed run the first copy that failed and why; again while the
 // person's ask to try again waits for the operator
 interface SetupReading {
+  by?: string;
   run: number;
   state: "running" | "ready" | "failed";
   now: string | null;

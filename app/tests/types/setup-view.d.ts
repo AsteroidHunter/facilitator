@@ -4,6 +4,10 @@
 // one to drive it, with the listeners it was given, one by event
 interface SetupViewFakeElement {
   tag: string;
+  tagName: string;
+  inert: boolean;
+  readonly children: SetupViewFakeElement[];
+  hasAttribute(name: string): boolean;
   id: string;
   type: string;
   tabIndex: number;
@@ -59,6 +63,7 @@ interface SetupViewTimer {
 interface SetupViewHarness {
   context: import("node:vm").Context;
   document: SetupViewFakeDocument;
+  host: SetupViewFakeElement;
   windowListeners: Record<string, (event: SetupViewFakeEvent) => void>;
   view: any;
   veil: SetupViewFakeElement;

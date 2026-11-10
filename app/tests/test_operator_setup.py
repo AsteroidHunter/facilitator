@@ -285,7 +285,11 @@ class Run(unittest.TestCase):
         agents.write_chosen(self.folder, {"claude": claude, "codex": codex})
 
     def report(self):
-        return self.lanes.downloads_report()
+        """The report without the operator's own mark, which is checked on its own."""
+        told = self.lanes.downloads_report()
+        if told is not None:
+            self.assertRegex(told.pop("by"), r"^[0-9a-f]{16}$")
+        return told
 
     def test_each_missing_copy_is_set_out_in_order_and_told_as_it_goes(self):
         self.answer(True, True)
@@ -355,6 +359,15 @@ class Run(unittest.TestCase):
         self.fail = {}
         self.lanes.finish_installs().join(20)           # the person's Try again
         self.assertEqual((self.report()["run"], self.report()["state"]), (3, "ready"))
+
+    def test_a_replaced_operators_runs_are_told_apart_by_its_own_mark(self):
+        first, second = agents.Downloads(), agents.Downloads()
+        for downloads in (first, second):
+            downloads.start(["claude"])
+        a, b = first.report(), second.report()
+        self.assertEqual((a["run"], b["run"]), (1, 1))        # both number their runs from 1
+        self.assertNotEqual(a["by"], b["by"])
+        self.assertEqual(operator_link.setup_of(a)["by"], a["by"])
 
     def test_the_bytes_never_pass_what_a_copy_is_to_bring_or_go_back(self):
         downloads = agents.Downloads()
@@ -427,9 +440,9 @@ class Poll(unittest.TestCase):
 
 # ---- the board's side ---------------------------------------------------------------------
 
-RUNNING = {"run": 2, "state": "running", "now": "codex", "done": 10, "total": 40,
+RUNNING = {"by": "0a1b2c3d4e5f6071", "run": 2, "state": "running", "now": "codex", "done": 10, "total": 40,
            "items": [{"agent": "claude", "state": "ready"}, {"agent": "codex", "state": "downloading"}]}
-FAILED = {"run": 2, "state": "failed", "now": None, "done": 10, "total": 40, "failed": "codex", "why": "disk",
+FAILED = {"by": "0a1b2c3d4e5f6071", "run": 2, "state": "failed", "now": None, "done": 10, "total": 40, "failed": "codex", "why": "disk",
           "items": [{"agent": "claude", "state": "ready"}, {"agent": "codex", "state": "failed"}]}
 
 
@@ -452,6 +465,7 @@ class Board(unittest.TestCase):
         self.assertEqual(operator_link.setup_of(dict(RUNNING, extra="dropped")), RUNNING)
         self.assertEqual(operator_link.setup_of(FAILED), FAILED)
         bad = [None, "running", dict(RUNNING, run=True), dict(RUNNING, run=0), dict(RUNNING, state="paused"),
+               {k: v for k, v in RUNNING.items() if k != "by"}, dict(RUNNING, by="not a mark"), dict(RUNNING, by=7),
                dict(RUNNING, items=[]), dict(RUNNING, items=[{"agent": "gemini", "state": "waiting"}]),
                dict(RUNNING, items=[{"agent": "codex", "state": "waiting"}] * 2),
                dict(RUNNING, items=[{"agent": "codex", "state": "half"}]), dict(RUNNING, done=50),

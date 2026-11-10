@@ -11687,6 +11687,10 @@ const SETUP_WHY = {
 // how a line names a copy, as setup's lines name it (agents.copy_of)
 function setupCopy(agent){ return "Facilitator's copy of " + (SETUP_LABELS[agent] || agent); }
 
+// which run a reading's setup is of: its number and the mark of the operator that
+// runs it, since an operator that replaced another numbers its runs from 1 again
+function setupRun(setup){ return (setup.by || "") + "/" + setup.run; }
+
 // whether a reading's setup names a run the cover is for, of the shape server.py sends
 function setupLive(setup){
   return !!setup && typeof setup === "object" && typeof setup.run === "number" && Array.isArray(setup.items) &&
@@ -11769,14 +11773,45 @@ function setupView(host, opts){
 
   // shut, work (the copies downloading, or trying again), told (a failed run, its
   // box) or done (all there: the full bar and the ready line, before the cover goes)
-  let mode = "shut", run = 0, best = 0, trying = 0, timer = 0, waited = 0, last = null;
+  // run and trying are runs as setupRun names them, "" for none
+  let mode = "shut", run = "", best = 0, trying = "", timer = 0, waited = 0, last = null;
   let back = null, guarding = false;
   const putAway = new Set();   // the failed runs the person closed (SETUP_MAY_CLOSE)
+  // everything beside the cover in host is inert while it shows, so no screen reader
+  // or key can press the board under it, and given back exactly as it was after:
+  // what was inert already is left alone, and what came in while the cover showed
+  // is made inert too. the Mac's phone view, which makes the same siblings inert
+  // while it holds the window and keeps what it found (data-phone-inert), is told
+  // they were not inert, for the cover gives way to it and leaves them to it
+  const benched = new Set();
+  const bench1 = (el) => {
+    const one = el;
+    if (one === veil || one.tagName === "SCRIPT" || one.inert) return;
+    one.inert = true;
+    benched.add(one);
+  };
+  const arrivals = typeof MutationObserver === "function"
+    ? new MutationObserver(found => { for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.parentNode === host && n.nodeType === 1) bench1(n); })
+    : null;
+  function bench(on){
+    if (on){
+      for (const el of Array.from(host.children)) bench1(el);
+      if (arrivals) arrivals.observe(host, { childList: true });
+      return;
+    }
+    if (arrivals) arrivals.disconnect();
+    for (const el of benched){
+      if (el.hasAttribute("data-phone-inert")) el.dataset.phoneInert = "0";
+      else el.inert = false;
+    }
+    benched.clear();
+  }
   function show(){
     if (veil.classList.contains("open")) return;
     back = document.activeElement;
     veil.classList.add("open");
     veil.setAttribute("aria-hidden", "false");
+    bench(true);
   }
   // where the focus belongs: Try again on the failure, else the work
   function home(){ return mode === "told" ? again : work; }
@@ -11788,9 +11823,10 @@ function setupView(host, opts){
     mode = "shut";
     clearTimeout(timer);
     clearTimeout(waited);
-    trying = 0;
-    veil.classList.remove("open", "frost");
+    trying = "";
+    veil.classList.remove("open", "frost", "full");
     veil.setAttribute("aria-hidden", "true");
+    bench(false);
     const to = back;
     back = null;
     if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
@@ -11809,6 +11845,7 @@ function setupView(host, opts){
     clearTimeout(timer);
     show();
     veil.classList.add("frost");
+    veil.classList.remove("full");
     say(line);
     if (setup) best = Math.max(best, setupFill(setup));
     fillTo(best);
@@ -11819,18 +11856,20 @@ function setupView(host, opts){
     mode = "told";
     clearTimeout(timer);
     clearTimeout(waited);
-    trying = 0;
+    trying = "";
     why.textContent = setupFailure(setup);
     show();
     veil.classList.remove("frost");
     if (was !== "told" || !veil.contains(document.activeElement)) hold(again);
   }
+  // the bar reads full at once, with no glide still on its way
   function finish(setup){
     clearTimeout(waited);
-    trying = 0;
+    trying = "";
     working(setup, setupLine(setup));
     mode = "done";
     best = 1;
+    veil.classList.add("full");
     fillTo(1);
     timer = setTimeout(shut, SETUP_READY_MS);
   }
@@ -11842,27 +11881,27 @@ function setupView(host, opts){
       if (mode === "work" || mode === "told") finish(setup);
       return;
     }
-    if (setup.run !== run){ run = setup.run; best = 0; }
+    if (setupRun(setup) !== run){ run = setupRun(setup); best = 0; }
     if (setup.state === "failed"){
-      if (putAway.has(setup.run)){
+      if (putAway.has(run)){
         if (mode !== "shut") shut();
         return;
       }
       // the person's ask to try again is still on its way to the operator
-      if (setup.again || trying === setup.run){
+      if (setup.again || trying === run){
         working(null, SETUP_TRYING);
         return;
       }
       tell(setup);
       return;
     }
-    trying = 0;
+    trying = "";
     clearTimeout(waited);
     working(setup, setupLine(setup));
   }
   again.addEventListener("click", async () => {
     if (mode !== "told" || !last) return;
-    const from = last.run;
+    const from = setupRun(last);
     trying = from;
     best = 0;
     working(null, SETUP_TRYING);
@@ -11870,7 +11909,7 @@ function setupView(host, opts){
     // no new run heard by then: the board's word as it stands then
     waited = setTimeout(() => {
       if (trying !== from) return;
-      trying = 0;
+      trying = "";
       if (mode !== "shut" && last) settle(last);
     }, SETUP_AGAIN_MS);
     const status = await opts.again();
@@ -11878,7 +11917,7 @@ function setupView(host, opts){
     if (status === 200) return;                         // the operator's next run comes in a reading
     // a run is going or done already: the board is read again and followed
     if (status === 409){ opts.refresh(); return; }
-    trying = 0;
+    trying = "";
     clearTimeout(waited);
     settle(last);
   });

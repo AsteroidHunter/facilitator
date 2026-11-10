@@ -139,6 +139,7 @@ SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
 SETUP_WHYS = ("network", "server", "checksum", "disk", "other")
 SETUP_BYTES_MAX = 1 << 40               # bytes a poll's setup may name
+SETUP_BY = re.compile(r"[0-9a-f]{8,32}")   # the mark of the operator a run is of (agents.Downloads)
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 # this Mac's operator and the board prove themselves to each other with a key the
@@ -251,13 +252,17 @@ def _bytes(value, none=False) -> bool:
 def setup_of(said) -> dict | None:
     """The copies this Mac's operator downloads ahead for its agents, as its
     poll says them (setup, agents.Downloads.report), in the shape the pages
-    read: {run, state, now, items: [{agent, state}], done, total}, and for a run
+    read: {by, run, state, now, items: [{agent, state}], done, total}, by being
+    the operator's own mark, which a replaced operator's runs differ by, and for a run
     that failed, failed and why. None for none, and for anything not of that
     shape, which is never passed on in part."""
     if not isinstance(said, dict):
         return None
     run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
     if not (isinstance(run, int) and not isinstance(run, bool) and run > 0) or state not in SETUP_STATES:
+        return None
+    by = said.get("by")
+    if not isinstance(by, str) or not SETUP_BY.fullmatch(by):
         return None
     if not isinstance(items, list) or not 1 <= len(items) <= len(SETUP_AGENTS):
         return None
@@ -272,7 +277,7 @@ def setup_of(said) -> dict | None:
         return None
     if now is not None and now not in [k["agent"] for k in kept]:
         return None
-    out = {"run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
+    out = {"by": by, "run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
     if state == "failed":
         failed, why = said.get("failed"), said.get("why")
         if failed not in [k["agent"] for k in kept] or why not in SETUP_WHYS:

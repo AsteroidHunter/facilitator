@@ -156,6 +156,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -525,10 +526,14 @@ class Downloads:
     brought; the copy downloading now; and how the run ended, ready or failed,
     with the first copy that failed and why (WHYS: fetch.FetchError's kinds, and
     "other"). A copy's bytes never go past what it is to bring: one that brings
-    more than it said is to bring as much as it brought. Thread-safe."""
+    more than it said is to bring as much as it brought. Each run is told with by,
+    this operator's own mark, new at each start, so a page can tell a run of an
+    operator that replaced this one from a run of this one with the same number.
+    Thread-safe."""
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._by = secrets.token_hex(8)     # this operator's own: its runs are numbered from 1 again
         self._runs = 0
         self._items = []        # [{agent, state, done, total, why}]
         self._state = None      # None before the first run; running, ready or failed
@@ -617,15 +622,15 @@ class Downloads:
                 i["state"] in ("waiting", "downloading") and name in (None, i["agent"]) for i in self._items)
 
     def report(self):
-        """The last run as a poll tells the board: {run, state, now, items: [{agent,
-        state}], done, total} and, for a run that failed, failed and why; None
+        """The last run as a poll tells the board: {by, run, state, now, items:
+        [{agent, state}], done, total} and, for a run that failed, failed and why; None
         before the first run. done and total are bytes across all its copies,
         total None while any copy's cannot be told."""
         with self._lock:
             if self._state is None:
                 return None
             totals = [i["total"] for i in self._items]
-            out = {"run": self._runs, "state": self._state,
+            out = {"by": self._by, "run": self._runs, "state": self._state,
                    "now": next((i["agent"] for i in self._items if i["state"] == "downloading"), None),
                    "items": [{"agent": i["agent"], "state": i["state"]} for i in self._items],
                    "done": sum(i["done"] for i in self._items),
