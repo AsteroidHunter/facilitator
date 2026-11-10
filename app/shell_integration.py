@@ -3,6 +3,7 @@
 added."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,9 @@ SKILL_RECORD = DATA / ".facilitator-skills.json"
 # what is left of the entry is taken out (statusline_uninstall): by uninstall,
 # by the update step that retires it, and by the move into the app. The
 # script's path is still the one such a record names: in app/, or at the
-# checkout's top before app/.
+# checkout's top before app/. The update step and the move also take out an
+# entry with no record that runs the script in the plain form it was run in,
+# as one added by hand does (statusline_unrecorded).
 STATUSLINE = ROOT / "claude-statusline.py"
 OLD_STATUSLINE = CLONE / "claude-statusline.py"
 STATUSLINE_RECORD = DATA / ".facilitator-statusline.json"
@@ -571,6 +574,82 @@ def statusline_uninstall(scripts=None):
         return False
     STATUSLINE_RECORD.unlink()
     return True
+
+
+# One word of a command, written so the shell hands it on exactly as it reads:
+# characters no shell reads as anything else, '...' quoting, and "..." quoting
+# with no $, ` or \ inside, in any run. shlex.quote writes only these.
+PLAIN_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^']*'|"[^"$`\\]*")+""")
+QUOTED = re.compile(r"""'([^']*)'|"([^"]*)"|([^'"]+)""")
+PYTHON_NAME = re.compile(r"python(3(\.[0-9]+)?)?")
+
+
+def plain_words(command):
+    """The words the shell would hand the program command starts, when it is
+    nothing but PLAIN_WORDs between spaces or tabs; None for anything more (a
+    pipe, a second command, a variable, a glob, a line break)."""
+    words, at = [], 0
+    while True:
+        while at < len(command) and command[at] in " \t":
+            at += 1
+        if at == len(command):
+            return words
+        found = PLAIN_WORD.match(command, at)
+        if not found or (found.end() < len(command) and command[found.end()] not in " \t"):
+            return None
+        words.append("".join(next(part for part in piece.groups() if part is not None)
+                             for piece in QUOTED.finditer(found.group())))
+        at = found.end()
+
+
+def statusline_wrapped(command, scripts):
+    """For a status line command that runs one of scripts with a Python, alone
+    or wrapping an earlier command given as its one argument: "" for alone, or
+    that earlier command. None for anything else, which is not ours to touch."""
+    words = plain_words(command) if isinstance(command, str) else None
+    if not words or len(words) not in (2, 3):
+        return None
+    python, script = words[0], words[1]
+    if not PYTHON_NAME.fullmatch(os.path.basename(python)) or ("/" in python and not os.path.isabs(python)):
+        return None
+    if not os.path.isabs(script) or os.path.realpath(script) not in {os.path.realpath(s) for s in scripts}:
+        return None
+    if len(words) == 2:
+        return ""
+    return words[2] if words[2].strip() else None
+
+
+def statusline_unrecorded(scripts=None):
+    """Take out an entry in Claude Code's settings file that runs one of
+    scripts (this checkout's two by default) though no record names it, as
+    one added by hand does: only when its command is the script alone, which
+    takes the entry out, or the script wrapping one earlier command, which is
+    given back as the entry's command (statusline_wrapped). Any other status
+    line is left alone, and a settings file that is not there, cannot be read
+    or is not a JSON object is never made or written. Nothing but that one
+    entry changes. Prints nothing."""
+    scripts = [str(p) for p in (scripts or (STATUSLINE, OLD_STATUSLINE))]
+    try:
+        settings = claude_dir() / "settings.json"
+    except SystemExit:
+        return
+    try:
+        text = read_settings(settings)
+        whole, command = (None, None) if text is None else statusline_spans(text)
+        if whole is None or command is None:
+            return
+        value = json.loads(text[whole[0]:whole[1]])
+        if not isinstance(value, dict) or value.get("type") != "command":
+            return
+        wrapped = statusline_wrapped(value.get("command"), scripts)
+        if wrapped is None:
+            return
+        if wrapped:
+            write_settings(settings, text[:command[0]] + json.dumps(wrapped, ensure_ascii=False) + text[command[1]:])
+        else:
+            write_settings(settings, remove_member(text, "statusLine"))
+    except (OSError, ValueError):
+        return
 
 
 if __name__ == "__main__":

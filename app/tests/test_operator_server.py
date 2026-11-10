@@ -476,6 +476,7 @@ class Board(unittest.TestCase):
         key = self.join({"board": "demo", "operator": True})[1]["key"]
         self.say("m1", b"the person's words")
         S._state["busy"]["demo"] = "m4"
+        S._state["busy_ts"]["demo"] = time.time()      # claimed just now, so no clock takes it back
         S._state["ack"]["demo"] = {"box": "m4", "token": "t4", "ts": time.time(), "confirmed": True, "by": "operator"}
         status, said = self.run_(through(self.gate, "GET", "/remote/cards", key=key))
         self.assertEqual(status, 200, said)

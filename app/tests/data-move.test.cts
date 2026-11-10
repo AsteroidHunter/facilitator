@@ -436,7 +436,7 @@ test("an older checkout with its board running moves every file into data/ throu
   process.kill(newBoardPid(w), "SIGTERM");
 });
 
-test("an update takes out the status line an older install added, as uninstall does, and a second one leaves it", async () => {
+test("an update takes out the status line an older install added, as uninstall does, saying nothing, and a second one leaves it", async () => {
   const w = await makeWorld();
   fillOldBoard(w);
   // what an older install left: the status line, wrapped around another command, and its record at the top
@@ -459,8 +459,7 @@ test("an update takes out the status line an older install added, as uninstall d
   const res = await w.update();
   assert.equal(res.code, 0, res.stdout + res.stderr);
   assert.match(res.stdout, new RegExp(`Running ${step.replace(/\./g, "\\.")}\\.`));
-  const lines = res.stdout.split("\n").filter(line => /status line/i.test(line));
-  assert.deepEqual(lines, [`✓ Restored your status line in ${settings}.`], res.stdout);
+  assert.doesNotMatch(res.stdout, /status line/i);
   assert.equal(fs.readFileSync(settings, "utf8"), written.split(JSON.stringify(entry.command)).join(JSON.stringify("echo mine")));
   assert.equal(fs.existsSync(path.join(w.data, ".facilitator-statusline.json")), false);
 
