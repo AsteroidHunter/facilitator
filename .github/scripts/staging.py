@@ -30,10 +30,10 @@ class Stop(Exception):
     pass
 
 
-def gh_run(*args, stdin=None):
+def gh_run(*args):
     """One gh call; returns stdout as bytes."""
     gh = os.environ.get("GH") or shutil.which("gh") or "gh"
-    done = subprocess.run([gh, *args], capture_output=True, stdin=stdin)
+    done = subprocess.run([gh, *args], capture_output=True)
     if done.returncode != 0:
         raise Stop(f"gh {args[0]} failed: {done.stderr.decode(errors='replace').strip()[-300:]}")
     return done.stdout
@@ -61,9 +61,10 @@ def upload(repo, release_id, files, gh=gh_run):
     draft_named_staging(repo, release_id, gh)
     for file in files:
         path = Path(file)
-        with open(path, "rb") as body:
-            gh("api", "-X", "POST", f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={path.name}",
-               "-H", "Content-Type: application/octet-stream", "--input", "-", stdin=body)
+        # the file by its path, so gh sends its Content-Length: from standard input gh
+        # sends it chunked, which GitHub's upload server refuses ("Bad Content-Length")
+        gh("api", "-X", "POST", f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={path.name}",
+           "-H", "Content-Type: application/octet-stream", "--input", str(path))
 
 
 def download(repo, release_id, folder, gh=gh_run):

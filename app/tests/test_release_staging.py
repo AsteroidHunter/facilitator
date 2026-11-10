@@ -31,7 +31,7 @@ class FakeGh:
         self.makes_draft = makes_draft
         self.calls = []
 
-    def __call__(self, *args, stdin=None):
+    def __call__(self, *args):
         self.calls.append(args)
         words = list(args)
         route = next(w for w in words if w.startswith(("repos/", "https://")))
@@ -44,8 +44,11 @@ class FakeGh:
         if "uploads.github.com" in route:
             rid = int(route.split("/releases/")[1].split("/")[0])
             name = route.split("name=")[1]
+            given = words[words.index("--input") + 1]
+            # a path, so gh sends the length; GitHub refuses a chunked upload
+            assert given != "-", "an upload read from standard input goes chunked"
             self.next += 1
-            self.releases[rid]["assets"].append({"id": self.next, "name": name, "data": stdin.read()})
+            self.releases[rid]["assets"].append({"id": self.next, "name": name, "data": Path(given).read_bytes()})
             return b"{}"
         if "-X" in words and words[words.index("-X") + 1] == "DELETE":
             del self.releases[int(route.rsplit("/", 1)[1])]
