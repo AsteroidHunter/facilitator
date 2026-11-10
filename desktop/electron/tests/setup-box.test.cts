@@ -1,13 +1,16 @@
-// the first-open box of the release build (out/release-<chip>): with no setup marker the board
-// folder's own install.sh runs in the box, through the person's login shell, and its questions
-// are answered with keys as in Terminal. the states: asking y / n, asking Tailscale, neither
-// Claude Code nor Codex found with Check again, Ctrl+C with Try again, and done, after which the
-// board opens. pictures of each go to the folder SETUP_SHOTS names, when it is set. the build is
+// the first-open box of the release build (out/release-<chip>): with no setup marker and no board
+// set up earlier, the board folder's own install.sh runs in the box, through the person's login
+// shell, and its questions are answered with keys as in Terminal. the states: asking the two agent
+// questions and y / n, asking Tailscale, no to both with Check again, Ctrl+C with Try again, and
+// done, after which the board opens; and a board set up earlier, moved in at the first open with
+// no box at all. pictures of each go to the folder SETUP_SHOTS names, when it is set. the build is
 // named here before the helpers read it; build it first with
-// `npm --prefix desktop/electron run build:release`. HOME is the fixture's fake home, whose
-// .zshrc puts a stand-in claude on PATH, and the board folder is the fixture's
-// (FACILITATOR_APP_BOARD): nothing here touches the account's own files
+// `npm --prefix desktop/electron run build:release`. HOME is the fixture's fake home, and the
+// board folder is the fixture's (FACILITATOR_APP_BOARD), whose data/operator holds a stand-in of
+// Facilitator's copy of Claude Code that says it is signed in, so a yes downloads nothing:
+// nothing here touches the account's own files or the network
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { pathToFileURL }: typeof import("node:url") = require("node:url");
@@ -21,6 +24,9 @@ after(() => owner.check());
 if (!fs.existsSync(h.RELEASE_APP))
   throw new Error(`no release build at ${h.RELEASE_APP}; run: npm --prefix desktop/electron run build:release`);
 
+const USE_CLAUDE = "Do you use Claude Code? (y / n)";
+const USE_CODEX = "Do you use Codex? (y / n)";
+const NEEDS = "Facilitator needs Claude Code or Codex. Run setup again once you use one of them.";
 const PHONE = "Would you like to use the phone client? (y / n)";
 const BOTH = "Is Tailscale installed on both your devices? (y / n)";
 const SHOTS = process.env.SETUP_SHOTS || "";
@@ -69,21 +75,25 @@ async function finish(info, app: { pid: number } | null, evidence: string) {
   h.copyEvidence(info, evidence);
 }
 
-// a fixture whose setup has not run: the home's .zshrc puts $HOME/agents first on PATH, where a
-// stand-in claude is when asked for; PATH itself holds no claude or codex of the real Mac
-function setupFixture({ claude = true, holdMs = 0 } = {}) {
+// a fixture whose setup has not run, with Facilitator's copy of Claude Code stood in for in
+// data/operator (pinned to the bundled lockfile, as agents.installed checks it), whose claude says
+// it is signed in with a Claude plan: a yes to Claude Code is then checked and found ready, and
+// nothing is downloaded. PATH holds no claude or codex of the real Mac
+function setupFixture({ holdMs = 0 } = {}) {
   const info = makeReleaseFixture({ setup: false });
-  const home = info.env.HOME;
-  fs.mkdirSync(path.join(home, "agents"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".zshrc"), 'export PATH="$HOME/agents:$PATH"\n');
-  if (claude) addClaude(info);
+  const lock = fs.readFileSync(path.join(PROJECT, "..", "..", "app", "agent_operator", "agents", "claude", "package-lock.json"));
+  const sha = crypto.createHash("sha256").update(lock).digest("hex");
+  const pin = path.join(info.board, "data", "operator", "agents", "claude", sha.slice(0, 16));
+  const entry = path.join(pin, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js");
+  const claude = path.join(pin, "node_modules", "@anthropic-ai", `claude-agent-sdk-darwin-${process.arch}`, "claude");
+  for (const file of [entry, claude]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(entry, "// stand-in\n");
+  fs.writeFileSync(claude, '#!/bin/sh\necho \'{"loggedIn": true, "authMethod": "claude.ai"}\'\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(pin, "installed-lock.sha256"), sha + "\n");
   info.env.PATH = `${info.env.FACILITATOR_APP_PATH_PREFIX}:${BASE_PATH}`;
   if (holdMs) info.env.FACILITATOR_APP_SETUP_HOLD_MS = String(holdMs);
   fs.writeFileSync(info.env_file, JSON.stringify(info.env, null, 2) + "\n");
   return info;
-}
-function addClaude(info) {
-  fs.writeFileSync(path.join(info.env.HOME, "agents", "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 }
 
 const state = info => send(info, { do: "setup" }, 10000);
@@ -109,11 +119,16 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
     let app;
     try {
       app = await launch(info);
-      // the box is the installer's own: no banner, the two paragraphs, the steps with the
-      // Python inside the app, found through the login shell's .zshrc
+      // the box is the installer's own: no banner, the two paragraphs, the two agent questions
+      // answered with keys, the steps with the Python inside the app and our copy of Claude Code
+      await until(info, USE_CLAUDE);
+      await shot(info, "asking-agents.png");
+      await type(info, "y");
+      await until(info, USE_CODEX);
+      await type(info, "n");
       const first = await until(info, PHONE);
       assert.ok(first[0].startsWith("Facilitator is an opinionated and"), first[0]);
-      assert.ok(first.some(l => l.startsWith("✓ Claude Code found.")), first.join("\n"));
+      assert.ok(first.some(l => l === "✓ Facilitator's copy of Claude Code is ready."), first.join("\n"));
       assert.ok(first.some(l => l === "✓ Python 3.14 is inside the app."), first.join("\n"));
       assert.ok(!first.some(l => /█|installer$|Next steps/.test(l)), "no banner");
       assert.equal((await state(info)).running, true);
@@ -129,8 +144,13 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
       assert.ok((await lines(info)).some(l => l === "Exiting facilitator installer."));
       await shot(info, "stopped-try-again.png");
       assert.equal(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), false);
-      // Try again runs it again from its start; n ends the phone client question, and it is done
+      // Try again runs it again from its start, both questions too; n ends the phone client
+      // question, and it is done
       await send(info, { do: "setup", op: "again" }, 10000);
+      await until(info, USE_CLAUDE);
+      await type(info, "y");
+      await until(info, USE_CODEX);
+      await type(info, "n");
       await until(info, PHONE);
       await type(info, "n");
       await until(info, "Facilitator is ready!");
@@ -152,27 +172,31 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
     }
   });
 
-test("with neither Claude Code nor Codex the box says so and shows Check again, which looks again",
+test("no to both questions stops with the line that says an agent is needed and Check again, which asks both again",
   { timeout: 300000 }, async () => {
-    const info = setupFixture({ claude: false });
+    const info = setupFixture();
     let app;
     try {
       app = await launch(info);
-      await until(info, "Neither Claude Code nor Codex was found.");
+      await until(info, USE_CLAUDE);
+      await type(info, "n");
+      await until(info, USE_CODEX);
+      await type(info, "n");
+      await until(info, NEEDS);
       const stopped = await h.waitFor(() => state(info), f => !!f.button, 30000, 250);
       assert.equal(stopped.button, "Check again");
       assert.equal(stopped.running, false);
-      const text = (await lines(info)).join("\n");
-      assert.match(text, /Then press Check again\. Nothing was changed\./);
-      assert.doesNotMatch(text, /install\.sh again/);
       await shot(info, "no-agent-check-again.png");
       assert.equal(h.listenerPids(info.port).length, 0, "no board starts");
-      // a claude appears; Check again runs the installer again and it goes through
-      addClaude(info);
+      // Check again runs the installer again from its start: both questions, then a yes goes through
       await send(info, { do: "setup", op: "again" }, 10000);
-      await until(info, PHONE);
-      assert.ok((await lines(info)).some(l => l.startsWith("✓ Claude Code found.")));
+      await until(info, USE_CLAUDE);
       assert.equal((await state(info)).button, null);
+      await type(info, "y");
+      await until(info, USE_CODEX);
+      await type(info, "n");
+      await until(info, PHONE);
+      assert.ok((await lines(info)).some(l => l === "✓ Facilitator's copy of Claude Code is ready."));
       await type(info, "n");
       await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
     } finally {
@@ -186,7 +210,7 @@ test("quitting while the installer waits for an answer ends it", { timeout: 3000
   let app;
   try {
     app = await launch(info);
-    await until(info, PHONE);
+    await until(info, USE_CLAUDE);
     await quit(info, app);
     assert.equal(h.alive(app.pid), false);
     assert.equal(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), false);
@@ -196,3 +220,32 @@ test("quitting while the installer waits for an answer ends it", { timeout: 3000
     removeFixture(info);
   }
 });
+
+// a person with a board set up earlier: an older cloned Facilitator the fixture home's command
+// link leads to (not a developer install), with its cards. at the first open the app moves it
+// in with no window and opens the board: the setup box is never made
+test("a board set up earlier is moved in at the first open with no setup box, and the board opens",
+  { timeout: 300000 }, async () => {
+    const info = setupFixture();
+    const old = path.join(path.dirname(info.board), "old-clone");
+    fs.mkdirSync(path.join(old, "data"), { recursive: true });
+    fs.writeFileSync(path.join(old, "data", "state.json"), JSON.stringify({ cards: [] }));
+    fs.writeFileSync(path.join(old, "facilitator-command"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(old, "facilitator"), "print('stopped')\n");   // the old folder's own stop
+    const link = path.join(info.env.HOME, ".local", "share", "facilitator", "bin", "facilitator");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(old, "facilitator-command"), link);
+    let app;
+    try {
+      app = await launch(info);
+      await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
+      await assert.rejects(state(info), /no setup box/, "the setup box was made");
+      assert.ok(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), "the move wrote the setup marker");
+      assert.ok(fs.existsSync(path.join(info.board, "data", ".moved-from.json")));
+      assert.equal(fs.readlinkSync(link), path.join(info.board, "facilitator-command"));
+      assert.ok(fs.existsSync(path.join(old, "data", "state.json")), "the old folder keeps its cards");
+    } finally {
+      await finish(info, app, "setup-box-moved");
+      removeFixture(info);
+    }
+  });

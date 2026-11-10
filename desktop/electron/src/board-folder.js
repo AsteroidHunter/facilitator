@@ -234,4 +234,46 @@ async function checkMoveFrom({ folder, log, trash, env = process.env, now = () =
   return { did: "nothing", why: action.why };
 }
 
-module.exports = { prepareBoardFolder, checkMoveFrom, SETUP_MARKER, MOVE_RECORD, WORDS };
+// the look for a board set up earlier, and its move at first open, which stops the old
+// board and copies its data/ with every file checked
+const FIND_WAIT_MS = 60000;
+const MOVE_WAIT_MS = 30 * 60 * 1000;
+
+// the first open of a release build whose setup has not run (no setup marker): a board set
+// up earlier, in an older cloned Facilitator this Mac's command and skill links lead to, is
+// moved in with no window before the setup window is decided on, so a person who already
+// has a board never sees the setup or its questions. the folder's own command looks for it
+// (facilitator _old-board, app_move.find_old_clone: developer installs and folders without
+// data/state.json are skipped) and moves it with the one moving step the update's move
+// uses too (facilitator _move-from), which writes the setup marker. a move that did not end
+// well, or a look that failed, comes back with the command's own output, for the setup
+// window to show. never throws; logs one line, with no path
+async function moveOldBoard({ folder, log, env = process.env }) {
+  const command = path.join(folder, "facilitator-command");
+  const said = (done, words) =>
+    (done.stderr + "\n" + done.stdout).trim() || `facilitator ${words} ended with ${done.status}.`;
+  try {
+    const found = await run(command, ["_old-board"], { cwd: folder, env, timeout: FIND_WAIT_MS });
+    if (found.status !== 0) {
+      log({ kind: "first-open", event: "look-failed", status: found.status, level: "error" });
+      return { did: "refused", text: said(found, "_old-board") };
+    }
+    const old = found.stdout.trim();
+    if (!old) {
+      log({ kind: "first-open", event: "none" });
+      return { did: "none" };
+    }
+    const moved = await run(command, ["_move-from", old], { cwd: folder, env, timeout: MOVE_WAIT_MS });
+    if (moved.status !== 0 || !fs.existsSync(path.join(folder, SETUP_MARKER))) {
+      log({ kind: "first-open", event: "refused", status: moved.status, level: "error" });
+      return { did: "refused", text: said(moved, "_move-from") };
+    }
+    log({ kind: "first-open", event: "moved" });
+    return { did: "moved" };
+  } catch (error) {
+    log({ kind: "first-open", event: "unexpected", level: "error" });
+    return { did: "refused", text: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+module.exports = { prepareBoardFolder, checkMoveFrom, moveOldBoard, SETUP_MARKER, MOVE_RECORD, WORDS };

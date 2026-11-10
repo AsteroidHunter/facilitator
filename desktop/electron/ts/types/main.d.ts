@@ -59,6 +59,21 @@ type MoveCheckResult =
   | { did: "trashed"; path: string }
   | { did: "stopped"; reason: string };
 
+// what the move at first open is given (board-folder.js moveOldBoard): the board folder and
+// the log; the environment for the commands it runs is the tests' to replace
+interface OldBoardOptions {
+  folder: string;
+  log: Logger;
+  env?: NodeJS.ProcessEnv;
+}
+
+// what it came to: no board set up earlier was found, one was moved in (the setup marker
+// is written), or the look or the move did not end well, with what the command said
+type OldBoardResult =
+  | { did: "none" }
+  | { did: "moved" }
+  | { did: "refused"; text: string };
+
 // the app's own few settings in its profile (app-settings.js)
 interface AppSettings {
   askBeforeQuit?: boolean;

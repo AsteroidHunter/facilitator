@@ -4826,6 +4826,22 @@ def cmd_move_from(args):
     print(MOVED_LINE)
 
 
+def cmd_old_board(args):
+    """The internal `_old-board`: the older cloned Facilitator this Mac's command
+    and skill links lead to, which the app moves in at its first open before it
+    decides on the setup window (app_move.find_old_clone: developer installs and
+    folders without data/state.json are skipped). Prints its path, or nothing
+    when there is none."""
+    import app_move
+    if not app_layout():
+        sys.exit("facilitator _old-board runs only in the Facilitator app's board folder.")
+    if len(args) != 1:
+        sys.exit("usage: facilitator _old-board")
+    found = app_move.find_old_clone(CLONE)
+    if found is not None:
+        print(found)
+
+
 def cmd_move_check(args):
     """The internal `_move-check`: one JSON line, see app_move.py."""
     import app_move
@@ -5120,8 +5136,10 @@ def cmd_agents(args):
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
     line that starts with the warning sign is shown as a stop on standard error.
-    Exits 0 when every chosen copy is ready and 1 when setup has to stop, 130 on
-    Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
+    Exits 0 when every chosen copy is ready, 3 when an agent answered y is not
+    signed in (the operator's own status for that, which the app's setup window
+    answers with Check again), 1 when setup has to stop for any other reason, 130
+    on Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
     again."""
     words = args[1:]
     if (len(words) != 4 or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
@@ -5170,7 +5188,7 @@ def cmd_agents(args):
     if code != 0:
         if not stopped:
             print("\N{WARNING SIGN} The download of the agent copies did not finish.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(3 if code == 3 and stopped else 1)
 
 
 def installer_step(step, *args, **kwargs):
@@ -5254,6 +5272,8 @@ def main():
         cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
+    elif cmd == "_old-board":
+        cmd_old_board(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:

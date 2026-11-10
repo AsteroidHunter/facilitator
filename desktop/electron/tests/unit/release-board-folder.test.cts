@@ -285,3 +285,78 @@ test("a half-done earlier copy is cleared, and the folder is made again after a 
   assert.equal(fs.existsSync(path.join(s.folder, ".program-new")), false);
   assert.equal(fs.existsSync(path.join(s.folder, ".program-old")), false);
 });
+
+// the move at first open, with a stand-in for the board folder's command: `_old-board` prints
+// FAKE_OLD (or fails with FAKE_LOOK_STATUS, saying FAKE_LOOK_SAYS), and `_move-from` writes the
+// setup marker and the move's line, or refuses with FAKE_REFUSE on standard error. every call is
+// noted in FAKE_MARKER
+const { moveOldBoard }: import("../../ts/board-folder").Api = require("../../src/board-folder");
+const FAKE_MOVER = `#!/bin/sh
+echo "$@" >> "$FAKE_MARKER"
+case "$1" in
+  _old-board)
+    if [ -n "$FAKE_LOOK_SAYS" ]; then echo "$FAKE_LOOK_SAYS" >&2; fi
+    if [ -n "$FAKE_OLD" ]; then echo "$FAKE_OLD"; fi
+    exit \${FAKE_LOOK_STATUS:-0} ;;
+  _move-from)
+    if [ -n "$FAKE_REFUSE" ]; then echo "$FAKE_REFUSE" >&2; exit 1; fi
+    if [ -z "$FAKE_NO_MARKER" ]; then printf '{"version": 1}\\n' > "$(dirname "$0")/data/.facilitator-app-setup.json"; fi
+    echo "Your cards and settings are now in the Facilitator app!" ;;
+esac
+`;
+
+function mover(extra: Record<string, string> = {}) {
+  const folder = path.join(root, "Application Support", "Facilitator", "board");
+  fs.mkdirSync(path.join(folder, "data"), { recursive: true });
+  fs.writeFileSync(path.join(folder, "facilitator-command"), FAKE_MOVER, { mode: 0o755 });
+  const marker = path.join(root, "mover-calls");
+  const lines: LogLine[] = [];
+  return moveOldBoard({ folder, log: line => lines.push(line), env: { ...process.env, FAKE_MARKER: marker, ...extra } })
+    .then(result => ({ result, lines, folder, calls: fs.existsSync(marker) ? read(marker).trim().split("\n") : [] }));
+}
+
+test("at first open a board set up earlier is moved in with no window: the folder's command looks, then moves it, which writes the setup marker", async () => {
+  const old = path.join(root, "my old clone");
+  const { result, lines, folder, calls } = await mover({ FAKE_OLD: old });
+  assert.deepEqual(result, { did: "moved" });
+  assert.deepEqual(calls, ["_old-board", `_move-from ${old}`]);
+  assert.equal(fs.existsSync(path.join(folder, SETUP_MARKER)), true);
+  assert.deepEqual(lines, [{ kind: "first-open", event: "moved" }]);
+});
+
+test("with no board set up earlier nothing is moved, and the setup window comes next", async () => {
+  const { result, lines, folder, calls } = await mover();
+  assert.deepEqual(result, { did: "none" });
+  assert.deepEqual(calls, ["_old-board"]);
+  assert.equal(fs.existsSync(path.join(folder, SETUP_MARKER)), false);
+  assert.deepEqual(lines, [{ kind: "first-open", event: "none" }]);
+});
+
+test("a move that is refused comes back with the move's own words for the setup window, and the setup is still not written down", async () => {
+  const old = path.join(root, "my old clone");
+  const refusal = `The old board in ${old} could not be stopped (TimeoutExpired).`;
+  const { result, lines, folder } = await mover({ FAKE_OLD: old, FAKE_REFUSE: refusal });
+  assert.deepEqual(result, { did: "refused", text: refusal });
+  assert.equal(fs.existsSync(path.join(folder, SETUP_MARKER)), false);
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].kind, lines[0].event, lines[0].status, lines[0].level], ["first-open", "refused", 1, "error"]);
+  assert.doesNotMatch(JSON.stringify(lines), /my old clone/, "a path was logged");
+});
+
+test("a move that ends well but leaves no setup marker is not taken as done", async () => {
+  const { result } = await mover({ FAKE_OLD: path.join(root, "my old clone"), FAKE_NO_MARKER: "1" });
+  assert.deepEqual(result, { did: "refused", text: "Your cards and settings are now in the Facilitator app!" });
+});
+
+test("a look that fails is shown like a refused move, never taken as no board, with what it said or how it ended", async () => {
+  const said = await mover({ FAKE_LOOK_STATUS: "1", FAKE_LOOK_SAYS: "Traceback: the look broke" });
+  assert.deepEqual(said.result, { did: "refused", text: "Traceback: the look broke" });
+  assert.deepEqual(said.calls, ["_old-board"], "a move was tried after a failed look");
+  assert.deepEqual([said.lines[0].event, said.lines[0].level], ["look-failed", "error"]);
+  fs.rmSync(path.join(root, "mover-calls"), { force: true });
+  const quiet = await mover({ FAKE_LOOK_STATUS: "2", FAKE_OLD: path.join(root, "my old clone") });
+  assert.equal(quiet.result.did, "refused");
+  assert.match(quiet.result.did === "refused" ? quiet.result.text : "", /my old clone/);
+  const silent = await mover({ FAKE_LOOK_STATUS: "2" });
+  assert.deepEqual(silent.result, { did: "refused", text: "facilitator _old-board ended with 2." });
+});

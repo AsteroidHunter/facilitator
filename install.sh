@@ -37,8 +37,10 @@ fi
 # The Facilitator app runs this script in its own window with
 # FACILITATOR_INSTALL_FROM_APP=1 (internal, not in --help). The app carries the
 # board's Python, so there is no banner, no uv and no Python to fetch, and the
-# last lines are the app's. Exit status 3 means neither Claude Code nor Codex
-# was found, which the window answers with its Check again button.
+# last lines are the app's. Exit status 3 means no to both agent questions, or a
+# yes whose agent is not signed in, which the window answers with its Check again
+# button. A person who already has a board never sees this script: the app moves
+# that board in before it decides on the window (desktop/electron/ts/board-folder.ts).
 APP_MODE=0
 [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
 if [ "$APP_MODE" -eq 1 ]; then banner() { :; }; fi
@@ -248,25 +250,6 @@ preflight() {
   fi
 }
 
-# In the app: an older Facilitator that was cloned to a folder on this Mac is
-# moved into the app by the same step the app's update runs, printed as its own
-# line. Its folder is left as it is.
-move_old_board() {
-  local old out
-  old="$("$PY" -c 'import sys
-sys.path.insert(0, sys.argv[1])
-import app_move
-found = app_move.find_old_clone(sys.argv[2])
-print(found or "")' "$REPO" "$CLONE" 2>/dev/null)" || old=''
-  [ -n "$old" ] || return 0
-  if ! out="$("$PY" "$REPO/facilitator" _move-from "$old" 2>&1)"; then
-    printf '\n%s\n' "$out" >&2
-    exit 1
-  fi
-  ok "$(printf '%s\n' "$out" | sed -n 1p)"
-  printf '%s\n' "$out" | sed -n '2,$p'
-}
-
 banner
 about
 
@@ -302,8 +285,7 @@ if [ "$APP_MODE" -eq 1 ]; then
   # the Python the app carries, which the app made data/.venv from
   PY="$CLONE/data/.venv/bin/python3"
   [ -x "$PY" ] || stop 'The Python inside the app was not found.' 'Quit Facilitator and open it again.'
-  # the checks of the command and skill links wait until an older folder has been
-  # moved in, since its links are the ones the move re-points
+  preflight
 elif usable_python3; then
   PY=python3
   preflight
@@ -315,9 +297,7 @@ printf '\n'
 FRESH=1
 if [ "$APP_MODE" -eq 1 ]; then
   ok 'Python 3.14 is inside the app.'
-  move_old_board
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install --from-app
-  preflight
 else
   if [ -z "$PY" ]; then
     bootstrap_python
@@ -326,8 +306,15 @@ else
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 fi
 # Facilitator's own copy of each agent answered y, downloaded now, not at the
-# agent's first start; it says why and stops when one cannot be
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || exit 1
+# agent's first start; it says why and stops when one cannot be. A yes whose
+# agent is not signed in is status 3 there, which in the app is passed on, so the
+# window offers Check again
+agents_status=0
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || agents_status=$?
+if [ "$agents_status" -ne 0 ]; then
+  if [ "$APP_MODE" -eq 1 ] && [ "$agents_status" -eq 3 ]; then exit 3; fi
+  exit 1
+fi
 
 mobile_app
 

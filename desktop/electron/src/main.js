@@ -359,8 +359,25 @@ function run() {
     const { checkMoveFrom } = require("./board-folder");
     checkMoveFrom({ folder: config.folder, log, trash: trashOld })
       .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
-    if (got.setupNeeded) onSetupNeeded();
+    if (got.setupNeeded) await firstOpen();
     else startBoard();
+  }
+
+  // the first open, while the setup has not run: a board set up earlier, in an older
+  // cloned Facilitator this Mac's links lead to, is moved in with no window and the board
+  // starts, so a person who already has a board never sees the setup window or its
+  // questions; with none found, the setup window runs the installer; a move that did not
+  // end well is shown in the setup window, whose Try again comes back here
+  async function firstOpen() {
+    const { moveOldBoard } = require("./board-folder");
+    const got = await moveOldBoard({ folder: config.folder, log });
+    if (quitState !== "running") return;
+    if (got.did === "moved") {
+      if (setup) setup.hide();
+      startBoard();
+    } else {
+      onSetupNeeded(got.did === "refused" ? got.text : null);
+    }
   }
 
   // the old folder to the Trash, never deleted outright; test runs write the call down
@@ -373,14 +390,18 @@ function run() {
     await require("electron").shell.trashItem(old);
   }
 
-  // the person's setup has not run (data/.facilitator-app-setup.json is missing): the
-  // board is not started. the setup view lays the installer's box over the status view's
-  // "Starting the board"; when the installer ends well the setup is written down and the
-  // board starts
-  function onSetupNeeded() {
+  // the person's setup has not run (data/.facilitator-app-setup.json is missing) and no
+  // board set up earlier was moved in: the board is not started. the setup view lays the
+  // installer's box over the status view's "Starting the board"; when the installer ends
+  // well the setup is written down and the board starts. refusal: what a move at first
+  // open said, which the box shows in place of the installer
+  function onSetupNeeded(refusal) {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    if (!setup) setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone });
-    setup.show().catch(() => {});
+    if (!setup) {
+      setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone,
+                                      onRetry: () => { firstOpen().catch(error => failPrepare(error)); } });
+    }
+    setup.show(refusal).catch(() => {});
   }
 
   function setupDone() {
@@ -730,6 +751,23 @@ function run() {
     return nativeImage.createFromBitmap(pixels, { width: size.width, height: size.height, scaleFactor: scale });
   }
 
+  // the one place a release build that is not in an Applications folder moves itself into
+  // one, before anything shows or registers: the move quits it and opens the copy there
+  // (true: this copy is about to quit). a refusal (Cancel at the administrator's prompt,
+  // which Electron may throw for) leaves it where it is. a test run never calls it. a check
+  // that must come before the move goes here, first
+  function moveIntoApplications() {
+    if (!movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) return false;
+    try {
+      const moved = app.moveToApplicationsFolder();
+      log({ kind: "launch", event: "move-to-applications", moved });
+      return moved;
+    } catch (error) {
+      log({ kind: "launch", event: "move-to-applications", moved: false, detail: error instanceof Error ? error.message : String(error), level: "error" });
+      return false;
+    }
+  }
+
   app.whenReady().then(() => {
     takeSignals();
     // the Mac logging out, restarting or shutting down: its quit comes next, and asks
@@ -739,19 +777,7 @@ function run() {
       if (quitState === "running") quitStart = "shutdown";
     });
     readyAt = Date.now();
-    // a release build that is not in an Applications folder moves itself into one before
-    // anything shows or registers: the move quits it and opens the copy there. a refusal
-    // (Cancel at the administrator's prompt, which Electron may throw for) leaves it where
-    // it is. a test run never calls it
-    if (movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) {
-      try {
-        const moved = app.moveToApplicationsFolder();
-        log({ kind: "launch", event: "move-to-applications", moved });
-        if (moved) return;
-      } catch (error) {
-        log({ kind: "launch", event: "move-to-applications", moved: false, detail: error instanceof Error ? error.message : String(error), level: "error" });
-      }
-    }
+    if (moveIntoApplications()) return;
     // Open at Login (C1): the person's own copy turns it on once, at its first launch;
     // nothing else registers. a launch macOS made at login starts with no window
     if (turnOnAtFirstLaunch(profile.kind, settings)) {
