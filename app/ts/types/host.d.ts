@@ -147,6 +147,11 @@ interface CardParts {
   // the phone's: the messages not getting through whose marks the sent panel was last
   // opened to show (drawSent)
   sentWarned?: string;
+  // card-logic.js's: whether the card's agent is writing words for it, as the page's
+  // last reading said, and the three dots that stand under the newest sent bubble then
+  // (sentTyping)
+  agentTyping?: boolean;
+  sentDots?: HTMLElement | null;
 }
 
 // one face's measures as the canvas reports them (waitAir, the Mac board): its ascent and

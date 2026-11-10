@@ -21,7 +21,9 @@ port, the guard, the fixtures and the probes, is in `../shared/README.md`.
                                                          # out/release-<arch>/Facilitator.app
     npm --prefix desktop/electron run release [-- --arch arm64|x64] [--app <Facilitator.app>]
                                                          # out/dist-<arch>/: disk image, zip, update file
-    node desktop/electron/scripts/build.mjs stage|switch <folder>
+    npm --prefix desktop/electron run build:uno [-- --install <folder>]
+                                                         # out/uno/Facilitator Uno.app
+    node desktop/electron/scripts/build.mjs stage|switch <folder> [--kind uno]
                                                          # the two halves of --install
     node desktop/electron/scripts/source.mjs             # this checkout's fingerprints
 
@@ -44,12 +46,12 @@ runs from the installed copy, renames that aside, renames the staged one into it
 place and removes the old. Every build bakes into `facilitator-app.json` the
 fingerprints of what it was built from (`scripts/source.mjs`): `source`, one sha256
 over the archive's `package.json` and `src/`, the build scripts, the guard, the
-terminal's page, the usable probe, the icon scripts and the board's two images the
-icon and the menu bar item are made from; and `packages`, the lockfile's. The board's
+terminal's page, the usable probe, the icon scripts, the board's two images the
+icon and the menu bar item are made from, and the board's Python requirements; and `packages`, the lockfile's. The board's
 version label is left out, and so is the version in `package.json` and the lockfile,
 so a board that only changed brings no rebuild. No build bakes a port:
 the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
-leaves it. Each kind of build (test, owner, release) takes its name, app ID, signing
+leaves it. Each kind of build (test, owner, release, uno) takes its name, app ID, signing
 and inspect fuse from one table, `scripts/kinds.mjs`. The test and owner builds are signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
 code signing certificate (a self-signed "Facilitator Local" in the login keychain,
 made once in Keychain Access), with that identity, so macOS keeps its answers (the
@@ -131,6 +133,15 @@ inventory unchanged; `python/` the staged one (its Mach-O files by name, since s
 rewrites them, the rest byte for byte); and `board/` holding exactly the tracked
 program files, with the manifest's hashes and git's modes. A release build is never
 opened by the build; `out/release-<arch>/checked.json` records the checks.
+
+### The Uno build
+
+`build:uno` makes `out/uno/Facilitator Uno.app` for this Mac's chip (it takes no
+`--arch`): the release build's packaging under the `uno` row's name and app ID, the
+board's Python in `Resources/python`, no `Resources/board`, `{"layout": "uno", source,
+packages}` baked with no checkout, and the inspect fuse off. It is signed and checked as
+the owner build is, plus the release build's Python checks. `--install <folder>`, or
+`stage|switch <folder> --kind uno`, installs it as the owner copy is installed.
 
 ### Releasing
 

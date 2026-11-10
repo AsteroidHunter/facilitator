@@ -60,6 +60,31 @@ test("the app's code changes source; the board, the tests and the docs do not", 
   }
 });
 
+test("the bundled Python's three requirements files count in source; the rest of the board still does not", async () => {
+  const { SOURCE, fingerprint } = await import(MODULE);
+  const wanted = ["app/requirements.txt", "app/build-constraints.txt", "desktop/electron/scripts/requirements-x64.txt"];
+  for (const name of wanted) assert.ok(SOURCE.includes(name), `${name} is not fingerprinted`);
+  const root = checkout();
+  try {
+    for (const name of wanted) {
+      fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), "pinned==1.0 --hash=sha256:" + "0".repeat(64) + "\n");
+    }
+    let last = fingerprint(root).source;
+    for (const name of wanted) {
+      fs.appendFileSync(path.join(root, name), "another==2.0\n");
+      const now = fingerprint(root).source;
+      assert.notEqual(now, last, `${name} did not change the app's source`);
+      last = now;
+    }
+    // the rest of the board still does not
+    fs.appendFileSync(path.join(root, "app/server.py"), " changed");
+    assert.equal(fingerprint(root).source, last, "app/server.py changed the app's source");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a new version in package.json or the lockfile changes neither fingerprint; any other edit there does", async () => {
   const { fingerprint } = await import(MODULE);
   const root = checkout();

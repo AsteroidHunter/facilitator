@@ -1,6 +1,7 @@
 // shapes the app's build scripts and its engine hook share (scripts/*.mjs,
-// measure/hook.mjs), and the parts of the test helpers they load with createRequire
-// (tests/helpers/isolation.cts, fixture.cts). global, types only
+// measure/hook.mjs), and the parts of the test helpers and of the app's own modules
+// they load with createRequire (tests/helpers/isolation.cts, fixture.cts,
+// src/board-folder.js). global, types only
 
 // tests/helpers/isolation.cts
 interface IsolationHelpers {
@@ -28,6 +29,25 @@ interface FixtureHelpers {
   makeFixture(options?: { judging?: boolean; port?: number; appSource?: boolean }): FixtureInfo;
   removeFixture(info: FixtureInfo): unknown;
   PYTHON: string;
+}
+
+// program.json as program.mjs makes it (programManifest): the program's files, each
+// with its SHA-256, and the version they are of
+interface ProgramList {
+  layout: "app";
+  version: string;
+  files: Record<string, string>;
+}
+
+// the app's own src/board-folder.js and src/pure/board-folder.js, the parts
+// uno-program.mjs loads with createRequire: the checked install of a program into a
+// board folder, and the rules that read and compare program.json
+interface BoardFolderInstall {
+  installProgram(folder: string, source: string, manifest: ProgramManifest, manifestText: string, before: ProgramManifest | null): void;
+}
+interface BoardFolderRules {
+  parseManifest(text: string | null): ProgramManifest | null;
+  sameProgram(a: ProgramManifest | null, b: ProgramManifest | null): boolean;
 }
 
 // the engine hook's command line: its verb, its words, and each --option's value
@@ -78,14 +98,20 @@ interface ProgramFile {
   executable: boolean;
 }
 
-// what a release build staged for the checks of its bundle (build.mjs, buildRelease):
-// the chip, the staged Python and the staged program folder, and the version stamped
-interface ReleaseStaged {
+// what a build that carries the board's Python staged for the checks of its bundle
+// (build.mjs, buildRelease and buildUno): the chip, the staged Python and the version stamped
+interface PythonStaged {
   arch: Chip;
   python: string;
-  board: string;
   version: string;
 }
+// what a release build staged: the above, and the staged program folder
+interface ReleaseStaged extends PythonStaged {
+  board: string;
+}
+// a folder a build copies in beside the archive after packaging (kinds.mjs, carried):
+// the board's Python or the board's program
+type CarriedFolder = "python" | "board";
 
 // what the bundled Python prints about itself in the release build's import check
 // (build.mjs, importsRun): its version, the chip it runs as, its prefix and the modules found outside it
@@ -106,15 +132,15 @@ interface ProgramManifest {
 // one kind of build (kinds.mjs): its product name, its app ID, how it is signed (plain:
 // one signature over the whole bundle, no hardened runtime; hardened: inside out with
 // the hardened runtime), the node inspect fuse, and whether facilitator-app.json names
-// a checkout or the layout of an installed app
-type BuildKindName = "test" | "owner" | "release";
+// a checkout, the layout of an installed app, or the Facilitator Uno layout
+type BuildKindName = "test" | "owner" | "release" | "uno";
 interface BuildKind {
   kind: BuildKindName;
   name: string;
   appId: string;
   signing: "plain" | "hardened";
   inspect: boolean;
-  baked: "checkout" | "layout";
+  baked: "checkout" | "layout" | "uno";
 }
 
 // what a release is signed with (release.mjs): an identity's name or hash, empty for ad

@@ -82,3 +82,43 @@ test("staging copies the tracked program with its modes and lists each file's SH
     fs.rmSync(dest, { recursive: true, force: true });
   }
 });
+
+test("the manifest Facilitator Uno's copy lists is the program.json staging writes, and it copies nothing", async () => {
+  const { boardVersion, manifestText, programManifest, stageProgram } = await import(MODULE);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "program manifest test "));
+  const dest = path.join(os.tmpdir(), "program-manifest-test-out-" + process.pid);
+  const write = (name: string, text: string, mode: number) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text, { mode });
+    fs.chmodSync(path.join(root, name), mode);
+  };
+  try {
+    write("facilitator", "#!/bin/sh\n", 0o755);
+    write("app/index.html", '<span id="npversion">v1.2.3</span>', 0o644);
+    write("app/server.py", "server", 0o644);
+    write("app/tests/a.test.cts", "test", 0o644);
+    write(".agents/skills/facilitator/SKILL.md", "skill", 0o644);
+    write("app/untracked.py", "never added", 0o644);
+    childProcess.execFileSync("git", ["init", "-q"], { cwd: root });
+    childProcess.execFileSync("git", ["add", "facilitator", "app/index.html", "app/server.py", "app/tests/a.test.cts",
+                                      ".agents/skills/facilitator/SKILL.md"], { cwd: root });
+    const before = fs.readdirSync(root, { recursive: true }).map(String).sort();
+    assert.equal(boardVersion(root), "1.2.3");
+    const listed = programManifest(root, "1.2.3");
+    assert.deepEqual(fs.readdirSync(root, { recursive: true }).map(String).sort(), before);
+    assert.equal(fs.existsSync(dest), false);
+    assert.deepEqual(Object.keys(listed.files), [".agents/skills/facilitator/SKILL.md", "app/index.html", "app/server.py", "facilitator"]);
+    stageProgram(root, dest, "1.2.3");
+    const written = fs.readFileSync(path.join(dest, "program.json"), "utf8");
+    assert.equal(manifestText(listed), written);
+    assert.deepEqual(listed, JSON.parse(written));
+    // a tracked file missing from the checkout, or no label, stops it
+    fs.rmSync(path.join(root, "app", "server.py"));
+    assert.throws(() => programManifest(root, "1.2.3"), /git tracks app\/server\.py, which is not in the checkout/);
+    fs.writeFileSync(path.join(root, "app", "index.html"), "no label");
+    assert.throws(() => boardVersion(root), /carries no version label/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
+});
