@@ -5959,6 +5959,34 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
 }
+// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// off, the board's autohandoff setting (handoffPick in card-logic.js), so the Mac and this
+// phone show the same choice. Read from the board when the page starts and again when
+// its section is opened, and a choice goes straight back to the board; one the board
+// does not take goes back
+{
+  const handoff = handoffPick(document.getElementById<HTMLButtonElement>("sethandoff")!, {
+    choose: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) handoff.show(kept); });
+    },
+  });
+  let kept: string | null = null, asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.autohandoff || null;
+    handoff.show(kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
 // the profile the Mac keeps (GET /profile): shown here and changed only on the
 // Mac, where it lives. Read when the page starts and again when its section is
 // opened. The picture is the one the Mac drew for it (none until the Mac has

@@ -10051,6 +10051,27 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
   };
 }
 
+// ---- the auto-handoff threshold ---------------------------------------------
+// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// the phone: how full a conversation's context window is, in percent, when the operator
+// hands the project's conversation off to a new one. It is a pick from a list
+// (settingsPick) of HANDOFF_PERCENTS, the same choices as HANDOFF_CHOICES in
+// agent_names.py, kept as the board's autohandoff setting: a choice's digits, and none
+// for the default, HANDOFF_DEFAULT, which the board and the operator also take for any
+// value not among the choices, so the row shows the default for such a value too. A
+// choice goes to opts.choose as its digits, or null for the default; show takes the
+// value as the board keeps it
+const HANDOFF_PERCENTS = [30, 35, 40, 45, 50, 55, 60, 65, 67, 70, 75, 80, 85, 90];
+const HANDOFF_DEFAULT = "67";
+function handoffPick(button: HTMLButtonElement, opts: { choose: (value: string | null) => void }): HandoffPickApi{
+  const choices = HANDOFF_PERCENTS.map(n => ({ value: String(n), name: n + "% of context" }));
+  const pick = settingsPick(button, { choose: value => opts.choose(value === HANDOFF_DEFAULT ? null : value) });
+  return {
+    show: value => pick.show(choices, choices.some(e => e.value === value) ? value : HANDOFF_DEFAULT),
+    close: () => pick.close(),
+  };
+}
+
 // ---- the feedback box -------------------------------------------------------
 // Settings, Improvements holds a box to write feedback in, the same on the Mac
 // board and the phone (the markup is each page's own, in its #setsrc). It works

@@ -4235,6 +4235,10 @@
       <div class="setlabel" id="setmodellabel"><span>Model</span></div>
       <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
     </div>
+    <div class="setrow setpickrow">
+      <div class="setlabel" id="sethandofflabel"><span>Auto-handoff</span></div>
+      <button type="button" id="sethandoff" class="setfield setpick" aria-labelledby="sethandofflabel sethandoffname"></button>
+    </div>
   </div>
   <div data-section="improvements" data-label="Improvements">
     <div class="setrow fbrow">
@@ -15021,6 +15025,18 @@ function updateWatch(state){
       showModel();
     }, () => {});
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
+  // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+  // off (the autohandoff setting, which they follow): a choice's digits, absent for the
+  // default (handoffPick in card-logic.js)
+  const handoff = handoffPick(document.getElementById("sethandoff"), {
+    choose: value => {
+      if (value) settingsStore.setItem("autohandoff", value);
+      else settingsStore.removeItem("autohandoff");
+    },
+  });
+  const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
+  showHandoff();
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -15145,11 +15161,13 @@ function updateWatch(state){
       curses.checked = masking();
       showModel();
       readModels();
+      showHandoff();
       readProfile();
       readBin();
     },
     onClose(){
       model.close();
+      handoff.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");

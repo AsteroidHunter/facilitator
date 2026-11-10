@@ -62,6 +62,11 @@ gives in the program's table entry:
                            effort}
   FAKE_ACP_SETTINGS        append each change asked for to this file, in order, as {"set": [what,
                            value]}, what being model, mode or effort
+  FAKE_ACP_USAGE           a file holding {"used": N, "size": M}, read afresh for each usage report:
+                           every usage_update it sends (a turn's own, the rate limits' below, a
+                           worker's result's) carries those two, only the ones the file holds,
+                           in place of its own numbers; a file that is missing or unreadable
+                           leaves its own
   FAKE_ACP_RATE_LIMITS     a JSON list of rate_limit_info objects: each goes out as a usage_update
                            whose _meta "_claude/rateLimit" holds it, after the turn's own usage
                            report, as the Claude agent sends the plan limits: both windows
@@ -281,6 +286,21 @@ def way_back():
 
 def update(body):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def usage(used):
+    """A usage report of used of 200000 tokens, or the numbers FAKE_ACP_USAGE's file holds now."""
+    report = {"used": used, "size": 200000}
+    path = os.environ.get("FAKE_ACP_USAGE")
+    if path:
+        try:
+            with open(path) as f:
+                given = json.load(f)
+        except (OSError, ValueError):
+            given = None
+        if isinstance(given, dict):
+            report = {name: given[name] for name in ("used", "size") if name in given}
+    return {"sessionUpdate": "usage_update", **report}
 
 
 def known_sessions():
@@ -664,16 +684,15 @@ def main():
                         "content": {"type": "text", "text": prefix + "ECHO: "}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "m2",
                         "content": {"type": "text", "text": last}})
-            update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000})
+            update(usage(1234))
             for info in json.loads(os.environ.get("FAKE_ACP_RATE_LIMITS") or "[]"):
-                update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000,
-                        "_meta": {"_claude/rateLimit": info}})
+                update({**usage(1234), "_meta": {"_claude/rateLimit": info}})
             stop = os.environ.get("FAKE_ACP_STOP") if "stop early" in text else None
             reply(ident, {"stopReason": stop or "end_turn"})
             if worker_result:
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "w1",
                         "content": {"type": "text", "text": "Worker result: done."}})
-                update({"sessionUpdate": "usage_update", "used": 2345, "size": 200000})
+                update(usage(2345))
             if os.environ.get("FAKE_ACP_BACKGROUND") == "1":
                 if "open a call" in text:
                     update({"sessionUpdate": "tool_call", "toolCallId": "tbg", "title": "Run a build",

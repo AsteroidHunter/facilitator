@@ -2029,6 +2029,10 @@ for (const type of ["gesturestart", "gesturechange"])
           <div class="setlabel" id="setmodellabel"><span>Model</span></div>
           <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
         </div>
+        <div class="setrow setpickrow">
+          <div class="setlabel" id="sethandofflabel"><span>Auto-handoff</span></div>
+          <button type="button" id="sethandoff" class="setfield setpick" aria-labelledby="sethandofflabel sethandoffname"></button>
+        </div>
       </div>
       <div data-section="notifications" data-label="Notifications">
         <div class="setrow">
@@ -8069,6 +8073,34 @@ ComposeFormat.preload();
         if (answer && answer.values) kept = answer.values.agentmodel || "";
         model.show(models, kept);
       });
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
+// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// off, the board's autohandoff setting (handoffPick in card-logic.js), so the Mac and this
+// phone show the same choice. Read from the board when the page starts and again when
+// its section is opened, and a choice goes straight back to the board; one the board
+// does not take goes back
+{
+  const handoff = handoffPick(document.getElementById("sethandoff"), {
+    choose: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) handoff.show(kept); });
+    },
+  });
+  let kept = null, asked = 0;
+  const shown = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.autohandoff || null;
+    handoff.show(kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();

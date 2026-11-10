@@ -683,7 +683,10 @@ Endpoints:
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the home chart,
+                               Default; see /agent-models), the auto-handoff
+                               threshold (autohandoff, the digits of one of
+                               agent_names.HANDOFF_CHOICES, none for the
+                               default), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
                                text values the browsers kept them under. They
@@ -710,9 +713,10 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel is a 403 with nothing stored: only
-                               the board's own pages and the signed-in phone
-                               choose the agent model. seed=1 is a browser's one-time
+                               agentmodel or autohandoff is a 403 with nothing
+                               stored: only the board's own pages and the
+                               signed-in phone choose the agent model and the
+                               auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
@@ -725,7 +729,7 @@ Endpoints:
                                never asked) that their pinned versions know
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
-                               at once
+                               at once, and so does one of autohandoff (handoff)
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -1203,11 +1207,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version} in, {asks, wanted, model,
-                               challenge} out, wanted being the lanes whose
+                               handoff, challenge} out, wanted being the lanes whose
                                agent the operator starts by itself (see agents
                                started by themselves): [{lane, folder, project,
-                               since}], and model the agent model setting
-                               (agentmodel, "" for Default).
+                               since}], model the agent model setting
+                               (agentmodel, "" for Default), and handoff the
+                               auto-handoff threshold, a whole percent
+                               (autohandoff, agent_names.handoff_percent).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -13771,6 +13777,10 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def handoff_percent():
+        return _handoff_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -13822,9 +13832,14 @@ class OperatorPollRoute:
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes), and the
-    agent model setting (_agent_model_now)."""
-    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    questions: the lanes it is to start an agent for (_wanted_lanes), the agent
+    model setting (_agent_model_now) and the auto-handoff threshold
+    (_handoff_now, left out by a copy of the board without agent_names.py)."""
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    handoff = _handoff_now()
+    if handoff is not None:
+        answer["handoff"] = handoff
+    return answer
 
 
 # ---- the agent model setting ------------------------------------------------------
@@ -13866,8 +13881,32 @@ def _get_agent_models(q: Query, _):
     return 200, {"models": agent_names.model_choices(agents)}
 
 
+# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# window at or above which the operators hand a project's conversation off to
+# a new one (agent_names.handoff_percent: one of its HANDOFF_CHOICES, kept as
+# its digits, none saved for the default). Kept as a board setting
+# (HANDOFF_SETTING) and sent with every answer to an operator's poll, this
+# Mac's and each paired server's, as handoff, a whole number; a change wakes
+# their held polls as the agent model's does (lanes.py takes it from there)
+HANDOFF_SETTING = "autohandoff"
+
+
+def _handoff_now() -> int | None:
+    """The auto-handoff threshold as the operators are sent it, in percent: the
+    saved choice, or the default for none or any other value; None for a copy
+    of the board without agent_names.py, whose operators keep their own default."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(HANDOFF_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return None
+    return agent_names.handoff_percent(value)
+
+
 def _agent_model_changed() -> None:
-    """The setting changed: the operators' held polls go home with it at once."""
+    """The agent model setting or the auto-handoff threshold changed: the
+    operators' held polls go home with it at once."""
     remote = _remote
     if remote is None:
         return
@@ -14341,7 +14380,8 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -14448,10 +14488,12 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model is chosen on the board's own pages and the signed-in
-    # phone, never by an agent's call
+    # the agent model and the auto-handoff threshold are chosen on the board's
+    # own pages and the signed-in phone, never by an agent's call
     if q.agent and AGENT_MODEL_SETTING in changes:
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
+    if q.agent and HANDOFF_SETTING in changes:
+        return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):
@@ -14481,9 +14523,11 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        model_changed = store["values"].get(AGENT_MODEL_SETTING) != values.get(AGENT_MODEL_SETTING)
+        # the two settings the operators follow: a change goes to them at once
+        operators_follow = any(store["values"].get(key) != values.get(key)
+                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
-    if model_changed:
+    if operators_follow:
         _agent_model_changed()
     return 200, answer
 
