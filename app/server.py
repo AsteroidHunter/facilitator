@@ -296,8 +296,8 @@ Endpoints:
                                whose owner id is a slug of N, stores {id, name,
                                dir} in state.json so restarts keep it, and
                                returns the id; the lane starts with Omni Ticket #1,
-                               holding a starting reply that says to write on it
-                               (FIRST_OMNI_REPLY); a taken id
+                               holding a starting reply (a greeting and a pro-tip)
+                               (_first_omni_reply); a taken id
                                walks numbered suffixes (-2, -3) until free;
                                empty names and bad folders are refused (400),
                                and so is a body past 4096 bytes, unread
@@ -13499,10 +13499,26 @@ def _post_project_route(q: Query, text: str):
 
 
 # the starting reply on a new project's Omni Ticket #1, shown as markdown like
-# any reply. only _post_project gives it; Omni cards made later start empty
-FIRST_OMNI_REPLY = (
-    "Write a message on this card to get started. This project's agent starts by itself "
-    "and answers every card in the project.")
+# any reply: one greeting picked at random, a blank line, and a pro-tip. only
+# _post_project gives it; Omni cards made later start empty. {name} is the
+# project's name as the board shows it; a greeting with no {name} needs none
+FIRST_OMNI_GREETINGS = (
+    "So, what is {name} all about?",
+    "Hi, how can I help you today?",
+    "Welcome to {name}. What are we building?",
+    "A fresh project. Where would you like to start?",
+    "Hello! Tell me about {name}, and we can get going.",
+)
+FIRST_OMNI_TIP = "Pro-tip: **Command + T** is the niftiest way to create a new card!"
+
+
+def _first_omni_reply(name: str, pick=random.choice) -> str:
+    """The starting reply: pick(list) chooses the greeting, so a test can
+    choose each one. A project with no usable name is only given a greeting
+    that does not use it."""
+    name = name.strip() if isinstance(name, str) else ""
+    pool = [g for g in FIRST_OMNI_GREETINGS if name or "{name}" not in g]
+    return pick(pool).replace("{name}", name) + "\n\n" + FIRST_OMNI_TIP
 
 
 def _post_project(q: Query, text: str, found: dict | None = None, sample: bool = False):
@@ -13568,7 +13584,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         # reply says to write on it, which starts the project's agent. This happens only in this
         # creation transaction, never in migration, so restart and old
         # projects cannot gain duplicates or be backfilled.
-        _create_box_record(slug, "Omni Ticket #1", FIRST_OMNI_REPLY)
+        _create_box_record(slug, "Omni Ticket #1", _first_omni_reply(name))
         # the line says a project was added and how many there are now, and
         # nothing of it: the lane's id is its name, and the folder's own name
         # is the account's name when the folder is the home folder

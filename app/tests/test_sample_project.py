@@ -139,7 +139,10 @@ class SampleProject(unittest.TestCase):
                                                            "dir": str(self.folder), "sample": True}})
         self.assertEqual(board["pwds"]["facilitator-sample"], str(self.folder))
         cards = [b for b in board["boxes"] if b["owner"] == "facilitator-sample"]
-        self.assertEqual([(b["title"], b["replyFull"]) for b in cards], [("Omni Ticket #1", S.FIRST_OMNI_REPLY)])
+        self.assertEqual([b["title"] for b in cards], ["Omni Ticket #1"])
+        self.assertIn(cards[0]["replyFull"],
+                      [g.replace("{name}", "facilitator-sample") + "\n\n" + S.FIRST_OMNI_TIP
+                       for g in S.FIRST_OMNI_GREETINGS])
         self.assertEqual([p.get("sample") for p in self.saved()["projects"]], [True])
         # a second run, and one after a restart, answer the same lane and make none
         self.assertEqual(self.sample(), {**made, "made": False})
