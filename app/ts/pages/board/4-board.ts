@@ -3596,6 +3596,10 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const el = els[b.id];
     if (!el) continue;
     const rawReply = replyFull(b);
+    // the three dots under the reader's last message while the card's agent is
+    // writing words for it (sentTyping in card-logic.js), drawn first, so an
+    // answer that has landed has taken them away before its page turns
+    sentTyping(el, agentTypingOn(state, b));
     // a new answer on the card on show turns the page (card-logic.js): the sheet
     // over the page the reader was on is laid here, before anything of the new
     // one is drawn, and turnGo below glides it once the new page stands under
@@ -8307,6 +8311,8 @@ function renderMiniCards(state: BoardReading){
     // place when nothing was sent. it waits for a merge of the waiting bubbles,
     // as the large card's does, and a card built just now has nothing to turn from
     const shortReply = replyShort(b);
+    // the three dots while the card's agent writes, drawn before a page turn, as on the large card
+    sentTyping(el, agentTypingOn(state, b));
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;

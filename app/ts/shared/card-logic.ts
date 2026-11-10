@@ -5935,7 +5935,7 @@ function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?:
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap!.insertBefore(panel, standing[later.id]);
-      else el.sentwrap!.appendChild(panel);
+      else el.sentwrap!.insertBefore(panel, sentDotsIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -5969,6 +5969,7 @@ function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?:
   if (own) for (const { panel } of drawn) if (panel !== fresh && panel.classList.contains("open")) openAnswered(panel, false);
   if (room) room();
   sentCoalesce(el);
+  sentTypingDraw(el);
 }
 
 // the saved words, when they are not the words a bubble shows: the board saves
@@ -6086,12 +6087,59 @@ function dropSent(el: Partial<CardParts> | null){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
+  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
   el.sent = null;
   el.sentKey = "";
   if (el.sentRoom) el.sentRoom();
+}
+
+// ---- the agent writing ---------------------------------------------------------------------
+// while the card's agent is writing words for it (the board's agentTyping names the
+// card: the words of the agent's message are coming in through the operator), three
+// dots stand under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing, with no bubble round them. they stand in
+// the room that bubble already keeps under its foot for its word (Delivered, Read),
+// at the seat's left where the word stands at the right, and take no room of their own
+// (card-tokens.css), so nothing moves when they come or go: no message is covered or
+// pushed, the answer does not scroll, and the row the reader types in keeps its size
+// and its place. a message sent while they show is seated above them (syncSent puts
+// every new bubble in before them), so they stay under whatever the reader sends, and
+// they go with the last bubble when the answer lands. they come and go at once, with
+// no motion but their own blink. a card with nothing of the reader's at its foot has
+// no message for them to stand under, and shows none. on is the page's last reading
+function agentTypingOn(state: { agentTyping?: Record<string, string> } | null, b: { id: string; owner?: string }){
+  const named = state ? state.agentTyping : null;
+  return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
+}
+function sentTyping(el: Partial<CardParts> | null, on: boolean){
+  if (!el) return;
+  el.agentTyping = on;
+  sentTypingDraw(el);
+}
+// the dots as the card stands now: under the newest bubble while the agent writes and
+// a bubble stands, else gone. dots already standing last in the seat are not touched,
+// so their blink runs on through a send
+function sentTypingDraw(el: Partial<CardParts>){
+  const seat = el.sentwrap;
+  let dots = el.sentDots || null;
+  if (!seat || !el.agentTyping || !sentPanels(el).length){
+    if (dots){ dots.remove(); el.sentDots = null; }
+    return;
+  }
+  if (!dots){
+    dots = el.sentDots = h("div", "sentdots");
+    dots.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  }
+  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+}
+// the dots when they stand in the card's seat, which a new bubble is put in before
+function sentDotsIn(el: Partial<CardParts>){
+  const dots = el.sentDots;
+  return dots && dots.parentNode === el.sentwrap ? dots : null;
 }
 
 // ---- the merge ---------------------------------------------------------------------------
