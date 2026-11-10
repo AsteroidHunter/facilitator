@@ -234,4 +234,5 @@ async function checkMoveFrom({ folder, log, trash, env = process.env, now = () =
   return { did: "nothing", why: action.why };
 }
 
-module.exports = { prepareBoardFolder, checkMoveFrom, SETUP_MARKER, MOVE_RECORD, WORDS };
+// installProgram is also Facilitator Uno's copy from a cloned folder (scripts/uno-program.mjs)
+module.exports = { prepareBoardFolder, checkMoveFrom, installProgram, SETUP_MARKER, MOVE_RECORD, WORDS };
