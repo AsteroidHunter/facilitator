@@ -33,6 +33,11 @@ card is read from the board's state (GET /state), since /fresh would hand over
 words that came meanwhile and the reply would answer them unseen. Words that
 came wait on the card, and the board hands the card out again for them.
 
+While the words of the agent's message come in, the lane says so on the card
+it is writing for (typing, POST /agent-typing), and the board shows three dots
+under the person's last message there until the words stop or the reply lands.
+The board's no, or no answer, changes nothing else.
+
 A claim is never left held. Nothing is posted for a turn that wrote nothing,
 nor for a reply the board kept refusing: the lane's claim on the card is let go
 with nothing posted (release, POST /release, naming the claim's receipt), so
@@ -115,6 +120,7 @@ import urllib.parse
 from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
+TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 # a reminder's fields that are not among its details: the mark, its words and its
@@ -181,6 +187,16 @@ class Refused(BoardError):
 
 class Cut(BoardError):
     """The call was cut on purpose (Board.cut): the next one may go ahead."""
+
+
+class Unsealed(BoardError):
+    """The board's answer could not be checked as the board's (no seal, or a
+    wrong one); status is the status it came with, which nothing is done on
+    but a call that is only for show (typing)."""
+
+    def __init__(self, words, status):
+        super().__init__(words)
+        self.status = status
 
 
 class Board:
@@ -251,7 +267,7 @@ class Board:
                 self._cut.discard(conn)
             conn.close()
         if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
-            raise BoardError("an answer to %s could not be checked as your board's" % route)
+            raise Unsealed("an answer to %s could not be checked as your board's" % route, status)
         try:
             return status, json.loads(raw)
         except ValueError:
@@ -698,6 +714,27 @@ def release(board, card, claim=None):
         problem = said.get("error") if isinstance(said, dict) else None
         raise Refused("the board did not let the claim go: %s" % (problem or status))
     return True
+
+
+def typing(board, card, claim, timeout=TYPING_TIMEOUT):
+    """Tell the board the agent's words are coming in for the card now, under
+    the claim with the receipt claim (POST /agent-typing), which shows three
+    dots under the person's last message there for a moment. True when the
+    board took it; False when the lane holds no such claim on the card (the
+    reply landed, and the card may be claimed again since); None when the
+    board does not know the call (a 404: a board older than this operator,
+    whose answer to a call it does not know carries no seal). Raises
+    BoardError when the board cannot be reached, or another answer cannot be
+    checked as the board's."""
+    try:
+        status, said = board.call("POST", "/agent-typing", {"box": card, "claim": claim}, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status == 404:
+            return None
+        raise
+    if status == 404:
+        return None
+    return status == 200 and _ok(said)
 
 
 def _line(board, card, text):

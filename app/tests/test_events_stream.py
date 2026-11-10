@@ -79,7 +79,7 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
-    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update"},
+    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
     "frame": {"epoch", "delta", "count", "gone", "after", "ids", "keys", "set"},
@@ -99,7 +99,7 @@ PHONE_READING = {
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
 }
-PHONE_LIVE = {"marked": {"listening", "agents", "remote"}, "clock": {"listenerGap"}}
+PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "owner", "parkedTs", "doneTs", "pending", "pendingTexts",
@@ -458,11 +458,13 @@ class Fields(Board):
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
         self.assertEqual(set(quiet), DESK["marked"] | {"version"})
-        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update"):
+        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
+                      "agentTyping"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["version"], quiet["version"])
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
+        self.assertEqual(phone["live"]["agentTyping"], quiet["agentTyping"])
         for ow, agent in phone["live"]["agents"].items():
             self.assertEqual(agent, {k: quiet["agents"][ow][k] for k in agent}, ow)
 
@@ -476,6 +478,7 @@ class Fields(Board):
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
+            "agentTyping": lambda: mock.patch.object(S, "_agent_typing_reading", lambda: {"facilitator": "m1"}),
         }
         with S._lock:
             self.assertEqual(set(movers), set(S._quiet_fields()))

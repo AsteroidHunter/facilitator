@@ -484,6 +484,116 @@ function installCardLinks(win){
   win.addEventListener("resize", cardLinkClose);
 }
 
+// ---- the cards a window has shown, for back and forward -----------------------------
+// Each window keeps the cards that came into view in it, in order, the way a browser keeps the
+// pages a tab has shown. Every card shown is one step, whichever way it came: a link in a
+// message, a row in the list or the drawer, the keys or a swipe, a new card, a search, a
+// project switch, the card a close or a send moves on to. Showing the card already in view is
+// none. cardTrailBack shows the card of the step before the one the window stands on, and
+// cardTrailForward the one after; another card shown after going back drops the steps ahead,
+// and neither adds a step. A step's card opens the way a link to it does (cardLinkOpen): its
+// project, its section and the card, selected. A card the window cannot open now, deleted, in
+// the Bin or in a project this window does not show, is passed over and kept in its place, so
+// it is a step again once it is back. The home page, the graph, Settings and a card's magic box
+// are not steps, and a box stands as its card left it, as it does whenever a card is shown.
+// The steps are this window's own: they are kept in the window's sessionStorage, which a
+// reload keeps and another window does not share (the Mac's narrow view, the phone page inside
+// the board's window, is the same window and shares them), and in memory alone where that
+// storage refuses. They hold the last CARD_TRAIL_MOST cards, the oldest dropped first, and
+// nothing of them goes to the board.
+// A button, a key or a menu item calls cardTrailBack() or cardTrailForward(), each answering
+// whether a card was opened, and reads cardTrailCanBack() and cardTrailCanForward().
+const CARD_TRAIL_MOST = 100;
+const CARD_TRAIL_KEY = "facilitator-card-trail";
+// cardTrailNow: the card a page has in view, or null while it has none (a lane with no card,
+// the home page). each page sets it; a page that does not keeps no steps
+let cardTrailNow = null;
+let cardTrailHeld = { steps: [], at: -1 };   // the steps as last read or written
+let cardTrailStored = true;      // false once the window's storage has refused
+let cardTrailLooking = false;    // a look at the card in view is waiting
+
+// the steps with id added after the one they stand on, the steps ahead of it dropped and the
+// oldest past most; the same steps when id is the card they stand on
+function cardTrailAdd(trail, id, most = CARD_TRAIL_MOST){
+  if (trail.steps[trail.at] === id) return trail;
+  const steps = trail.steps.slice(0, trail.at + 1).concat(id);
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: steps.length - 1 - over };
+}
+// the nearest step back (dir -1) or forward (1) whose card can be opened and is not the card
+// the steps stand on, or -1
+function cardTrailFind(trail, dir, can){
+  const here = trail.steps[trail.at];
+  for (let i = trail.at + dir; i >= 0 && i < trail.steps.length; i += dir)
+    if (trail.steps[i] !== here && can(trail.steps[i])) return i;
+  return -1;
+}
+// the steps written in text, or null for text that holds none
+function cardTrailParse(text, most = CARD_TRAIL_MOST){
+  let kept = null;
+  try { kept = JSON.parse(text || "null"); } catch (_) { return null; }
+  const steps = kept && kept.steps, at = kept && kept.at;
+  if (!Array.isArray(steps) || !steps.every(id => typeof id === "string" && id !== "")) return null;
+  if (typeof at !== "number" || !Number.isInteger(at) || at < -1 || at >= steps.length || (at < 0) !== !steps.length) return null;
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: at < 0 ? -1 : Math.max(at - over, 0) };
+}
+// the steps as the window's storage holds them, or as held here while it holds none
+function cardTrailRead(){
+  if (cardTrailStored){
+    try {
+      const kept = cardTrailParse(sessionStorage.getItem(CARD_TRAIL_KEY));
+      if (kept) cardTrailHeld = kept;
+    } catch (_) { cardTrailStored = false; }
+  }
+  return cardTrailHeld;
+}
+function cardTrailWrite(trail){
+  cardTrailHeld = trail;
+  if (!cardTrailStored) return;
+  try { sessionStorage.setItem(CARD_TRAIL_KEY, JSON.stringify(trail)); }
+  catch (_) { cardTrailStored = false; }
+}
+// a page calls this wherever the card on screen may have changed. the look waits for the work
+// of the moment to end, so a step into another project, which shows that project's own card on
+// the way to the one asked for, is one step, to the card it ends on
+function cardTrailSaw(){
+  if (cardTrailLooking || !cardTrailNow) return;
+  cardTrailLooking = true;
+  queueMicrotask(cardTrailLook);
+}
+function cardTrailLook(){
+  cardTrailLooking = false;
+  // the page not on show, the Mac board behind its narrow view or that view behind the board,
+  // adds nothing
+  const id = cardTrailNow && !globalThis.macPhoneInactive ? cardTrailNow() : null;
+  if (!id) return;
+  const trail = cardTrailRead(), next = cardTrailAdd(trail, id);
+  if (next !== trail) cardTrailWrite(next);
+}
+// whether this window can open the card now: it is on the board, so not deleted or in the Bin,
+// and in a project this window shows, as the list under [[ offers it
+function cardTrailOpenable(id){
+  return cardLinkCardsNow().some(b => b.id === id);
+}
+// the step back or forward, opened. the steps stand on it before its card opens, so the look
+// that follows finds that card where they stand and adds none; a card that does not open leaves
+// them where they were
+function cardTrailGo(dir){
+  if (!cardLinkOpen || globalThis.macPhoneInactive) return false;
+  const trail = cardTrailRead(), to = cardTrailFind(trail, dir, cardTrailOpenable);
+  if (to < 0) return false;
+  cardTrailWrite({ steps: trail.steps, at: to });
+  let opened = false;
+  try { opened = !!cardLinkOpen(trail.steps[to]); }
+  finally { if (!opened) cardTrailWrite(trail); }
+  return opened;
+}
+function cardTrailBack(){ return cardTrailGo(-1); }
+function cardTrailForward(){ return cardTrailGo(1); }
+function cardTrailCanBack(){ return cardTrailFind(cardTrailRead(), -1, cardTrailOpenable) >= 0; }
+function cardTrailCanForward(){ return cardTrailFind(cardTrailRead(), 1, cardTrailOpenable) >= 0; }
+
 // ---- a card's picture, opened full screen ---------------------------------------
 // a picture in a card, in its reply or in the messages sent and answered, opens
 // on a plain click or tap as large as its room holds (#picfull .picfull-room in
@@ -5963,7 +6073,7 @@ function syncSent(el, batch, arrive){
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap.insertBefore(panel, standing[later.id]);
-      else el.sentwrap.appendChild(panel);
+      else el.sentwrap.insertBefore(panel, sentDotsIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -5997,6 +6107,7 @@ function syncSent(el, batch, arrive){
   if (own) for (const { panel } of drawn) if (panel !== fresh && panel.classList.contains("open")) openAnswered(panel, false);
   if (room) room();
   sentCoalesce(el);
+  sentTypingDraw(el);
 }
 
 // the saved words, when they are not the words a bubble shows: the board saves
@@ -6114,12 +6225,59 @@ function dropSent(el){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
+  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
   el.sent = null;
   el.sentKey = "";
   if (el.sentRoom) el.sentRoom();
+}
+
+// ---- the agent writing ---------------------------------------------------------------------
+// while the card's agent is writing words for it (the board's agentTyping names the
+// card: the words of the agent's message are coming in through the operator), three
+// dots stand under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing, with no bubble round them. they stand in
+// the room that bubble already keeps under its foot for its word (Delivered, Read),
+// at the seat's left where the word stands at the right, and take no room of their own
+// (card-tokens.css), so nothing moves when they come or go: no message is covered or
+// pushed, the answer does not scroll, and the row the reader types in keeps its size
+// and its place. a message sent while they show is seated above them (syncSent puts
+// every new bubble in before them), so they stay under whatever the reader sends, and
+// they go with the last bubble when the answer lands. they come and go at once, with
+// no motion but their own blink. a card with nothing of the reader's at its foot has
+// no message for them to stand under, and shows none. on is the page's last reading
+function agentTypingOn(state, b){
+  const named = state ? state.agentTyping : null;
+  return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
+}
+function sentTyping(el, on){
+  if (!el) return;
+  el.agentTyping = on;
+  sentTypingDraw(el);
+}
+// the dots as the card stands now: under the newest bubble while the agent writes and
+// a bubble stands, else gone. dots already standing last in the seat are not touched,
+// so their blink runs on through a send
+function sentTypingDraw(el){
+  const seat = el.sentwrap;
+  let dots = el.sentDots || null;
+  if (!seat || !el.agentTyping || !sentPanels(el).length){
+    if (dots){ dots.remove(); el.sentDots = null; }
+    return;
+  }
+  if (!dots){
+    dots = el.sentDots = h("div", "sentdots");
+    dots.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  }
+  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+}
+// the dots when they stand in the card's seat, which a new bubble is put in before
+function sentDotsIn(el){
+  const dots = el.sentDots;
+  return dots && dots.parentNode === el.sentwrap ? dots : null;
 }
 
 // ---- the merge ---------------------------------------------------------------------------
