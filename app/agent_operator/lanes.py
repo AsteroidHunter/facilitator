@@ -385,8 +385,8 @@ def now():
 
 def model_class(item):
     """The class of a model the agent offers (item: its value, name and maybe
-    description): the first of opus, sonnet, astra, haiku and codex that its
-    name, id or description says (agent_names.agent_class), else its id cut to
+    description): the first class of agent_names.CLASSES that its name, id or
+    description says (agent_names.agent_class), else its id cut to
     letters and digits."""
     item = item if isinstance(item, dict) else {}
     for text in (item.get("name"), item.get("value"), item.get("description")):
