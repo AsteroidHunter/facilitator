@@ -161,6 +161,38 @@ test("one render's refs are not another's", () => {
   assert.equal(markdown.renderInline("[[Garden plan]]"), "[[Garden plan]]");
 });
 
+// ---- the title a link is drawn with: the one the card has now ---------------------------
+
+test("a link is drawn with the title the card has now, and opens the same card", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  const now = (id: string) => id === "m12" ? "Garden plan, renamed" : null;
+  assert.equal(markdown.render("see [[Garden plan]] now", refs, now), `<p>see ${link("m12", "Garden plan, renamed")} now</p>`);
+  assert.equal(markdown.render("[[Garden plan]] and [[Garden plan]]", refs, now),
+    `<p>${link("m12", "Garden plan, renamed")} and ${link("m12", "Garden plan, renamed")}</p>`);
+  assert.equal(markdown.render("continues:: [[Garden plan]]", refs, now), `<p>(Continued from ${link("m12", "Garden plan, renamed")}.)</p>`);
+  assert.equal(markdown.render("new:: [[Garden plan]]", refs, now), `<p>${link("m12", "Garden plan, renamed")}</p>`);
+  assert.equal(markdown.render("- **bold [[Garden plan]]**", refs, now), `<ul><li><b>bold ${link("m12", "Garden plan, renamed")}</b></li></ul>`);
+  assert.equal(markdown.render("[[Garden plan]]", refs, () => "<b>&"), `<p>${link("m12", "&lt;b&gt;&amp;")}</p>`, "the title it has now is escaped");
+});
+
+test("a card with no title to give, a waiting title, code and a title with no entry stay as typed", () => {
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  const asked: string[] = [];
+  const now = (id: string) => { asked.push(id); return "Renamed"; };
+  assert.equal(markdown.render("[[Garden plan]]", refs, () => null), `<p>${link("m12", "Garden plan")}</p>`,
+    "a card the page does not hold (in the Bin, deleted) keeps the title as typed");
+  assert.equal(markdown.render("[[Garden plan]]", refs, () => ""), `<p>${link("m12", "Garden plan")}</p>`);
+  assert.equal(markdown.render("[[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`, "no titles handed is as before");
+  assert.equal(markdown.render("[[Garden plan]]", refs, null), `<p>${link("m12", "Garden plan")}</p>`);
+  assert.equal(markdown.render("[[Later card]] [[Nothing]] `[[Garden plan]]` \\[[Garden plan]]", refs, now),
+    `<p>${wait("Later card")} [[Nothing]] <code class="inlinecode">[[Garden plan]]</code> [[Garden plan]]</p>`);
+  assert.doesNotMatch(markdown.render("```\n[[Garden plan]]\n```", refs, now), /Renamed/);
+  assert.deepEqual(asked, [], "only a title drawn as a link asks for the title its card has now");
+  assert.equal(markdown.render("[[Garden plan]]", refs, now), `<p>${link("m12", "Renamed")}</p>`);
+  assert.deepEqual([...new Set(asked)], ["m12"], "asked by the card's id");
+  assert.equal(markdown.render("[[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`, "one render's titles are not another's");
+});
+
 // ---- card-logic.js's two plain functions for the list under [[ ----------------------------
 
 const noop = () => {};
@@ -253,5 +285,49 @@ test("a history page's waiting titles are read against the cards now, and its ot
   assert.equal(histRefs(list, 1, "facilitator"), null, "a page that named none has none");
   const plain = Object.assign(["page"], { meta: [ { refs: { Kept: "m2" } } ] });
   assert.equal(histRefs(plain, 1, "facilitator"), plain.meta[0].refs, "refs with no waiting title are handed back as they are");
+  sandbox.lastState = null;
+});
+
+test("a link reads the title its card has on the board now, and as typed where the board holds none", () => {
+  const { cardTitleNow, fmt } = sandbox;
+  sandbox.CardMarkdown = markdown;
+  sandbox.lastState = { boxes: [
+    { id: "m12", title: "Garden plan, renamed", owner: "facilitator" },
+    { id: "m13", title: "Garden plan", owner: "facilitator" },
+    { id: "m14", title: "Its own project's card", owner: "pastureland" },
+    { id: "m15", title: "…", owner: "facilitator" }, { id: "m16", title: "  ", owner: "facilitator" } ] };
+  assert.equal(cardTitleNow("m12"), "Garden plan, renamed");
+  assert.equal(cardTitleNow("m14"), "Its own project's card", "a card in another project is read the same");
+  assert.equal(cardTitleNow("m99"), null, "a card the board does not hold (in the Bin, deleted)");
+  assert.equal(cardTitleNow("m15"), null, "a card not named yet");
+  assert.equal(cardTitleNow("m16"), null);
+  const refs = { "Garden plan": "m12", "Gone": "m99", "Later card": "" };
+  assert.equal(fmt("[[Garden plan]], [[Gone]] and [[Later card]]", refs),
+    `<p>${link("m12", "Garden plan, renamed")}, ${link("m99", "Gone")} and ${wait("Later card")}</p>`,
+    "the card that had the title keeps the link, with its new title, though another card has the old one now");
+  assert.equal(fmt("[[Garden plan]]", null), "<p>[[Garden plan]]</p>", "words from before refs are as typed");
+  assert.equal(fmt("[[Garden plan]]", {}), "<p>[[Garden plan]]</p>");
+  sandbox.lastState = undefined;
+  assert.equal(cardTitleNow("m12"), null, "with no board read, no title");
+  assert.equal(fmt("[[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`);
+  sandbox.lastState = null;
+});
+
+test("what a drawn message is keyed by moves when a card it names is renamed, and only then", () => {
+  const { refsKey } = sandbox;
+  const refs = { "Garden plan": "m12", "Later card": "" };
+  sandbox.lastState = { boxes: [ { id: "m12", title: "Garden plan", owner: "facilitator" },
+    { id: "m20", title: "Unrelated", owner: "facilitator" } ] };
+  const before = refsKey(refs);
+  assert.equal(refsKey(refs), before, "the same board reads the same");
+  sandbox.lastState.boxes[1].title = "Unrelated, renamed";
+  assert.equal(refsKey(refs), before, "a card the words do not name was renamed");
+  sandbox.lastState.boxes[0].title = "Garden plan, renamed";
+  assert.notEqual(refsKey(refs), before, "the card the words name was renamed");
+  const renamed = refsKey(refs);
+  sandbox.lastState.boxes.splice(0, 1);
+  assert.notEqual(refsKey(refs), renamed, "the card the words name left the board");
+  assert.equal(refsKey(null), "");
+  assert.equal(refsKey(undefined), "");
   sandbox.lastState = null;
 });

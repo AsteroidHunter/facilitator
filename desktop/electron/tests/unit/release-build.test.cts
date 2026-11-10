@@ -27,7 +27,8 @@ type Line = { step: string; [field: string]: unknown };
 
 test("test and owner keep their name, app ID and signing; release has its own ID and the hardened runtime", async () => {
   const { KINDS } = await import(KINDS_MODULE);
-  assert.deepEqual(Object.keys(KINDS).sort(), ["owner", "release", "test"]);
+  // uno's row is tests/unit/uno-build.test.cts's
+  assert.deepEqual(Object.keys(KINDS).sort(), ["owner", "release", "test", "uno"]);
   assert.deepEqual(KINDS.test, { kind: "test", name: "Facilitator", appId: "local.facilitator.app", signing: "plain",
                                  inspect: true, baked: "checkout" });
   assert.deepEqual(KINDS.owner, { kind: "owner", name: "Facilitator", appId: "local.facilitator.app", signing: "plain",

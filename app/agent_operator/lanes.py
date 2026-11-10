@@ -287,6 +287,21 @@ listen call names only a claim this operator was handed, so a claim the
 operator before it held and nobody handed over again is left to the board's
 15 minute steal-back.
 
+While the words of the agent's message come in for a turn (acp.py, on_words),
+the board is told the card that turn is for (cards.typing, POST
+/agent-typing): at once when they start, then at most every TYPING_EVERY
+seconds while they come, on a thread of the agent's own, so the words are never
+held up. The board shows three dots under the person's last message on that
+card for a moment after each, and only while the lane holds the card; the
+agent's thinking and its tool calls show none. Nothing is posted or logged for
+it. Each call names the claim's receipt, so the board shows nothing for a
+call that comes after the reply landed, even once the card is claimed again;
+the call still waiting when the turn ends is dropped. The board's no (the
+agent answered the card itself and writes on) ends the telling for that
+hand-over; a board that does not know the call (older than this operator) is
+told nothing more by this agent; and a board that does not answer changes
+nothing else.
+
 In the Mac app, the app's agent host runs each agent's program, on the app's own
 Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
 only while the app is open. On the Mac no agent runs anywhere else: with no host
@@ -362,6 +377,7 @@ GIVE_UP_TRIES = 6               # tries at answering such a card while the board
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
 QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long goes off (a test shortens it)
 QUIET_EVERY = 60                # seconds between the checks
+TYPING_EVERY = 1.0              # seconds between the board's words that an agent is writing on a card, at most
 PAST_KEPT = 500                 # past conversation ids a record keeps
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
@@ -630,6 +646,9 @@ class Orchestrator:
         self._claiming = False          # a card was taken and is not handed over yet
         self._listening = False         # set up and listening for its lane's cards (_go)
         self._off_now = False           # the agent is going off: no card is taken from here
+        self._typed = None              # the hand-over the agent's words came for last, not told the board yet
+        self._typed_lock = threading.Lock()
+        self._typed_due = threading.Event()     # words came that the board was not told of yet
 
     # -- starting
     def start(self, table):
@@ -685,7 +704,8 @@ class Orchestrator:
                 "key": read_secret(self.owner.seal_file)} if self.hosted else None
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
                           on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
-                          limits_file=self.owner.limits_file if self.agent == "claude" else None)
+                          limits_file=self.owner.limits_file if self.agent == "claude" else None,
+                          on_words=self._words)
 
     def _program_ended(self, client):
         """The program's output ended. One the app's agent host's going ended is
@@ -700,7 +720,7 @@ class Orchestrator:
         watch for the agent to go quiet."""
         self.client.mark_ready()
         self._listening = True
-        for target in (self._listen, self._asker, self._quiet_watch):
+        for target in (self._listen, self._asker, self._quiet_watch, self._typing):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -1197,6 +1217,9 @@ class Orchestrator:
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _finished(self, hand):
+        with self._typed_lock:
+            if self._typed is hand:
+                self._typed = None      # its words are over: a call still waiting for them is dropped
         with self._handed_lock:
             hand.finished = True
             self._open_hands.discard(hand)
@@ -1774,6 +1797,55 @@ class Orchestrator:
         if use != self._last_use:
             self._last_use = use
             self.owner.record.update(self.lane, usage=use)
+
+    # -- the agent writing: words of its message coming in for a card are told to the board, which
+    # shows three dots under the person's last message there while they come
+    def _words(self, tag):
+        """Words of the agent's message came for the turn of a hand-over (on the
+        client's reader thread, which is never held up): the hand-over is noted,
+        and the thread that tells the board (_typing) is woken."""
+        if not isinstance(tag, _Hand):
+            return
+        with self._typed_lock:
+            self._typed = tag
+        self._typed_due.set()
+
+    def _typing(self):
+        """Tell the board the card the agent's words are coming in for, under
+        the hand-over's claim (POST /agent-typing, naming its receipt), at
+        once when they start and then at most every TYPING_EVERY seconds while
+        they come, until the agent ends. The board shows the dots for a moment
+        after each (server.py, AGENT_TYPING_HOLD), and only while that claim
+        is the lane's. Nothing is posted and no line goes to the log for it. A
+        hand-over whose turn has ended, or that holds no claim (a message with
+        no card's claim, after a restart), is told nothing. The board's no
+        (the lane no longer holds that claim: the agent answered the card
+        itself and writes on in the same turn) ends the telling for that
+        hand-over, so the board is not asked again for words it will not show;
+        the card's next hand-over is told anew. A board that does not know the
+        call is told nothing more by this agent. An answer that cannot be
+        checked, or none, changes nothing: the next words try again."""
+        refused = None          # the hand-over the board said no for
+        while not self.stopping.is_set():
+            if not self._typed_due.wait(1):
+                continue
+            self._typed_due.clear()
+            with self._typed_lock:
+                hand, self._typed = self._typed, None
+            if hand is None or hand is refused or not hand.open() or self.stopping.is_set():
+                continue
+            receipt = hand.claim.get("ack")
+            if not receipt:
+                continue
+            try:
+                took = cards.typing(self.api, hand.card, receipt)
+            except cards.BoardError:
+                took = True
+            if took is None:
+                return          # the board has no such call: none is made again for this agent
+            if not took:
+                refused = hand
+            self.stopping.wait(TYPING_EVERY)
 
     # -- going off after a quiet time
     def _quiet_watch(self):

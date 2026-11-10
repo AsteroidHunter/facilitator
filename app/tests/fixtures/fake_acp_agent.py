@@ -137,6 +137,15 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            answered, as a turn the operator's end cuts off
   FAKE_ACP_TAKES           seconds a prompt that holds the words "take your time" waits before
                            its final message, as a long turn does
+  FAKE_ACP_DRIP            "S,N": a prompt that holds the words "write slowly" writes as a live
+                           agent does, a piece at a time: "Let me look." comes as N pieces S
+                           seconds apart, then it thinks for FAKE_ACP_THINK seconds
+                           (agent_thought_chunk every half second; no thinking when unset), runs
+                           its tool call, and writes its final message as N more pieces S
+                           seconds apart ("Piece 1. " to "Piece N. ") before "ECHO: " and the
+                           prompt's last line, so that reply is those pieces and the echo. With
+                           FAKE_ACP_DRIP_LOG it appends {"piece": "words" or "thought", "at":
+                           epoch seconds} for each piece it sent
   FAKE_ACP_HOLD            a prompt that holds the words "start a worker" streams "Dispatched.",
                            posts a reply of its own as above, and does not end its turn, as the
                            Claude agent holds a turn open for a worker. The next prompt ends
@@ -264,6 +273,31 @@ def way_back():
 
 def update(body):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+
+
+def drip_of(text):
+    """(seconds between pieces, pieces) for a prompt that asks to be written slowly
+    (FAKE_ACP_DRIP), else None."""
+    given = os.environ.get("FAKE_ACP_DRIP")
+    if not given or "write slowly" not in text:
+        return None
+    seconds, _, count = given.partition(",")
+    return float(seconds), int(count or "5")
+
+
+def pieces(words, count):
+    """words cut into count pieces that join back into them."""
+    size = max(1, -(-len(words) // count))
+    return [words[i:i + size] for i in range(0, len(words), size)]
+
+
+def dripped(kind, body, seconds):
+    """One piece sent, written down (FAKE_ACP_DRIP_LOG), and the wait before the next."""
+    update(body)
+    if os.environ.get("FAKE_ACP_DRIP_LOG"):
+        with open(os.environ["FAKE_ACP_DRIP_LOG"], "a") as f:
+            f.write(json.dumps({"piece": kind, "at": time.time()}) + "\n")
+    time.sleep(seconds)
 
 
 def model_option(current):
@@ -536,11 +570,25 @@ def main():
                 post_own_reply(text, "Dispatched. The worker is running.")
                 held = ident
                 continue
-            update({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
-                    "content": {"type": "text", "text": "Let me look."}})
+            drip = drip_of(text)
+            if drip is None:
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                        "content": {"type": "text", "text": "Let me look."}})
+            else:
+                for piece in pieces("Let me look.", drip[1]):
+                    dripped("words", {"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                                      "content": {"type": "text", "text": piece}}, drip[0])
+                ends = time.time() + float(os.environ.get("FAKE_ACP_THINK") or 0)
+                while time.time() < ends:
+                    dripped("thought", {"sessionUpdate": "agent_thought_chunk", "messageId": "r1",
+                                        "content": {"type": "text", "text": "Thinking. "}}, 0.5)
             update({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read a file",
                     "kind": "read", "status": "completed"})
             prefix = ""
+            if drip is not None:
+                for n in range(1, drip[1] + 1):
+                    dripped("words", {"sessionUpdate": "agent_message_chunk", "messageId": "m2",
+                                      "content": {"type": "text", "text": "Piece %d. " % n}}, drip[0])
             if os.environ.get("FAKE_ACP_PERMISSION") and "run something" in text:
                 asked = [permission(9001, os.environ.get("FAKE_ACP_PERMISSION_TITLE") or "Run a command", "t2")]
                 if os.environ.get("FAKE_ACP_PERMISSION_TWICE"):
