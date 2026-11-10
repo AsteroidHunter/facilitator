@@ -35,6 +35,14 @@ An entry says:
                first whose id or name does (acp.model_named); when the agent
                offers none, it stays on its own default model (optional)
   model_alias  the agent's short id for that model ("opus"), tried first
+  pick_env     the variable that names a model by its id for the agent, so it
+               offers that model though its own list lacks it; a session the
+               agent model setting picks a model for is opened with it set to
+               the model's id, in the session's _meta.claudeCode.options.env
+               (the Claude agent's options for Claude Code) (optional). Claude
+               Code's own is
+               ANTHROPIC_CUSTOM_MODEL_OPTION, its custom model option, which
+               adds the model to its list (code.claude.com/docs/en/model-config)
   effort       the effort it is set to (its thought_level option), when the
                model offers it; otherwise the model's own default (optional)
   mode         the mode every session is put in (MODE when left out)
@@ -171,6 +179,10 @@ KNOWN = {
         "env": {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"},
         "model": "Opus 5.5",
         "model_alias": "opus",
+        # Claude Code lists only its own lineup and the account's extra models when the person's
+        # settings turn its model catalog off (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), which can
+        # leave out a model the account has, such as Fable 5.2: named here, it is listed too
+        "pick_env": "ANTHROPIC_CUSTOM_MODEL_OPTION",
         "effort": "xhigh",
         "mode": "auto",
         "manual_mode": "default",

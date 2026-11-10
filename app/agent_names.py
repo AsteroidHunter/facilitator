@@ -58,7 +58,13 @@ def agent_class(name) -> str:
 # Default: (the value saved, the agent, the name shown, the agent's own short id
 # for it, the first version of the agent's program that knows it). The operator
 # asks the agent for the model by that name or short id (or, for Codex, its id),
-# as acp.model_named finds it in the agent's own list. Default, no value saved,
+# as acp.model_named finds it in the agent's own list; for Claude Code it opens
+# the session naming the model by the value saved, its id, which puts the model
+# on that list though Claude Code's own leaves it out (agents.py, pick_env), and
+# finds it there by its id when the list has no row of its own for it. Naming a
+# model puts it on the list whatever the version, so the version that knows it
+# is still what decides: only a Claude Code that knows the model runs it with
+# its own efforts (xhigh among them). Default, no value saved,
 # is Facilitator's own choice: Opus 5.5 when the person uses Claude Code (both
 # included), gpt-6-astra when they use Codex alone, each at xhigh (agents.py,
 # KNOWN).

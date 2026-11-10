@@ -88,7 +88,14 @@ gives in the program's table entry:
                            person's settings set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC),
                            which lists no Fable 5.2, only claude-fable-5-1[1m] ("Fable 5.1").
                            Both start on opus, and Fable 5.2 has xhigh and max too. On these
-                           two a model not listed is refused, as the adapter refuses it
+                           two a model not listed is refused, as the adapter refuses it, and a
+                           session opened with ANTHROPIC_CUSTOM_MODEL_OPTION in its
+                           _meta.claudeCode.options.env lists that model too, last, by its id
+                           (claude-fable-5-2 as "Fable 5.2", described "Custom model
+                           (claude-fable-5-2)"), unless a row has that id already, as Claude
+                           Code lists its custom model option
+  FAKE_ACP_REFUSE_MODEL    a model id it refuses to switch to though it lists it, as Claude Code
+                           refuses a model the account does not have
   FAKE_ACP_STOP            a prompt that holds the words "stop early" ends its turn with this stop
                            reason, after its messages
 
@@ -182,6 +189,10 @@ NO_CATALOG = [{"value": "default", "name": "Default (recommended)", "description
               {"value": "sonnet", "name": "Sonnet 5.5", "description": "Sonnet 5.5 · Efficient for routine tasks"},
               {"value": "haiku", "name": "Haiku 5.5", "description": "Haiku 5.5 · Fastest for quick answers"}]
 ADAPTER_LISTS = {"catalog": CATALOG, "no-catalog": NO_CATALOG}
+CUSTOM_ENV = "ANTHROPIC_CUSTOM_MODEL_OPTION"
+CUSTOM_NAMES = {"claude-fable-5-2": "Fable 5.2", "claude-opus-5-5": "Opus 5.5", "claude-sonnet-5-5": "Sonnet 5.5",
+                "claude-haiku-5-5": "Haiku 5.5"}
+CUSTOM = [None]         # the model the session was opened naming (CUSTOM_ENV), on the adapter's lists
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
@@ -190,8 +201,21 @@ AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does no
 
 
 def models():
-    return {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX, **ADAPTER_LISTS}.get(
+    listed = {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX, **ADAPTER_LISTS}.get(
         os.environ.get("FAKE_ACP_MODELS"), MODELS)
+    custom = CUSTOM[0]
+    if custom and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS and custom not in [m["value"] for m in listed]:
+        listed = listed + [{"value": custom, "name": CUSTOM_NAMES.get(custom, custom),
+                            "description": "Custom model (%s)" % custom}]
+    return listed
+
+
+def opened(params):
+    """The session's custom model option, from what it was opened with."""
+    meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+    options = (meta.get("claudeCode") or {}).get("options") or {}
+    value = (options.get("env") or {}).get(CUSTOM_ENV)
+    CUSTOM[0] = value if isinstance(value, str) and value else None
 
 
 def first_model():
@@ -202,7 +226,7 @@ def first_model():
 def efforts(model):
     """The efforts a model offers: opus (and its 1M version), Fable 5.2 (fable on
     the adapter's lists) and Codex's have xhigh and max too."""
-    fable = model == "fable" and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS
+    fable = model in ("fable", "claude-fable-5-2") and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS
     return EFFORTS + (["xhigh", "max"] if "opus" in model or fable or model.startswith("gpt-") else [])
 
 
@@ -421,6 +445,7 @@ def main():
                 continue
             log({"picked_up": {"how": method.split("/")[1], "sessionId": params.get("sessionId"),
                                "cwd": params.get("cwd"), "meta": params.get("_meta")}})
+            opened(params)
             if method == "session/load":
                 update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "HISTORY user words"}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
@@ -431,6 +456,7 @@ def main():
             log({"closed": params.get("sessionId")})
             reply(ident, {})
         elif method == "session/new":
+            opened(params)
             reply(ident, session_answer(session, sessionId=SESSION))
         elif method == "session/set_config_option":
             what = {"model": "model", "effort": "effort"}.get(params.get("configId"))
@@ -441,6 +467,11 @@ def main():
                     and params.get("value") not in [m["value"] for m in models()]:
                 send({"jsonrpc": "2.0", "id": ident, "error": {
                     "code": -32602, "message": "Invalid value for config option model: %s" % params.get("value")}})
+                continue
+            if what == "model" and params.get("value") == os.environ.get("FAKE_ACP_REFUSE_MODEL"):
+                send({"jsonrpc": "2.0", "id": ident, "error": {
+                    "code": -32603, "message": "%s isn't available for your account yet. Switch to a different model."
+                    % CUSTOM_NAMES.get(params["value"], params["value"])}})
                 continue
             settled(what, params.get("value"))
             session[what] = params.get("value", session[what])

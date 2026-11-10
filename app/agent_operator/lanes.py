@@ -85,10 +85,14 @@ allows, and the efforts it offers are the model's. The model is the one asked
 for, or the one recorded, or the one the agent model setting picks (below), or
 else the entry's default (agents.py: Opus 5.5 for Claude, gpt-6-astra for
 Codex), found in the agent's live list. A picked model is one the agent's
-pinned version knows (agent_names.MODELS), and an agent that does not offer it
-(Claude Code can leave a model the account has off its list, see
-Orchestrator._ask_model) refuses the set-up, with a line in the log naming the
-models it offers; with no pick, an agent that offers no such default model
+pinned version knows (agent_names.MODELS). Claude Code can leave a model the
+account has off its list (agents.py, pick_env), so a session a model is
+picked for is opened naming that model by its id, which puts it on the list
+(Orchestrator._meta), and the model is found there by its id when the list
+has no row of its own for it. An agent that does not offer the picked model,
+or refuses it, refuses the set-up, with a line in the log naming the models it
+offers when it is not offered; no other model is ever set in its place. With
+no pick, an agent that offers no such default model
 stays on its own default, with a line in the log. The
 mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
 session/set_mode, or with the session's mode option for an agent that answers
@@ -130,11 +134,14 @@ the switch comes before the next card, and so does a turn's end that leaves no
 turn open. A pick of the other agent ends this one, as going off does (below),
 once nothing of it runs, and the lane's next card or reminder starts the agent
 asked for in a new conversation; the old conversation's id goes to
-past_sessions. A conversation picked up again after the setting changed (an
-agent that went off, was stopped or failed) is set up by the new setting as it
-is picked up, so a model the agent does not offer fails the pick-up, and the
-card is answered as for any start that failed (above): one reply, and no new
-try until a newer message or reminder. A switch in place that fails ends the
+past_sessions. A pick the agent lists only in a session opened naming it (the
+session was not, and its list lacks the model) ends the agent the same way, and
+the lane's next card or reminder picks the conversation up opened naming it. A
+conversation picked up again after the setting changed (an agent that went
+off, was stopped or failed) is set up by the new setting as it is picked up,
+so a model the agent does not offer or refuses fails the pick-up, and the card
+is answered as for any start that failed (above): one reply, and no new try
+until a newer message or reminder. A switch in place that fails ends the
 agent, recorded failed with the reason and with nothing posted, and the lane's
 next message is answered so by its pick-up.
 
@@ -587,6 +594,7 @@ class Orchestrator:
         self.folder, self.project = folder, project
         self.word = None                # what the listen call names it by: its model's class
         self._follows = None            # the agent model setting the session was set up by ("" for Default)
+        self._named = None              # the id of the model the session was opened naming (_meta), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.hosted = None              # the socket of the app's agent host that runs its program, or None
@@ -635,12 +643,12 @@ class Orchestrator:
         reason = None
         away = False
         try:
-            self.client.start()
-            self.client.initialize()
-            self.client.new_session(self.folder, meta=self.owner.session_meta)
             entry = table.get(self.agent) or {}
             self._follows = self.owner.setting or ""
             pick = self.owner.pick_for(self.agent, self._follows)
+            self.client.start()
+            self.client.initialize()
+            self.client.new_session(self.folder, meta=self._meta(entry, pick))
             model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
             started = int(now())
             self.name = agent_name(self.lane, self.word, started)
@@ -750,6 +758,10 @@ class Orchestrator:
         except Refusal as refused:
             return Refusal(_short(refused), refused.kind)
         self.owner.record.update(self.lane, program_folder=self.program_folder)
+        known = table.get(self.agent) or {}
+        # the setting the session is set up by: a changed one now (due), else the one it was set up by
+        due = self._setting_due()
+        meta = self._meta(known, due[1] if due is not None else self.owner.pick_for(self.agent, self._follows))
         tries = 0
         while True:
             tries += 1
@@ -762,7 +774,7 @@ class Orchestrator:
                     return Refusal("%s offers neither session/resume nor session/load" % self._label(table),
                                    "stopped", gone=True)
                 try:
-                    self.client.resume_session(entry.get("session"), self.folder, how, meta=self.owner.session_meta)
+                    self.client.resume_session(entry.get("session"), self.folder, how, meta=meta)
                 except acp.AcpError as problem:
                     if self.client.host_gone:
                         return Refusal(_short(problem), HOST_KIND)
@@ -776,8 +788,6 @@ class Orchestrator:
                     if self.stopping.wait(BACKOFF[min(tries - 1, len(BACKOFF) - 1)]):
                         return Refusal("the operator ended first")
                     continue
-                known = table.get(self.agent) or {}
-                due = self._setting_due()
                 if due is None:
                     effort = entry["effort"] if "effort" in entry else known.get("effort")
                     model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
@@ -818,19 +828,15 @@ class Orchestrator:
         return name[:MODEL_MAX] or "default", effort, mode
 
     def _ask_model(self, entry, pick):
-        """The session set to the picked model, found in the agent's live list by
-        its id, then by its name and the agent's short id for it, or, with no
-        pick, to the entry's default, else left on the agent's own with a line
-        in the log. Raises AcpError when the agent does not offer the picked
-        model, with a line in the log naming the models it offers; no other
-        model is set in its place. The pinned version knowing a model is not
-        enough: Claude Code lists only the models of its own lineup and the
-        account's when the person's settings turn its model catalog off
-        (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), and that list can lack one
-        the account has."""
+        """The session set to the picked model, found in the agent's live list
+        (_find), or, with no pick, to the entry's default, else left on the
+        agent's own with a line in the log. Raises AcpError when the agent does
+        not offer the picked model, with a line in the log naming the models it
+        offers, and when the agent refuses it; no other model is set in its
+        place. A session opened naming the model (_meta) lists it by its id."""
         options = self.client.config_options
         if pick is not None:
-            found = acp.model_named(options, pick[0], None) or acp.model_named(options, pick[2], pick[3])
+            found = self._find(pick)
             if found is None:
                 offered = ", ".join('%s "%s"' % (value, name) for option in acp.model_options(options)
                                     for value, name in acp._values(option))
@@ -845,6 +851,44 @@ class Orchestrator:
                                 % (entry["model"], self.lane))
             else:
                 self.client.set_model(found[1])
+
+    def _find(self, pick):
+        """(option id, value, name) of the picked model in the agent's live list,
+        or None: for a model the agent has a short id for (Claude's), the row its
+        list gives it under that id and its name first, as the agent offers it
+        in its own lineup, then the row of its id; for one with none (Codex's),
+        the row of its id first, then the one whose id or name names it."""
+        options = self.client.config_options
+        by_id, by_name = (pick[0], None), (pick[2], pick[3])
+        first, then = (by_name, by_id) if pick[3] else (by_id, by_name)
+        return acp.model_named(options, *first) or acp.model_named(options, *then)
+
+    def _meta(self, entry, pick):
+        """What a session is opened with: the Lanes' session_meta, and, when the
+        agent model setting picks a model (pick) and the entry names a
+        pick_env, that variable set to the model's id among the Claude agent's
+        options for Claude Code, so the agent lists the model by its id though
+        its own list lacks it (agents.py). The model so named is kept (named)."""
+        name = entry.get("pick_env")
+        self._named = pick[0] if pick is not None and name else None
+        meta = self.owner.session_meta
+        if self._named is None:
+            return meta
+        meta = json.loads(json.dumps(meta)) if isinstance(meta, dict) else {}     # the Lanes' own stays as it is
+        claude = meta["claudeCode"] = meta["claudeCode"] if isinstance(meta.get("claudeCode"), dict) else {}
+        options = claude["options"] = claude["options"] if isinstance(claude.get("options"), dict) else {}
+        env = options["env"] = options["env"] if isinstance(options.get("env"), dict) else {}
+        env[name] = self._named
+        return meta
+
+    def _unlisted(self, pick):
+        """Whether the picked model is one the agent lists only in a session
+        opened naming it (_meta), this session was not opened naming it, and its
+        list lacks it: the session cannot be switched to it in place."""
+        entry = self.table.get(self.agent) or {}
+        if pick is None or not entry.get("pick_env") or self._named == pick[0]:
+            return False
+        return self._find(pick) is None
 
     def _mode(self, entry, was):
         """Put the session in the entry's mode (auto), else in its Manual mode,
@@ -1021,10 +1065,12 @@ class Orchestrator:
         """At the top of each listen call: the agent model setting, when it
         changed since the session was set up, once no turn is open and no
         request for the person's OK waits (else at a later call). A setting
-        for this agent switches the session's model in place (_switch); one for
-        the other agent ends this one, once nothing of it runs, so the lane's
-        next card starts that one (Lanes.moved_off). False when the agent ended
-        (it failed, or was ended for the other agent)."""
+        for this agent switches the session's model in place (_switch), unless
+        the agent lists the model only in a session opened naming it
+        (_unlisted); that one, and one for the other agent, end this agent once
+        nothing of it runs, so the lane's next card picks its conversation up
+        naming the model, or starts the other agent (Lanes.moved_off). False
+        when the agent ended (it failed, or was ended for the setting)."""
         if not self._due():
             return True
         client = self.client
@@ -1035,11 +1081,12 @@ class Orchestrator:
                 return True
         setting = self.owner.setting
         agent, pick = self.owner.wanted(setting)
-        if agent is None or agent == self.agent:
+        mine = agent is None or agent == self.agent
+        if mine and not self._unlisted(pick):
             return self._switch(setting, pick)
         if not self._nothing_running():
             return True
-        if self.owner.moved_off(self, agent):
+        if self.owner.moved_off(self, pick[2] if mine else agent):
             return False
         return True
 
@@ -2258,13 +2305,16 @@ class Lanes:
         return agent is not None and agent != entry.get("agent")
 
     def moved_off(self, mine, agent):
-        """mine runs another agent than the setting asks for (agent) and nothing
-        of it runs (Orchestrator._nothing_running): its session is closed when
-        the agent offers that, its program ended and the record says off, as
-        going off does, so the lane's next card or reminder starts the agent
-        asked for in a new conversation (_bring_up, _moved_on). Nothing is
-        posted. False, with the agent taking cards again, when it is no longer
-        this operator's agent on its lane."""
+        """mine runs another agent than the setting asks for (agent), or a
+        session that cannot be switched to the model it asks for in place (agent
+        is then that model's name, Orchestrator._unlisted), and nothing of it
+        runs (Orchestrator._nothing_running): its session is closed when the
+        agent offers that, its program ended and the record says off, as going
+        off does, so the lane's next card or reminder starts the agent asked for
+        in a new conversation, or picks this conversation up opened naming the
+        model (_bring_up, _moved_on). Nothing is posted. False, with the agent
+        taking cards again, when it is no longer this operator's agent on its
+        lane."""
         with self._lock:
             if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
                 mine.stay_on()
