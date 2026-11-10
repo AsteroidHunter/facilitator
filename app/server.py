@@ -3042,7 +3042,8 @@ _agent_names: dict = {ow: None for ow in OWNERS}
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
 # _lane_now's clock); a claim not named since the board started counts from the
-# start. While its listener is in touch the claim is never taken back (_wait_poll)
+# start. While its listener is in touch the claim is not taken back; once none is, the
+# 15 minute steal-back (_steal_back) returns it, with no listen call needed
 _keepers: dict = {}
 _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
@@ -13602,7 +13603,8 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         _state.setdefault("pages", {})[slug] = [_page_record("pg1", "board")]
         # A newly added project begins with one ordinary-contract card whose
         # canonical title gives it the Omni presentation, and whose starting
-        # reply says to write on it, which starts the project's agent. This happens only in this
+        # reply is a greeting and a tip, picked at random (_first_omni_reply).
+        # Writing on the card is what starts the project's agent. This happens only in this
         # creation transaction, never in migration, so restart and old
         # projects cannot gain duplicates or be backfilled.
         _create_box_record(slug, "Omni Ticket #1", _first_omni_reply(name))
