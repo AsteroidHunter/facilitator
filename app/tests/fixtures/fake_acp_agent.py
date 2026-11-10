@@ -126,6 +126,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
                            and a usage report of 99999) and then answers
+  FAKE_ACP_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept
+                           across its programs: each session/new answers a new id, fake-session-N
+                           with N one more than the ids there (fake-session-1 first, as without
+                           it), adds it, and writes {"new_session": id} to the log; session/resume
+                           and session/load answer any id there. Updates and requests name the
+                           session in use
+  FAKE_ACP_NEW_SESSION     "fail": session/new is answered with JSON-RPC's Internal error (-32603)
   FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
                            zero, each session/resume or session/load takes one off and is
                            answered with JSON-RPC's Internal error (-32603), or never answered
@@ -205,6 +212,7 @@ CUSTOM = [None]         # the model the session was opened naming (CUSTOM_ENV), 
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
+CURRENT = [SESSION]     # the session in use, which updates and requests name
 AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
                     "using Accept edits instead.\n\n")
 
@@ -272,7 +280,32 @@ def way_back():
 
 
 def update(body):
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def known_sessions():
+    """The ids it opened (FAKE_ACP_SESSIONS), else the one it always opens."""
+    path = os.environ.get("FAKE_ACP_SESSIONS")
+    if not path:
+        return [SESSION]
+    try:
+        said = json.loads(open(path).read())
+    except (OSError, ValueError):
+        return []
+    return [i for i in said if isinstance(i, str)] if isinstance(said, list) else []
+
+
+def open_session():
+    """The id a session/new answers: a new one for each (FAKE_ACP_SESSIONS), else SESSION."""
+    path = os.environ.get("FAKE_ACP_SESSIONS")
+    if not path:
+        return SESSION
+    ids = known_sessions()
+    made = "fake-session-%d" % (len(ids) + 1)
+    with open(path, "w") as f:
+        f.write(json.dumps(ids + [made]))
+    log({"new_session": made})
+    return made
 
 
 def drip_of(text):
@@ -371,7 +404,7 @@ def ask_all(requests):
 
 def permission(ident, title, tool):
     return (ident, "session/request_permission", {
-        "sessionId": SESSION, "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
+        "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
         "toolCall": {"toolCallId": tool, "title": title}})
 
 
@@ -474,9 +507,10 @@ def main():
             if trouble == "error":
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
-            if params.get("sessionId") != SESSION:
+            if params.get("sessionId") not in known_sessions():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Session not found"}})
                 continue
+            CURRENT[0] = params["sessionId"]
             log({"picked_up": {"how": method.split("/")[1], "sessionId": params.get("sessionId"),
                                "cwd": params.get("cwd"), "meta": params.get("_meta")}})
             opened(params)
@@ -490,8 +524,12 @@ def main():
             log({"closed": params.get("sessionId")})
             reply(ident, {})
         elif method == "session/new":
+            if os.environ.get("FAKE_ACP_NEW_SESSION") == "fail":
+                send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
+                continue
             opened(params)
-            reply(ident, session_answer(session, sessionId=SESSION))
+            CURRENT[0] = open_session()
+            reply(ident, session_answer(session, sessionId=CURRENT[0]))
         elif method == "session/set_config_option":
             what = {"model": "model", "effort": "effort"}.get(params.get("configId"))
             if what is None:
@@ -611,7 +649,7 @@ def main():
                 if asked:
                     prefix = "Picked %s. " % " and ".join(str(picked_of(answers[i])) for i, _, _ in asked)
             if os.environ.get("FAKE_ACP_UNKNOWN_METHOD"):
-                answer = ask_client(9002, "terminal/create", {"sessionId": SESSION, "command": "ls"})
+                answer = ask_client(9002, "terminal/create", {"sessionId": CURRENT[0], "command": "ls"})
                 log({"unknown_method": answer.get("error")})
             if os.environ.get("FAKE_ACP_POST_REPLY") == "1":
                 post_own_reply(text, "Posted by the agent itself.")
