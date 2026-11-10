@@ -66,16 +66,37 @@ SURE_Q = "Are you sure? Your cards, attachments, settings, logs, phone sign-in a
 
 # runs the CLI copied into the fixture's board folder, from where it finds its
 # folder, as the command link would: /Applications is the fixture's, and no
-# Tailscale is looked for
-DRIVER = r"""
-import importlib.machinery, importlib.util, sys
+# Tailscale is looked for. With FAKE_BRIDGE a phone link is set up and taking it
+# off is a stand-in that writes down how it was asked, and whether the program was
+# still there ("off"), or fails as a stopped Tailscale would ("fails")
+LOAD = r"""
+import importlib.machinery, importlib.util, json, os, sys
 from pathlib import Path
 board, apps, *argv = sys.argv[1:]
 loader = importlib.machinery.SourceFileLoader("facilitator_cli", str(Path(board) / "app" / "facilitator"))
 cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(cli)
+"""
+DRIVER = LOAD + r"""
 cli.SYSTEM_APPS = Path(apps)
 cli.find_tailscale = lambda: None
+bridge = os.environ.get("FAKE_BRIDGE")
+if bridge:
+    cli.find_tailscale = lambda: "/fake/tailscale"
+    cli.bridge_set_up = lambda: True
+    def switch(requested, dry, port, quiet=False, wait=None):
+        if bridge == "fails":
+            raise SystemExit("tailscale: the daemon is not running")
+        with open(os.environ["BRIDGE_LOG"], "a") as log:
+            log.write(json.dumps([requested, dry, port, quiet, (cli.HERE / "facilitator").exists()]) + "\n")
+    cli.switch_bridge = switch
+# FAKE_PROCESS: one made-up process, {pid, started, exe}, as the process table would
+# show it; every other pid is read as it really is
+fake = json.loads(os.environ.get("FAKE_PROCESS") or "null")
+if fake:
+    real_started, real_argv = cli.process_started, cli.process_argv
+    cli.process_started = lambda pid: tuple(fake["started"]) if pid == fake["pid"] else real_started(pid)
+    cli.process_argv = lambda pid: (fake["exe"], [fake["exe"]]) if pid == fake["pid"] else real_argv(pid)
 sys.argv = ["facilitator", *argv]
 cli.main()
 """
@@ -254,6 +275,8 @@ class Fixture:
         (self.uno / "python" / "python.json").write_text("{}")
         (self.uno / "Preferences").write_text("{}")
         (self.clone / "data" / "state.json").write_text(json.dumps({"boxes": CARDS}))
+        # a port of its own, so its uninstall never asks the default port anything
+        (self.clone / "data" / "run.config.json").write_text(json.dumps({"port": free_port()}))
         for path in APP.glob("*.py"):
             shutil.copy2(path, self.clone / "app" / path.name)
         shutil.copy2(APP / "facilitator", self.clone / "app" / "facilitator")
@@ -272,18 +295,23 @@ class Fixture:
             test.assertTrue(str(Path(os.path.realpath(path))).startswith(str(self.dir) + os.sep), path)
         test.assertNotEqual(os.path.realpath(self.env["HOME"]), os.path.realpath(os.path.expanduser("~")))
 
-    def run(self, test, *args, answers=None, board=None):
-        """The command, in a child process: with a terminal on which answers
-        are typed, or with no terminal when answers is None."""
+    def run(self, test, *args, answers=None, board=None, command="cleanup", env=None):
+        """The command (cleanup unless named), in a child process: with a
+        terminal on which answers are typed, or with no terminal when answers
+        is None."""
         self.check_contained(test)
-        argv = [sys.executable, "-I", "-B", "-c", DRIVER, str(board or self.board), str(self.apps), "cleanup", *args]
+        config = Path(board or self.board) / "data" / "run.config.json"
+        if config.is_file() and not config.is_symlink():
+            test.assertNotEqual(json.loads(config.read_text()).get("port"), 8877, "a test board on the default port")
+        argv = [sys.executable, "-I", "-B", "-c", DRIVER, str(board or self.board), str(self.apps), command, *args]
+        env = {**self.env, **(env or {})}
         if answers is None:
-            return subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=str(self.dir),
+            return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(self.dir),
                                   stdin=subprocess.DEVNULL, timeout=120)
         primary, secondary = pty.openpty()
         try:
             os.write(primary, answers.encode())
-            return subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=str(self.dir),
+            return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=str(self.dir),
                                   stdin=secondary, timeout=120)
         finally:
             os.close(secondary)
@@ -553,6 +581,106 @@ class CleanupTest(unittest.TestCase):
             self.assertEqual(done.returncode, 1)
         self.assertIn("cleanup takes --keep-data or --delete-data.", f.run(self, "--force").stderr)
         self.assertUnchanged(before, done)
+
+    def test_the_phone_link_is_taken_off_while_the_command_that_does_it_is_still_there(self):
+        f = self.f
+        log = f.dir / "bridge.log"
+        done = f.run(self, "--keep-data", env={"FAKE_BRIDGE": "off", "BRIDGE_LOG": str(log)})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [["off", False, f.port, True, True]])
+        self.assertNotIn("bridge off", done.stdout + done.stderr)
+        self.assertFalse(f.python.exists())
+
+    def test_a_phone_link_that_cannot_be_taken_off_stops_cleanup_before_anything_goes(self):
+        f = self.f
+        before = tree(f.dir)
+        done = f.run(self, "--delete-data", answers="y\n", env={"FAKE_BRIDGE": "fails"})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("⚠ The phone link could not be taken off (tailscale: the daemon is not running).\n"
+                      "  Nothing was removed. Fix that, then run cleanup again.", done.stderr)
+        self.assertUnchanged(before, done)
+        self.assertFalse(f.log.exists(), "the operator was stopped")
+
+    def test_a_data_folder_that_is_a_link_is_not_followed(self):
+        f = self.f
+        elsewhere = f.dir / "Data Elsewhere"
+        f.data.rename(elsewhere)
+        f.data.symlink_to(elsewhere)
+        before = tree(f.dir)
+        done = f.run(self, "--delete-data", answers="y\n")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"⚠ The board's data folder {f.data} is a link, which cleanup does not follow.\n  Nothing was removed.",
+                      done.stderr)
+        self.assertUnchanged(before, done)
+
+    def test_an_app_still_open_from_the_trash_is_caught_with_its_board_down(self):
+        f = self.f
+        # the app's own process, read back from the process table as running from a
+        # bundle in the Trash, where it was dragged while open; the record still names
+        # where it was started, and its board is down
+        program = str(f.home / ".Trash" / "Facilitator.app" / "Contents" / "MacOS" / "Facilitator")
+        process = {"pid": 999999, "started": [1762770000, 5], "exe": program}
+        (f.data / "desktop-app.json").write_text(json.dumps({"engine": "electron", "bundle": str(f.apps / "Facilitator.app"),
+                                                             "app_pid": process["pid"], "app_started": process["started"]}))
+        before = tree(f.dir)
+        done = f.run(self, "--keep-data", env={"FAKE_PROCESS": json.dumps(process)})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("⚠ The Facilitator app is open.\n  Quit Facilitator first, then run cleanup again.", done.stderr)
+        self.assertUnchanged(before, done)
+        # the same record with nothing running is a stale one, and cleanup goes on
+        done = f.run(self, "--keep-data")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+class UninstallBesideAppTest(unittest.TestCase):
+    """uninstall from a cloned folder on a Mac where the downloaded app keeps its
+    board in ~/Library/Application Support/Facilitator: that board, its cards and
+    the app's files survive every answer, whether or not the app is still in
+    Applications; with no such board, uninstall is as it was."""
+
+    def fixture(self, app=True, board=True):
+        f = Fixture()
+        self.addCleanup(f.clean)
+        if app:
+            app_bundle(f.apps / "Facilitator.app")
+        if not board:
+            for name in ("board", "python"):
+                shutil.rmtree(f.library / name)
+        return f
+
+    def test_the_downloaded_apps_board_survives_every_answer(self):
+        for app in (True, False):
+            for args, answers in (((), "\n"), ((), "n\ny\n"), (("--delete-data",), "y\n"), (("--keep-data",), None)):
+                f = self.fixture(app=app)
+                library, outside = tree(f.library), f.outside()
+                links = {p: tree(f.home / p) for p in (".local", ".claude", ".agents")}
+                done = f.run(self, *args, answers=answers, board=f.clone, command="uninstall")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(tree(f.library), library, (app, args, answers))
+                self.assertEqual({p: tree(f.home / p) for p in (".local", ".claude", ".agents")}, links)
+                self.assertEqual({k: v for k, v in f.outside().items() if k != "clone"},
+                                 {k: v for k, v in outside.items() if k != "clone"})
+                self.assertIn("This folder was left in place.", done.stdout)
+
+    def test_a_clone_alone_is_as_it_was(self):
+        f = self.fixture(app=False, board=False)
+        uno = tree(f.uno)
+        kept = f.run(self, "--keep-data", board=f.clone, command="uninstall")
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertTrue(f.library.is_dir())
+        done = f.run(self, "--delete-data", answers="y\n", board=f.clone, command="uninstall")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"Removed the Facilitator app's stored settings in {f.library}.", done.stdout)
+        self.assertFalse(os.path.lexists(f.library))
+        self.assertEqual(tree(f.uno), uno)
+        self.assertTrue(done.stdout.rstrip().endswith("This folder was left in place."))
+
+    def test_left_in_place_is_said_only_while_it_is(self):
+        f = self.fixture(app=False)
+        done = f.run(self, "--delete-data", answers="y\n", command="uninstall")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(os.path.lexists(f.board))
+        self.assertTrue(done.stdout.rstrip().endswith("Uninstall finished."), done.stdout)
 
 
 if __name__ == "__main__":

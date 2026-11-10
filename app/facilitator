@@ -964,6 +964,9 @@ DESKTOP_APP = DATA / "desktop-app.json"
 APP_WAIT = 40.0          # seconds run gives the app to bring the board up
 APP_QUIT_WAIT = 15.0     # seconds stop gives the app to quit and free both ports
 APP_FOLDER = Path.home() / "Applications"
+# where a downloaded app is moved to, and the name every Facilitator app has
+SYSTEM_APPS = Path("/Applications")
+APP_NAME = "Facilitator.app"
 # what the app stores for itself: its window cookie, page storage, settings, and
 # window and terminal state
 APP_PROFILE = Path.home() / "Library" / "Application Support" / "Facilitator"
@@ -4167,14 +4170,24 @@ def remove_app_build_files():
 
 def app_left_in_place(bundle):
     """Whether an app is still there once uninstall has done with it, whichever
-    checkout built it: the one the record names, or the one in ~/Applications."""
-    return any(path and os.path.isdir(path) for path in (bundle, APP_FOLDER / "Facilitator.app"))
+    checkout built it, or a downloaded one: the one the record names, or the
+    one in /Applications or ~/Applications."""
+    return any(path and os.path.isdir(path) for path in (bundle, SYSTEM_APPS / APP_NAME, APP_FOLDER / APP_NAME))
+
+
+def holds_other_board():
+    """Whether the folder the app stores its settings in also holds a board
+    folder that is not this folder: a downloaded app's, with its cards, which
+    only that board's own cleanup or uninstall takes away."""
+    board = APP_PROFILE / "board"
+    return os.path.lexists(board) and os.path.realpath(board) != os.path.realpath(CLONE)
 
 
 def remove_app_profile(bundle):
     """The folder the app stores its settings in, unless an app is left in place
-    (every checkout's app uses it); a link is unlinked, never followed."""
-    if app_left_in_place(bundle):
+    (every checkout's app uses it) or it holds another folder's board; a link
+    is unlinked, never followed."""
+    if app_left_in_place(bundle) or holds_other_board():
         return
     if remove_path(APP_PROFILE):
         ok(f"Removed the Facilitator app's stored settings in {APP_PROFILE}.")
@@ -4301,8 +4314,11 @@ def cmd_uninstall(args):
 
     print()
     print(f"{style('38;2;0;114;0', '✦')} Uninstall finished.")
-    print()
-    print("This folder was left in place.")
+    # a downloaded app's board folder lives in the folder the app's stored settings
+    # are in, which goes with deleted data
+    if CLONE.is_dir():
+        print()
+        print("This folder was left in place.")
 
 
 # --- cleanup: what dragging the downloaded app to the Trash leaves behind ------
@@ -4318,8 +4334,6 @@ def cmd_uninstall(args):
 # downloaded app's own, so a cloned folder, another account's or another app's folder
 # (Facilitator Uno's) is never touched; and it refuses while a downloaded app is still
 # outside the Trash, since then nothing was dragged.
-SYSTEM_APPS = Path("/Applications")
-APP_NAME = "Facilitator.app"
 TRASHES = (".Trash", ".Trashes")
 PYTHON_COPY = "python"      # beside the board folder: the copy of the app's Python
 PYTHON_STAGING = (".python-new", ".python-old")   # a copy of it the app left half way
@@ -4407,11 +4421,42 @@ def remove_program_copy():
         ok(f"Removed the board's program in {CLONE}.")
 
 
+def app_open_anywhere():
+    """Whether the app this board's record names still runs wherever its bundle
+    is now, dragged to the Trash while open included: its guard, or its own
+    process running from inside an app bundle, reads back as the record has it."""
+    record = read_desktop_app() or {}
+    return (pid_reads_back(record.get("guard_pid"), record.get("guard_started"), is_app_guard)
+            or pid_reads_back(record.get("app_pid"), record.get("app_started"),
+                              lambda exe, argv: ".app/Contents/MacOS/" in os.path.realpath(exe)))
+
+
+def take_bridge_off(port):
+    """The phone link taken off while the command that takes it off is still
+    here, as facilitator bridge off takes it off: this board's own handler
+    alone. Nothing to do with no Tailscale, or with no phone password and no
+    link of this board's on. When it cannot be taken off, cleanup stops here
+    with nothing removed, so a link to this board is never left behind."""
+    if find_tailscale() is None or not (bridge_set_up() or bridge_note(port)):
+        return
+    try:
+        switch_bridge("off", False, port, quiet=True)
+    except SystemExit as stop:
+        reason = str(stop.code)
+    except Exception as error:
+        reason = f"{type(error).__name__} while talking to tailscale"
+    else:
+        return
+    sys.exit(problem(f"The phone link could not be taken off ({reason}).",
+                     "Nothing was removed. Fix that, then run cleanup again."))
+
+
 def cmd_cleanup(args):
     """Take away what dragging the downloaded app to the Trash left behind,
     with uninstall's questions and functions. In order: refuse while a
-    downloaded app is outside the Trash or the board is up; stop this board's
-    operator; ask about the data; remove the status line entry, the skill links,
+    downloaded app is outside the Trash, the app is open wherever it is or the
+    board is up, and while data/ is a link; take the phone link off; stop
+    this board's operator; ask about the data; remove the status line entry, the skill links,
     the command link and the PATH block, each only when it is this board's own;
     the install record's artifacts; the data only after "Are you sure?", and
     the app's own files with it while no Facilitator app is installed; the
@@ -4436,7 +4481,13 @@ def cmd_cleanup(args):
     if left:
         sys.exit(problem(f"The Facilitator app is still at {left}.",
                          "Drag it to the Trash first, then run cleanup again."))
-    refuse_while_up(port, app, "cleanup", "Quit Facilitator first, then run cleanup again.")
+    refuse_while_up(port, {**app, "running": app["running"] or app_open_anywhere()}, "cleanup",
+                    "Quit Facilitator first, then run cleanup again.")
+    # a link is not followed: what is in it is not this folder's to change
+    if DATA.is_symlink():
+        sys.exit(problem(f"The board's data folder {DATA} is a link, which cleanup does not follow.",
+                         "Nothing was removed."))
+    take_bridge_off(port)
 
     # its files are about to go
     stop_operator()
@@ -4468,11 +4519,6 @@ def cmd_cleanup(args):
     if remove_path(VENV):
         ok("Removed .venv.")
     remove_program_copy()
-
-    note = bridge_note(port)
-    if note:
-        print()
-        print(note)
 
     print()
     print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
