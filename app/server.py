@@ -7768,8 +7768,10 @@ _token_ledger_lock = threading.Lock()
 
 def _operator_session_ids() -> list:
     """The ids of every conversation this Mac's operator started for a project's
-    agent, its present one and its past ones, from the operator's record (ids
-    only): the usage counts take those sessions for board use."""
+    agent, its present one, its past ones and one it is switching to (fresh's
+    session: a new conversation from a handoff that has not answered yet, while
+    the present one is still the previous), from the operator's record (ids
+    only), each once: the usage counts take those sessions for board use."""
     try:
         data = json.loads((DATA / "operator" / "agents.json").read_text())
     except (OSError, ValueError):
@@ -7779,7 +7781,10 @@ def _operator_session_ids() -> list:
         if isinstance(entry, dict):
             out.append(entry.get("session"))
             out.extend(entry.get("past_sessions") or [])
-    return [i for i in out if isinstance(i, str)]
+            fresh = entry.get("fresh")
+            if isinstance(fresh, dict):
+                out.append(fresh.get("session"))
+    return list(dict.fromkeys(i for i in out if isinstance(i, str)))
 
 
 def _ledger():
