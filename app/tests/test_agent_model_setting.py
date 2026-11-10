@@ -230,7 +230,7 @@ class Page(unittest.TestCase):
             self.assertEqual([m.group(1) for m in found], order, page)
             label, html = groups["agents"]
             self.assertEqual(label, "Agents", page)
-            # Model, then Auto-handoff (test_operator_handoff.py)
+            # Model, then Auto-handoff (auto-handoff-setting.test.cts)
             self.assertEqual(len(re.findall(r'class="setrow', html)), 2, page)
             self.assertLess(html.index('id="setmodel"'), html.index('id="sethandoff"'), page)
             self.assertIn('<div class="setlabel" id="setmodellabel"><span>Model</span></div>', html, page)
