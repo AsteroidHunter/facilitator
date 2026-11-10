@@ -12,16 +12,14 @@ gate in this process (server.py is loaded, never run):
   gate      an operator of version AGENTS_VERSION or later whose poll proves
             itself is answered with its server's wanted lanes, sealed; an older
             one, one that sends no version, or a poll with the server's key as a
-            bearer, is never sent wanted, and while agents start by themselves
-            (AUTOSTART) shows as one to pair again (outdated) in the servers'
-            list and in the pages' reading, and never while they do not
+            bearer, is never sent wanted, and shows as one to pair again
+            (outdated) in the servers' list and in the pages' reading
   keys      the operator's join proves itself, never with the server's key, and
-            gives a key marked as its own and bound to the pairing: its /wait
-            counts as the operator's and never as an agent's in a terminal, and
-            pairing the server again ends it and its operator key; the
-            operator's join takes a claim handed to an operator's listen, and
-            keeps away from an agent in a terminal, counted from that agent's
-            join; an agent's own join keeps the old rule
+            gives a key marked as its own and bound to the pairing, whose /wait
+            is the operator's; pairing the server again ends it and its
+            operator key; the operator's join takes the lane's claim; an
+            agent's own join with the server's key is refused, and a lane's key
+            that is not the operator's opens nothing
   claim     a /wait through the door that names its claim's receipt keeps the
             claim past the board's 15 minutes, as on the Mac
   cards     the lane's own cards through the door in /state's shape, nothing of
@@ -234,11 +232,9 @@ class Board(unittest.TestCase):
         self.now = 1_000_000.0
         self.clock = mock.patch.object(S, "_lane_now", lambda: self.now)
         self.clock.start()
-        self.autostart = mock.patch.object(S, "AUTOSTART", True, create=True)    # a premain board's switch
-        self.autostart.start()
         self.start = S._lane_start
         S._lane_start = self.now - 60 * MINUTE
-        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._terminal_heard, S._typed_at):
+        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo", "server": "lab"},
@@ -251,7 +247,7 @@ class Board(unittest.TestCase):
         for ow in S.OWNERS:
             S._waiters[ow] = 0
             S._last_wait[ow] = 0.0
-        S._state["autostart_since"] = time.time() - 60
+        S._state["agents_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
         S._trust("lab", "/home/you/demo", "accepted")
         S._trust("", "/Users/you/mine", "accepted")
@@ -267,7 +263,7 @@ class Board(unittest.TestCase):
             {"id": "farm", "name": "farm", "home": "/home/you", "top": "/home/you",
              "key": operator_link.digest(self.farm_key)}])
         self.remote_was = S._remote
-        S._remote = operator_link.Remote(self.data, CLONE, autostart=lambda: S.AUTOSTART)
+        S._remote = operator_link.Remote(self.data, CLONE)
         S._remote.reload()
         self.app = S.build_app()
         self.gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
@@ -275,11 +271,10 @@ class Board(unittest.TestCase):
     def tearDown(self):
         S._remote.stop()
         S._remote = self.remote_was
-        self.autostart.stop()
         self.clock.stop()
         self.paths.stop()
         S._lane_start = self.start
-        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._terminal_heard, S._typed_at):
+        for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
         shutil.rmtree(self.dir, ignore_errors=True)
 
@@ -326,7 +321,7 @@ class Board(unittest.TestCase):
 
     def join(self, body, key=None):
         """A join: the server's operator's, proven, when the body says it is the
-        operator's, else an agent's own, with the server's key."""
+        operator's, else one with the server's key, as an agent's own was."""
         if body.get("operator") is True and key is None:
             return self.run_(self.proving("/remote/join", body))[:2]
         return self.run_(through(self.gate, "POST", "/remote/join", key=key or self.server_key,
@@ -357,15 +352,14 @@ class Board(unittest.TestCase):
         with mock.patch.object(S, "_claude_trusts", side_effect=AssertionError("asked about a server's folder")):
             self.assertEqual([w["trusted"] for w in S._wanted_now("farm")], [False])
 
-    def test_a_lane_held_or_with_a_terminal_agent_is_not_wanted(self):
+    def test_a_lane_held_is_not_wanted(self):
         self.say("m1")
         S._state["busy"]["demo"] = "m4"
         with S._lock:
             self.assertEqual(S._wanted_lanes("lab"), [])
         S._state["busy"]["demo"] = None
-        S._terminal_seen("demo")
         with S._lock:
-            self.assertEqual(S._wanted_lanes("lab"), [])
+            self.assertEqual([w["lane"] for w in S._wanted_lanes("lab")], ["demo"])
 
     # -- gate
     def test_only_an_operator_that_starts_agents_is_sent_wanted(self):
@@ -391,25 +385,12 @@ class Board(unittest.TestCase):
         self.assertTrue(S._remote.status()["farm"]["outdated"])
         self.assertEqual(S._remote.agents_on(), ["lab"])
 
-    def test_the_pair_again_notice_waits_for_agents_to_start_by_themselves(self):
-        self.autostart.stop()       # tearDown's stop then finds it stopped already
-        self.assertFalse(S.AUTOSTART)
-        for version in ("15", "16"):
-            with self.subTest(version=version):
-                self.assertEqual(self.proven_poll(version)[0], 200)
-                self.assertNotIn("outdated", S._remote.status()["lab"])
-                self.assertFalse(next(s for s in S._remote.listing() if s["id"] == "lab")["outdated"])
-        self.assertEqual(self.poll(self.farm_key, "16")[0], 200)
-        self.assertNotIn("outdated", S._remote.status()["farm"])
-        # the pages' reading, the board's and the phone's alike, says nothing of it either
-        self.assertNotIn("outdated", json.dumps(S._remote_reading()))
-
     def test_a_server_not_heard_since_the_board_started_is_not_called_outdated(self):
         self.assertNotIn("outdated", S._remote.status()["lab"])
         self.assertFalse(next(s for s in S._remote.listing() if s["id"] == "lab")["outdated"])
 
     # -- keys
-    def test_the_operators_key_is_its_own_and_counts_as_the_operators(self):
+    def test_the_operators_key_is_its_own_and_only_it_opens_the_lane(self):
         # the operator's join proves itself: with the server's key as a bearer it gives nothing
         refused = self.join({"board": "demo", "operator": True}, key=self.server_key)
         self.assertEqual(refused[0], 403)
@@ -419,27 +400,25 @@ class Board(unittest.TestCase):
         entry = json.loads((self.data / "remote" / "keys.json").read_text())["lanes"]["demo"]
         self.assertEqual((entry["by"], entry["pairing"]), ("operator", operator_link.digest(self.server_key)))
         self.assertNotIn(said["key"], json.dumps(entry))
-        self.assertEqual(S._remote.lane_entry(said["key"]), ("demo", "lab", True))
+        self.assertEqual(S._remote.lane_of(said["key"]), ("demo", "lab"))
         self.assertEqual(self.listen(said["key"]), (200, {"idle": True}))
         self.assertEqual(S._state["listeners"]["demo"], "operator")
-        with S._lock:
-            self.assertFalse(S._terminal_on_lane("demo"))
-        # an agent's own join, from a terminal there, keeps the old rule and is one in a terminal
-        S._last_wait["demo"] = 0.0
-        status, mine = self.join({"board": "demo"})
-        self.assertEqual(mine["status"], "ready")
-        self.assertEqual(S._remote.lane_entry(mine["key"]), ("demo", "lab", False))
-        self.assertIsNone(S._remote.lane_entry(said["key"]), "the operator's key outlived a newer join")
-        # from its join on, before its first listen: the operator's next join keeps away from it
-        with S._lock:
-            self.assertTrue(S._terminal_on_lane("demo"))
-        S._last_wait["demo"] = 0.0
-        self.assertEqual(self.join({"board": "demo", "operator": True})[1]["status"], "listener_present")
-        self.assertEqual(S._remote.lane_entry(mine["key"]), ("demo", "lab", False))
-        self.assertEqual(self.listen(mine["key"]), (200, {"idle": True}))
-        self.assertEqual(S._state["listeners"]["demo"], "terminal")
-        with S._lock:
-            self.assertTrue(S._terminal_on_lane("demo"))
+        # an agent's own join with the server's key, as one started by hand there made it, is refused
+        for asked in ({"board": "demo"}, {"path": "/home/you/demo"}):
+            with self.subTest(asked=asked):
+                status, mine = self.join(asked)
+                self.assertEqual(status, 403, mine)
+                self.assertNotIn("key", mine)
+        self.assertEqual(S._remote.lane_of(said["key"]), ("demo", "lab"), "a refused join ended the operator's key")
+        # a lane's key an agent was given by hand before only the operator worked a lane opens nothing
+        old = operator_link.new_key()
+        S._remote._keys["demo"] = {"hash": operator_link.digest(old), "server": "lab", "ts": 1}
+        self.assertIsNone(S._remote.lane_of(old))
+        for method, path, query in (("GET", "/wait", "owner=demo&timeout=0"), ("POST", "/reply", "box=m1"),
+                                    ("GET", "/fresh", "owner=demo")):
+            with self.subTest(path=path):
+                status, _ = self.run_(through(self.gate, method, path, query, key=old))
+                self.assertEqual(status, 401)
 
     def test_pairing_the_server_again_ends_the_operators_lane_key(self):
         said = self.join({"board": "demo", "operator": True})[1]
@@ -447,7 +426,7 @@ class Board(unittest.TestCase):
         code = S._remote.new_code("lab")
         status, paired = paired_by(S._remote, code, {"home": "/home/you", "top": "/home/you"})
         self.assertEqual((status, paired["server"]), (200, "lab"))
-        self.assertIsNone(S._remote.lane_entry(said["key"]))
+        self.assertIsNone(S._remote.lane_of(said["key"]))
         self.assertEqual(self.listen(said["key"]), (401, {"error": "this key is not known: join again"}))
         # the old operator key proves nothing now; the operator joins again with the new one, and works
         # the lane with the new lane key
@@ -462,23 +441,14 @@ class Board(unittest.TestCase):
         self.assertEqual(again["status"], "ready")
         self.assertEqual(self.listen(again["key"])[0], 200)
 
-    def test_the_operators_join_takes_its_own_claim_and_keeps_away_from_a_terminal(self):
-        # a claim handed to an operator's listen: its own, from before a restart or a pairing again
+    def test_the_operators_join_takes_the_lanes_claim(self):
+        # a claim the lane holds is the operator's own, from before a restart or a pairing again
         S._state["busy"]["demo"] = "m1"
-        S._state["ack"]["demo"] = {"box": "m1", "token": "t1", "ts": time.time(), "confirmed": True, "by": "operator"}
-        S._last_wait["demo"] = time.time()
-        self.assertEqual(self.join({"board": "demo"})[1]["status"], "claim_held")
-        self.assertEqual(self.join({"board": "demo", "operator": True})[1]["status"], "ready")
-        # one handed to an agent in a terminal is that agent's
         S._state["ack"]["demo"] = {"box": "m1", "token": "t1", "ts": time.time(), "confirmed": True}
+        S._last_wait["demo"] = time.time()
         said = self.join({"board": "demo", "operator": True})[1]
-        self.assertEqual((said["status"], said["box"]), ("claim_held", "m1"))
-        self.assertNotIn("key", said)
-        S._state["busy"]["demo"], S._state["ack"]["demo"] = None, None
-        S._terminal_seen("demo")
-        said = self.join({"board": "demo", "operator": True})[1]
-        self.assertEqual(said["status"], "listener_present")
-        self.assertNotIn("key", said)
+        self.assertEqual(said["status"], "ready")
+        self.assertTrue(said["key"])
         # and it joins only its own server's lanes
         self.assertEqual(self.join({"board": "crops", "operator": True})[1]["status"], "project_unknown")
 
@@ -500,9 +470,6 @@ class Board(unittest.TestCase):
         with S._lock:
             S._wait_poll("mine")
         self.assertIsNone(S._state["busy"]["demo"])
-        # taken back from the operator's listen: no agent in a terminal counted on the lane
-        with S._lock:
-            self.assertFalse(S._terminal_on_lane("demo"))
 
     # -- cards
     def test_the_lanes_own_cards_through_the_door_and_nothing_of_another(self):
@@ -532,8 +499,6 @@ class Board(unittest.TestCase):
         status, said = self.run_(through(self.gate, "POST", "/release", "box=m1&claim=" + claim["ack"], key=key))
         self.assertEqual((status, said), (200, {"ok": True}))
         self.assertIsNone(S._state["busy"]["demo"])
-        with S._lock:
-            self.assertFalse(S._terminal_on_lane("demo"))
 
     def test_the_lanes_operator_holds_it_while_its_agent_is_off(self):
         self.proven_poll(str(operator_link.AGENTS_VERSION), hold="0")
@@ -736,12 +701,12 @@ class Operator(unittest.TestCase):
         self.assertIn('noproxy = "*"', (room / "demo.curl").read_text())
         self.assertEqual(json.loads((room / "demo.json").read_text()), {"name": "Ada"})
 
-    def test_a_lane_a_terminal_agent_holds_gives_no_key_and_the_listen_stands_down(self):
+    def test_a_join_that_gives_no_key_is_the_board_out_of_reach_for_now(self):
         (self.top / "operator.key").write_text("e" * 64 + "\n")
         gate = door.Door("http://100.64.0.1:8870", "lab", self.top / "operator.key", self.folder)
         with mock.patch.object(door, "proven_post",
-                               lambda *a: (200, {"status": "listener_present", "owner": "demo"}, True)):
-            with self.assertRaises(cards.TerminalOnLane):
+                               lambda *a: (200, {"status": "project_unknown", "owner": "demo"}, True)):
+            with self.assertRaises(cards.BoardError):
                 cards.take_card(gate.board("demo"), "demo", "opus", 1)
             with self.assertRaises(cards.BoardError):
                 cards.holding(gate.board("demo"), "demo")
@@ -906,11 +871,12 @@ class Operator(unittest.TestCase):
                                                       / "scripts" / "magic.py")
         magic = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(magic)
+        # a key an agent started by hand there kept, before only the operator worked a lane, is not one
         (self.top / "agents").mkdir()
         (self.top / "agents" / "notes.key").write_text("joined-key\n")
         (self.folder / "lanes").mkdir()
         (self.folder / "lanes" / "demo.key").write_text("operator-key\n")
-        self.assertEqual(magic.lane_keys({"home": str(self.top)}), ["joined-key", "operator-key"])
+        self.assertEqual(magic.lane_keys({"home": str(self.top)}), ["operator-key"])
 
 
 # ---- end to end -----------------------------------------------------------------------------
@@ -1022,8 +988,7 @@ class EndToEnd(unittest.TestCase):
         cls.data = data
         env = {**os.environ, "HOME": str(cls.root / "mac-home"), "FACILITATOR_TEST_PORT": str(cls.port),
                "FACILITATOR_TEST_AGENT_PORT": str(cls.door), "FACILITATOR_LOG_DIR": str(cls.logs),
-               "PYTHONDONTWRITEBYTECODE": "1", "FACILITATOR_TEST_NO_DOWNLOADS": "1",
-               "FACILITATOR_TEST_AUTOSTART": "1"}
+               "PYTHONDONTWRITEBYTECODE": "1", "FACILITATOR_TEST_NO_DOWNLOADS": "1"}
         cls.board = subprocess.Popen([sys.executable, "-B", str(outer / "app" / "server.py")], cwd=outer / "app",
                                      env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         cls.patches = []

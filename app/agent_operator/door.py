@@ -12,15 +12,13 @@ bound to this pairing (app/operator_link.py), which ends the lane's earlier
 key. The board's door answers only that lane's routes with it. The key is kept in
 lanes/<lane>.key in the operator's folder, with a curl config beside it,
 lanes/<lane>.curl, that carries the key, sends the runbook's curl lines on to
-the door and never through a proxy, as onboard.py keeps a joined agent's
-(~/.facilitator/agents/<lane>.curl), and lanes/<lane>.json, the first word of
+the door and never through a proxy, and lanes/<lane>.json, the first word of
 the person's name the join gave, or none. All are for this account alone, in a
-folder for this account alone. They are separate from the files onboard.py
-keeps for an agent that joined from a terminal: the board keeps one key for
-each lane, whichever joined last, so the operator never works a lane with a
-key that is not marked its own. The agents the operator starts on a server find
-these files through onboard.py's inspect, which reads the lane from LANE_ENV
-(FACILITATOR_OPERATOR_LANE, set for each one), and magic.py.
+folder for this account alone. The board keeps one key for each lane, the one
+the operator joined for last, and opens nothing with any other. The agents the
+operator starts on a server find these files through onboard.py's inspect,
+which reads the lane from LANE_ENV (FACILITATOR_OPERATOR_LANE, set for each
+one), and magic.py.
 
 Every call names this server (SERVER_HEADER) and carries a nonce new for it,
 and every answer, the join's and the lane's calls' alike, must carry the
@@ -29,16 +27,12 @@ seal does not check is a BoardError, and nothing in it is acted on, so whoever
 answers in the board's place while this server's Tailscale is down or logged
 out can hand an agent no card and the operator no key.
 
-A key the board no longer takes (401, sealed: a terminal agent joined the lane
-since, the server was paired again, or the board lost its record) is replaced
-by joining again once, under a lock for the lane, so the threads of one lane
-join once between them; the call is then made again with the new key, which is
-safe since a 401 is the door's answer before the request reaches any route. A
-join the board answers with no key because an agent in a terminal holds the
-lane raises LaneTaken, which the listen takes as an agent in a terminal on the
-lane (cards.take_card) and every other call as the board being out of reach
-for now. A join refused for this server is the server being forgotten, which
-the operator's own poll finds and acts on.
+A key the board no longer takes (401, sealed: the server was paired again, or
+the board lost its record) is replaced by joining again once, under a lock for
+the lane, so the threads of one lane join once between them; the call is then
+made again with the new key, which is safe since a 401 is the door's answer
+before the request reaches any route. A join refused for this server is the
+server being forgotten, which the operator's own poll finds and acts on.
 
 Pairing the server again puts a new operator folder here, without lanes/, and
 forgetting it removes lanes/ (agent_operator.remove_downloads). The board's
@@ -60,17 +54,13 @@ from board import SERVER_HEADER, Unreachable, proven_post, read_secret
 LANES_DIR = "lanes"                     # in the operator's folder
 LANE_ENV = "FACILITATOR_OPERATOR_LANE"  # the lane an agent the operator started on a server works
 LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
-# the shape of the keys the board makes, as onboard.py checks one: a key of any other
-# shape is refused before it is kept, since it goes into a curl config
+# the shape of the keys the board makes: a key of any other shape is refused before it
+# is kept, since it goes into a curl config
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 NAME_MAX = 200
 JOIN_SECONDS = 15
 # /state, which the door refuses (the whole board), read as the lane's own cards
 READINGS = {("GET", "/state"): "/remote/cards"}
-TAKEN = ("listener_present", "claim_held")
-
-
-LaneTaken = cards.LaneTaken     # the board gave the lane no key: an agent in a terminal holds it
 
 
 def private_write(path, text):
@@ -151,10 +141,9 @@ class Door:
     def join(self, lane, stale=None):
         """The lane's key: the one kept here, unless it is stale (the key the
         board just refused), else a new one the board gives the operator's join,
-        in an answer whose seal checks. Raises LaneTaken when an agent in a
-        terminal holds the lane, and cards.BoardError when the board cannot be
-        reached, its answer does not carry its seal, it does not know this
-        server or it answers anything else."""
+        in an answer whose seal checks. Raises cards.BoardError when the board
+        cannot be reached, its answer does not carry its seal, it does not know
+        this server or it answers anything else."""
         if not LANE.fullmatch(lane or ""):
             raise cards.BoardError("that is not a lane")
         with self._lane_lock(lane):
@@ -176,8 +165,6 @@ class Door:
             if status != 200 or not isinstance(said, dict) or not isinstance(said.get("status"), str):
                 raise cards.BoardError("the board answered the join with %s" % status)
             found = said["status"]
-            if found in TAKEN:
-                raise LaneTaken("an agent in a terminal on this server holds the lane (%s)" % found)
             if found != "ready":
                 raise cards.BoardError("the board joined no lane: %s" % found[:40])
             key = said.get("key")

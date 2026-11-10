@@ -100,9 +100,7 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
                            the prompt names (its first line "Card ID: title"), with the
                            board at FAKE_ACP_BOARD and its key in the file FAKE_ACP_KEY_FILE,
-                           as an agent that answers a card itself; started with
-                           FACILITATOR_OPERATOR_AGENT=1, as the operator starts its agents, the
-                           post carries the operator's mark, as data/operator-agent.curl does
+                           as an agent that answers a card itself
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
                            session/resume (and session/load), "load" offers session/load only,
                            and without it (or "none") it offers neither. Either one answers
@@ -349,9 +347,6 @@ def post_own_reply(text, words):
         return
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
     headers = {"Authorization": "Bearer " + key}
-    if os.environ.get("FACILITATOR_OPERATOR_AGENT") == "1":
-        # the operator's mark, as the key file the skill names for an agent the operator started carries it
-        headers["X-Facilitator-Nonce"] = os.urandom(16).hex()
     request = urllib.request.Request(
         os.environ["FAKE_ACP_BOARD"] + "/reply?" + urllib.parse.urlencode({"box": card}),
         data=words.encode(), method="POST", headers=headers)

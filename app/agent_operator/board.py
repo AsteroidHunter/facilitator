@@ -21,7 +21,7 @@ since a server whose Tailscale is down or logged out sends its calls for the
 Mac's tailnet address out by its own route, to whoever holds that address
 there. It sends no key: the key it shares with the board is operator.key in
 ~/.facilitator, which pairing writes there, never the server's own key
-(server.key, which agents in a terminal there send to join). Each call names
+(server.key, the pairing's). Each call names
 the server (SERVER_HEADER) and carries a nonce new for it; its poll and its
 join prove it holds the key over a challenge the board handed it, the call
 and its body (door_proof), and each answer must carry the board's seal made

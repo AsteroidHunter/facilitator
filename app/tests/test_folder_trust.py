@@ -288,9 +288,6 @@ class FolderTrust(unittest.TestCase):
 
     # -- wanted
     def test_each_wanted_lane_says_whether_its_folder_is_trusted(self):
-        switch = mock.patch.object(S, "AUTOSTART", True)    # lanes are wanted once starting agents by hand is retired
-        switch.start()
-        self.addCleanup(switch.stop)
         with S._lock:
             S._state["projects"] = [{"id": n, "name": n.title(), "dir": str(self.home / n)} for n in ("kept", "fresh", "cc")]
             for n in ("kept", "fresh", "cc"):
@@ -298,7 +295,7 @@ class FolderTrust(unittest.TestCase):
                 for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
                     S._state[field].setdefault(n, empty)
             S._trust("", str(self.home / "kept"), "accepted")
-            S._state["autostart_since"] = time.time() - 60
+            S._state["agents_since"] = time.time() - 60
             S._state["listeners"], S._state["ever_listened"] = {}, {}
             S._save()
         self.claude({str(self.home / "cc"): {"hasTrustDialogAccepted": True}})

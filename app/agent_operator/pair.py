@@ -54,8 +54,8 @@ AGENT_NAMES = "app/agent_names.py"     # the board's rule for a model's class, w
 PAIR_LIMIT = 120       # seconds the whole pairing is given at the board's door, however slowly it answers
 SAID_LIMIT = 200       # characters of a refusal's text that are printed
 CONNECT_WAIT = 15      # seconds the operator is given to reach the board before this says so
-# the shape of the keys the board makes, as onboard.py checks a lane's key:
-# a server key of any other shape is refused before anything is written
+# the shape of the keys the board makes: a server key of any other shape is
+# refused before anything is written
 KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 # the shape of the key this server's operator shares with the board (operator.key)
 OPERATOR_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
@@ -516,12 +516,11 @@ def main(argv):
     top = home / TOP_NAME
     os.umask(0o077)
     private_dir(top)
-    private_dir(top / "agents")
     retire_old_link(top)
     # the new keys first: an operator of an earlier pairing that is still polling reads them at its
     # next poll, rather than being refused for its old one and clearing out what is put here next.
-    # server.key is for agents in a terminal here; operator.key, which the operator proves it holds
-    # and never sends, is the operator's
+    # server.key is the pairing's own, which such an operator sends with its poll; operator.key, which
+    # the operator proves it holds and never sends, is the operator's
     private_write(top / "server.key", said["key"] + "\n")
     private_write(top / "operator.key", said["operator_key"] + "\n")
     skill = put_skill(top, said, board)

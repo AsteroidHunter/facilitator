@@ -194,7 +194,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // list item, and a letter key is a capital
   const key: (name: string) => string = name => "**" + name.replace(/ /g, "\u00a0") + "**";
   const HI = "Hi there!";
-  const BLURB = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n" +
+  const BLURB = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex.\n\n" +
     "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.";
   const WELCOME = BLURB + "\n\nPress " + key("→") + " to begin onboarding.";
   const TAB_HINT = "Press " + key("tab") + " to answer.";

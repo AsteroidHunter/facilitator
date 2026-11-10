@@ -14,8 +14,9 @@ Everything the board writes is in data/ at the top of the checkout, beside
 app/, which holds this file and the pages; data_folder.py says what is there.
 
 One page, one state file. The human types into per-item boxes; messages queue
-FIFO; the agent (Claude, in the terminal session that launched this) drains the
-queue one box at a time via GET /wait (long-poll) and answers via POST /reply.
+FIFO; the operator (app/agent_operator) drains each lane's queue one box at a
+time via GET /wait (long-poll) for the project's agent it started, and the
+answer goes back via POST /reply.
 
 Every page, script and sheet the board reads from its files (/, /page, /m and the
 shared files they load) is gzip compressed on either port when the request's
@@ -295,8 +296,8 @@ Endpoints:
                                whose owner id is a slug of N, stores {id, name,
                                dir} in state.json so restarts keep it, and
                                returns the id; the lane starts with Omni Ticket #1,
-                               holding the steps to connect an agent as its
-                               starting reply (FIRST_OMNI_REPLY); a taken id
+                               holding a starting reply that says to write on it
+                               (FIRST_OMNI_REPLY); a taken id
                                walks numbered suffixes (-2, -3) until free;
                                empty names and bad folders are refused (400),
                                and so is a body past 4096 bytes, unread
@@ -1216,8 +1217,8 @@ Endpoints:
   outdated]}}}, and the phone's live section the same on every reading:
   faded once a server has gone unheard FADE_AFTER (30) seconds, which is when
   the pages fade that server's projects, and outdated (only when true) while
-  agents start by themselves (AUTOSTART) and the server's operator, by its
-  last poll, starts none, which is when the pages say to pair it again. A
+  the server's operator, by its last poll, starts no agents, which is when
+  the pages say to pair it again. A
   request through the door is decided by RemoteGate before anything here
   sees it: GET /remote/setup is the setup program, with the SHA-256 of a
   pairing's files written in (operator_link.setup_program), POST
@@ -1231,12 +1232,12 @@ Endpoints:
   with wanted too once its version starts agents (operator_link.AGENTS_VERSION
   and later), wanted being that server's lanes whose agent it starts by
   itself, as /operator/poll's; a link of before the proofs sends the server's
-  key and is answered {asks}. POST /remote/join with the server's key gives an agent its
-  lane's key and the first word of the profile's name (none for no name), and
-  the same join proven by the server's operator gives it a key marked its
-  own, in a sealed answer, GET /remote/lane answers that lane's busy
-  and listening state, GET /remote/cards that lane's cards as the operator
-  reads them, and the agent routes answer for that lane alone
+  key and is answered {asks}. POST /remote/join proven by the server's
+  operator gives it its lane's key, marked its own, and the first word of the
+  profile's name (none for no name), in a sealed answer; a join with the
+  server's key is refused (403), since only the operator works a lane. GET
+  /remote/cards answers that lane's cards as the operator reads them, and the
+  agent routes answer for that lane alone
   GET  /fresh?owner=O[&held=1] -> while O's agent holds a card: any messages that
                                landed on that card after the claim, handed over
                                and folded into the claim, so the one reply
@@ -1289,9 +1290,7 @@ Endpoints:
                                handed the claim knows its receipt, so a later
                                listener on the lane keeps no claim it never
                                received. A claim no /wait names is taken back
-                               after 15 minutes with no reply, as for an agent
-                               in a terminal, which holds no /wait while it
-                               works. A claim answers
+                               after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, queued_after, ack}: messages stays
                                a list of plain strings and
@@ -1319,13 +1318,9 @@ Endpoints:
                                widget_messages, each {from: "widget", widget,
                                about, text, ts}, which are never in messages
                                (messages may be empty). Also returns
-                               {"idle":true} on timeout. A /wait that carries the
-                               operator's mark on a lane where a listener in a
-                               terminal was within TERMINAL_WINDOW claims nothing
-                               and answers {"idle":true,"terminal":true}: the
-                               agent the operator started there stands down.
-                               Its keep= still keeps the claim it names, so
-                               the turn open then posts its reply.
+                               {"idle":true} on timeout. Only the operator
+                               listens: a /wait without its mark is a 403
+                               (OPERATOR_ONLY, see the operator listens).
                                A card is not handed out until 3.5 seconds after
                                the reader's last change in its typing box or
                                last message on it, except a card sent a voice
@@ -3100,89 +3095,22 @@ def _lane_in_touch(ow: str) -> bool:
     return _lane_now() - _lane_heard.get(ow, _lane_start) < LANE_QUIET
 
 
-# ---- a listener in a terminal on the lane ------------------------------------------
-# The board has a project's own agent started (see agents started by themselves)
-# only where no agent in a terminal works the lane. This Mac's operator, which
-# runs the agents the board has started, sends a nonce of its own with each of
-# its calls and the calls it makes for its agents (operator_link.NONCE_HEADER),
-# and the board seals its answer over it; no other caller sends one, so the
-# nonce is the operator's mark (Query.operator). The mark is not a proof and
-# needs none: a caller that copies it only stops being counted as a listener in
-# a terminal itself, and a lane where another listener in a terminal was keeps
-# that one's time, so nothing can make a lane with an agent in a terminal look
-# free of it.
-#
-# When a listener without the mark was last on each lane, on _lane_now's clock
-# (_terminal_heard): when its /wait began and ended, when it posted on one of the
-# lane's cards, as the board's own alive window counts it, when a claim
-# handed to it was taken back after 15 minutes, since it worked that card until
-# then, and, for an agent in a terminal on a paired server, when its join got the
-# lane's key (_RemoteBoard.agent_joined), since its first listen may come after
-# the next card. A lane not heard since the board started counts from the start when the
-# last listener the board saved for it (listeners, in the state) was one in a
-# terminal, so an agent in a terminal that reconnects after a restart is waited
-# for; a lane from before the board saved that counts so when anything ever
-# listened on it. Runtime only, like the rest of presence.
-#
-# The agents the operator starts carry the mark on their own calls as well: the
-# operator starts each with FACILITATOR_OPERATOR_AGENT=1, which has the
-# facilitator skill's inspect name data/operator-agent.curl for its key file
-# (the agent key and a mark of its own, written beside agent.curl), and the
-# facilitator command reads the mark from that file. So the reply or widget
-# answer of an agent the board started never counts it as one in a terminal.
-# A listen or its confirmation from onboard.py or the facilitator command never
-# carries the mark, whatever the environment says, so an agent in a terminal
-# that the variable reached (through a tmux server such an agent launched, say)
-# still counts as one.
-#
-# A lane's cards go to one agent at a time, and an agent in a terminal keeps
-# its lane: the operator's /wait on a lane where a listener in a terminal was
-# within TERMINAL_WINDOW claims nothing and is answered {"idle": true,
-# "terminal": true} (STAND_DOWN), checked before every claim and on every pass
-# of a held /wait, so one that joins while the operator listens ends that /wait
-# within a pass. The operator's agent there then takes no more cards. A /wait
-# that finds one there as it begins is not counted as a listener, and is
-# answered after STAND_DOWN_HOLD, so an operator that does not know the answer
-# and asks again at once is slowed. Such a /wait that names a claim's receipt
-# (keep=) still keeps that claim (_keep_named), as a held one does: the agent
-# that stands down goes on asking with it until its open turn's reply is
-# posted, so the claim is neither taken back after 15 minutes nor handed to the
-# agent in the terminal before then.
-TERMINAL_WINDOW = 900.0   # seconds after a listener in a terminal was last on its lane that no agent is started there
-STAND_DOWN = {"idle": True, "terminal": True}
-STAND_DOWN_HOLD = 2.0     # seconds an operator's /wait on a lane with a listener in a terminal waits before that answer
-_terminal_heard: dict = {}
-
-
-def _terminal_seen(ow: str) -> None:
-    """A listener in a terminal was on the lane just now. Callers hold _lock."""
-    _terminal_heard[ow] = _lane_now()
-
-
-def _terminal_now(ow: str, keep: str | None = None) -> bool:
-    """Whether a listener in a terminal is on the lane, for an operator's /wait
-    as it begins. keep is the receipt that /wait names, if any: on such a lane
-    the claim it names is kept all the same (_keep_named)."""
-    with _lock:
-        if not _terminal_on_lane(ow):
-            return False
-        if keep:
-            _keep_named(ow, keep)
-        return True
-
-
-def _terminal_on_lane(ow: str) -> bool:
-    """Whether a listener in a terminal was on the lane within TERMINAL_WINDOW.
-    Callers hold _lock."""
-    at = _terminal_heard.get(ow)
-    if at is None:
-        kind = (_state.get("listeners") or {}).get(ow)
-        if kind is None and (_state.get("ever_listened") or {}).get(ow):
-            kind = "terminal"
-        if kind != "terminal":
-            return False
-        at = _lane_start
-    return _lane_now() - at < TERMINAL_WINDOW
+# ---- the operator listens --------------------------------------------------------
+# Every project's agent is started by the operator (see agents started by
+# themselves), which listens on the lane for it: no other caller listens. This
+# Mac's operator sends a nonce of its own with each of its calls and the calls
+# it makes for its agents (operator_link.NONCE_HEADER), and the board seals its
+# answer over it; no other caller sends one, so the nonce is the operator's mark
+# (Query.operator). Through the agent door the mark is the lane's key, which
+# only a paired server's operator is given (operator_link, RemoteGate). A /wait
+# without the mark is refused (OPERATOR_ONLY), so no agent started by hand
+# listens on a lane, nor does an agent the operator started, whose own calls
+# carry the board's agent key alone (data/agent.curl). The mark is no proof: a
+# caller with the agent key could copy it, and so could already do anything an
+# agent can. A test's copy of the board that runs without the lock (see who may
+# ask the board's own port) lets one through, as it does a call without the
+# key.
+OPERATOR_ONLY = "only Facilitator's operator listens on a lane; it starts each project's agent by itself"
 
 
 # ---- agents started by themselves ---------------------------------------------------
@@ -3194,10 +3122,10 @@ def _terminal_on_lane(ow: str) -> bool:
 #     person's words, words typed in its widget or a reminder that went off on
 #     it, and not passed over for typing;
 #   - the lane holds no claim, and no /wait is open on it;
-#   - no listener in a terminal was on the lane within TERMINAL_WINDOW;
-#   - the newest of what waits on those cards came after autostart_since, which
-#     the board writes into its state the first time it runs with this, so the
-#     cards left waiting from before start no agent.
+#   - the newest of what waits on those cards came after agents_since, which
+#     the board writes into its state the first time it runs with agents
+#     started by the operator alone, so the cards left waiting from before
+#     start no agent.
 # Each names the lane's folder, its project's name and since, the time the
 # newest of what waits came: when a start fails, the operator answers a card
 # itself with the reason and starts nothing more there until something newer
@@ -3211,17 +3139,6 @@ def _terminal_on_lane(ow: str) -> bool:
 # Mac, Claude Code's, which is read outside the lock (_wanted_now); a server's
 # folder is trusted by the board's record alone, kept for that server. The
 # operator starts no agent in a folder that is not.
-#
-# None of this is on yet: while agents in a terminal still work lanes, no lane
-# is wanted (AUTOSTART), so the operator starts no agent by itself and never
-# takes a lane from an agent in a terminal that stopped listening for a while
-# (the facilitator skill's inspect and wait back off a lane with any listener,
-# the operator's own agent included). For the same reason a lane whose last
-# listener was the operator's agent is not kept alive for it (_operator_holds).
-# AUTOSTART goes on when starting agents by hand is retired. A test's copy of
-# the board (FACILITATOR_TEST_PORT set) turns it on with
-# FACILITATOR_TEST_AUTOSTART=1, which app/tests/scratch_board.py sets.
-AUTOSTART = bool(os.environ.get("FACILITATOR_TEST_PORT")) and os.environ.get("FACILITATOR_TEST_AUTOSTART") == "1"
 WANTED_LOOK = 1.0   # seconds between looks for a lane that became wanted with no change to the board
 
 
@@ -3229,8 +3146,8 @@ def _wanted_lanes(server: str = "") -> list:
     """[{lane, folder, project, since, trusted}] for each lane wanted now, in
     lane order, trusted as the board's own record says, for the projects of
     this Mac, or of the paired server named server. Callers hold _lock."""
-    since = _state.get("autostart_since")
-    if not AUTOSTART or not isinstance(since, (int, float)) or not _state["inbox"]:
+    since = _state.get("agents_since")
+    if not isinstance(since, (int, float)) or not _state["inbox"]:
         return []
     now = time.monotonic()
     queued = set(_state["inbox"])
@@ -3250,7 +3167,7 @@ def _wanted_lanes(server: str = "") -> list:
     for ow in sorted(newest):
         if ow not in OWNERS or (_lane_server(ow) or "") != server or not folders.get(ow) or newest[ow] <= since:
             continue
-        if _state["busy"].get(ow) is not None or _waiters.get(ow, 0) > 0 or _terminal_on_lane(ow):
+        if _state["busy"].get(ow) is not None or _waiters.get(ow, 0) > 0:
             continue
         out.append({"lane": ow, "folder": str(folders[ow]), "project": str(names.get(ow) or ow),
                     "since": newest[ow], "trusted": _trusted_by_board(server, str(folders[ow]))})
@@ -3305,9 +3222,9 @@ def _wanted_now(server: str = "") -> list:
 # one of them could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
-# the same key with the operator's mark, for the agents the operator starts (see a
-# listener in a terminal on the lane)
-OPERATOR_CURL_PATH = DATA / "operator-agent.curl"
+# the key with the operator's mark that the agents the operator started were given
+# before only the operator listened; it is removed at the next start
+OLD_OPERATOR_CURL_PATH = DATA / "operator-agent.curl"
 WINDOW_KEYS_PATH = DATA / "window-keys.json"
 # the shape of secrets.token_urlsafe(32), the key's own shape: a file holding
 # anything else is made again
@@ -3319,8 +3236,9 @@ WINDOW_COOKIE = f"facilitator_window_{PORT}"
 WINDOW_COOKIE_LIFE = 10 * 365 * 24 * 3600   # seconds, as the phone's sign-in; the app's pass sets this life
 WINDOW_KEYS_KEPT = 16       # window cookies the board keeps; a new one past these drops the oldest
 WINDOW_KEYS_REREAD = 1.0    # seconds: a window cookie the board does not hold reads the file again at most once in this long
-LOCK_REFUSAL = ("this board answers only its own window and agents that carry its key: "
-                "run scripts/onboard.py inspect and put -K and the file it names in front of every curl")
+LOCK_REFUSAL = ("this board answers only its own window and the agents Facilitator's operator starts, "
+                "which carry its key: such an agent runs scripts/onboard.py inspect and puts -K and the "
+                "file it names in front of every curl")
 # the page a page open of / or /m gets without the cookie, which is all it gets
 LOCKED_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -3377,16 +3295,6 @@ def _agent_curl(key: str) -> str:
     return f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
 
 
-def _operator_curl(key: str, mark: str) -> str:
-    """agent.curl with the operator's mark (a nonce of the operator's shape,
-    the same on every call: the mark is no proof and needs none)."""
-    return f'header = "Authorization: Bearer {key}"\nheader = "X-Facilitator-Nonce: {mark}"\nnoproxy = "*"\n'
-
-
-OPERATOR_CURL_SHAPE = re.compile(r'header = "Authorization: Bearer ([A-Za-z0-9_-]{43})"\n'
-                                 r'header = "X-Facilitator-Nonce: ([0-9a-f]{32})"\nnoproxy = "\*"\n')
-
-
 def _read_window_keys() -> list:
     try:
         raw = json.loads(WINDOW_KEYS_PATH.read_text())
@@ -3402,10 +3310,9 @@ def _read_window_keys() -> list:
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
     the agent key and its curl config, made when there is none and kept after,
-    the curl config of the agents the operator starts (the key with the
-    operator's mark, made again when the key changed), and the window cookies'
-    hashes. A key that cannot be kept stops the start,
-    since a board that could not be asked for one would answer anybody."""
+    and the window cookies' hashes. A key that cannot be kept stops the start,
+    since a board that could not be asked for one would answer anybody. The
+    key file with the operator's mark an earlier board wrote is removed."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
                    or os.environ.get("FACILITATOR_TEST_LOCK") == "1")
@@ -3423,13 +3330,8 @@ def _lock_up() -> None:
             kept = False
         if not kept:
             _write_private(AGENT_CURL_PATH, _agent_curl(key))
-        try:
-            found = OPERATOR_CURL_SHAPE.fullmatch(OPERATOR_CURL_PATH.read_text())
-        except OSError:
-            found = None
-        if found is None or found.group(1) != key:
-            _write_private(OPERATOR_CURL_PATH, _operator_curl(key, secrets.token_hex(16)))
-        for path in (AGENT_KEY_PATH, AGENT_CURL_PATH, OPERATOR_CURL_PATH):
+        OLD_OPERATOR_CURL_PATH.unlink(missing_ok=True)
+        for path in (AGENT_KEY_PATH, AGENT_CURL_PATH):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:
                 os.chmod(path, 0o600)
     except OSError as error:
@@ -3647,7 +3549,7 @@ def _sync_owner_registries() -> None:
         if ow and ow not in kept:
             kept.append(ow)
     OWNERS = tuple(kept)
-    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended, _terminal_heard):
+    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended):
         for ow in [ow for ow in registry if ow not in OWNERS]:
             del registry[ow]
     for ow in OWNERS:
@@ -4318,15 +4220,18 @@ def _migrate() -> None:
             for ow in OWNERS:
                 _state[slot].setdefault(ow, [] if slot == "claimed" else (0.0 if slot == "busy_ts" else None))
     _state.setdefault("ever_listened", {})
-    # agents started by themselves (2026-11-06): which kind of listener was last on
-    # each lane, the operator's or one in a terminal, and when the board first ran
-    # with them, so cards left waiting from before start no agent. A board that
-    # never saved the stamp writes it now, and keeps it from its next save
+    # agents started by themselves (2026-11-06): the lanes the operator has
+    # listened on, and when the board first ran with agents started by the
+    # operator alone (2026-11-09), so cards left waiting from before start no
+    # agent. A board that never saved the stamp writes it now, and keeps it from
+    # its next save; the stamp of the time agents in a terminal still worked
+    # lanes (autostart_since) and their lanes ("terminal") are dropped
     listeners = _state.get("listeners")
     _state["listeners"] = {ow: kind for ow, kind in (listeners.items() if isinstance(listeners, dict) else ())
-                           if isinstance(ow, str) and kind in ("operator", "terminal")}
-    if not isinstance(_state.get("autostart_since"), (int, float)):
-        _state["autostart_since"] = time.time()
+                           if isinstance(ow, str) and kind == "operator"}
+    _state.pop("autostart_since", None)
+    if not isinstance(_state.get("agents_since"), (int, float)):
+        _state["agents_since"] = time.time()
     # folder trust (2026-11-07): the folders agents the board starts may work in
     # (see "folder trust"). A board that never saved the record trusts every
     # lane's folder it has now, so no project from before is asked again; an
@@ -6690,14 +6595,12 @@ def _phone_box(b: dict) -> dict:
 
 def _operator_holds(ow: str, connected: bool) -> bool:
     """Whether the lane's agent is the operator's, which it starts again by
-    itself on the lane's next card: the lane's last listener carried the
-    operator's mark and the lane's operator is connected now: this Mac's
-    (connected), or for a lane on a paired server, that server's, when it
-    starts agents. Such a lane is not offline when its agent is only off
-    (agents that go off after a quiet time, app/agent_operator/lanes.py).
-    Never while AUTOSTART is off, since nothing would start it. Callers hold
-    _lock."""
-    if not AUTOSTART or _state.get("listeners", {}).get(ow) != "operator":
+    itself on the lane's next card: the operator has listened on the lane and
+    the lane's operator is connected now: this Mac's (connected), or for a
+    lane on a paired server, that server's, when it starts agents. Such a lane
+    is not offline when its agent is only off (agents that go off after a
+    quiet time, app/agent_operator/lanes.py). Callers hold _lock."""
+    if _state.get("listeners", {}).get(ow) != "operator":
         return False
     server = _lane_server(ow)
     if not server:
@@ -8624,39 +8527,34 @@ def _wait_enter(owner: str, agent: str | None, keep: str | None = None, operator
     the lane's agent heard (_heard), and it stays in touch for as long as
     the count is up. keep, the receipt of a claim, counts it among the
     listeners that keep that claim (_listener_in_touch). operator says the
-    listener carries the operator's mark: the kind of the lane's last listener
-    is saved when it changes, the same way, and one without the mark is a
-    listener in a terminal on the lane (_terminal_seen). The operator's listen
-    that names no agent (one that answers a card itself because the project's
-    agent could not start) clears the name the lane's agent last gave, so its
-    reply is credited to no agent."""
+    listener carries the operator's mark: that the operator has listened on
+    the lane (listeners) is saved the first time, the same way. The
+    operator's listen that names no agent (one that answers a card itself
+    because the project's agent could not start) clears the name the lane's
+    agent last gave, so its reply is credited to no agent."""
     with _lock:
         if agent:
             _agent_names[owner] = agent[:24]
         elif operator:
             _agent_names[owner] = None
         ev = _state.setdefault("ever_listened", {})
-        kind = "operator" if operator else "terminal"
         kinds = _state.setdefault("listeners", {})
-        if not ev.get(owner) or kinds.get(owner) != kind:
+        if not ev.get(owner) or (operator and kinds.get(owner) != "operator"):
             ev[owner] = True
-            kinds[owner] = kind
+            if operator:
+                kinds[owner] = "operator"
             _save()   # raises SaveFailed on failure, before the count is touched
         _heard(owner)
-        if not operator:
-            _terminal_seen(owner)
         _waiters[owner] += 1
         if keep:
             open_ = _keepers.setdefault(owner, {})
             open_[keep] = open_.get(keep, 0) + 1
 
 
-def _wait_leave(owner: str, keep: str | None = None, operator: bool = False) -> None:
+def _wait_leave(owner: str, keep: str | None = None) -> None:
     with _lock:
         _waiters[owner] -= 1
         _last_wait[owner] = time.time()
-        if not operator:
-            _terminal_seen(owner)
         # a wait is in touch until its very end, so the lane's quiet starts here
         _lane_heard[owner] = _lane_now()
         if keep:
@@ -8679,16 +8577,11 @@ def _keep_named(owner: str, keep: str) -> None:
     ended[keep] = now
 
 
-def _wait_poll(owner: str, operator: bool = False):
+def _wait_poll(owner: str):
     """One pass over the lane: the clocks, the steal-back, then a claim if a
     box is waiting. Answers the claim, or None when there is nothing to say
     yet, together with the seconds until the first card passed over for typing
-    comes off its hold (None when none was), which is when to look again.
-    operator says the listener carries the operator's mark, which the claim
-    keeps (by), so a claim handed to a listener in a terminal and taken back
-    counts as that listener on the lane until then. A listener with the mark on
-    a lane where a listener in a terminal was within TERMINAL_WINDOW claims
-    nothing: the answer is STAND_DOWN."""
+    comes off its hold (None when none was), which is when to look again."""
     with _lock:
         # the short clock first: a hand-off nobody confirmed comes back
         # after 90 seconds, long before the steal-back below notices
@@ -8704,16 +8597,11 @@ def _wait_poll(owner: str, operator: bool = False):
             stale = _state["busy"].get(ow)
             if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
                     and not _listener_in_touch(ow):
-                if ((_state.get("ack") or {}).get(ow) or {}).get("by") != "operator":
-                    _terminal_seen(ow)   # it worked the card until now
                 _state["busy"][ow] = None
                 _state["claimed"][ow] = []
                 if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
                     _state["inbox"].insert(0, stale)
                 _save()
-        if operator and _terminal_on_lane(owner):
-            # a listener in a terminal is on the lane: the operator's agent claims nothing here
-            return STAND_DOWN, None
         if _state["busy"][owner] is None:
             now = time.monotonic()
             queued = [i for i in _state["inbox"]
@@ -8763,8 +8651,7 @@ def _wait_poll(owner: str, operator: bool = False):
                 # record per lane says everything about it
                 token = secrets.token_hex(6)
                 _state["ack"][owner] = {"box": bid, "token": token,
-                                        "ts": time.time(), "confirmed": False,
-                                        **({"by": "operator"} if operator else {})}
+                                        "ts": time.time(), "confirmed": False}
                 # that a receipt was minted, never the receipt itself
                 _debug("claim", bid, owner=_owner_word(owner), token=bool(token))
                 _save()
@@ -9711,8 +9598,6 @@ def _post_magic_answer(q: Query, text: str):
                     elif not _waiting(box) and bid in _state["inbox"]:
                         _state["inbox"].remove(bid)
         _last_wait[ow] = time.time()   # an answer proves the lane's agent is alive, as a reply does
-        if q.agent and not q.operator:
-            _terminal_seen(ow)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         _log("widget_answer", bid, text, log_fields={"widget": name, "answered": answered},
              widget=name, about=about, wid=wid, answered=answered, **({"agent": agent} if agent else {}))
@@ -9746,7 +9631,6 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "board.sqlite", "board.sqlite-wal", "board.sqlite-shm",
                  "server.lock", "agent.key", "agent.key.tmp", "agent.curl", "agent.curl.tmp",
-                 "operator-agent.curl", "operator-agent.curl.tmp",
                  "window-keys.json", "window-keys.json.tmp")
 PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log", "chromelog-*.log")
 
@@ -12629,8 +12513,6 @@ def _post_reply(q: Query, text: str):
         if unsure:
             return 409, {"error": unsure}
         _last_wait[ow] = time.time()  # a reply proves that agent is alive too
-        if q.agent and not q.operator:
-            _terminal_seen(ow)
         _set_reply_variants(box, text, short)
         if refs:
             box["reply_refs"] = refs
@@ -12755,8 +12637,6 @@ def _post_release(q: Query, text: str):
             _handover(box)
             box["state"] = _rest(box)
         _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
-        if not q.operator:
-            _terminal_seen(ow)
         _log("release", bid, "")
         _save()
         return 200, {"ok": True}
@@ -13609,13 +13489,8 @@ def _post_project_route(q: Query, text: str):
 # the starting reply on a new project's Omni Ticket #1, shown as markdown like
 # any reply. only _post_project gives it; Omni cards made later start empty
 FIRST_OMNI_REPLY = (
-    "To start working on this project, connect an agent to it. The agent runs in your "
-    "terminal and answers every card in this project.\n\n"
-    "To connect:\n\n"
-    "1. Open the project's folder in the terminal\n"
-    "2. Start Claude Code or Codex\n"
-    "3. Type `/facilitator onboard` in Claude Code, or `$facilitator onboard` in Codex\n\n"
-    "Once done, start interacting with the agent via the Facilitator!")
+    "Write a message on this card to get started. This project's agent starts by itself "
+    "and answers every card in the project.")
 
 
 def _post_project(q: Query, text: str, found: dict | None = None, sample: bool = False):
@@ -13678,7 +13553,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         _state.setdefault("pages", {})[slug] = [_page_record("pg1", "board")]
         # A newly added project begins with one ordinary-contract card whose
         # canonical title gives it the Omni presentation, and whose starting
-        # reply says how to connect an agent. This happens only in this
+        # reply says to write on it, which starts the project's agent. This happens only in this
         # creation transaction, never in migration, so restart and old
         # projects cannot gain duplicates or be backfilled.
         _create_box_record(slug, "Omni Ticket #1", FIRST_OMNI_REPLY)
@@ -13715,40 +13590,10 @@ def _remote_projects(sid: str) -> list:
                 if isinstance(p, dict) and p.get("server") == sid]
 
 
-def _remote_presence(lane: str) -> dict:
-    """A lane's claim and listener, what a server's helper checks before it
-    listens: the card held, whether its hand-off was confirmed (one that was
-    not is a claim that died on the wire and comes back by itself), whether
-    a listener is on the line and how long since one was."""
-    with _lock:
-        busy = _state["busy"].get(lane)
-        rec = _state.get("ack", {}).get(lane) or {}
-        return {"busy": busy,
-                "confirmed": bool(busy and rec.get("box") == busy and rec.get("confirmed")),
-                "listening": _waiters.get(lane, 0) > 0,
-                "gap": round(time.time() - _last_wait.get(lane, 0.0), 1)}
-
-
 def _remote_box_lane(bid: str) -> str | None:
     with _lock:
         b = _box(bid)
         return b.get("owner", "facilitator") if b else None
-
-
-def _remote_operator_join(lane: str) -> str:
-    """Whether a server's operator may take its lane now: ready, unless an agent
-    in a terminal holds it, as a listener within TERMINAL_WINDOW
-    (listener_present) or by a claim handed to one (claim_held). A claim handed
-    to an operator's listen is the operator's own from before a restart or a
-    pairing again, and the new key takes it over."""
-    with _lock:
-        if _terminal_on_lane(lane):
-            return "listener_present"
-        busy = _state["busy"].get(lane)
-        rec = (_state.get("ack") or {}).get(lane) or {}
-        if busy is not None and rec.get("by") != "operator":
-            return "claim_held"
-        return "ready"
 
 
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
@@ -13772,21 +13617,9 @@ def _remote_lane_cards(lane: str) -> dict:
 class _RemoteBoard:
     """What RemoteGate asks of the board, each in its own short hold of the lock."""
     projects = staticmethod(_remote_projects)
-    presence = staticmethod(_remote_presence)
     box_lane = staticmethod(_remote_box_lane)
-    operator_join = staticmethod(_remote_operator_join)
     lane_cards = staticmethod(_remote_lane_cards)
     wanted = staticmethod(_wanted_now)
-
-    @staticmethod
-    def agent_joined(lane: str) -> None:
-        """An agent's own join, from a terminal on a server, got the lane's key:
-        it counts as a listener in a terminal from now, so the server's operator
-        keeps off the lane (_remote_operator_join, _wanted_lanes) until it has
-        been gone TERMINAL_WINDOW, as an agent in a terminal on this Mac is
-        counted from its first listen."""
-        with _lock:
-            _terminal_seen(lane)
 
     @staticmethod
     def first_name():
@@ -13849,9 +13682,8 @@ async def _wanted_watch() -> None:
     answer names the lane at once, and the held poll of the operator of a
     paired server that starts agents when one of that server's lanes does. It
     looks at every change to the board, and every WANTED_LOOK seconds besides,
-    since a card passed over for typing comes off its hold, and a listener in a
-    terminal's window runs out, with no change to say so. Runs for as long as
-    the board's loop does."""
+    since a card passed over for typing comes off its hold with no change to
+    say so. Runs for as long as the board's loop does."""
     gone = asyncio.Event()
     told: dict = {}
     while not _STOPPING.is_set():
@@ -15588,11 +15420,12 @@ def _query(scope: dict) -> Query:
     q.agent = _agent_request(scope)
     door = scope.get("facilitator.remote")
     q.remote_lane = door.get("lane") if isinstance(door, dict) else None
-    # this Mac's operator's mark (see a listener in a terminal on the lane): its
-    # nonce, on an agent's request on the board's own port. A copy of the board
-    # without operator_link.py keeps no operator, so nothing carries it there.
-    # Through the agent door the mark is the key: one the server's operator
-    # joined the lane for, which RemoteGate says so of (operator)
+    # this Mac's operator's mark (see the operator listens): its nonce, on an
+    # agent's request on the board's own port. A copy of the board without
+    # operator_link.py keeps no operator, so nothing carries it there. Through
+    # the agent door the mark is the key: one the server's operator joined the
+    # lane for, the only kind RemoteGate lets through, which it says so of
+    # (operator)
     q.operator = bool(q.agent and (
         (door is None and operator_link is not None and operator_link.NONCE_SHAPE.fullmatch(
             operator_link.header_of(scope, operator_link.NONCE_HEADER)))
@@ -16041,20 +15874,10 @@ class WaitRoute:
         # the receipt of the claim this listener keeps listening through, if any
         keep = q.one("keep")[:KEEP_MAX] or None
         operator = q.operator
-        if operator and await run_in_threadpool(_terminal_now, owner, keep):
-            # an agent in a terminal keeps its lane: the operator's agent is told to stand down,
-            # without counting as a listener, and the claim of its open turn is kept (see a
-            # listener in a terminal on the lane)
-            gone = asyncio.Event()
-            watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
-            try:
-                await asyncio.wait_for(gone.wait(), STAND_DOWN_HOLD)
-                return      # nobody is listening any more
-            except asyncio.TimeoutError:
-                pass
-            finally:
-                watcher.cancel()
-            await _answer(200, STAND_DOWN, route=route)(scope, receive, send)
+        if not operator and _board_lock:
+            # only the operator listens on a lane (see the operator listens): refused before a
+            # seat is taken or anything is claimed
+            await _answer(403, {"error": OPERATOR_ONLY}, route=route)(scope, receive, send)
             return
         if _waits_open >= WAIT_SLOTS:
             # the listeners' seats are all taken: a loop that has lost its way
@@ -16085,17 +15908,13 @@ class WaitRoute:
                         return   # nobody is listening any more: claim nothing, say nothing
                     seen = _change_version
                     try:
-                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, owner, operator)
+                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, owner)
                     except SaveFailed:
                         # a claim, a bounce or a steal-back could not be saved
                         # and has been put back; the listener is told the same
                         # 500 every command gets and asks again
                         await _send_response(_answer(500, {"error": "the board could not save its state"},
                                                      route=route), scope, receive, send)
-                        return
-                    if outcome is STAND_DOWN:
-                        watcher.cancel()
-                        await _send_response(_answer(200, STAND_DOWN, route=route), scope, receive, send)
                         return
                     if outcome is not None:
                         payload = outcome
@@ -16126,7 +15945,7 @@ class WaitRoute:
                     # runs out, which no change to the board announces
                     await _changed(seen, min(remaining, 5, held or remaining), gone)
             finally:
-                await run_in_threadpool(_wait_leave, owner, keep, operator)
+                await run_in_threadpool(_wait_leave, owner, keep)
         finally:
             watcher.cancel()
             _waits_open -= 1
@@ -17335,8 +17154,7 @@ def main() -> None:
     # are opened once the board runs (BoardServer.startup), on this Mac's
     # tailnet addresses as Tailscale says them, and on nothing else
     if operator_link is not None:
-        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields),
-                                       autostart=lambda: AUTOSTART)
+        _remote = operator_link.Remote(DATA, CLONE, note=lambda kind, **fields: _info(kind, **fields))
         if DOOR_PORT is not None:
             _door = operator_link.Door(DOOR_PORT, read_status=_tailnet_status, loopback=DOOR_LOOPBACK,
                                      needed=_remote.needs_door)

@@ -8197,7 +8197,7 @@ function drawListeners(state, gone = 0){
     document.getElementById("offline").textContent =
       "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
       Math.round((state.listenerGap[ow] + gone) / 60) + " min ago)").join(", ") +
-      ". Messages still queue safely; replies resume when that terminal side wakes.";
+      ". Messages still queue safely; replies resume when the project's agent is back.";
     // the bar's own status line went with the strip; the banner below says it
   }
 }

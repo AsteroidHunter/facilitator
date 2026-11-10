@@ -608,7 +608,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
   // card's words before it moved), then the greeting as plain words, the blurb and the key, all to the left
   assert.equal(HI, "Hi there!");
   assert.equal(context.BLURB,
-    "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n" +
+    "Facilitator is an opinionated and minimalist interface for interacting with claude or codex.\n\n" +
     "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.");
   assert.equal(context.WELCOME, context.BLURB + "\n\nPress **→** to begin onboarding.");
   assert.ok(ONBOARDING.includes('el.titleEl.innerHTML = \'<span class="obbrand">'), "the lockup is not the header");

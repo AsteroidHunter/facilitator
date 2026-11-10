@@ -1,5 +1,6 @@
-"""A new project's Omni Ticket #1 starts with the steps to connect an agent as
-its reply (server.py: FIRST_OMNI_REPLY, _post_project, _create_box_record),
+"""A new project's Omni Ticket #1 starts with a reply saying to write on it,
+which starts the project's agent (server.py: FIRST_OMNI_REPLY, _post_project,
+_create_box_record),
 driven through the board's own application.
 
   first     the card added with a project holds the steps as its reply, full
@@ -33,13 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = Path(tempfile.mkdtemp(prefix="new-project-reply-logs-"))
 
 STEPS = (
-    "To start working on this project, connect an agent to it. The agent runs in your "
-    "terminal and answers every card in this project.\n\n"
-    "To connect:\n\n"
-    "1. Open the project's folder in the terminal\n"
-    "2. Start Claude Code or Codex\n"
-    "3. Type `/facilitator onboard` in Claude Code, or `$facilitator onboard` in Codex\n\n"
-    "Once done, start interacting with the agent via the Facilitator!")
+    "Write a message on this card to get started. This project's agent starts by itself "
+    "and answers every card in the project.")
 
 
 def _load_server():

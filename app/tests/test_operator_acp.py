@@ -381,7 +381,7 @@ class Client(FakeAgent):
     WEEK = info.__func__(None, F7)
     BOTH = info.__func__(F5, F7)
 
-    def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_status_lines_shape(self):
+    def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_shape_the_home_page_reads(self):
         # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
         # resetsAt is in seconds (1788992400 is September 2026), the units the home page reads are
         # used_percentage from 0 to 100 and resets_at in seconds

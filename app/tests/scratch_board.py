@@ -80,9 +80,7 @@ class ScratchBoard:
         self.proc = None
 
     def start(self):
-        # the board starts agents by itself (server.py AUTOSTART), as it will once starting
-        # agents by hand is retired, unless the test's environment says FACILITATOR_TEST_AUTOSTART=0
-        env = {"FACILITATOR_TEST_AUTOSTART": "1", **os.environ, "HOME": str(self.home),
+        env = {**os.environ, "HOME": str(self.home),
                "FACILITATOR_TEST_PORT": str(self.port), "FACILITATOR_LOG_DIR": str(self.logs),
                "PYTHONDONTWRITEBYTECODE": "1"}
         self.proc = subprocess.Popen([sys.executable, "-B", str(self.outer / "app" / "server.py")],

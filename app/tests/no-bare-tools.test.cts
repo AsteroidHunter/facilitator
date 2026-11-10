@@ -128,14 +128,14 @@ test("the skill's wrapper, run through the linked skill folder, starts the helpe
   await fs.mkdir(path.dirname(link), { recursive: true });
   await fs.symlink(path.join(f.folder, ".agents", "skills", "facilitator"), link);
   assert.equal((await fs.stat(path.join(link, "scripts", "onboard"))).mode & 0o111, 0o111, "the wrapper can be run");
-  const out = await ran(path.join(link, "scripts", "onboard"), ["wait", "--help"], f.env, f.dir);
+  const out = await ran(path.join(link, "scripts", "onboard"), ["inspect", "--help"], f.env, f.dir);
   assert.equal(out.code, 0, out.stderr);
   assert.match(out.stdout, /^usage: /);
   assert.deepEqual(await lines(f.used), ["folder python"]);
   assert.equal(await exists(f.marker), false);
   // with no Python of the folder's and none to use, it says so
   await fs.rm(path.join(f.folder, "data"), { recursive: true });
-  const none = await ran(path.join(link, "scripts", "onboard"), ["wait", "--help"], f.env, f.dir);
+  const none = await ran(path.join(link, "scripts", "onboard"), ["inspect", "--help"], f.env, f.dir);
   assert.equal(none.code, 1);
   assert.match(none.stderr, /^onboard: no Python was found to run it on\./);
   assert.equal(await exists(f.marker), false);
@@ -145,7 +145,7 @@ test("on a server, where the skill's folder has no data/.venv, the wrapper uses 
   const f = await fixture({ venv: false });
   const server = path.join(f.dir, "server-bin");
   await f.script(path.join(server, "python3"), `echo "server python3" >> "${f.used}"\nexec "${f.real}" "$@"\n`);
-  const out = await ran(path.join(f.folder, ".agents", "skills", "facilitator", "scripts", "onboard"), ["wait", "--help"],
+  const out = await ran(path.join(f.folder, ".agents", "skills", "facilitator", "scripts", "onboard"), ["inspect", "--help"],
     { ...f.env, PATH: `${server}:${f.env.PATH}` }, f.dir);
   assert.equal(out.code, 0, out.stderr);
   assert.deepEqual(await lines(f.used), ["server python3"]);

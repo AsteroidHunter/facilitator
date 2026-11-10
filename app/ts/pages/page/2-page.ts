@@ -1117,7 +1117,7 @@ function apply(state: PageState){
     document.getElementById("offline")!.textContent =
       "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
       Math.round(state.listenerGap![ow] / 60) + " min ago)").join(", ") +
-      ". Messages still queue safely; replies resume when that terminal side wakes.";
+      ". Messages still queue safely; replies resume when the project's agent is back.";
     live.textContent = offOwners.length === 2 ? "listeners offline" : laneName(offOwners[0]) + " offline";
   }
 }

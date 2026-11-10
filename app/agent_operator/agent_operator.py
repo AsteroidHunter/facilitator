@@ -84,8 +84,8 @@ FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the key it shares with the board
-(operator.key, which pairing writes; the server's own key, server.key, is for
-agents in a terminal there, and this never reads it), the lock that keeps it to
+(operator.key, which pairing writes; the server's own key, server.key, is the
+pairing's, which this never reads), the lock that keeps it to
 one (operator.lock), what it last heard (operator.state) and a short log
 (operator.log), which never holds a key or an address. Runs on
 python3 3.7 and newer, standard library only."""
@@ -120,7 +120,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "17"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "18"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace

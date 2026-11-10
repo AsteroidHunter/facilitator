@@ -193,15 +193,13 @@ class Fade(unittest.TestCase):
         # a poll held is up, however long (its operator one that starts agents, so not to be paired again)
         ch.heard, ch.held, ch.seen, ch.version = True, 1, 2000.0, str(operator_link.AGENTS_VERSION)
         ch.proven = True
-        self.assertEqual(ch.state(2100.0, True), {"name": "lab", "up": True, "faded": False})
+        self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
         # a link of before the operator, an operator too old to start agents, or one whose poll did not
-        # prove itself, is to be paired again, while agents start by themselves; until then nothing says so
+        # prove itself, is to be paired again
         for old, proven in ((None, True), (str(operator_link.AGENTS_VERSION - 1), True),
                             (str(operator_link.AGENTS_VERSION), False)):
             ch.version, ch.proven = old, proven
-            self.assertEqual(ch.state(2100.0, True), {"name": "lab", "up": True, "faded": False, "outdated": True})
-            self.assertEqual(ch.state(2100.0, False), {"name": "lab", "up": True, "faded": False})
-            self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False})
+            self.assertEqual(ch.state(2100.0), {"name": "lab", "up": True, "faded": False, "outdated": True})
         ch.version, ch.proven = str(operator_link.AGENTS_VERSION), True
         # one that ended is up for GRACE more, then down, then faded at 30
         ch.held, ch.seen = 0, 3000.0
@@ -611,11 +609,6 @@ class Lanes(unittest.TestCase):
         self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="web")[0], ["app-web"])
         self.assertEqual(operator_link.resolve_lane(self.PROJECTS, name="nope"), ([], "project_unknown"))
 
-    def test_presence_reads_as_the_helper_reads_it(self):
-        self.assertEqual(operator_link.presence_status({"busy": "m3"}), "claim_held")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": True}), "listener_present")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 12}), "listener_present")
-        self.assertEqual(operator_link.presence_status({"busy": None, "listening": False, "gap": 300}), "ready")
 
 
 if __name__ == "__main__":

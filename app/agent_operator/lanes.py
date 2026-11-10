@@ -2,11 +2,9 @@
 
 The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
-on a project of this Mac, with no agent listening on its lane and no agent in a
-terminal working it; server.py, agents started by themselves). It names none
-until starting agents by hand is retired (server.py, AUTOSTART). Each also says
-whether the board trusts the project's folder (trusted; server.py, folder
-trust): the person said yes to Claude Code's own question about it in the
+on a project of this Mac, with no agent listening on its lane; server.py,
+agents started by themselves). Each also says whether the board trusts the
+project's folder (trusted; server.py, folder trust): the person said yes to Claude Code's own question about it in the
 board's folder picker, or Claude Code trusts it, or it was a project before
 the board asked. The operator never starts an agent in a folder that is not
 trusted: it posts nothing on the card, and its log says so once for what waits.
@@ -46,38 +44,13 @@ only once something newer than that comes, as after a failed start. A turn on
 the card that ends without a failure clears the count, and a new conversation
 started for the lane (the agent no longer knew the old one) keeps it.
 
-A lane's cards go to one agent at a time, and an agent in a terminal keeps its
-lane: the board hands the operator's listen call no card on a lane where a
-listener in a terminal was within its 15 minutes, checked before every claim,
-and says so (cards.TerminalOnLane). The operator's agent there then stands down:
-it takes no more cards, and what it holds goes on to its end and is posted (or
-its claim let go) as usual. Until then its listen calls go on, one every
-KEEP_EVERY seconds, each naming the receipt of the claim whose turn is open
-(keep=), which the board answers with no card and takes as keeping that claim,
-so the board neither takes it back after 15 minutes nor hands its card to the
-agent in the terminal before the reply is posted. A permission request open
-then, or one that comes after, cannot be asked on a card (the person's answer
-would go to the agent in the terminal): it is answered "cancelled" and its turn
-stopped (session/cancel), so the turn ends and what it wrote is posted. Once
-nothing is open its program is ended and the record says stopped, so the
-lane's next start picks the conversation up again; only then is the lane the
-terminal agent's alone. A listen call the board answers with no word of a
-terminal (the agent in the terminal has been gone 15 minutes) has the agent
-listen again, as a lane wanted again does. The answer to a failed start takes
-no card on such a lane either.
+A lane's cards go to one agent at a time: only the operator listens on a lane
+(the board refuses a listen call without its mark), so the agent it starts
+there is the lane's only one.
 
-The agents the operator starts carry the operator's mark on their own calls to
-the board, as its listen calls do: each program is started with MARK_ENV
-(FACILITATOR_OPERATOR_AGENT=1), which the facilitator skill's inspect reads to
-name the key file that carries the mark (the board's data/operator-agent.curl),
-and the facilitator command to read the mark from that file. So a reply or a
-widget answer the agent posts itself never counts it as an agent in a
-terminal, which would keep the lane from starting it again for 15 minutes. A
-listen call or its confirmation never carries the mark from onboard.py or the
-facilitator command, whatever the environment says: only this operator's own
-process listens with it, so an agent in a terminal that the variable reached
-(through a tmux server an agent the operator started launched, say) still
-counts as one.
+Each program is started with MARK_ENV (FACILITATOR_OPERATOR_AGENT=1), by which
+the facilitator skill's inspect tells an agent the operator started from one
+started by hand, which it answers nothing.
 
 Starting one:
 
@@ -166,11 +139,9 @@ after it was ready (acp.py, new_processes; a server Claude Code starts for the
 session is not one). Going off sends session/close when the agent offers it,
 then ends the program's whole process group and the listen call, and writes a
 line to the log.
-An agent standing down for an agent in a terminal does not go off here; it ends
-as that says. The record also keeps the ids of the conversations the lane had
-before (past_sessions, ids only), which the board reads to count their tokens as
-board use (tokens.py), since an agent the operator starts never runs the wait
-helper.
+The record also keeps the ids of the conversations the lane had before
+(past_sessions, ids only), which the board reads to count their tokens as
+board use (tokens.py).
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -300,10 +271,7 @@ again; the replies for a start that failed name the server where the Mac's
 say this machine, and a sign-in's fix says to log in there
 (agents.server_words); each agent is started with the lane as well
 (door.LANE_ENV), by which onboard.py's inspect names the key file the operator
-keeps for it; an agent in a terminal on the server that holds the lane, so the
-board gives the operator no key for it, counts as one on the lane
-(cards.LaneTaken), as the board's own answer does on the Mac; and no limits
-file is written.
+keeps for it; and no limits file is written.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -331,8 +299,8 @@ NAME_MAX = 100 + 1 + CLASS_MAX + 1 + 15 + 1     # an agent's name for a lane of 
 MODEL_MAX = 64
 PROJECT_MAX = 80
 WAIT_SECONDS = 120              # one listen call
-DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agent door, short as onboard.py's, so a
-                                # call a tailnet drop cut off is gone from the board before a card is handed to it
+DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agent door, short, so a call a
+                                # tailnet drop cut off is gone from the board before a card is handed to it
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
@@ -349,13 +317,11 @@ MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operat
 QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long goes off (a test shortens it)
 QUIET_EVERY = 60                # seconds between the checks
 PAST_KEPT = 500                 # past conversation ids a record keeps
-KEEP_EVERY = 20                 # seconds between the listen calls that keep a claim while its agent stands down
-                                # (the board keeps it for 60 seconds after each)
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
 - A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering.
-- You never listen to the board. Do not run the wait command or open a listen call.
+- You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
 - Post a reply yourself only before your turn ends, such as a note that work went to a worker, or for a card that is not this turn's. A card you answered yourself is not answered again.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
@@ -586,7 +552,6 @@ class Orchestrator:
         self.hosted = None              # the socket of the app's agent host that runs its program, or None
         self.api = board_of(owner, lane)
         self.stopping = threading.Event()
-        self.standing_down = threading.Event()  # an agent in a terminal is on the lane: no more cards are taken
         self._fail_lock = threading.Lock()
         self.failed = None
         self.reloaded_by = None         # "resume" or "load" once this agent was brought back
@@ -844,8 +809,8 @@ class Orchestrator:
     def _launch(self, table):
         """(argv, extra environment), with program_folder set to the folder the
         program is started from; Refusal with the reason when it cannot start.
-        The environment carries MARK_ENV, so the agent's own calls to the board
-        carry the operator's mark (see the top of this file)."""
+        The environment carries MARK_ENV, by which the skill's inspect knows the
+        agent as one the operator started (see the top of this file)."""
         self.hosted = self.owner.host_socket()
         if self.hosted is None and self.owner.need_host:
             raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
@@ -928,30 +893,19 @@ class Orchestrator:
                 self.owner.record.end_turn(self.lane, hand.card)
 
     def _listen(self):
-        """Listen for the lane's cards until the agent is stopped. While it
-        stands down for an agent in a terminal, it takes no card: a listen call
-        goes only every KEEP_EVERY seconds, and only while a turn holds the
-        lane's claim, naming that claim's receipt so the board keeps it (see the
-        top of this file)."""
+        """Listen for the lane's cards until the agent is stopped, each listen
+        call naming the receipt of the claim whose turn is open, so the board
+        keeps it (see the top of this file)."""
         fails = 0
         if self._cut_off:
             self._take_up_again()
-        kept_at = 0.0
         while not self.stopping.is_set():
             with self._handed_lock:
                 keep = self._kept[1] if self._kept is not None else None
-            if self.standing_down.is_set() and (keep is None or time.monotonic() < kept_at + KEEP_EVERY):
-                self.stopping.wait(1)
-                continue
             try:
                 claim = cards.take_card(self.api, self.lane, self.word,
                                         getattr(self.owner, "wait_seconds", WAIT_SECONDS), keep=keep)
                 fails = 0
-            except cards.TerminalOnLane:
-                kept_at = time.monotonic()
-                if not self.standing_down.is_set():
-                    self._stand_down()
-                continue
             except cards.BoardError as problem:
                 if self.stopping.is_set():
                     return
@@ -983,15 +937,10 @@ class Orchestrator:
         return not going
 
     def _after_take(self, claim):
-        """What the listen does with a call's answer: a standing down that is
-        over, then the card, if any, to the agent."""
+        """What the listen does with a call's answer: the card, if any, to the
+        agent."""
         if self.stopping.is_set():
             return
-        if self.standing_down.is_set():
-            # the board no longer finds an agent in a terminal on the lane
-            self.owner.note("no agent in a terminal is on lane %s any more, so the operator's agent there "
-                            "listens again" % self.lane)
-            self.standing_down.clear()
         if claim is None:
             return
         if not self._route(claim):
@@ -1155,11 +1104,7 @@ class Orchestrator:
     # -- requests for the person's OK
     def _permission(self, request):
         """The agent asks for the person's OK (on the client's thread for it): it
-        waits its turn to be asked on a card (_asker), unless the agent stands
-        down for an agent in a terminal (_turn_down)."""
-        if self.standing_down.is_set():
-            self._turn_down()
-            return
+        waits its turn to be asked on a card (_asker)."""
         with self._ask_ready:
             self._requests.append(request)
             self._ask_ready.notify_all()
@@ -1635,7 +1580,7 @@ class Orchestrator:
         card taken just now is let go): the caller goes on to end it, or calls
         stay_on when it will not."""
         client = self.client
-        if client is None or self.stopping.is_set() or self.standing_down.is_set():
+        if client is None or self.stopping.is_set():
             return False
         if client.turns_open() or client.open_calls() or client.asking() \
                 or client.idle_seconds() < QUIET_SECONDS:
@@ -1739,56 +1684,6 @@ class Orchestrator:
         failures = (self.owner.record.get(self.lane) or {}).get("failures")
         if isinstance(failures, dict) and failures.get("card") == card:
             self.owner.record.update(self.lane, failures=None)
-
-    # -- an agent in a terminal on the lane
-    def _stand_down(self):
-        """The board says an agent in a terminal is on the lane, which keeps it:
-        this agent takes no more cards there. What it holds goes on to its end
-        and is posted, or its claim let go, as usual; once nothing is open its
-        program is ended and the record says stopped, so the next start on the
-        lane picks the conversation up again (Lanes.stood_down). Meanwhile its
-        listen calls keep the claim of the turn open (_listen), and its
-        permission requests are turned down (_turn_down). A lane wanted again
-        before then has it listen again (listen_again)."""
-        self.owner.note("an agent in a terminal is on lane %s, so the operator's agent there takes no more cards"
-                        % self.lane)
-        self.standing_down.set()
-        self._turn_down()
-        thread = threading.Thread(target=self._wind_down, daemon=True)
-        thread.start()
-        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
-
-    def _turn_down(self):
-        """Standing down, the agent's permission requests cannot be asked on a
-        card: the person's answer would go to the agent in the terminal, and the
-        turn would wait for it for ever. Every one open is answered "cancelled"
-        and its turn stopped (_stop, session/cancel), so the turn ends and what
-        it wrote is posted."""
-        asked = self.client.asking() if self.client is not None else []
-        if not asked:
-            return
-        tag = asked[0].turn.tag if asked[0].turn is not None else None
-        self.owner.note("an agent in a terminal is on lane %s, so %d request(s) for an OK there were answered "
-                        "cancelled and the turn stopped" % (self.lane, len(asked)))
-        self._stop(tag if isinstance(tag, _Hand) else None)
-
-    def _wind_down(self):
-        while not self.stopping.wait(1):
-            if not self.standing_down.is_set():
-                return      # it listens again
-            with self._handed_lock:
-                busy = bool(self._open_hands)
-            with self._ask_lock:
-                busy = busy or self._asking is not None or bool(self._requests) or bool(self._early) \
-                    or self._gathering or self._late_gathering
-            if not busy and self.owner.stood_down(self):
-                return
-
-    def listen_again(self):
-        """The lane is wanted again before this agent's program was ended for
-        standing down: it listens again, on the listen thread that kept its
-        claims meanwhile. The caller holds the Lanes lock."""
-        self.standing_down.clear()
 
     def end(self, state=None):
         """End the program's whole process group and cut the listen call; record
@@ -2150,10 +2045,9 @@ class Lanes:
         there, or its agent kept failing on a card (give_up), and nothing newer
         than what waited then has come. No agent is ever started in a folder the
         board does not trust (trusted is not true): nothing is posted for it,
-        and the log says so once for what waits. An agent that stood down for an
-        agent in a terminal and still runs listens again. Called with every
-        answer, so a lane wanted again while its agent starts is left to that
-        start. Returns the threads, which a test can join."""
+        and the log says so once for what waits. Called with every answer, so a
+        lane wanted again while its agent starts is left to that start. Returns
+        the threads, which a test can join."""
         threads = []
         if self._closing.is_set():
             return threads
@@ -2177,18 +2071,11 @@ class Lanes:
                 else:
                     self._untrusted[lane] = since
                 mine = self._running.get(lane)
-                # one that stood down for an agent in a terminal, which has left, and still runs listens again
-                again = mine is not None and mine.failed is None and mine.standing_down.is_set() \
-                    and not mine.stopping.is_set()
-                if again:
-                    mine.listen_again()
                 held = self._held_off.get(lane)
                 start = trusted and not (lane in self._starting or (mine is not None and mine.failed is None)) \
                     and (held is None or (since is not None and since > held))
                 if start:
                     self._starting.add(lane)
-            if again:
-                self.note("the lane of an agent that stood down is wanted again, so it listens again (lane %s)" % lane)
             if not trusted and not told:
                 self.note("did not start an agent (lane %s): the board does not trust the project's folder" % lane)
             if not start:
@@ -2297,17 +2184,11 @@ class Lanes:
         """A start that failed answers the lane's next card itself: the card is
         taken (a listen call naming no agent, and its confirmation) and
         answered with the reason (cards.start_failed_texts). Nothing is posted
-        when no card comes within REFUSAL_WAIT, or when an agent in a terminal
-        is on the lane, which keeps its cards; when the board turns each reply
+        when no card comes within REFUSAL_WAIT; when the board turns each reply
         down, the claim is let go with nothing posted."""
         api = self.board_for(lane)
         try:
-            try:
-                claim = cards.take_card(api, lane, "", REFUSAL_WAIT)
-            except cards.TerminalOnLane:
-                self.note("an agent in a terminal is on lane %s, so no card was taken to say why the agent did not "
-                          "start" % lane)
-                return
+            claim = cards.take_card(api, lane, "", REFUSAL_WAIT)
             if claim is None:
                 self.note("no card waited to answer with why the agent did not start (lane %s)" % lane)
                 return
@@ -2378,22 +2259,6 @@ class Lanes:
                               % (lane, problem))
             self._closing.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
             fails += 1
-
-    # -- an agent in a terminal on the lane
-    def stood_down(self, mine):
-        """mine stood down for an agent in a terminal on its lane and has
-        nothing open: its program is ended and the record says stopped, unless
-        it listens again or is no longer this operator's agent there. True when
-        it was ended."""
-        with self._lock:
-            if self._running.get(mine.lane) is not mine or not mine.standing_down.is_set() \
-                    or mine.stopping.is_set():
-                return False
-            del self._running[mine.lane]
-            self.record.update(mine.lane, state="stopped", reason=None, working=[])
-        mine.end()
-        self.note("ended an agent that stood down for an agent in a terminal (%s, lane %s)" % (mine.agent, mine.lane))
-        return True
 
     # -- going off after a quiet time
     def went_off(self, mine):
@@ -2545,7 +2410,7 @@ def board_of(owner, lane):
 
 
 def lane_env(owner, lane):
-    """What a lane's agent program is started with besides the operator's mark:
+    """What a lane's agent program is started with besides MARK_ENV:
     on a paired server (owner.door), the lane, by which onboard.py's inspect
     names the key file the operator keeps for it (door.LANE_ENV)."""
     if getattr(owner, "door", None) is None:

@@ -54,8 +54,9 @@ const cookieName = () => `facilitator_window_${board.port}`;
 const OPEN = { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
 const page = () => ({ Origin: board.origin, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
                       "Sec-Fetch-Dest": "empty" });
-const REFUSAL = "this board answers only its own window and agents that carry its key: "
-  + "run scripts/onboard.py inspect and put -K and the file it names in front of every curl";
+const REFUSAL = "this board answers only its own window and the agents Facilitator's operator starts, "
+  + "which carry its key: such an agent runs scripts/onboard.py inspect and puts -K and the "
+  + "file it names in front of every curl";
 
 // a window's cookie, got the way the app's window gets it
 const windowCookie = () => board.windowCookie();

@@ -2,8 +2,10 @@
 stands a server up: a board running from a scratch copy of the checkout with
 its agent door on loopback (test mode), a "server" that is a scratch home
 paired with it by the setup program the door hands out, and a relay between
-the two in place of the tailnet. An agent there has joined its lane and runs
-the skill's scripts/magic.py with the words `facilitator magic` takes.
+the two in place of the tailnet. The server's operator has joined the lane, as
+it does before it starts the project's agent, and that agent runs the skill's
+scripts/magic.py with the words `facilitator magic` takes, with the lane's key
+the operator keeps.
 
   kinds     text, markdown, html (from a file and from standard input), a
             picture from a file: each fills the lane's own card's box, and
@@ -34,7 +36,8 @@ puts on the wire:
   proxy     a proxy in the account's settings is never used
   blocked   a call the operating system or a sandbox blocks is said so,
             never as a board that cannot be reached
-  setup     off a server, or with no lane key yet, it says so
+  setup     off a server, or with no lane key the operator keeps yet, it says
+            so, and a key an agent kept when it joined by hand is not one
 
     python3 -B -m unittest tests/test_remote_magic.py
 """
@@ -57,6 +60,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+import cards  # noqa: E402
+import door  # noqa: E402
 from test_remote_board import NO_PROXY, Relay, free_pair, free_port, until  # noqa: E402
 
 APP = HERE.parent
@@ -103,14 +109,15 @@ class MagicFromAServer(unittest.TestCase):
             status, made = cls.call("POST", "/create?owner=facilitator", "a card on the Mac")
             assert status == 200, made
             cls.mac_box = made["id"]
-            joined = cls.helper("inspect")
+            cls.top = cls.home / ".facilitator"
+            cls.gate().join("demo")
+            joined = cls.helper("inspect", lane="demo")
             assert (joined["status"], joined["owner"]) == ("ready", "demo"), joined
         except BaseException:
             cls.tearDownClass()
             raise
-        cls.top = cls.home / ".facilitator"
-        cls.config = cls.top / "agents" / "demo.curl"
-        cls.agent_key = (cls.top / "agents" / "demo.key").read_text().strip()
+        cls.config = cls.top / "operator" / "lanes" / "demo.curl"
+        cls.agent_key = (cls.top / "operator" / "lanes" / "demo.key").read_text().strip()
 
     @classmethod
     def tearDownClass(cls):
@@ -150,10 +157,10 @@ class MagicFromAServer(unittest.TestCase):
             return None, None
 
     @classmethod
-    def on_server(cls, argv, stdin=""):
+    def on_server(cls, argv, stdin="", **extra):
         """A program run as the owner's account on the server: its own home,
         no terminal, and the board only through the relay."""
-        env = {**cls.env, "HOME": str(cls.home)}
+        env = {**cls.env, "HOME": str(cls.home), **extra}
         for name in ("FACILITATOR_TEST_PORT", "FACILITATOR_TEST_AGENT_PORT", "FACILITATOR_LOG_DIR"):
             env.pop(name, None)
         return subprocess.run(argv, cwd=cls.home / "demo", env=env, input=stdin, capture_output=True, text=True,
@@ -182,15 +189,23 @@ class MagicFromAServer(unittest.TestCase):
         return next(b["id"] for b in st["boxes"] if b["owner"] == name)
 
     @classmethod
-    def helper(cls, *words):
+    def gate(cls):
+        """The server's operator's lanes, as door.py keeps them in its folder there."""
+        rec = json.loads((cls.top / "skill" / "remote.json").read_text())
+        return door.Door(rec["board"], rec["server"], cls.top / "operator.key", cls.top / "operator")
+
+    @classmethod
+    def helper(cls, *words, lane):
+        """The skill's helper, as an agent the server's operator started on lane runs it."""
         script = cls.home / ".agents" / "skills" / "facilitator" / "scripts" / "onboard.py"
-        r = cls.on_server([sys.executable, "-B", str(script), *words])
+        r = cls.on_server([sys.executable, "-B", str(script), *words], FACILITATOR_OPERATOR_AGENT="1",
+                          FACILITATOR_OPERATOR_LANE=lane)
         assert r.returncode == 0, r.stderr
         return json.loads(r.stdout.strip().splitlines()[-1])
 
     # -- the agent on the server
     def secrets(self):
-        keys = [p.read_text().strip() for p in (self.top / "agents").glob("*.key")]
+        keys = [p.read_text().strip() for p in (self.top / "operator" / "lanes").glob("*.key")]
         return keys + [(self.top / "server.key").read_text().strip(), "127.0.0.1", f":{self.relay.port}",
                        f":{self.door}", f":{self.port}"]
 
@@ -301,7 +316,7 @@ class MagicFromAServer(unittest.TestCase):
                 self.assertEqual(self.curl("GET", f"/magic?box={self.demo_box}", key=key),
                                  (401, {"error": "this key is not known: join again"}))
         before = self.held(self.demo_box)
-        held = self.top / "agents" / "demo.key"
+        held = self.top / "operator" / "lanes" / "demo.key"
         held.write_text("made-up-key\n")
         try:
             self.refused("this key is not known: join again", self.demo_box, "text", "with a wrong key")
@@ -310,7 +325,8 @@ class MagicFromAServer(unittest.TestCase):
         self.assertEqual(self.held(self.demo_box), before)
 
     def test_c_two_lanes_here_each_with_its_own_key(self):
-        joined = self.helper("inspect", "--board", "other")
+        self.gate().join("other")
+        joined = self.helper("inspect", lane="other")
         self.assertEqual((joined["status"], joined["owner"]), ("ready", "other"))
         try:
             self.assertEqual(self.filled(self.other_box, "text", "for the other lane")["box"], self.other_box)
@@ -320,8 +336,8 @@ class MagicFromAServer(unittest.TestCase):
             self.refused("this key is for another project", self.mac_box, "text", "still not yours")
             self.assertIsNone(self.held(self.mac_box))
         finally:
-            for name in ("other.key", "other.curl"):
-                (self.top / "agents" / name).unlink()
+            for name in ("other.key", "other.curl", "other.json"):
+                (self.top / "operator" / "lanes" / name).unlink()
 
     def test_d_the_boards_own_limits_and_address_checks(self):
         box = self.demo_box
@@ -388,8 +404,9 @@ class MagicFromAServer(unittest.TestCase):
                                       headers={"Origin": f"http://127.0.0.1:{self.port}", "Sec-Fetch-Site": "same-origin"})
         with NO_PROXY.open(page, timeout=30) as r:
             self.assertEqual(r.status, 200)
-        claim = self.helper("wait", "--owner", "demo", "--agent", "opus", "--timeout", "20")
-        self.assertEqual((claim["status"], claim["box"], claim["messages"]), ("claim", box, []))
+        # the server's operator's listen takes the card, as it does for the agent it started
+        claim = cards.take_card(self.gate().board("demo"), "demo", "opus", 20)
+        self.assertEqual((claim["box"], claim["messages"]), (box, []))
         self.assertEqual([(m["from"], m["about"], m["text"]) for m in claim["widget_messages"]],
                          [("widget", "t4", "Is t4 still needed?")])
         # the server's agent answers in it, reads it back, and may not send or keep its memory
@@ -502,10 +519,10 @@ class TheCommand(unittest.TestCase):
         scripts.mkdir(parents=True)
         self.script = scripts / "magic.py"
         shutil.copy(CLONE / ".agents" / "skills" / "facilitator" / "scripts" / "magic.py", self.script)
-        (self.top / "agents").mkdir(mode=0o700)
+        (self.top / "operator" / "lanes").mkdir(mode=0o700, parents=True)
         self.keys = {"demo": "k-demo-" + "x" * 32, "other": "k-other-" + "y" * 32}
         for lane, key in self.keys.items():
-            (self.top / "agents" / (lane + ".key")).write_text(key + "\n")
+            (self.top / "operator" / "lanes" / (lane + ".key")).write_text(key + "\n")
         self.door = None
 
     def tearDown(self):
@@ -596,10 +613,13 @@ class TheCommand(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr.strip()),
                          (1, "magic: this is not one of the person's servers; on the Mac run facilitator magic"))
         self.serve()
-        for held in (self.top / "agents").glob("*.key"):
+        for held in (self.top / "operator" / "lanes").glob("*.key"):
             held.unlink()
+        # a key an agent kept when it joined by hand, before only the operator worked a lane, is not one
+        (self.top / "agents").mkdir(mode=0o700)
+        (self.top / "agents" / "demo.key").write_text(self.keys["other"] + "\n")
         r = self.magic("m1", "text", "words")
-        self.assertEqual((r.returncode, r.stderr.strip()), (1, "magic: no lane on this server has a key yet: onboard first"))
+        self.assertEqual((r.returncode, r.stderr.strip()), (1, "magic: this server's operator holds no lane's key yet"))
         self.assertEqual(self.door.seen, [])
 
 
