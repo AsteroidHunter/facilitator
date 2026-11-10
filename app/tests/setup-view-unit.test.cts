@@ -374,9 +374,9 @@ test("one calm surface in both views, the bar as wide as the line, and nothing g
     return TOKENS.slice(at, TOKENS.indexOf("}", at));
   };
   const surface = rule(".sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost");
-  assert.match(surface, /background-color:color-mix\(in srgb, var\(--paper\) 88%, transparent\)/);
+  assert.match(surface, /background-color:color-mix\(in srgb, var\(--paper\) 94%, transparent\)/);
   assert.match(surface, /backdrop-filter:blur\(28px\)/);
-  assert.match(rule(".su-veil .su-work"), /width:max-content; min-width:240px; max-width:min\(440px, calc\(100vw - 48px\)\)/);
+  assert.match(rule(".su-veil .su-work"), /width:max-content; min-width:240px; max-width:min\(520px, calc\(100vw - 48px\)\)/);
   assert.match(rule(".su-words"), /text-wrap:balance/);
   const calm = TOKENS.slice(TOKENS.indexOf("@media (prefers-reduced-motion: reduce){\n  .sp-veil.up-veil.su-veil.open"));
   assert.match(calm.slice(0, 200), /transition-duration:0s/);

@@ -1505,15 +1505,15 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    included, reads through it, while the copies download and when a run failed
    alike; in its middle the line in the update's stage words' type, centred and
    balanced over as many lines as it needs, and the update's bar under it as
-   wide as the line, never narrower than 240px nor wider than 440px or the screen
+   wide as the line, never narrower than 240px nor wider than 520px or the screen
    less its margins. a run that failed has the update's glass box on the same
    surface, Try again on the glass pill. each page sets where the cover stands
    among its own layers (#setupcover in index.html and m.html) */
 .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{
-  background-color:color-mix(in srgb, var(--paper) 88%, transparent);
+  background-color:color-mix(in srgb, var(--paper) 94%, transparent);
   backdrop-filter:blur(28px) saturate(120%); -webkit-backdrop-filter:blur(28px) saturate(120%);
   transition:background-color .26s ease, backdrop-filter .26s ease, visibility 0s}
-.su-veil .su-work{align-items:stretch; width:max-content; min-width:240px; max-width:min(440px, calc(100vw - 48px))}
+.su-veil .su-work{align-items:stretch; width:max-content; min-width:240px; max-width:min(520px, calc(100vw - 48px))}
 .su-veil .su-work .up-bar{width:auto}
 .su-words{display:block; text-align:center; text-wrap:balance; overflow-wrap:break-word}
 @media (prefers-reduced-motion: reduce){
