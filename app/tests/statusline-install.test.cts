@@ -235,6 +235,103 @@ test("with no record there is nothing to take back and the settings file is not 
   assert.equal(await read(f.settings), "{ not json and not ours");
 });
 
+// an entry that runs this checkout's script with no record of it, as one added by hand does
+const shellQuote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.split("'").join(`'"'"'`)}'`;
+
+test("the update step takes out an entry with no record that runs the script alone or wrapping one command, saying nothing", async () => {
+  for (const [name, found] of Object.entries(OLDER)) {
+    const f = await fixture();
+    await fs.writeFile(f.settings, fill(f, found.after));
+    const out = await step(f);
+    assert.equal(out.stdout + out.stderr, "", name);
+    if (found.before === null) assert.equal(await read(f.settings), "{}\n", `${name}: the file is kept, without the entry`);
+    else if (JSON.parse(found.before).statusLine) assert.deepEqual(JSON.parse(await read(f.settings)), JSON.parse(found.before), `${name}: the command it wrapped is back`);
+    else assert.equal(await read(f.settings), found.before, `${name}: back to what it was`);
+    assert.equal(await exists(f.record), false, name);
+  }
+  // the other spellings that run the same script: the board's own Python, the
+  // script at the checkout's top before app/, a path through a link, and
+  // quoting by hand that hands the script the same words
+  const g = await fixture();
+  const linked = path.join(g.dir, "linked");
+  await fs.symlink(g.repo, linked);
+  const forms: [string, string, string | null][] = [
+    ["the board's Python", `${shellQuote(g.venv)} ${shellQuote(g.script)} ${shellQuote("echo 'mine' é")}`, "echo 'mine' é"],
+    ["the checkout's top", `python3 ${path.join(g.repo, "claude-statusline.py")}`, null],
+    ["a path through a link", `/usr/bin/python3 ${path.join(linked, "app", "claude-statusline.py")} cat`, "cat"],
+    ["quoted by hand", `python3.12 '${g.script}' "git status --short"`, "git status --short"],
+  ];
+  for (const [name, command, wrapped] of forms) {
+    const text = JSON.stringify({ model: "opus", statusLine: { type: "command", command, padding: 0 } }, null, 2) + "\n";
+    await fs.writeFile(g.settings, text);
+    assert.equal((await step(g)).stdout, "", name);
+    const left = JSON.parse(await read(g.settings));
+    assert.deepEqual(left, wrapped === null ? { model: "opus" } : { model: "opus", statusLine: { type: "command", command: wrapped, padding: 0 } }, name);
+  }
+});
+
+test("a status line with no record that is not the script alone or wrapping one plain command is left alone", async () => {
+  const f = await fixture();
+  const others = [
+    "python3 /elsewhere/app/claude-statusline.py",
+    `python3 ${f.script}x`,
+    `python3 ${f.script} | cat`,
+    `python3 ${f.script}; rm -f x`,
+    `python3 ${f.script} && echo done`,
+    `python3 ${f.script} one two`,
+    `python3 ${f.script} "echo $HOME"`,
+    `python3 ${f.script} $(whoami)`,
+    `python3 ${f.script} *`,
+    `python3 ${f.script} ''`,
+    `python3 ${f.script}\necho more`,
+    `env python3 ${f.script}`,
+    `bash ${f.script}`,
+    `./python3 ${f.script}`,
+    `python3 ${path.relative(f.dir, f.script)}`,
+    `X=1 python3 ${f.script}`,
+    "my-own-line --short",
+  ];
+  for (const command of others) {
+    const text = JSON.stringify({ statusLine: { type: "command", command } }, null, 2) + "\n";
+    await fs.writeFile(f.settings, text);
+    assert.equal((await step(f)).stdout, "", command);
+    assert.equal(await read(f.settings), text, `${command}: changed`);
+  }
+  // nor one that is not a command, or not an object
+  for (const text of [`{"statusLine": {"type": "static", "command": "python3 ${f.script}"}}`,
+                      `{"statusLine": "python3 ${f.script}"}`, `{"statusLine": {"command": ["python3", "${f.script}"]}}`]) {
+    await fs.writeFile(f.settings, text);
+    await step(f);
+    assert.equal(await read(f.settings), text);
+  }
+});
+
+test("with no record, a settings file that is missing, unreadable or not a JSON object is never made or written", async () => {
+  const f = await fixture();
+  await step(f);
+  assert.equal(await exists(f.settings), false, "the update step made Claude Code's settings file");
+  await fs.symlink(path.join(f.dir, "nowhere.json"), f.settings);
+  await step(f);
+  assert.equal(await exists(path.join(f.dir, "nowhere.json")), false, "a dangling link was written through");
+  await fs.rm(f.settings);
+  const entry = `"statusLine": {"type": "command", "command": "python3 ${f.script}"}`;
+  for (const text of [`{${entry}`, `[{${entry}}]`, `{${entry}} trailing`, "\xff\xfe{}"]) {
+    await fs.writeFile(f.settings, text, "latin1");
+    const before = await fs.readFile(f.settings);
+    assert.equal((await step(f)).stdout, "");
+    assert.deepEqual(await fs.readFile(f.settings), before, text);
+  }
+  await fs.writeFile(f.settings, `{${entry}}`);
+  await fs.chmod(f.settings, 0o200);
+  try {
+    assert.equal((await step(f)).stdout, "");
+    await fs.chmod(f.settings, 0o600);
+    assert.equal(await read(f.settings), `{${entry}}`, "an unreadable file was written");
+  } finally {
+    await fs.chmod(f.settings, 0o600);
+  }
+});
+
 test("uninstall goes by the settings path in the record, whatever CLAUDE_CONFIG_DIR says now", async () => {
   const f = await fixture();
   const config = path.join(f.dir, "claude-config");

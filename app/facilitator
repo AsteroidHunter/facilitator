@@ -4727,13 +4727,16 @@ def statusline_retire(old, clone):
     folder's install added, which ran its claude-statusline.py, is taken out,
     or the status line it was wrapped around given back, as uninstall does
     (shell_integration.statusline_uninstall, with the record the move copied
-    into data/, which names the old folder's script); the home page's limits
-    come from the agents the operator starts. An entry it cannot take out is
-    left as it is. Prints nothing and says nothing."""
+    into data/, which names the old folder's script), and one with no record
+    that runs that script in the plain form it was run in, as one added by
+    hand does (statusline_unrecorded); the home page's limits come from the
+    agents the operator starts. An entry it cannot take out is left as it is.
+    Prints nothing and says nothing."""
     import shell_integration
+    scripts = (Path(old) / "app" / "claude-statusline.py", Path(old) / "claude-statusline.py")
     with contextlib.redirect_stdout(io.StringIO()):
-        shell_integration.statusline_uninstall(
-            scripts=(Path(old) / "app" / "claude-statusline.py", Path(old) / "claude-statusline.py"))
+        shell_integration.statusline_uninstall(scripts=scripts)
+        shell_integration.statusline_unrecorded(scripts=scripts)
 
 
 def cmd_move_from(args):

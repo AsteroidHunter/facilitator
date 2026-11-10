@@ -11,9 +11,10 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
             had; the Python and the Chrome window's passes are not carried;
             the command link and both skill links now lead to the board folder;
             the status line entry the old install added is taken out, as
-            uninstall takes it out, and one it cannot take out is left with
-            nothing said; the old folder is byte for byte as before plus one
-            marker file
+            uninstall takes it out, and one added by hand that runs the old
+            folder's script alone or wrapping one command too; one it cannot
+            take out is left with nothing said; the old folder is byte for
+            byte as before plus one marker file
   refuse    a second run, an old folder mid-move, a board folder that already
             holds cards, a developer install and a folder with no cards
   find      the old folder is found through the command link or a skill link
@@ -29,6 +30,7 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -284,6 +286,32 @@ class MoveTest(unittest.TestCase):
         g = Fixture()
         self.addCleanup(g.clean)
         self.assertEqual(g.move().stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+
+    def test_a_status_line_added_by_hand_that_runs_the_old_script_is_taken_out(self):
+        f = self.f
+        (f.old / "data" / ".facilitator-statusline.json").unlink()     # no install record of it
+        script = shlex.quote(str(f.old / "app" / "claude-statusline.py"))
+        f.settings.write_text(json.dumps({"model": "x", "statusLine": {
+            "type": "command", "command": f"python3 {script} 'echo mine'", "padding": 1}}, indent=2) + "\n")
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+        self.assertEqual(json.loads(f.settings.read_text()),
+                         {"model": "x", "statusLine": {"type": "command", "command": "echo mine", "padding": 1}})
+        # alone, it is taken out; one running another folder's script is left as it is
+        for alone in (True, False):
+            g = Fixture()
+            self.addCleanup(g.clean)
+            (g.old / "data" / ".facilitator-statusline.json").unlink()
+            ours = shlex.quote(str(g.old / "app" / "claude-statusline.py"))
+            command = f"python3 {ours}" if alone else "python3 /elsewhere/app/claude-statusline.py"
+            text = json.dumps({"model": "x", "statusLine": {"type": "command", "command": command}}, indent=2) + "\n"
+            g.settings.write_text(text)
+            self.assertEqual(g.move().returncode, 0)
+            if alone:
+                self.assertEqual(json.loads(g.settings.read_text()), {"model": "x"})
+            else:
+                self.assertEqual(g.settings.read_text(), text)
 
     def test_second_run_refuses_and_changes_nothing(self):
         f = self.f
