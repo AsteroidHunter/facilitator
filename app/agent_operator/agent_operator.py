@@ -59,6 +59,17 @@ then looks for no Node, and starts no agent while the app is closed. With no
 host named it starts none at all, on no Node of the Mac's: the lanes wait,
 with nothing posted, until a host is named (lanes.py).
 
+On the Mac each poll also says how the copies of the agents it downloads ahead
+stand (setup: lanes.Lanes.finish_installs, agents.Downloads): the copy
+downloading now, the bytes brought and to bring across all of them, and how the
+run ended, ready, or failed and why. Before each poll it looks for a copy a pull
+moved the pin of while it ran, and downloads that ahead the same way
+(lanes.Lanes.look_for_missing). While they download, each poll asks the
+board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
+every second; the board's pages cover the board until they are done. An answer
+saying setup "again", which the board sends once the person asks after a
+failure, starts the downloads again.
+
 A server's operator of this version starts the agents of that server's
 projects the same way (lanes.py, on a paired server): the answer to its poll at
 the agent door names the server's wanted lanes, the board sending them only to
@@ -123,6 +134,7 @@ DOWNLOADER_LOCK = threading.Lock()
 VERSION = "22"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
+SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
@@ -445,11 +457,11 @@ def run(rec, lanes=None, stopping=None):
             lanes = server_lanes(rec)
         LIVE["rec"] = rec
         if lanes is not None:
-            lanes.reload()     # the agents the record says were running, brought back on threads of their own
             if mac:
-                # the chosen agents' copies a new pin or a cut-off download left missing; on a server the
-                # downloads below do this
+                # the chosen agents' copies a new pin or a cut-off download left missing, set out first, so
+                # the agents brought back below wait for them (lanes.py); on a server the downloads below do this
                 lanes.finish_installs()
+            lanes.reload()     # the agents the record says were running, brought back on threads of their own
         forgotten = threading.Event()
         try:
             return poll_loop(rec, mac, lanes, stopping, forgotten)
@@ -501,6 +513,16 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
                 continue
         target = "/operator/poll" if mac else "/remote/link"
         body = {"answers": answers, "version": VERSION}
+        if mac and lanes is not None:
+            # a pin a pull moved while this ran is downloaded ahead too; how the copies downloaded ahead for
+            # the agents stand, which the board's pages cover the board for; while they download, polls are
+            # short, so the board hears how far they are every second
+            lanes.look_for_missing()
+            told = lanes.downloads_report()
+            if told is not None:
+                body["setup"] = told
+            if lanes.finishing():
+                target += "?hold=%d" % SETUP_HOLD
         try:
             if mac:
                 status, said, proven = sealed_post(rec["board"], target, key, challenge, body, HOLD + SLACK)
@@ -556,6 +578,8 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             if found is not None:
                 answers.append(found)
         if lanes is not None:
+            if mac and said.get("setup") == "again":
+                lanes.finish_installs()     # the person asked for the downloads that failed to be tried again
             # the agent model setting first, so the starts below take it (lanes.py)
             if "model" in said:
                 lanes.follow(said.get("model"))

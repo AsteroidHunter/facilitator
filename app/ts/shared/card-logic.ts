@@ -11441,3 +11441,281 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
     root: veil,
   };
 }
+
+// ---- the downloads the agents wait on -----------------------------------------------
+// while the board's operator downloads a copy of an agent the person uses that is
+// missing (server.py, the downloads the agents wait on), its readings carry setup,
+// and the Mac board and the phone cover the board with this, over everything the
+// board draws: the update's frosted veil, and in its middle the cards' spinner
+// beside one line naming the copy downloading now, which changes as the next one
+// starts, with one bar under it for all of them, filled by the bytes brought of all
+// there are to bring (by the copies done while their size cannot be told), and never
+// moving back within a run. it has no close: Escape does nothing, and no press, touch
+// or key reaches the board under it. once every copy is there the bar fills, the
+// line says so, and the cover goes by itself; it goes at once when the readings stop
+// naming a run (an operator that went away). a run that failed puts the update's
+// glass box in its place, saying why in plain words, with Try again (opts.again,
+// POST /setup/again), which shows the work again until the operator's next run
+// comes, or for SETUP_AGAIN_MS at most. SETUP_MAY_CLOSE is the one switch for
+// whether the person may then close it and use the board without agents: on, the
+// box has Close beside Try again, Escape closes it too, and that run never covers
+// the board again here. the line is read out as it changes; with reduced motion
+// the spinner stands still and nothing glides
+const SETUP_MAY_CLOSE = false;
+const SETUP_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
+const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the failure comes back
+const SETUP_TITLE = "The download stopped";
+const SETUP_TRYING = "Trying again.";
+// why a run failed, in the person's words, {copy} being the copy that failed
+const SETUP_WHY: Record<string, string> = {
+  network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+  server: "{copy} could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+  checksum: "The download of {copy} did not match its fingerprint, so none of it was kept. Try again.",
+  disk: "There is not enough free space on the Mac for {copy}. Free up some space, then try again.",
+  other: "{copy} could not be set up. Try again.",
+};
+
+// how a line names a copy, as setup's lines name it (agents.copy_of)
+function setupCopy(agent: string){ return "Facilitator's copy of " + (SETUP_LABELS[agent] || agent); }
+
+// whether a reading's setup names a run the cover is for, of the shape server.py sends
+function setupLive(setup: SetupReading | null | undefined): setup is SetupReading{
+  return !!setup && typeof setup === "object" && typeof setup.run === "number" && Array.isArray(setup.items) &&
+    setup.items.length > 0 && setup.items.every(i => i && typeof i.agent === "string");
+}
+
+// the one line over the bar: the copy downloading now (the first still to come
+// before one starts), or, once all are there, that they are ready
+function setupLine(setup: SetupReading){
+  if (setup.state === "ready"){
+    const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
+    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready."
+      : setupCopy(setup.items[0].agent) + " is ready.";
+  }
+  const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
+  return "Downloading " + setupCopy(now) + ".";
+}
+
+// how far along the bar stands, 0 to 1: the bytes brought of all there are to
+// bring, or, while that cannot be told, the copies that are there of all of them
+function setupFill(setup: SetupReading){
+  if (setup.state === "ready") return 1;
+  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number")
+    return Math.max(0, Math.min(1, setup.done / setup.total));
+  return setup.items.filter(i => i.state === "ready").length / setup.items.length;
+}
+
+// why a failed run stopped, in plain words
+function setupFailure(setup: SetupReading){
+  const words = SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
+  return words.replace("{copy}", setupCopy(setup.failed || setup.items[0].agent));
+}
+
+// the cover, built once into host. opts.again() asks for a failed run once more
+// (true when the board took it). see(setup, held) is handed each reading's setup
+// and whether something else holds the screen (the onboarding, the update, the
+// Mac's phone view): held, the cover is not up
+function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
+  const veil = h("div", "qn-veil sp-veil up-veil su-veil");
+  veil.id = "setupcover";
+  veil.setAttribute("aria-hidden", "true");
+  const work = h("div", "up-work su-work");
+  work.setAttribute("role", "dialog");
+  work.setAttribute("aria-modal", "true");
+  work.setAttribute("aria-labelledby", "suline");
+  work.tabIndex = -1;   // the focus while the copies download, so no key reaches the board
+  const head = h("div", "up-head su-head");
+  const spin = h("span", "up-spin");
+  spin.setAttribute("aria-hidden", "true");
+  spin.dataset.f = SPIN_FRAMES[0];
+  const words = h("span", "up-words su-words");
+  words.id = "suline";
+  words.setAttribute("role", "status");
+  words.setAttribute("aria-live", "polite");
+  head.append(spin, words);
+  const bar = h("div", "up-bar");
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-labelledby", "suline");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  const fill = h("div", "up-fill");
+  bar.appendChild(fill);
+  work.append(head, bar);
+  const box = h("div", "qn-glass up-box su-box");
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "sutitle");
+  box.setAttribute("aria-describedby", "suwhy");
+  box.tabIndex = -1;
+  const title = h("div", "up-title", SETUP_TITLE);
+  title.id = "sutitle";
+  const why = h("p", "up-line");
+  why.id = "suwhy";
+  const row = h("div", "up-row");
+  const close = h("button", "up-later", "Close");
+  close.type = "button";
+  close.hidden = !SETUP_MAY_CLOSE;
+  const again = h("button", "qn-glass up-yes", "Try again");
+  again.type = "button";
+  row.append(close, again);
+  box.append(title, why, row);
+  veil.append(box, work);
+  host.appendChild(veil);
+
+  // shut, work (the copies downloading), told (a failed run, its box) or done
+  // (all there: the full bar and the ready line, before the cover goes)
+  let mode = "shut", run = 0, best = 0, trying = 0, timer = 0, waited = 0, spinner = 0, last: SetupReading | null = null;
+  let back: Element | null = null, guarding = false;
+  const putAway = new Set<number>();   // the failed runs the person closed (SETUP_MAY_CLOSE)
+  const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function show(){
+    if (veil.classList.contains("open")) return;
+    back = document.activeElement;
+    veil.classList.add("open");
+    veil.setAttribute("aria-hidden", "false");
+  }
+  function hold(on: Element){
+    guarding = true;
+    try { on.focus({ preventScroll: true }); } finally { guarding = false; }
+  }
+  function spinning(on: boolean){
+    clearInterval(spinner);
+    spinner = 0;
+    if (!on || still()) return;
+    let frame = 0;
+    spinner = setInterval(() => { spin.dataset.f = SPIN_FRAMES[++frame % SPIN_FRAMES.length]; }, SPIN_STEP_MS);
+  }
+  function shut(){
+    mode = "shut";
+    clearTimeout(timer);
+    clearTimeout(waited);
+    spinning(false);
+    trying = 0;
+    veil.classList.remove("open", "frost");
+    veil.setAttribute("aria-hidden", "true");
+    const to = back;
+    back = null;
+    if (to && to.isConnected && typeof (to as HTMLElement).focus === "function") (to as HTMLElement).focus({ preventScroll: true });
+  }
+  function fillTo(part: number){
+    fill.style.transform = "scaleX(" + part + ")";
+    bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
+  }
+  function say(line: string){
+    if (words.textContent !== line) words.textContent = line;
+  }
+  // the frosted view, the line and the bar from the reading
+  function working(setup: SetupReading | null, line: string){
+    const was = mode;
+    mode = "work";
+    clearTimeout(timer);
+    show();
+    veil.classList.add("frost");
+    if (was !== "work") spinning(true);
+    say(line);
+    if (setup) best = Math.max(best, setupFill(setup));
+    fillTo(best);
+    if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
+  }
+  function tell(setup: SetupReading){
+    mode = "told";
+    clearTimeout(timer);
+    clearTimeout(waited);
+    spinning(false);
+    trying = 0;
+    why.textContent = setupFailure(setup);
+    show();
+    veil.classList.remove("frost");
+    hold(again);
+  }
+  function finish(setup: SetupReading){
+    working(setup, setupLine(setup));
+    mode = "done";
+    spinning(false);
+    best = 1;
+    fillTo(1);
+    timer = setTimeout(shut, SETUP_READY_MS);
+  }
+  again.addEventListener("click", async () => {
+    if (mode !== "told" || !last) return;
+    const failed = last;
+    trying = failed.run;
+    best = 0;
+    working(null, SETUP_TRYING);
+    const took = await opts.again();
+    if (trying !== failed.run || mode as string !== "work") return;
+    if (!took){ tell(failed); return; }
+    waited = setTimeout(() => { if (trying === failed.run && mode === "work" && last) tell(last); }, SETUP_AGAIN_MS);
+  });
+  function closeIt(){
+    if (!SETUP_MAY_CLOSE || mode !== "told") return;
+    putAway.add(run);
+    shut();
+  }
+  close.addEventListener("click", closeIt);
+  // nothing reaches the board under it: a press, a touch or a wheel goes no
+  // further than the veil, and a key is the cover's own. Tab stays on its
+  // buttons, and Escape closes it only where the switch lets it
+  for (const type of ["pointerdown", "mousedown", "touchstart", "touchend", "click", "wheel"])
+    veil.addEventListener(type, e => e.stopPropagation(), { passive: true });
+  veil.addEventListener("touchmove", e => { e.stopPropagation(); e.preventDefault(); }, { passive: false });
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Tab"){
+      e.preventDefault();
+      const stops = mode === "told" ? [close, again].filter(b => !b.hidden) : [];
+      if (stops.length) hold(stops[(stops.indexOf(document.activeElement as HTMLButtonElement) + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]);
+      return;
+    }
+    if (e.key === "Escape" && !imeKey(e)){
+      e.preventDefault();
+      closeIt();
+    }
+  });
+  // and a key pressed with the focus somewhere else is stopped before the board hears it
+  addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e => {
+    if (mode === "shut" || veil.contains(e.target)) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+  // and focus cannot wander onto the board behind it
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+    if (mode === "shut" || guarding || veil.contains(e.target)) return;
+    hold(mode === "told" ? again : work);
+  });
+  return {
+    see(setup, held){
+      if (held){
+        if (mode !== "shut") shut();
+        return;
+      }
+      if (!setupLive(setup)){
+        if (mode !== "shut" && mode !== "done") shut();
+        return;
+      }
+      last = setup;
+      if (mode === "done") return;
+      if (setup.state === "ready"){
+        if (mode !== "shut" && setup.run === run) finish(setup);
+        return;
+      }
+      if (setup.run !== run){ run = setup.run; best = 0; }
+      if (setup.state === "failed"){
+        if (putAway.has(setup.run)) return;
+        if (setup.again || trying === setup.run){
+          working(null, SETUP_TRYING);
+          return;
+        }
+        if (mode !== "told") tell(setup);
+        return;
+      }
+      trying = 0;
+      clearTimeout(waited);
+      working(setup, setupLine(setup));
+    },
+    mode: () => mode,
+    isOpen: () => mode !== "shut",
+    root: veil,
+  };
+}

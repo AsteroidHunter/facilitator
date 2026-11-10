@@ -4361,6 +4361,10 @@ async function readBoard(){
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
       versionSeen(data.version);
+      // whether the downloads the agents wait on cover the page, on its own try
+      try { setupCover.see(data.live?.setup, false); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -4464,6 +4468,15 @@ async function readBoard(){
   }
   if (!opsStarted){ opsStarted = true; wakeOps(); }
 }
+// THE DOWNLOADS THE AGENTS WAIT ON. While the Mac's operator downloads a copy of
+// an agent that no agent of its kind can start without (server.py, the downloads
+// the agents wait on), every reading's live section names it (setup), changed or
+// not, and the page is covered until the copies are there (setupView in
+// card-logic.js). In the Mac's phone view this page puts it up in the Mac's
+// window, and the Mac page's own keeps away
+const setupCover = setupView(document.body, {
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.ok).catch(() => false),
+});
 // waking up: the phone was locked, the app was put away, the page was shown
 // again, the network came back. one reading at once, which reconciles every
 // pending operation, and every sleeping retry is woken. with the white screen

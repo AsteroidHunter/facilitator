@@ -363,6 +363,7 @@ MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operat
 QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long goes off (a test shortens it)
 QUIET_EVERY = 60                # seconds between the checks
 PAST_KEPT = 500                 # past conversation ids a record keeps
+AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the run of the downloads ahead
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -2034,6 +2035,9 @@ class Lanes:
         self._fetch = fetch
         self._wait_said = False         # the log says the downloads hold the starts up, until they are done
         self.setting = None             # the agent model setting the board sent last ("" for Default), or None
+        self.downloads = agents.Downloads()     # the copies finish_installs downloads ahead, as the board is told
+        self._finishing = None          # finish_installs's thread, while one runs
+        self._tried = set()             # (agent, pin) of each copy a run of finish_installs set out to download
 
     def note(self, words):
         if self._note is not None:
@@ -2153,15 +2157,118 @@ class Lanes:
         (agents.detect), those are recorded as the answers, and nothing is shown
         or asked; when that cannot be told yet, nothing is downloaded ahead and
         it is tried again at the next start. A start of such an agent in the
-        meantime waits for the download under the install lock (agents.install),
-        and if this one failed, makes its own try. Returns the thread, which a
-        test can join."""
-        thread = threading.Thread(target=self._finish_installs, daemon=True)
-        thread.start()
+        meantime waits for this run to end (_await_copies; a start that comes
+        before the run is set out waits under the install lock, agents.install),
+        and if this one failed, makes its own try. The copies it downloads, the
+        bytes each is to bring (asked first, agents.download_size) and has
+        brought, and how the run ended are kept in downloads (agents.Downloads),
+        which each of the operator's polls tells the board, whose pages cover
+        the board while it runs (downloads_report); with the answers on record,
+        the run is set out before this returns, so the operator's next poll
+        tells of it. One runs at a time: while one does, its thread is returned.
+        Returns the thread, which a test can join."""
+        with self._lock:
+            running = self._finishing
+            if running is not None:
+                return running
+            said = agents.chosen(self.folder)
+            missing = self._missing(said) if said is not None else None
+            if missing:
+                self._run_of(missing)
+            thread = threading.Thread(target=self._finish_installs, args=(said, missing), daemon=True)
+            self._finishing = thread
+            thread.start()
         return thread
 
-    def _finish_installs(self):
+    def _missing(self, said):
+        """The agents answered yes whose copy of the current pin is not here, in order."""
+        missing = []
+        for name in agents.CHOICE:
+            entry = self.table.get(name)
+            if not said.get(name) or not isinstance(entry, dict) or not entry.get("package"):
+                continue
+            if agents.installed(name, entry, self.environ, folder=self.folder) is None:
+                missing.append(name)
+        return missing
+
+    def _pin_of(self, name):
+        return agents.lock_sha256(Path(agents.HERE) / self.table[name]["package"])
+
+    def _run_of(self, missing):
+        """A new run of these copies (downloads.start), each one's pin kept as tried."""
+        self._tried.update((name, self._pin_of(name)) for name in missing)
+        self.downloads.start(missing)
+
+    def look_for_missing(self):
+        """finish_installs, when the copy of an agent answered yes is missing for a
+        pin no run has tried: a pull or an update moved the pin while this operator
+        ran, which the operator's polls look for (an operator that starts after it
+        looks at its start). A pin whose download failed is tried again only when
+        the person asks for it (Try again), never by this. Never on a paired
+        server, whose own downloads bring its copies (agent_operator.download).
+        True when a run started."""
+        if self.door is not None:
+            return False
         said = agents.chosen(self.folder)
+        if said is None or self.finishing():
+            return False
+        missing = self._missing(said)
+        if not missing or all((name, self._pin_of(name)) in self._tried for name in missing):
+            return False
+        self.note("the current copy of %s is missing; it is downloaded" % ", ".join(missing))
+        self.finish_installs()
+        return True
+
+    def finishing(self):
+        """Whether finish_installs's thread runs now."""
+        with self._lock:
+            return self._finishing is not None
+
+    def _await_copies(self, agent=None):
+        """A start, a pick-up or a bringing back of an agent whose copy the run of
+        finish_installs is still to bring (any copy, for an agent not chosen yet)
+        waits for the run to end, so the run is what downloads it and the board
+        hears how far it is; then it goes on as before, and finds the copy there,
+        or makes its own try. One that needs nothing of the run goes at once.
+        Nothing is posted while it waits. A copy missing for a pin no run has
+        tried is looked for first (look_for_missing), so it is the run's too."""
+        self.look_for_missing()
+        told = False
+        while not self._closing.is_set() and self.downloads.brings(agent or None):
+            if not told:
+                told = True
+                self.note("an agent waits for the copy being downloaded ahead (%s)" % (agent or "any agent"))
+            self._closing.wait(AWAIT_COPIES_STEP)
+
+    def downloads_report(self):
+        """What the operator's next poll tells the board of the copies
+        finish_installs downloads ahead (downloads.report). A copy its last run
+        failed to download that a start has installed since counts as ready, so
+        the board's pages never stay covered for a copy that is there."""
+        told = self.downloads.report()
+        if told is None or told["state"] != "failed":
+            return told
+        there = [item["agent"] for item in told["items"] if item["state"] == "failed"
+                 and isinstance(self.table.get(item["agent"]), dict)
+                 and agents.installed(item["agent"], self.table[item["agent"]], self.environ,
+                                      folder=self.folder) is not None]
+        if not there:
+            return told
+        self.downloads.settle(told["run"], there)
+        return self.downloads.report()
+
+    def _finish_installs(self, said=None, missing=None):
+        try:
+            self._finish(said, missing)
+        finally:
+            # the run ends as the thread lets go, together, so a run asked for once this one says it
+            # ended is a new one
+            with self._lock:
+                if self._finishing is threading.current_thread():
+                    self._finishing = None
+                self.downloads.end()
+
+    def _finish(self, said, missing):
         if said is None:
             if not agents.used_before(self.folder):
                 return      # nothing to go by: a first start downloads as before, and a later operator start tells
@@ -2177,20 +2284,33 @@ class Lanes:
                 agents.write_chosen(self.folder, said)
                 self.note("recorded the agents this person is signed in to: %s"
                           % ", ".join(n for n in agents.CHOICE if said[n]))
-        for name in agents.CHOICE:
-            entry = self.table.get(name)
-            if not said.get(name) or not isinstance(entry, dict) or not entry.get("package"):
-                continue
+            missing = self._missing(said)
+            if missing:
+                with self._lock:
+                    self._run_of(missing)
+        if not missing or self._closing.is_set():
+            return
+        for name in missing:
+            try:
+                size = agents.download_size(self.table[name])
+            except Exception as problem:
+                size = None
+                self.note("could not tell the size of the current copy of %s: %s" % (name, type(problem).__name__))
+            self.downloads.sized(name, size)
+        for name in missing:
             if self._closing.is_set():
                 return
-            if agents.installed(name, entry, self.environ, folder=self.folder) is not None:
-                continue
+            self.downloads.begin(name)
             try:
-                agents.install(name, entry, self.folder)
+                agents.install(name, self.table[name], self.folder,
+                               progress=lambda done, name=name: self.downloads.moved(name, done))
+                self.downloads.ready(name)
                 self.note("downloaded the current copy of %s" % name)
             except agents.AgentUnavailable as refused:
+                self.downloads.failed(name, refused.why)
                 self.note("could not download the current copy of %s: %s" % (name, refused))
             except Exception as problem:
+                self.downloads.failed(name)
                 self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
 
     def _reload_one(self, entry):
@@ -2203,6 +2323,7 @@ class Lanes:
                 self.note("could not reload an agent (lane %s): %s" % (lane, why))
                 return
             top = self.home if self.home is not None else folders.top()
+            self._await_copies(entry["agent"])
             mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
             with self._lock:
                 self._loading[lane] = mine
@@ -2424,6 +2545,7 @@ class Lanes:
         longer knows the conversation (a new one is to be started). Raises
         Refusal otherwise."""
         lane = entry["lane"]
+        self._await_copies(entry["agent"])
         with self._lock:
             old = self._running.pop(lane, None)
         if old is not None:
@@ -2608,6 +2730,7 @@ class Lanes:
         mark go, so it is never taken for neither."""
         if self.need_host and self.host_socket() is None:
             raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
+        self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()
             if pick is not None:

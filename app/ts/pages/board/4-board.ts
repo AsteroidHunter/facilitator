@@ -9346,6 +9346,9 @@ async function poll(timed = false){
     try { updateWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { setupWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9362,6 +9365,10 @@ async function poll(timed = false){
   // and whether the update's pop-up, or its progress, goes up, on its own try
   // for the same reason
   try { updateWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether the downloads the agents wait on cover the board
+  try { setupWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -10527,7 +10534,21 @@ const updates = updateView(document.body, {
   reload: () => location.reload(),
 });
 function updateWatch(state: BoardReading){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame);
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
+}
+
+// ---- the downloads the agents wait on ----------------------------------------
+// the cover over the whole board while the operator downloads a copy of an agent
+// that no agent of its kind can start without (setupView in card-logic.js), put
+// up by the board's readings (setup) and gone by itself once the copies are
+// there. it never stands over the onboarding, nor while the update's pop-up or
+// progress is up or the phone view, whose own page puts it up, holds the window
+const setupCover = setupView(document.body, {
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.ok).catch(() => false),
+});
+function setupWatch(state: BoardReading){
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+    document.body.classList.contains("phoneview-active"));
 }
 
 // ---- settings --------------------------------------------------------------

@@ -131,6 +131,14 @@ VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 # the first version of the operator that starts the agents of its server's projects: an
 # earlier one is never sent wanted, and its server is shown as one to pair again
 AGENTS_VERSION = 17
+# the first version of this Mac's operator whose poll says how the copies it downloads
+# ahead for its agents stand (setup): what an earlier one sends there is never read
+SETUP_VERSION = 23
+SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
+SETUP_STATES = ("running", "ready", "failed")
+SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
+SETUP_WHYS = ("network", "server", "checksum", "disk", "other")
+SETUP_BYTES_MAX = 1 << 40               # bytes a poll's setup may name
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 # this Mac's operator and the board prove themselves to each other with a key the
@@ -223,6 +231,51 @@ def runs_agents(version) -> bool:
     operator that sent no version or a link program from before the operator,
     does not."""
     return isinstance(version, str) and version.isdigit() and int(version) >= AGENTS_VERSION
+
+
+def tells_setup(version) -> bool:
+    """Whether this Mac's operator of this version, as its poll said it, says
+    how the copies it downloads ahead stand (SETUP_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= SETUP_VERSION
+
+
+def _bytes(value, none=False) -> bool:
+    if none and value is None:
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= SETUP_BYTES_MAX
+
+
+def setup_of(said) -> dict | None:
+    """The copies this Mac's operator downloads ahead for its agents, as its
+    poll says them (setup, agents.Downloads.report), in the shape the pages
+    read: {run, state, now, items: [{agent, state}], done, total}, and for a run
+    that failed, failed and why. None for none, and for anything not of that
+    shape, which is never passed on in part."""
+    if not isinstance(said, dict):
+        return None
+    run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
+    if not (isinstance(run, int) and not isinstance(run, bool) and run > 0) or state not in SETUP_STATES:
+        return None
+    if not isinstance(items, list) or not 1 <= len(items) <= len(SETUP_AGENTS):
+        return None
+    kept = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("agent") not in SETUP_AGENTS \
+                or item.get("state") not in SETUP_ITEM_STATES or any(k["agent"] == item["agent"] for k in kept):
+            return None
+        kept.append({"agent": item["agent"], "state": item["state"]})
+    done, total = said.get("done"), said.get("total")
+    if not _bytes(done) or not _bytes(total, none=True) or (total is not None and done > total):
+        return None
+    if now is not None and now not in [k["agent"] for k in kept]:
+        return None
+    out = {"run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
+    if state == "failed":
+        failed, why = said.get("failed"), said.get("why")
+        if failed not in [k["agent"] for k in kept] or why not in SETUP_WHYS:
+            return None
+        out.update(failed=failed, why=why)
+    return out
 
 
 def short(text: str) -> str:
@@ -858,6 +911,8 @@ class Channel:
         self.version = None    # the operator's version, as its last poll said
         self.proven = False    # its last poll proved itself (a paired server's operator: proofs)
         self.nudged = False    # its held poll is to go home now (Remote.nudge_mac)
+        self.setup = None      # this Mac's: the copies it downloads ahead, as its last poll said (setup_of)
+        self.again = None      # this Mac's: "asked" once the person asks for them again, "sent" once told
 
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
@@ -1306,6 +1361,54 @@ class Remote:
         with self._lock:
             return {"connected": self.mac.up(now), "version": self.mac.version}
 
+    # -- the copies this Mac's operator downloads ahead for its agents
+    def mac_heard(self, said: dict) -> None:
+        """A proven poll of this Mac's operator, before it is held: what it says of
+        the copies it downloads ahead (setup_of), kept while it is connected, from
+        an operator of SETUP_VERSION on; an earlier one's is none. The first poll
+        after the answer that asked for them again ends that ask."""
+        setup = setup_of(said.get("setup")) if tells_setup(said.get("version")) else None
+        with self._lock:
+            if self.mac.again == "sent":
+                self.mac.again = None
+            self.mac.setup = setup
+
+    def mac_setup(self, now: float | None = None) -> dict | None:
+        """The copies this Mac's operator downloads ahead, as its last poll said,
+        while it is connected, else None; again: true beside a run that failed
+        while the person's ask to try again has not been answered yet."""
+        now = time.time() if now is None else now
+        with self._lock:
+            if self.mac.setup is None or not self.mac.up(now):
+                return None
+            out = dict(self.mac.setup)
+            if self.mac.again is not None and out["state"] == "failed":
+                out["again"] = True
+            return out
+
+    def setup_again(self) -> bool:
+        """The person asks for the copies whose download failed to be tried again:
+        the poll held now goes home with the ask (take_setup_again), or the next
+        one does. False, with nothing asked, unless the connected operator's last
+        poll said its run failed."""
+        with self._lock:
+            setup = self.mac.setup
+            if setup is None or setup["state"] != "failed" or not self.mac.up(time.time()):
+                return False
+            self.mac.again = "asked"
+            self.mac.nudged = True
+            self._wake(self.mac)
+        return True
+
+    def take_setup_again(self) -> bool:
+        """Whether the answer to this Mac's operator's poll asks for the downloads
+        again: once, for the person's ask (setup_again)."""
+        with self._lock:
+            if self.mac.again != "asked":
+                return False
+            self.mac.again = "sent"
+            return True
+
     async def _poll(self, ch: Channel, answers, gone: asyncio.Event, hold: float, version, proven: bool = False):
         """One poll of a server's operator, on the board's loop: its answers are
         handed in, then it waits up to hold seconds for questions and takes
@@ -1544,7 +1647,7 @@ REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per wi
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
-                     found=None) -> None:
+                     found=None, heard=None) -> None:
     """One operator's poll as the board answers it, the same for a paired
     server (through the agent door) and for this Mac's own (on the board's own
     port): the body's answers and version go to poll, a coroutine taking
@@ -1554,7 +1657,8 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
     whether it did; one that did not is refused with unknown and nothing in it
     is read. extra gives more fields for the answer and the refusal; found, a
     coroutine function, more fields for the answer alone, read once the poll
-    has ended."""
+    has ended; heard, a function, is handed the body of a poll that passed
+    those checks before it is held (this Mac's: Remote.mac_heard)."""
     if screen is not None and not screen():
         await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
         return
@@ -1573,6 +1677,8 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
         hold = HOLD
     if not math.isfinite(hold):
         hold = HOLD
+    if heard is not None:
+        heard(said)
     gone = asyncio.Event()
     watcher = asyncio.ensure_future(_watch_gone(receive, gone))
     try:

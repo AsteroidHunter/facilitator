@@ -42,7 +42,11 @@ Endpoints:
                                while there is one to tell of: {offer: main's
                                version, version: this board's} while a newer
                                version waits for the person's yes, {running:
-                               true} while an update runs (GET /update)
+                               true} while an update runs (GET /update), and
+                               setup while this Mac's operator says how the
+                               copies its agents wait on download (see the
+                               downloads the agents wait on; the phone's live
+                               section carries it too, null when there is none)
   GET  /state?since=R[&delta=E] -> the same reading for a page that holds one
                                (the Mac board). since blank, or a reading
                                this run cannot build on, is the whole reading
@@ -782,6 +786,13 @@ Endpoints:
   POST /update/later        -> "Remind me later": the offer is left out of
                                /state until the next day's look. Answers {ok,
                                until}. Local only, as POST /update
+  POST /setup/again         -> Try again, on the cover a failed download of a
+                               copy the agents wait on leaves up: the next
+                               answer to this Mac's operator's poll asks for
+                               those downloads again (see the downloads the
+                               agents wait on). {ok}; 409 while no download
+                               failed. From the Mac's own page or the
+                               signed-in phone, never an agent
   POST /feedback            -> body = {"message": "<words>"}: the feedback box in
                                Settings, Improvements, on the Mac board and the
                                phone. Sends one "feedback sent" message to
@@ -1202,12 +1213,18 @@ Endpoints:
                                key: it proves it holds data/operator/operator.key
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
-                               {answers, version} in, {asks, wanted, model,
-                               challenge} out, wanted being the lanes whose
-                               agent the operator starts by itself (see agents
-                               started by themselves): [{lane, folder, project,
-                               since}], and model the agent model setting
-                               (agentmodel, "" for Default).
+                               {answers, version, setup} in, {asks, wanted,
+                               model, setup, challenge} out, wanted being the
+                               lanes whose agent the operator starts by itself
+                               (see agents started by themselves): [{lane,
+                               folder, project, since}], model the agent model
+                               setting (agentmodel, "" for Default), and setup,
+                               in: how the copies the operator downloads ahead
+                               for its agents stand (from
+                               operator_link.SETUP_VERSION on), and out:
+                               "again", once, after the person asked for a
+                               failed download to be tried again (see the
+                               downloads the agents wait on).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -6642,6 +6659,8 @@ def _live_section() -> dict:
         } for ow in OWNERS},
         # each server's link, on every reading: it moves without the revision
         "remote": _remote_reading(),
+        # and the downloads the agents wait on, which cover the board while they run
+        "setup": _setup_reading(),
     }
 
 
@@ -7246,14 +7265,15 @@ def _quiet_fields() -> dict:
     """What the readings carry that moves with no save, as they carry it:
     who is listening, each lane's agent (its name, alive and off the
     record), each server's link, what is off while Serve is held, the update,
-    the onboarding, the settings' own revision and the version a phone
-    reloads onto. Callers hold _lock."""
+    the downloads the agents wait on, the onboarding, the settings' own
+    revision and the version a phone reloads onto. Callers hold _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
         "remote": _remote_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
+        "setup": _setup_reading(),
         "onboarding": _profile_needed(),
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
@@ -7313,6 +7333,11 @@ def _get_state(q: Query, _):
         update = _update_reading()
         if update:
             reading["update"] = update
+        # and the downloads the agents wait on, while the operator says there are
+        # some, so every open board window covers the board while they run
+        setup = _setup_reading()
+        if setup:
+            reading["setup"] = setup
         # a page that names since reads lean (_desk_reading), and a blank since
         # is its first reading, so the blank is looked for in the raw query
         named = parse_qs(q.raw, keep_blank_values=True)
@@ -13723,14 +13748,19 @@ class OperatorPollRoute:
         await operator_link.serve_poll(scope, receive, send, remote.poll_mac, "only this Mac's operator asks this",
                                        screen=lambda: remote.mac_live(said, nonce),
                                        proven=lambda raw: remote.mac_proven(said, nonce, raw),
-                                       extra=lambda: {"challenge": remote.mac_challenge()}, found=_wanted_answer)
+                                       extra=lambda: {"challenge": remote.mac_challenge()}, found=_wanted_answer,
+                                       heard=remote.mac_heard)
 
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes), and the
-    agent model setting (_agent_model_now)."""
-    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    questions: the lanes it is to start an agent for (_wanted_lanes), the
+    agent model setting (_agent_model_now), and setup: "again" once after the
+    person asked for the downloads that failed to be tried again (the downloads
+    the agents wait on, below)."""
+    again = _remote is not None and _remote.take_setup_again()
+    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now(),
+            **({"setup": "again"} if again else {})}
 
 
 # ---- the agent model setting ------------------------------------------------------
@@ -15405,6 +15435,43 @@ def _post_update_later(q: Query, _):
     return 200, {"ok": True, "until": until}
 
 
+# ---- the downloads the agents wait on -----------------------------------------------
+# When this Mac's operator starts and a copy of an agent the person uses is missing (a
+# new pin after an update, a board moved into the app, a download cut short), it
+# downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
+# until it is there. Each of its polls says how that stands (operator_link.setup_of),
+# and every reading carries it as setup while the operator is connected: {run, state:
+# running, ready or failed, now: the copy downloading now or null, items: [{agent,
+# state}], done and total: bytes across all of them, total null when it cannot be
+# told, and for a failed run failed, the first copy that failed, and why: network,
+# server, checksum, disk or other}, with again: true while the person's ask to try
+# again waits for the operator. The Mac board and the phone cover the board while a
+# run is running or failed (setupView in card-logic.js). Try again on the cover asks
+# for a failed run once more (POST /setup/again), which the next answer to the
+# operator's poll carries (_wanted_answer). An operator of before SETUP_VERSION says
+# nothing, and nothing covers the board.
+
+
+def _setup_reading() -> dict | None:
+    """What every reading says of the downloads the agents wait on, or None."""
+    return _remote.mac_setup() if _remote is not None else None
+
+
+def _post_setup_again(q: Query, _):
+    """Try again, on the cover a failed download leaves up: the downloads of the
+    operator's failed run are asked for once more. {ok}; 409 while no failed run
+    is there to try again. From the Mac's own page or the signed-in phone, never
+    an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    if _remote is None or not _remote.setup_again():
+        return 409, {"error": "no download failed"}
+    _info("setup", outcome="again")
+    return 200, {"ok": True}
+
+
 # hidden in v0: False refuses the quick note routes, drops quicknotes from /state, leaves stored notes alone
 QUICK_NOTES_ON = False
 
@@ -16534,6 +16601,7 @@ ROUTES = [
     Route("/update", _endpoint(_get_update), methods=["GET"]),
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
+    Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the profile, in profile.json, and the onboarding that fills it
     Route("/profile", _endpoint(_get_profile), methods=["GET"]),
     Route("/profile", _endpoint(_post_profile, "text", PROFILE_BODY_MAX), methods=["POST"]),

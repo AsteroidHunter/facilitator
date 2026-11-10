@@ -449,7 +449,7 @@ class Chosen(unittest.TestCase):
         self.lanes = lanes.Lanes(self.root / "operator", "http://127.0.0.1:9", self.root / "agent.key",
                                  table=self.table, home=str(self.root), note=self.notes.append)
 
-        def fake(source, target, machine=None, registry=None, seconds=0):
+        def fake(source, target, machine=None, registry=None, seconds=0, progress=None):
             self.fetched.append(Path(target).parent.name)
             if self.fail:
                 raise agents.fetch.FetchError("it was cut off")

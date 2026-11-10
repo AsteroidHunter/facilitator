@@ -156,6 +156,28 @@ interface UpdateReading {
   version?: string;
 }
 
+// one copy a run of the downloads the agents wait on brings (operator_link.setup_of)
+interface SetupItem {
+  agent: string;
+  state: "waiting" | "downloading" | "ready" | "failed";
+}
+// the downloads the agents wait on, on every reading while this Mac's operator says
+// there are some (_setup_reading): the run, how it stands, the copy downloading now,
+// every copy it brings, the bytes brought and to bring (total null when that cannot
+// be told), and for a failed run the first copy that failed and why; again while the
+// person's ask to try again waits for the operator
+interface SetupReading {
+  run: number;
+  state: "running" | "ready" | "failed";
+  now: string | null;
+  items: SetupItem[];
+  done: number;
+  total: number | null;
+  failed?: string;
+  why?: "network" | "server" | "checksum" | "disk" | "other";
+  again?: boolean;
+}
+
 // a quick note without its words (_quicknote_meta)
 interface QuickNoteMeta {
   id: string;
@@ -218,6 +240,7 @@ interface BoardState {
   agents: Record<string, LaneAgent>;
   onboarding?: boolean;
   update?: UpdateReading;
+  setup?: SetupReading;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
 }
@@ -306,6 +329,7 @@ interface PhoneLive {
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
+  setup?: SetupReading | null;
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and

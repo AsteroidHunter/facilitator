@@ -1022,6 +1022,19 @@ interface UpdateViewApi {
   mode(): string;
   root: HTMLElement;
 }
+// what the cover over the downloads the agents wait on is made with (setupView's opts):
+// the ask to try a failed run again, true when the board took it
+interface SetupViewOptions {
+  again: () => Promise<boolean>;
+}
+// the cover for its page (setupView): each reading's setup shown, where it stands,
+// whether it is up, and its veil
+interface SetupViewApi {
+  see(setup: SetupReading | null | undefined, held: boolean): void;
+  mode(): string;
+  isOpen(): boolean;
+  root: HTMLElement;
+}
 
 // a landed bubble's change to its saved words (sentReword): how it is landed at once;
 // quiet, by a redraw, which asks for the next merge itself (a frame's clock, when a frame

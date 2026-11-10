@@ -1465,6 +1465,21 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   .sp-veil.up-veil.open.frost, .up-fill{transition-duration:0s}
 }
 
+/* ---- the downloads the agents wait on (setupView in card-logic.js) ----------
+   the update's own cover, worn the way its progress view wears it: the frosted
+   veil over everything, the cards' spinner beside one line, the bar under them;
+   and for a run that failed, the update's glass box over the plain veil, Try
+   again on the glass pill. the line is longer than the update's stage words, so
+   on a narrow screen, where it takes a second line, the spinner stands centred
+   over it rather than beside it, and the lines are centred under it. each page
+   sets where the cover stands among its own layers (#setupcover in index.html
+   and m.html) */
+.su-head{align-items:flex-start; max-width:min(440px, calc(100vw - 48px))}
+.su-words{text-align:center; overflow-wrap:break-word}
+@media (max-width:600px){
+  .su-head{flex-direction:column; align-items:center; gap:10px}
+}
+
 /* ---- a card's magic box -------------------------------------------------- */
 /* what an agent put beside a card (POST /magic): on the board beside the card
    (index.html says where it stands) and on the phone in the drawer above the
