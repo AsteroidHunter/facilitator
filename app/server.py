@@ -4977,8 +4977,10 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # is kept with the words as refs, {title: id}: a message, a reply and a
 # transcript row each carry their own, so a card renamed afterwards, or a title
 # given to another card, changes nothing about what was written. The pages draw
-# a title that has an entry in refs as a link to that card and every other
-# [[...]] as the characters it was typed as. Each named card is also linked to,
+# a title that has an entry in refs as a link to that card, reading the title the
+# card has now off their own reading of the board, so a rename shows wherever the
+# card is named (card-logic.js, cardTitleNow), and every other [[...]] as the
+# characters it was typed as. Each named card is also linked to,
 # from the card the words are on, by the link store above, with the agent that
 # wrote them (empty for the reader's own words). What counts as a title written
 # out is card-markdown.js's reading, line by line: not in a fenced or indented
