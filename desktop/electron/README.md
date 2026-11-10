@@ -188,6 +188,81 @@ last. The names, the repository (`AsteroidHunter/facilitator`), the version's ta
 `{repository}`, `{update_tag}` and `{file}` to fill in. It sits in `app/` so the
 board, which travels in the app's program copy, reads the same file.
 
+### Releasing on GitHub
+
+`.github/workflows/release.yml` makes a release on GitHub's macOS runners. Nothing in it
+has run yet. It starts two ways.
+
+A real release: push a tag `vMAJOR.MINOR.PATCH` on a commit a release key signed. Two
+approvals in the `release` environment.
+
+1. `check` runs `facilitator _release-check <commit> --tag <tag>`: the signature is judged
+   as `facilitator update` judges one (`newest_signed`), against the signers list in the
+   previous `v*` tag's commit (the first release: the commit's first parent), and the tag
+   must equal the version label in `app/index.html`.
+2. `sign` waits for the first approval. It then builds both chips with no identity, puts
+   the certificate in a temporary keychain, runs `release` for both chips (sign, disk
+   image, notarize, staple, zip, Gatekeeper's checks, update file), and removes the
+   keychain. It uploads the four update files to a staging draft release
+   (`staging-<run id>`) and makes a draft release for the tag with the two disk images and
+   empty notes. The hashes of the four update files leave the job as a job output.
+3. `intel-check` downloads the signed Intel zip from the staging draft, checks it against
+   those hashes, unpacks it on an Intel runner and runs `codesign`, `spctl`,
+   `stapler validate` and the bundled Python's import check.
+4. `feed` (tag pushes only) waits for the second approval, the one that makes installed
+   apps update, and runs `.github/scripts/replace_updates.py`: each zip is uploaded as
+   `<name>.new.zip`, downloaded from its public address and compared with the build's
+   SHA-256, the old zip deleted and the new one renamed into its name at once (the rename
+   is retried; if it still fails the new file is uploaded under the name directly, and if
+   that fails the previous file is put back), then compared again; only then the same for
+   the two update files. It makes the pre-release tagged `updates` the first time. Any
+   failure stops with the update files untouched.
+5. `cleanup` deletes the staging draft however the run ended. Publishing the draft release
+   is a separate, manual step.
+
+A practice run: "Run workflow" on a branch. The same `check`, `sign` (the first approval)
+and `intel-check`, but the two disk images go to a draft release named
+`practice-<version>-run<number>` (seen only by people with write access; its tag is made
+only if a draft is published, which a practice draft should never be), and the run's
+summary says so. `feed` does not run, and the script refuses any event but a tag push, so
+the `updates` release is never read or changed. A failed signature check is a warning in a
+practice run. Delete the practice draft afterwards.
+
+No build output is a workflow artifact: anyone signed in to GitHub can download the
+artifacts of a public repository. The files pass between jobs through the staging draft,
+which only people with write access see. The token that can change releases is passed
+only to the steps that write a release; no checkout keeps credentials.
+
+GitHub adds its own two "Source code" links (zip and tar of the tagged commit) to every
+release page; they cannot be removed, so a release page shows those two beside the two
+disk images.
+
+Set up by hand, once, on GitHub (never on the board; set the secrets from a terminal with
+`gh secret set --env release`):
+
+- an environment named `release` with the maintainer as required reviewer (both approvals
+  use it); if it limits deployment branches and tags, allow `v*` tags and the branch a
+  practice run starts from;
+- the environment's six secrets: `FACILITATOR_CERT_P12_BASE64` (the Developer ID
+  Application certificate and key as a `.p12`, base64), `FACILITATOR_CERT_PASSWORD` (its
+  password), `FACILITATOR_KEYCHAIN_PASSWORD` (a new random password for the temporary
+  keychain), `FACILITATOR_NOTARY_KEY` (the text of the App Store Connect API key,
+  `AuthKey_<id>.p8`), `FACILITATOR_NOTARY_KEY_ID` and `FACILITATOR_NOTARY_ISSUER`.
+
+The maintainer's signing key is already listed in `app/update-signers`; no key line is
+needed.
+
+Not provable before the first run: that GitHub's runner trusts the certificate's chain
+with only this keychain added; Apple's notarization from a runner; that the Intel
+runner's `spctl` accepts the unpacked zip; that a draft release accepts uploads and
+downloads through the API as `staging.py` makes them; the public addresses answering as
+soon as an upload finishes (the script retries 8 times, 5 seconds apart); `gh release
+create --draft --target` with a tag that does not exist; the release asset rename keeping
+the file's content type; the repository's name in `app/release-feed.json` matching
+`GITHUB_REPOSITORY` in case; and the hardened runtime running the app (phase 2's deferred
+app run). The workflow's syntax was checked by reading and by loading it as YAML only,
+since `actionlint` is not installed here.
+
 ### A stand-in identity for tests
 
 Some proofs need a signature by a certificate rather than ad hoc (an update is accepted
