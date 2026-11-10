@@ -382,7 +382,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // (never a terminal route). the pages
   // and their scripts change only as the outputs of their TypeScript sources
   // (app/ts, named in tools/typescript/manifest.json, which the build holds equal),
-  // and the pages' web fonts are plain files under app/fonts
+  // and the pages' web fonts are plain files under app/fonts. app/release-feed.json is
+  // data the release build and the board's update look read (the release files' names),
+  // no route and no page
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -392,7 +394,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name.startsWith("app/tests/") ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/release-feed.json" || name.startsWith("app/tests/") ||
       name.startsWith("app/ts/") || name.startsWith("app/fonts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");

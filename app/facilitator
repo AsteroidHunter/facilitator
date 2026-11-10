@@ -4481,6 +4481,13 @@ def newest_signed(before, tip, signers, keygen):
     return taken, waiting
 
 
+def find_keygen():
+    """The ssh-keygen git checks signatures with (never run by this code
+    itself), or None."""
+    keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else shutil.which("ssh-keygen")
+    return keygen
+
+
 def waiting_line(count, upstream):
     if count == 1:
         return (f"1 newer commit on {upstream} is not signed by Facilitator's maintainer, "
@@ -4522,7 +4529,7 @@ def pull_forward(remote, upstream):
         sys.exit(problem(f"git {found[0] if found else '(unknown version)'} cannot check signed "
                          "updates: Facilitator needs git 2.34 or newer.",
                          "Update git, then run facilitator update again. Nothing was changed."))
-    keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else shutil.which("ssh-keygen")
+    keygen = find_keygen()
     if not keygen:
         sys.exit(problem("ssh-keygen was not found, so the update cannot be checked.",
                          "Nothing was changed."))
@@ -4544,6 +4551,66 @@ def pull_forward(remote, upstream):
     if waiting:
         skipped(waiting_line(waiting, upstream))
     return before, after
+
+
+def release_base(commit, tag):
+    """The commit whose signers list is in force for a release: the newest
+    earlier version tag that is an ancestor of the commit, or, for the first
+    release, the commit's first parent."""
+    listed = run_git("tag", "--list", "v[0-9]*", "--merged", commit, "--sort=-version:refname").stdout.split()
+    for name in listed:
+        if name == tag:
+            continue
+        found = run_git("rev-parse", "--verify", "-q", f"{name}^{{commit}}").stdout.strip()
+        if found and found != commit:
+            return found, name
+    parent = run_git("rev-parse", "--verify", "-q", f"{commit}^1").stdout.strip()
+    return parent, None
+
+
+def cmd_release_check(args):
+    """The internal `_release-check <commit> [--tag <tag>]`, for the release job
+    on GitHub: exit 0 and one JSON line only when that commit is one a release
+    key signed, judged as `facilitator update` judges it (newest_signed) against
+    the list the previous release tag holds, so a key added by an unsigned
+    commit, or by the commit itself, signs nothing; and, with --tag, when the tag
+    is vMAJOR.MINOR.PATCH and equals the version label in that commit."""
+    words = args[1:]
+    tag = None
+    if "--tag" in words:
+        at = words.index("--tag")
+        tag = words[at + 1] if at + 1 < len(words) else ""
+        words = words[:at] + words[at + 2:]
+    if len(words) != 1:
+        sys.exit("usage: facilitator _release-check <commit> [--tag <tag>]")
+    commit = run_git("rev-parse", "--verify", "-q", f"{words[0]}^{{commit}}").stdout.strip()
+
+    def refuse(reason):
+        print(json.dumps({"ok": False, "reason": reason}))
+        sys.exit(1)
+
+    if not commit:
+        refuse(f"{words[0]} is not a commit here")
+    label = version_at(commit)
+    if tag is not None:
+        if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            refuse(f"{tag!r} is not a version tag (vMAJOR.MINOR.PATCH)")
+        if label != tag:
+            refuse(f"tag {tag} does not equal the version label {label} in {commit[:12]}")
+    base, base_tag = release_base(commit, tag)
+    if not base:
+        refuse("the commit has no earlier commit whose signers list could judge it")
+    signers = signers_at(base)
+    if not lists_a_key(signers):
+        refuse(f"no release signing key is listed in {SIGNERS} at {base[:12]}")
+    keygen = find_keygen()
+    if not keygen:
+        refuse("ssh-keygen was not found")
+    taken, _ = newest_signed(base, commit, signers, keygen)
+    if taken != commit:
+        refuse(f"{commit[:12]} is not signed by a key listed at {base[:12]}"
+               " or is not on the first-parent line from there")
+    print(json.dumps({"ok": True, "commit": commit, "version": label, "base": base, "base_tag": base_tag}))
 
 
 def cmd_update(args):
@@ -4761,7 +4828,7 @@ def cmd_move_check(args):
 
 
 # a draft, shown by the app's setup after a board was moved in
-MOVED_LINE = "Your cards and settings are now in the Facilitator app."
+MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
 
 def move_data(number):
@@ -5178,6 +5245,8 @@ def main():
         cmd_update(args)
     elif cmd == "_move-from":
         cmd_move_from(args)
+    elif cmd == "_release-check":
+        cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":

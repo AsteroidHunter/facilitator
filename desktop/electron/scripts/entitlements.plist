@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- the release build's entitlements, for the app and its helpers (release.mjs), under
+     the hardened runtime. allow-jit: V8 compiles JavaScript as it runs, in the main
+     process and the renderers (the one code exception in Electron's own default file).
+     automation.apple-events: the folder picker runs osascript, and programs in the
+     app's terminal may send Apple Events (Info.extra.plist holds the text macOS shows).
+     nothing else: the app denies the camera, microphone, location and photos
+     (ts/permissions.ts), and com.apple.security.get-task-allow is never set, as Apple's
+     notary service refuses it -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
+</dict>
+</plist>
