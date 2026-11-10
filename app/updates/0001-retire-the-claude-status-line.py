@@ -1,0 +1,18 @@
+"""Take out the Claude Code status line entry an older install added.
+
+That entry ran app/claude-statusline.py (at the checkout's top before app/),
+which wrote the plan limits for the home page. The limits now come from the
+agents the operator starts, and the script is gone, so the entry is taken out
+the way `facilitator uninstall` takes it out (shell_integration's
+statusline_uninstall): only while it is still exactly what that install wrote,
+giving back a status line it was wrapped around. With no entry there, it
+changes nothing. An entry it has to leave is said in one line, and the update
+goes on."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import shell_integration  # noqa: E402
+
+shell_integration.statusline_uninstall()

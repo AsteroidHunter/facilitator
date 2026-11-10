@@ -156,7 +156,7 @@ AUTO_UNAVAILABLE = "**Auto mode unavailable:**"
 # 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
 # (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
 # about one window, so it is not read. The home page's box reads them as
-# the status line gives them: used_percentage from 0 to 100 and resets_at in seconds.
+# used_percentage from 0 to 100 and resets_at in seconds (app/limits.py).
 RATE_LIMIT_META = "_claude/rateLimit"
 LIMIT_WINDOWS = ("five_hour", "seven_day")
 _limits_lock = threading.Lock()
@@ -499,7 +499,7 @@ def limit_window(update):
 
 def write_limit(path, update):
     """Keep the limit windows a usage_update carries in the limits file (the board's
-    data/claude-limits.json, as claude-statusline.py writes it): only those windows are
+    data/claude-limits.json, which app/limits.py reads): only those windows are
     replaced, the other stays, and the file is written whole, mode 600, and moved
     into place. Anything else the update holds is left alone, and so is a file
     that cannot be written."""

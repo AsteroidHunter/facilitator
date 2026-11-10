@@ -33,7 +33,7 @@ async function freshClone() {
   const clone = path.join(base, "facilitator");
   const dir = path.join(clone, "app");
   await mkdir(dir, { recursive: true });
-  for (const name of ["facilitator", "shell_integration.py", "claude-statusline.py", "data_folder.py",
+  for (const name of ["facilitator", "shell_integration.py", "data_folder.py",
                       "run.config.example.json", "seed.example.json", "requirements.txt", "build-constraints.txt"]) {
     await copyFile(path.join(ROOT, name), path.join(dir, name));
   }
@@ -1109,8 +1109,9 @@ test("uninstall removes owned skill links but keeps another personal skill", asy
   assert.equal(await readFile(path.join(dir, '..', '.agents/skills/facilitator/SKILL.md'), 'utf8').then(Boolean), true);
 });
 
-// an older install named the script where it then was, at the checkout's top;
-// the record, moved into data/ with the rest, is still this checkout's own
+// an older install's Claude limits entry, which ran a script now gone: it named the
+// script where it then was, at the checkout's top; the record, moved into data/
+// with the rest, is still this checkout's own
 for (const [where, script] of [["the checkout's top, before app/", dir => path.join(dir, "..", "claude-statusline.py")],
                                ["app/", dir => path.join(dir, "claude-statusline.py")]] as [string, (dir: string) => string][]) {
   test(`uninstall takes back a Claude limits entry, even with its script at ${where}`, async () => {
@@ -1123,8 +1124,7 @@ for (const [where, script] of [["the checkout's top, before app/", dir => path.j
     const first = await run(dir, setup, env);
     assert.equal(first.exit, null, first.out);
     const settings = path.join(home, ".claude", "settings.json");
-    assert.equal(JSON.parse(await readFile(settings, "utf8")).statusLine.command,
-      `${path.join(data(dir), ".venv", "bin", "python3")} ${path.join(dir, "claude-statusline.py")}`, "install adds the entry");
+    await assert.rejects(lstat(settings), { code: "ENOENT" }, "install adds no entry");
 
     const older = require("./fixtures/older-statusline-installs.json")["made from nothing"];
     const fill: (text: string) => string = text => text.split("@SCRIPT@").join(script(dir)).split("@SETTINGS@").join(settings);

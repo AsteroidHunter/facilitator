@@ -7847,8 +7847,8 @@ def _installed_day():
 
 # the limits box on the home page: the 5-hour and weekly windows of Claude Code
 # and of Codex as a percent used, for the tools that have a number to show.
-# Claude's come from the file claude-statusline.py writes into data/
-# (gitignored); Codex's from its own app server, at most once in five minutes,
+# Claude's come from the file the operator writes into data/ from what the
+# agents it starts report (gitignored); Codex's from its own app server, at most once in five minutes,
 # or, until it has answered once in this run, from its session logs, dated by
 # their own time. limits.py is loaded when the page first asks. The first ask
 # waits for Codex; every later one is answered at once from the last reading,

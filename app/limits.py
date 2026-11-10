@@ -18,9 +18,10 @@ sign-in file or calls a web endpoint.
           request waits on codex. A renewal that finds nothing keeps the last
           reading, and the time it was taken stays what it was. Each change of
           source is handed to `note`, with the reason codex gave nothing.
-  Claude  Claude Code hands its status line command the limits on stdin, and
-          claude-statusline.py beside this file writes the two windows to a
-          small file. That file is read here on every request.
+  Claude  The agents the operator starts report the limits Claude Code gives
+          them, and the operator writes the two windows to a small file
+          (agent_operator/acp.py, write_limit). That file is read here on
+          every request.
 
 A window is named by its length, never by its place in the reply: Codex has
 sent the weekly window as `primary` with no 5-hour window at all. A window
@@ -72,8 +73,8 @@ def codex_windows(snapshot) -> dict:
 
 
 def read_claude(path) -> dict:
-    """The windows the status line script wrote, or {} when there is no file
-    or nothing readable in it."""
+    """The windows the operator wrote, or {} when there is no file or nothing
+    readable in it."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError):
@@ -218,8 +219,8 @@ def ask_codex(command: str, timeout: float = TIMEOUT) -> dict:
 
 
 class Limits:
-    """What the page's limits box shows. claude_file is where the status line
-    script writes, logged() answers with the newest limits found in Codex's
+    """What the page's limits box shows. claude_file is where the operator
+    writes Claude's windows, logged() answers with the newest limits found in Codex's
     session logs (or None), and path is where `codex` is looked for (the
     environment's PATH when None). note(old, new, why), when given, is called
     each time the source changes, among "none", "log", "app-server" (codex

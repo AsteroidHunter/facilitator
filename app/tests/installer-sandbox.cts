@@ -16,7 +16,7 @@ const root = path.resolve(__dirname, "..");
 // the copy is laid out as the repository is: these in app/, and install.sh,
 // the facilitator launcher and .agents/ at the copy's top (TOP_COPIED)
 const COPIED = ["facilitator", "shell_integration.py", "installer-lib.sh", "bridge_auth.py", "requirements.txt",
-  "run.config.example.json", "seed.example.json", "claude-statusline.py", "data_folder.py", "mac_tools.py"];
+  "run.config.example.json", "seed.example.json", "data_folder.py", "mac_tools.py"];
 const TOP_COPIED = ["install.sh", "uninstall.sh", "facilitator", "facilitator-command"];
 
 // answers questions on a pseudo terminal: each step is [text to wait for, keys to send]

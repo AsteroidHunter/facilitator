@@ -436,7 +436,7 @@ test("an older checkout with its board running moves every file into data/ throu
   process.kill(newBoardPid(w), "SIGTERM");
 });
 
-test("the move points Claude Code's status line at app/ and a second update leaves it alone", async () => {
+test("an update takes out the status line an older install added, as uninstall does, and a second one leaves it", async () => {
   const w = await makeWorld();
   fillOldBoard(w);
   // what an older install left: the status line, wrapped around another command, and its record at the top
@@ -449,26 +449,25 @@ test("the move points Claude Code's status line at app/ and a second update leav
   fs.writeFileSync(path.join(w.user, ".facilitator-statusline.json"), JSON.stringify(
     { version: 1, settings, script: oldScript, created: false, original: JSON.stringify("echo mine"), entry }, null, 2) + "\n");
   w.pushNew();
+  // the update step that retires it, as the checkout ships it
+  const step = "0001-retire-the-claude-status-line.py";
+  fs.copyFileSync(path.join(ROOT, "updates", step), path.join(w.dev, "app", "updates", step));
+  w.git(w.dev, "add", "-A");
+  w.git(w.dev, "commit", "-qm", "The step that retires the status line");
+  w.git(w.dev, "push", "-q", "origin", "main");
 
   const res = await w.update();
   assert.equal(res.code, 0, res.stdout + res.stderr);
-  const newScript = path.join(w.user, "app", "claude-statusline.py");
+  assert.match(res.stdout, new RegExp(`Running ${step.replace(/\./g, "\\.")}\\.`));
   const lines = res.stdout.split("\n").filter(line => /status line/i.test(line));
-  assert.equal(lines.length, 1, res.stdout);
-  assert.match(lines[0], new RegExp(`^✓ Changed the status line command in ${settings} to run ${newScript}\\. The file before is in data/backups/claude-settings-before-statusline-move-\\d{8}-\\d{6}\\.json\\.$`));
-  assert.equal(fs.readFileSync(settings, "utf8"), written.split(oldScript).join(newScript));
-  const backups = fs.readdirSync(path.join(w.data, "backups")).filter(name => name.endsWith(".json"));
-  assert.equal(backups.length, 1);
-  assert.equal(fs.readFileSync(path.join(w.data, "backups", backups[0]), "utf8"), written);
-  const record = JSON.parse(fs.readFileSync(path.join(w.data, ".facilitator-statusline.json"), "utf8"));
-  assert.equal(record.script, newScript);
-  assert.equal(record.entry.command, `python3 ${newScript} 'echo mine'`);
-  assert.equal(record.original, JSON.stringify("echo mine"));
+  assert.deepEqual(lines, [`✓ Restored your status line in ${settings}.`], res.stdout);
+  assert.equal(fs.readFileSync(settings, "utf8"), written.split(JSON.stringify(entry.command)).join(JSON.stringify("echo mine")));
+  assert.equal(fs.existsSync(path.join(w.data, ".facilitator-statusline.json")), false);
 
   const again = await w.update();
   assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.doesNotMatch(again.stdout, /status line/i);
-  assert.equal(fs.readFileSync(settings, "utf8"), written.split(oldScript).join(newScript));
+  assert.equal(fs.readFileSync(settings, "utf8"), written.split(JSON.stringify(entry.command)).join(JSON.stringify("echo mine")));
 });
 
 for (const point of ["backup", "copy", "before-record"]) {

@@ -5,14 +5,12 @@
 // that is not the board's own is touched.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
-const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
 const fs: typeof import("node:fs") = require("node:fs");
 const { mkdtemp, rm }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { ROOT, startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const day: (back: number) => string = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const claudeLine = JSON.stringify({
   type: "assistant", timestamp: day(1) + "T10:00:00Z",
@@ -119,22 +117,4 @@ test("files an earlier board left readable by others are tightened at startup, a
   assert.deepEqual(loose, [], "board files other accounts can still read");
 
   for (const file of theirs) assert.equal(mode(file), 0o644, `${path.basename(file)} is not the board's and was changed`);
-});
-
-test("the plan limits file claude-statusline.py keeps is readable by its owner alone, new or replaced", () => {
-  // the script in an app/ of its own, writing into data/ beside it
-  const folder = fs.mkdtempSync(path.join(scratch, "statusline-"));
-  fs.mkdirSync(path.join(folder, "app"));
-  fs.mkdirSync(path.join(folder, "data"));
-  fs.copyFileSync(path.join(ROOT, "claude-statusline.py"), path.join(folder, "app", "claude-statusline.py"));
-  const limits = path.join(folder, "data", "claude-limits.json");
-  const send: (used: number) => Buffer = used => execFileSync(PYTHON, [path.join(folder, "app", "claude-statusline.py")], {
-    input: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: 1700000000 } } }),
-  });
-  send(12);
-  assert.equal(mode(limits), 0o600, "a new file");
-  fs.chmodSync(limits, 0o644);
-  send(13);
-  assert.equal(JSON.parse(fs.readFileSync(limits, "utf8")).five_hour.used_percentage, 13);
-  assert.equal(mode(limits), 0o600, "a replaced file");
 });

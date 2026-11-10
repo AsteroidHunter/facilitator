@@ -383,7 +383,7 @@ class Client(FakeAgent):
 
     def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_status_lines_shape(self):
         # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
-        # resetsAt is in seconds (1788992400 is September 2026), the status line's units are
+        # resetsAt is in seconds (1788992400 is September 2026), the units the home page reads are
         # used_percentage from 0 to 100 and resets_at in seconds
         self.assertEqual(self.limits(self.BOTH), {
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400},

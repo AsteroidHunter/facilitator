@@ -1553,8 +1553,8 @@ homeRows.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("
 // stays open and in view; the panel keeps its last drawing while it asks.
 // The limits box under it (the same file) is asked for every minute over the
 // same time: the server answers at once from the reading it keeps, renewing it
-// in the background every five minutes, so the minute picks up what Claude
-// Code's status line has written since and a renewal that has finished. The
+// in the background every five minutes, so the minute picks up what the
+// operator has written since from its agents' limits and a renewal that has finished. The
 // box keeps its last answer in this browser and draws it as soon as it is made,
 // and its "Last updated" line is counted again every few seconds while home is up.
 // Both panels are made from saved readings on load, then renewed at idle

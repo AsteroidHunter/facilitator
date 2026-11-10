@@ -58,7 +58,7 @@ async function fixture({ tools = false, space = true, venv = true }: { tools?: b
   await script(path.join(bin, "git"), tools ? `echo "git $*" >> "${used}"\nexec /usr/bin/git "$@"\n` : `echo "git $*" >> "${marker}"\nexit 1\n`);
   if (venv) await script(path.join(folder, "data", ".venv", "bin", "python3"), `echo "folder python" >> "${used}"\nexec "${real}" "$@"\n`);
   for (const file of ["facilitator-command", "facilitator", "uninstall.sh"]) await fs.copyFile(path.join(TOP, file), path.join(folder, file));
-  for (const file of ["facilitator", "data_folder.py", "mac_tools.py", "shell_integration.py", "claude-statusline.py"])
+  for (const file of ["facilitator", "data_folder.py", "mac_tools.py", "shell_integration.py"])
     await fs.copyFile(path.join(ROOT, file), path.join(folder, "app", file));
   await fs.cp(path.join(TOP, ".agents"), path.join(folder, ".agents"), { recursive: true });
   const env: NodeJS.ProcessEnv = { HOME: home, SHELL: "/bin/zsh", PATH: `${bin}:/usr/bin:/bin`,
