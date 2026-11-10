@@ -4827,6 +4827,107 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
+# Facilitator Uno (app/uno.py): the owner's own build of the app, whose board's
+# program is copied in from this cloned folder by `_uno-program`, which the
+# folder's git hooks run after each merge, commit and checkout on the owner's Mac
+# alone. The words are the owner's own.
+UNO_NOT_COPIED = "Facilitator Uno: the program was not copied ({reason}). facilitator restart tries again."
+UNO_HOLDS_BOARD = "Facilitator Uno already holds a board, so nothing was set up."
+UNO_SET_UP_FOR = "Facilitator Uno is set up for {folder}, so nothing was changed."
+# how long a copy waits for one already running
+UNO_LOCK_WAIT = 60
+
+
+def uno_first_refusal(board):
+    """W4's line when --first must change nothing: the board already holds
+    cards, or its uno.json names another folder; else None."""
+    import uno
+    if (board / "data" / "state.json").exists():
+        return UNO_HOLDS_BOARD
+    checkout = uno.checkout_of(board)
+    if checkout is not None and not uno.names(board, CLONE):
+        return UNO_SET_UP_FOR.format(folder=checkout)
+    return None
+
+
+def uno_copy(board):
+    """Copy this folder's program into the board with node on
+    desktop/electron/scripts/uno-program.mjs, which reads only the tracked
+    files here and writes only in the board. None when it worked (copied, or
+    the same program already there), else the reason it did not."""
+    node = app_node()
+    if not node:
+        return "node was not found"
+    script = APP_PROJECT / "scripts" / "uno-program.mjs"
+    if not script.is_file():
+        return f"{script} is not there"
+    # a git hook's own variables would point the script's git at another repository
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        done = subprocess.run([node, str(script), str(CLONE), str(board)], cwd=str(board), env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    except OSError as error:
+        return f"node could not be started: {error.strerror or error}"
+    if done.returncode == 0:
+        return None
+    for line in reversed(done.stdout.splitlines()):
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(said, dict) and said.get("step") == "error" and said.get("error"):
+            return str(said["error"])
+    return f"node ended with status {done.returncode}"
+
+
+def cmd_uno_program(args):
+    """The internal `_uno-program [--first]`, in no help text: copy this cloned
+    folder's program into the Facilitator Uno board when it changed. Anywhere
+    but the folder the board's uno.json names (a worktree, another clone, a
+    board folder) it does nothing at all and says nothing. --first lays the
+    board out for this folder: its folders (mode 0700) and uno.json, then the
+    copy; it never makes data/, which the move fills, and changes nothing when
+    the board already holds cards or is set up for another folder (W4). A copy
+    that fails says W3 on standard error and exits 1. It writes only in Uno's
+    folder, never here: no record, no log line, no bytecode."""
+    sys.dont_write_bytecode = True
+    import uno
+    words = args[1:]
+    if words not in ([], ["--first"]):
+        sys.exit("usage: facilitator _uno-program [--first]")
+    first = bool(words)
+    board = uno.board()
+    if first:
+        refusal = uno_first_refusal(board)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            sys.exit(1)
+    elif not uno.names(board, CLONE):
+        return
+    try:
+        if first:
+            for folder in (board.parent, board):
+                folder.mkdir(mode=0o700, exist_ok=True)
+        with uno.locked(board, UNO_LOCK_WAIT):
+            if first:
+                # checked again under the lock: another run may have set the board up meanwhile
+                refusal = uno_first_refusal(board)
+                if refusal:
+                    print(refusal, file=sys.stderr)
+                    sys.exit(1)
+                uno.write_record(board, CLONE)
+            elif not uno.names(board, CLONE):
+                return
+            reason = uno_copy(board)
+    except TimeoutError:
+        reason = f"another copy was still running after {UNO_LOCK_WAIT} seconds"
+    except OSError as error:
+        reason = f"{error.strerror or error}" + (f": {error.filename}" if getattr(error, "filename", None) else "")
+    if reason:
+        print(UNO_NOT_COPIED.format(reason=reason), file=sys.stderr)
+        sys.exit(1)
+
+
 # a draft, shown by the app's setup after a board was moved in
 MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
@@ -5249,6 +5350,8 @@ def main():
         cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
+    elif cmd == "_uno-program":
+        cmd_uno_program(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:

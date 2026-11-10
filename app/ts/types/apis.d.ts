@@ -30,8 +30,10 @@ type CardRefs = Record<string, string>;
 // or, where they are not known yet, what answers the id of the card a title names, "" for a
 // title no card has yet, or null for one that is not drawn as a card's
 type CardResolver = (title: string) => string | null;
+// what answers the title a named card has now, by its id, or null to draw the title as typed
+type CardTitles = (id: string) => string | null;
 interface CardMarkdownApi {
-  render(source: unknown, refs?: CardRefs | CardResolver | null): string;
+  render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;

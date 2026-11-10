@@ -477,6 +477,8 @@
   --answ-fill:var(--bubble-fill); --answ-tag:calc(17 * var(--u));
   --answ-peek:calc(var(--answ-line) * 2); --answ-fade:var(--answ-line);
 }
+/* the room for the word is read by the dots under the newest bubble too (below) */
+.sentdots{--answ-tag:calc(17 * var(--u))}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -787,6 +789,38 @@
   .answered.arrive, .answmsg.arrive, .answered.markin::after{animation:none !important}
   .answered.markout::after, .answered.markgone::after{transition:none !important}
   .sentgoo > .sentgoo-mark.markin{animation:none !important}
+}
+
+/* ---- the agent writing ---------------------------------------------------- */
+/* three dots under the reader's last message while the card's agent is writing
+   words for it (card-logic.js: sentTyping), a messaging app's typing dots with no
+   bubble round them: three small rounds in the card's quiet ink, the mark's own
+   --sub, blinking in a wave from faint to whole, each a beat after the one before
+   and lifting a little at its height. they stand in the room the newest bubble
+   keeps under its foot for its word (--answ-tag), at the seat's left where the
+   word stands at the right, level with the word's line, and take no room of their
+   own: the margins give back exactly the room they stand in, so nothing moves when
+   they come or go. nothing can point at them or take the keys from them. a reader
+   who asked for less motion has them stand still, half way up the wave */
+.sentdots{
+  align-self:flex-start; display:flex; align-items:center; gap:calc(4 * var(--u));
+  height:calc(10.5 * 1.35 * var(--u));
+  margin:calc(3 * var(--u) - var(--answ-tag)) 0 calc(var(--answ-tag) - 3 * var(--u) - 10.5 * 1.35 * var(--u));
+  pointer-events:none;
+}
+.sentdots > span{
+  flex:none; width:calc(7 * var(--u)); height:calc(7 * var(--u)); border-radius:50%;
+  background:var(--sub); opacity:.3;
+  animation:sentdots 1.2s infinite both;
+}
+.sentdots > span:nth-child(2){animation-delay:.2s}
+.sentdots > span:nth-child(3){animation-delay:.4s}
+@keyframes sentdots{
+  0%, 80%, 100%{opacity:.3; transform:none}
+  40%{opacity:1; transform:translate3d(0, calc(-2 * var(--u)), 0)}
+}
+@media (prefers-reduced-motion: reduce){
+  .sentdots > span{animation:none; opacity:.6}
 }
 
 /* ---- the page turn and the print ----------------------------------------- */

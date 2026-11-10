@@ -238,6 +238,9 @@ interface BoardState {
   quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
+  // the card each lane's agent is writing words on now (_agent_typing_reading); a board
+  // from before it sends none
+  agentTyping?: Record<string, string>;
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
@@ -329,6 +332,7 @@ interface PhoneLive {
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
+  agentTyping?: Record<string, string>;
   setup?: SetupReading | null;
 }
 
