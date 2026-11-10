@@ -412,6 +412,7 @@ class Client(FakeAgent):
         self.assertEqual(limits.read_claude(self.path)["fable"], {"used": 21.5, "resets": 1789592400})
 
     def test_a_window_an_update_with_the_weekly_window_leaves_out_is_marked_until_one_carries_it(self):
+        # its reset time (September 2026) has passed when the update comes
         self.limits(self.BOTH)
         self.assertEqual(self.limits(self.ULTRA), {
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
@@ -427,6 +428,28 @@ class Client(FakeAgent):
             "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
             "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
             "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+
+    def test_an_update_that_lacks_a_window_still_running_marks_nothing_and_its_bar_stays_at_0_once_idle(self):
+        live = {"utilization": 0.3, "resetsAt": 4102444800}     # the year 2100: still running
+        self.limits(self.info(live, self.F7, live))
+        # a stray update with the weekly window alone, the last before the account goes idle
+        self.assertEqual(self.limits(self.WEEK), {
+            "five_hour": {"used_percentage": 30, "resets_at": 4102444800},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 30, "resets_at": 4102444800}})
+        import limits       # the home page, read once both resets have passed
+        shown = limits.settle(limits.read_claude(self.path), 4102444801)
+        self.assertEqual(shown["five_hour"], {"used": 0, "resets": 4102444800})
+        self.assertEqual(shown["fable"], {"used": 0, "resets": 4102444800})
+
+    def test_a_window_that_arrives_as_null_counts_as_one_left_out(self):
+        self.limits(self.ALL)
+        nulls = {"status": "allowed", "unifiedWindows": {
+            "five_hour": None, "seven_day": self.F7, "seven_day_overage_included": None}}
+        self.assertEqual(self.limits(nulls), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400, "left_out": True}})
 
     def test_only_an_update_carrying_the_weekly_window_marks_one_and_only_a_window_it_lacks(self):
         self.limits(self.BOTH)

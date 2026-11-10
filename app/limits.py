@@ -31,11 +31,12 @@ A window is named by its length, never by its place in the reply: Codex has
 sent the weekly window as `primary` with no 5-hour window at all. A window
 whose reset time has passed is shown as 0 percent, since the number stored
 with it describes a window that is over. A Claude window other than the weekly
-one is not shown at all once both are true: its reset time has passed, and a
-later update from Claude Code carried the weekly window and not this one (the
-operator marks it so, LEFT_OUT). An Ultra plan has no 5-hour window, so its
-5-hour bar goes; an idle Pro or Max plan keeps its bar at 0 percent, and one
-update without the window cannot take a bar away while its window runs.
+one is not shown at all once both are true: its reset time has passed, and an
+update from Claude Code that came after that carried the weekly window and not
+this one (the operator marks it so, LEFT_OUT). An Ultra plan has no 5-hour
+window, so its 5-hour bar goes; an idle Pro or Max plan keeps its bar at 0
+percent, and an update without the window that comes while its window runs
+marks nothing.
 """
 from __future__ import annotations
 

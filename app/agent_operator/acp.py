@@ -163,9 +163,9 @@ AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 RATE_LIMIT_META = "_claude/rateLimit"
 LIMIT_WINDOWS = ("five_hour", "seven_day", "seven_day_overage_included")
 WEEKLY_WINDOW = "seven_day"
-# kept with a window, other than the weekly one, when a later update carried the weekly
-# window and not this one: the home page drops such a window once its reset time has
-# passed (app/limits.py, settle)
+# kept with a window, other than the weekly one, when an update that came after the
+# window's reset time had passed carried the weekly window and not this one (left out,
+# or null): the home page drops such a window (app/limits.py, settle)
 LEFT_OUT = "left_out"
 _limits_lock = threading.Lock()
 HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
@@ -516,15 +516,17 @@ def write_limit(path, update):
     data/claude-limits.json, which app/limits.py reads): only those windows are
     replaced, the others stay, and the file is written whole, mode 600, and moved
     into place. When the update carries the weekly window, each other window kept
-    that it does not carry at all is marked LEFT_OUT; a window an update carries is
-    written afresh, with no mark. Anything else the update holds is left alone, and
-    so is a file that cannot be written."""
+    whose reset time has passed and that the update does not carry (left out, or
+    null) is marked LEFT_OUT; a window an update carries is written afresh, with no
+    mark. Anything else the update holds is left alone, and so is a file that
+    cannot be written."""
     found = limit_window(update)
     if not found or not path:
         return False
     carried = _unified(update) or {}
-    left_out = [name for name in LIMIT_WINDOWS if name != WEEKLY_WINDOW and name not in carried] \
+    left_out = [name for name in LIMIT_WINDOWS if name != WEEKLY_WINDOW and carried.get(name) is None] \
         if WEEKLY_WINDOW in found else []
+    now = time.time()
     path = str(path)
     with _limits_lock:
         try:
@@ -536,7 +538,8 @@ def write_limit(path, update):
                    if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
         windows.update(found)
         for name in left_out:
-            if name in windows:
+            resets = windows.get(name, {}).get("resets_at")
+            if _finite(resets) and resets <= now:
                 windows[name] = dict(windows[name], **{LEFT_OUT: True})
         temp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
         try:
