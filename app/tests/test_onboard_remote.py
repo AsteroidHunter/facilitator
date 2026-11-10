@@ -103,11 +103,10 @@ class OnAServer(unittest.TestCase):
         self.board = Board(("127.0.0.1", self.port), Handler)
         threading.Thread(target=self.board.serve_forever, daemon=True).start()
 
-    def run_helper(self, *words, timeout=60, stdin=None, blocked=False, **env):
-        start = [sys.executable, "-B", "-c", BLOCKED_RUN] if blocked else [sys.executable, "-B"]
-        r = subprocess.run([*start, str(self.script), *words], cwd=self.project,
+    def run_helper(self, *words, timeout=60, **env):
+        r = subprocess.run([sys.executable, "-B", str(self.script), *words], cwd=self.project,
                            env={**os.environ, "HOME": str(self.home), **env}, capture_output=True, text=True,
-                           timeout=timeout, input=stdin)
+                           timeout=timeout)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout, json.loads(r.stdout.strip().splitlines()[-1])
 

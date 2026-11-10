@@ -256,7 +256,7 @@ class Node(Scratch):
         self.assertEqual(str(refused.exception), "The fake agent needs Node 22 or newer, and no node is found where "
                                                  "FACILITATOR_NODE points.")
         self.assertEqual(refused.exception.kind, "node")
-        self.node_at("/usr/local/bin/node", "v20.11.1")
+        self.node_at("/named/bin/node", "v20.11.1")
         with self.assertRaisesRegex(agents.AgentUnavailable,
                                     r"^The fake agent needs Node 22 or newer, and the node named in FACILITATOR_NODE "
                                     r"is Node 20\.$"):
@@ -266,7 +266,7 @@ class Node(Scratch):
 class Install(Scratch):
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control()
 
     @property
@@ -423,7 +423,7 @@ class Install(Scratch):
 class Found(Scratch):
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control()
 
     def install_into(self, folder, stamp=None):
@@ -526,7 +526,7 @@ class SignIn(Scratch):
         self.assertEqual(len(self.claude_runs()), 2)
 
     def test_a_start_reads_the_sign_in_after_the_install_and_refuses_an_api_key(self):
-        node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control(claude=self.claude_text(API_KEY))
         with self.assertRaisesRegex(agents.AgentUnavailable, r'^Claude Code is signed in with "api_key"'):
             self.launch()
@@ -534,7 +534,7 @@ class SignIn(Scratch):
         self.assertEqual(self.claude_runs(), ["auth status --json"])
 
     def test_an_install_without_its_claude_code_is_refused(self):
-        node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control(makes=[PROGRAM])
         with self.assertRaisesRegex(agents.AgentUnavailable, r"^The fake agent is installed, but its own copy of "
                                                              r"Claude Code for %s.* is missing" % PLATFORM):
@@ -605,7 +605,7 @@ class CodexSignIn(Scratch):
         self.assertEqual(len(self.codex_runs()), 2)
 
     def test_a_start_downloads_codex_reads_its_sign_in_and_names_its_program(self):
-        node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        node = self.node_at("/named/bin/node", "v22.22.2")
         self.table = {"fake": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
                                "codex_native": CODEX_NATIVE, "codex_package": "node_modules/fake-codex",
                                "env": {"FAKE": "1"}}}
@@ -649,7 +649,7 @@ class Choice(Scratch):
 
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.table = {"claude": {"label": "Claude Code", "node": 22, "package": "agents/fake", "program": PROGRAM,
                                  "claude_code": CLAUDE},
                       "codex": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
@@ -690,7 +690,7 @@ class Choice(Scratch):
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
-        shutil.rmtree(str(self.root / "opt"))       # the named node is gone
+        shutil.rmtree(str(self.root / "named"))     # the named node is gone
         agents._signed_in.clear()
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.choose()
@@ -718,7 +718,7 @@ class Chosen(Scratch):
 
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.table = {"claude": {"label": "Claude Code", "node": 22, "package": "agents/fake", "program": PROGRAM,
                                  "claude_code": CLAUDE},
                       "codex": {"label": "Codex", "node": 22, "package": "agents/fake", "program": PROGRAM,
@@ -964,7 +964,7 @@ class Command(Scratch):
 
 class Leftovers(Scratch):
     def test_the_npm_cache_and_logs_old_installs_left_are_removed(self):
-        node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        node = self.node_at("/named/bin/node", "v22.22.2")
         self.assertTrue(node)
         room = self.operator / "agents"
         for name in agents.OLD_NPM_FOLDERS:
@@ -981,7 +981,7 @@ class Tidy(Scratch):
 
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control()
         self.table["fake"]["package"] = str(self.package)
         self.first = Path(self.launch()[0][1][:-len(PROGRAM) - 1])
@@ -1083,7 +1083,7 @@ class Operator(Scratch):
 
     def setUp(self):
         super().setUp()
-        self.node = self.node_at("/opt/homebrew/opt/node@22/bin/node", "v22.22.2")
+        self.node = self.node_at("/named/bin/node", "v22.22.2")
         self.install_control(claude=self.claude_text(API_KEY))
         self.project = self.home / "work"
         self.project.mkdir()
