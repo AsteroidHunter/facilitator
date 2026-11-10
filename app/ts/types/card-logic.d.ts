@@ -1025,9 +1025,11 @@ interface UpdateViewApi {
   root: HTMLElement;
 }
 // what the cover over the downloads the agents wait on is made with (setupView's opts):
-// the ask to try a failed run again, true when the board took it
+// the ask to try a failed run again, with the status the board answered (0 when none
+// did), and a fresh reading of the board
 interface SetupViewOptions {
-  again: () => Promise<boolean>;
+  again: () => Promise<number>;
+  refresh: () => unknown;
 }
 // the cover for its page (setupView): each reading's setup shown, where it stands,
 // whether it is up, and its veil

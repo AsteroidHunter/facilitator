@@ -10552,7 +10552,8 @@ function updateWatch(state: BoardReading){
 // there. it never stands over the onboarding, nor while the update's pop-up or
 // progress is up or the phone view, whose own page puts it up, holds the window
 const setupCover = setupView(document.body, {
-  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.ok).catch(() => false),
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
 });
 function setupWatch(state: BoardReading){
   setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||

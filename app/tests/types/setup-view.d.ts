@@ -8,6 +8,7 @@ interface SetupViewFakeElement {
   type: string;
   tabIndex: number;
   kids: SetupViewFakeElement[];
+  parent: SetupViewFakeElement | null;
   on: Record<string, (event: SetupViewFakeEvent) => void>;
   dataset: Record<string, string>;
   style: Record<string, string>;
@@ -17,6 +18,7 @@ interface SetupViewFakeElement {
   textContent: string;
   className: string;
   classList: { add(...names: string[]): void; remove(...names: string[]): void; contains(name: string): boolean };
+  closest(selector: string): SetupViewFakeElement | null;
   setAttribute(name: string, value: unknown): void;
   append(...nodes: SetupViewFakeElement[]): void;
   appendChild(node: SetupViewFakeElement): SetupViewFakeElement;
@@ -36,6 +38,7 @@ interface SetupViewFakeDocument {
 interface SetupViewFakeEvent {
   key?: string;
   shiftKey?: boolean;
+  metaKey?: boolean;
   isComposing?: boolean;
   keyCode?: number;
   target?: unknown;
@@ -69,7 +72,8 @@ interface SetupViewHarness {
   close: SetupViewFakeElement;
   again: SetupViewFakeElement;
   asked(): number;
-  answerAgain(took: boolean): Promise<void>;
+  refreshed(): number;
+  answerAgain(status: number): Promise<void>;
   spinners(): number;
   pass(ms: number): Promise<void>;
   settle(): Promise<void>;

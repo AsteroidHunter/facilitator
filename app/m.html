@@ -6608,7 +6608,8 @@ async function readBoard(){
 // card-logic.js). In the Mac's phone view this page puts it up in the Mac's
 // window, and the Mac page's own keeps away
 const setupCover = setupView(document.body, {
-  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.ok).catch(() => false),
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
 });
 // waking up: the phone was locked, the app was put away, the page was shown
 // again, the network came back. one reading at once, which reconciles every
