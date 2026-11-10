@@ -133,7 +133,7 @@ VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 AGENTS_VERSION = 17
 # the first version of this Mac's operator whose poll says how the copies it downloads
 # ahead for its agents stand (setup): what an earlier one sends there is never read
-SETUP_VERSION = 23
+SETUP_VERSION = 25
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
