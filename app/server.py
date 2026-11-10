@@ -709,7 +709,10 @@ Endpoints:
                                key outside the fixed patterns (SETTINGS_KEY), a
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
-                               nothing stored. seed=1 is a browser's one-time
+                               nothing stored, and an agent's call that names
+                               agentmodel is a 403 with nothing stored: only
+                               the board's own pages and the signed-in phone
+                               choose the agent model. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
@@ -14349,6 +14352,10 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
+    # the agent model is chosen on the board's own pages and the signed-in
+    # phone, never by an agent's call
+    if q.agent and AGENT_MODEL_SETTING in changes:
+        return 403, {"error": "the board's pages choose the agent model, not an agent"}
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):

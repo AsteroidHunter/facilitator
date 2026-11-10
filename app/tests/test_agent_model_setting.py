@@ -24,6 +24,9 @@ Code and Codex; no real claude, codex or node is started.
   other     a pick of the other agent ends this one, and the next card starts
             that one, on the picked model
   unknown   a saved value not in the list is Default
+  who       only the board's window and the signed-in phone save it: an agent's
+            call that names it is refused and changes nothing, and one that
+            does not is kept as before
 
     python3 -B -m unittest tests/test_agent_model_setting.py -v
 """
@@ -38,6 +41,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -387,9 +391,9 @@ class Board(unittest.TestCase):
         self.assertEqual(self.board.call("GET", "/agent-models")[1]["models"], agent_names.model_choices(["codex"]))
 
     def test_the_setting_is_kept_as_a_board_setting(self):
-        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "gpt-6-astra"}))
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "gpt-6-astra"}), page=True)
         self.assertEqual((status, said["values"]["agentmodel"]), (200, "gpt-6-astra"))
-        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": None}))
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": None}), page=True)
         self.assertNotIn("agentmodel", said["values"])
 
 
@@ -433,13 +437,83 @@ class BoardPin(unittest.TestCase):
 
     def test_a_saved_model_no_longer_offered_is_kept_and_listed_as_nothing(self):
         self.pin(FABLE_PIN)
-        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "claude-fable-5-2"}))
-        self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"agentmodel": None}))
+        status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "claude-fable-5-2"}), page=True)
+        self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"agentmodel": None}), page=True)
         self.assertEqual((status, said["values"]["agentmodel"]), (200, "claude-fable-5-2"))
         self.pin("0.3.318")
         # the page shows its list's first entry, Default, for a value the list does not hold
         self.assertNotIn("claude-fable-5-2", [m["value"] for m in self.board.call("GET", "/agent-models")[1]["models"]])
         self.assertEqual(self.board.call("GET", "/settings")[1]["values"]["agentmodel"], "claude-fable-5-2")
+
+
+class WhoChooses(unittest.TestCase):
+    """Who may save the setting, on the board with its lock on: the board's
+    window and the signed-in phone, never an agent's call with the board's key."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="agent-model-who-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+        except BaseException:
+            cls.tearDownClass()
+            raise
+        finally:
+            os.environ.pop("FACILITATOR_TEST_LOCK", None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def values(self):
+        status, said = self.board.call("GET", "/settings", page=True)
+        self.assertEqual(status, 200)
+        return said["values"]
+
+    def save(self, changes):
+        """changes saved as the board's window saves them, put back afterwards."""
+        status, said = self.board.call("POST", "/settings", json.dumps(changes), page=True)
+        self.assertEqual(status, 200, said)
+        self.addCleanup(self.board.call, "POST", "/settings", json.dumps(dict.fromkeys(changes)), page=True)
+
+    def test_an_agents_call_naming_the_model_is_refused_and_changes_nothing(self):
+        self.save({"agentmodel": "claude-opus-5-5"})
+        before = self.values()
+        for changes in ({"agentmodel": "claude-haiku-5-5"}, {"agentmodel": None},
+                        {"agentmodel": "claude-haiku-5-5", "expletives": "1"}):
+            with self.subTest(changes=changes):
+                status, said = self.board.call("POST", "/settings", json.dumps(changes))
+                self.assertEqual(status, 403, said)
+                self.assertEqual(said["error"], "the board's pages choose the agent model, not an agent")
+                self.assertEqual(self.values(), before)
+
+    def test_an_agents_call_without_the_model_is_kept_as_before(self):
+        self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"expletives": None}), page=True)
+        status, said = self.board.call("POST", "/settings", json.dumps({"expletives": "1"}))
+        self.assertEqual((status, said["values"].get("expletives")), (200, "1"))
+        self.assertEqual(self.values().get("expletives"), "1")
+
+    def test_the_signed_in_phone_saves_the_model(self):
+        import bridge_auth
+        auth = self.board.data / "bridge-auth.json"
+        with mock.patch.object(bridge_auth, "AUTH_FILE", auth), \
+                mock.patch.object(bridge_auth, "LOCK_FILE", auth.with_suffix(".lock")):
+            bridge_auth.set_password("Fixture-Bridge-7")
+            verdict, token = bridge_auth.login("Fixture-Bridge-7")
+        self.assertEqual(verdict, "ok")
+        self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"agentmodel": None}), page=True)
+        phone = "http://127.0.0.1:%d" % (self.board.port + 1)
+        request = urllib.request.Request(phone + "/settings", method="POST",
+                                         data=json.dumps({"agentmodel": "claude-fable-5-2"}).encode(),
+                                         headers={"Cookie": "%s=%s" % (bridge_auth.COOKIE, token),
+                                                  "Origin": phone, "Sec-Fetch-Site": "same-origin"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as r:
+            self.assertEqual((r.status, json.load(r)["values"]["agentmodel"]), (200, "claude-fable-5-2"))
+        self.assertEqual(self.values()["agentmodel"], "claude-fable-5-2")
 
 
 # -- the operator itself, against the board -------------------------------------------
