@@ -13,12 +13,6 @@ held for as long as the server runs, and names its pid and port.
 Everything the board writes is in data/ at the top of the checkout, beside
 app/, which holds this file and the pages; data_folder.py says what is there.
 
-A board left unused for three days stops itself, the same way `facilitator
-stop` stops it, and leaves data/idle-stop.json for the next `facilitator run`
-or `facilitator status` to say so once (the idle stop, below the board clock).
-The three-day timer is only for a board the Facilitator app does not run:
-while the app runs the board, quitting the app is how it stops.
-
 One page, one state file. The human types into per-item boxes; messages queue
 FIFO; the agent (Claude, in the terminal session that launched this) drains the
 queue one box at a time via GET /wait (long-poll) and answers via POST /reply.
@@ -4694,7 +4688,7 @@ def _durable_fsync(fd: int) -> None:
     os.fsync(fd)
 
 
-def _save(active: bool = True) -> None:
+def _save() -> None:
     """The board to disk: a temp file beside it, then one rename, so a reader
     never sees half a state, and so a save that cannot finish leaves the last
     good file exactly as it was.
@@ -4726,11 +4720,7 @@ def _save(active: bool = True) -> None:
 
     Every save that lands rings: the committed revision moves and _notify
     wakes the agents' long polls and the pages' live lines (GET /events), so
-    no route has to remember to ring after its save.
-
-    Every save that lands is also activity for the idle stop (_active), and
-    starts its three days again, except one the board makes on its own clock
-    with nobody there, which says active=False (the Bin's daily check)."""
+    no route has to remember to ring after its save."""
     global _last_durable, _committed_rev
     _state["rev"] = int(_state.get("rev", 0)) + 1
     payload = json.dumps(_state, indent=1)
@@ -4758,8 +4748,6 @@ def _save(active: bool = True) -> None:
     _last_durable = payload
     _committed_rev = _state["rev"]
     _notify()
-    if active:
-        _active()
     try:
         fd = os.open(STATE_PATH.parent, os.O_RDONLY)
         try:
@@ -4983,13 +4971,11 @@ def _bin_expire(now: float | None = None) -> list:
 
 
 def _bin_clock() -> None:
-    """The Bin's daily check, for a board that stays up for days. Its save is
-    the board's own, made with nobody there, so it is not activity and does
-    not keep a forgotten board up (the idle stop)."""
+    """The Bin's daily check, for a board that stays up for days."""
     while not _STOPPING.wait(BIN_CHECK_EVERY):
         with _lock:
             if _bin_expire():
-                _save(active=False)
+                _save()
 
 
 def _section_name(card: dict) -> str:
@@ -7352,9 +7338,7 @@ def _board_clock() -> None:
     """The board clock's thread, from the start until the stop. A pass that
     fails is written down once for each kind of failure and the clock goes on;
     while it fails the readings still run the two clocks, as they did before
-    there was a board clock. Each pass also looks at the idle stop's three
-    days (_idle_tick), on its own, so a pass that fails cannot keep a
-    forgotten board up."""
+    there was a board clock."""
     said: set = set()
     while True:
         try:
@@ -7364,164 +7348,12 @@ def _board_clock() -> None:
             if type(error).__name__ not in said:
                 said.add(type(error).__name__)
                 _error("boardclock", **_crash_fields(error))
-        try:
-            _idle_tick()
-        except Exception as error:
-            if "idle " + type(error).__name__ not in said:
-                said.add("idle " + type(error).__name__)
-                _error("idlestop", outcome="failed", **_crash_fields(error))
         if _STOPPING.wait(BOARD_TICK):
             return
 
 
-# ---- the idle stop ----------------------------------------------------------------
-# The three-day timer is only for a board the Facilitator app does not run.
-# While the app runs the board, `facilitator stop` holds the stop (IDLE_HELD)
-# and the three days start again: there, quitting the app is how the board
-# stops, and quitting stays the person's own choice.
-#
-# Why it is here: a board no app runs (one `facilitator run` started for the
-# phone and agents with no app installed, or one left running after the app
-# crashed) has no window on the Mac to show it is up, so it can run on with
-# nobody knowing. So a board with no activity at all for IDLE_STOP_AFTER stops
-# itself, the same way `facilitator stop` stops it: the board starts that
-# command in a session of its own with the from-board and idle marks, which
-# sends this server one SIGTERM, waits for both ports to be free and, with a
-# phone password set, takes the phone link off. Before it starts the stop,
-# the board writes IDLE_STOP_MARK, and the next `facilitator run` or
-# `facilitator status` says "The board stopped itself after three days
-# unused." once and takes it away. Every start of the board takes away one
-# still there, so a board started again by restart or update never has it
-# said late.
-#
-# Activity, any of which starts the three days again: a save that lands (a
-# message, a reply, an agent taking a card, any card change; _save), a page
-# reading the board (GET /state or /m/state from the Mac board, the /page view
-# or the phone, never from an agent), and a page's live line (GET /events)
-# opening or still open. An agent that only listens is not activity: its
-# /wait coming back idle saves nothing, and its own reading of /state carries
-# the agent key, so a forgotten listener cannot keep the board up forever. A
-# start, a restart included, is a fresh start of the three days. The clock is
-# the wall clock, so three days with the Mac asleep count as three days. Chrome
-# closes every connection as the Mac goes to sleep, a board window's line
-# included, so the first pass after waking finds no line open even with the
-# window there: a pass that comes more than IDLE_WAKE_GAP after the one before
-# it (the Mac slept) puts the stop at least IDLE_WAKE_GRACE away, time for an
-# open window to open its line again or read the board.
-
-IDLE_STOP_AFTER = 3 * 86400.0   # seconds with no activity before the board stops itself
-IDLE_STOP_MARK = DATA / "idle-stop.json"
-IDLE_STOP_VARIABLE = "FACILITATOR_IDLE_STOP"   # the idle mark, beside the from-board mark
-IDLE_HELD = 75                  # the stop's exit status when the app held it (app/facilitator)
-IDLE_WAKE_GAP = 60.0            # a longer gap between the board clock's passes is the Mac asleep
-IDLE_WAKE_GRACE = 120.0         # after waking, the least time before the stop
-# when the last activity was; None until main starts the timer, so a copy of
-# this file that a test loads and never runs can never stop a board
-_last_active: float | None = None
-_idle_stopping = False          # the stop has been started and has not failed
-_idle_last_pass: float | None = None   # when the board clock last looked, by the wall clock
-
-
-def _active() -> None:
-    """Something real happened on the board: its three days start again."""
-    global _last_active
-    if _last_active is not None:
-        _last_active = time.time()
-
-
-def _idle_tick() -> None:
-    """The board clock's look at the idle stop, once a pass: a page's live
-    line still open is activity, the first pass after the Mac slept leaves
-    the stop at least IDLE_WAKE_GRACE away, and three days with none starts
-    the stop, unless a card holds a reminder still to post."""
-    global _last_active, _idle_last_pass
-    if _last_active is None:
-        return
-    now = time.time()
-    woke = _idle_last_pass is not None and now - _idle_last_pass > IDLE_WAKE_GAP
-    _idle_last_pass = now
-    if _idle_stopping:
-        return
-    if _streams_open:
-        _last_active = now
-        return
-    if woke:
-        _last_active = max(_last_active, now - IDLE_STOP_AFTER + IDLE_WAKE_GRACE)
-        return
-    if now - _last_active >= IDLE_STOP_AFTER and not _reminder_waiting():
-        _idle_stop()
-
-
-def _reminder_waiting() -> bool:
-    """Whether any card holds a reminder still to post and not paused: a board
-    with one is kept up past the three days, so the reminder lands with the
-    board there."""
-    with _lock:
-        return any(not s.get("paused") for b in _state["boxes"] for s in _card_schedules(b))
-
-
-def _idle_stop() -> None:
-    """Start `facilitator stop` for a board left unused: a process of its own,
-    from this checkout's command, with the from-board mark, the way the board
-    starts `facilitator update`. One line says so; the marker the next run
-    reads is written before the stop starts."""
-    global _idle_stopping
-    _idle_stopping = True
-    days = IDLE_STOP_AFTER / 86400
-    _info("idlestop", days=int(days) if days.is_integer() else days)
-    try:
-        with open(IDLE_STOP_MARK, "w", opener=_private_opener) as f:
-            f.write(json.dumps({"ts": int(time.time()), "days": days}) + "\n")
-    except OSError as e:
-        # the stop goes ahead: the marker only lets the next run say why
-        _error("idlestop", outcome="nomark", reason=e.strerror or type(e).__name__)
-    try:
-        proc = subprocess.Popen(
-            [_command_python(), str(HERE / "facilitator"), "stop"], cwd=str(CLONE),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, env={**os.environ, "FACILITATOR_UPDATE_FROM_BOARD": "1",
-                                 IDLE_STOP_VARIABLE: "1"})
-    except OSError as e:
-        _error("idlestop", outcome="notstarted", reason=e.strerror or type(e).__name__)
-        _idle_rearm()
-        return
-    threading.Thread(target=_idle_stop_ended, args=(proc,), name="idle-stop", daemon=True).start()
-
-
-def _idle_stop_ended(proc) -> None:
-    """Wait for the stop this board started. One that reached this server
-    has set the stop before it ends; one that ends with IDLE_HELD was held by
-    the app; one that ends with the board still running failed. Either way it
-    is written down and the three days start again."""
-    code = proc.wait()
-    if _STOPPING.is_set():
-        return
-    if code == IDLE_HELD:
-        # the app runs, so the stop stopped nothing; quitting is the person's
-        _info("idlestop", outcome="held")
-    else:
-        _error("idlestop", outcome="failed", code=code)
-    _idle_rearm()
-
-
-def _idle_rearm() -> None:
-    """The stop did not happen: no marker is left for the next run, and the
-    three days start again rather than the stop being tried every second."""
-    global _last_active, _idle_stopping
-    try:
-        IDLE_STOP_MARK.unlink(missing_ok=True)
-    except OSError:
-        pass
-    _last_active = time.time()
-    _idle_stopping = False
-
-
 def _get_state(q: Query, _):
     with _lock:
-        # a page reading the board is activity for the idle stop; an agent's
-        # reading (its listen reads /state before each /wait) is not
-        if not q.agent:
-            _active()
         # the board clock runs these every second; a reading runs them as
         # well, so it never answers a hand-off or a green a moment past due
         _sweep_clocks()
@@ -7557,10 +7389,6 @@ def _get_phone_state(q: Query, _):
     except ValueError:
         return 400, {"error": "bad revision"}
     ops = [op for op in q.one("ops").split(",") if op][:OP_ASK_MAX]
-    # the phone reading the board is activity for the idle stop, as the Mac
-    # board's reading is
-    if not q.agent:
-        _active()
     # the reading is made under the lock as one transaction, as a stateful
     # route's always is; compressing it, the longest step on a whole board,
     # waits until the lock is let go
@@ -10286,10 +10114,7 @@ def _post_send(q: Query, text: str):
 # repeat whose last post is still unanswered (still in the card's reminder
 # queue, which the reply that answers the claim holding it empties) does not
 # post again: that time is skipped and counted, and the next post says how
-# many were. Going off is a save like any send, so it is activity for the idle
-# stop and the agent handed the post finds the board up. While any card on the
-# board holds a schedule still to post and not paused, the board does not stop
-# itself after its three unused days (_reminder_waiting).
+# many were.
 #
 # Repeats ("every"): the board's words, "N minutes", "N hours" (at least
 # SCHEDULE_SHORTEST apart), "N days" and "N days at 9:00 AM", "day at 9:00 AM",
@@ -10468,7 +10293,7 @@ def _sched_rebase(s: dict, zone) -> bool:
 
 def _schedules_follow(zone) -> bool:
     """Every schedule on the board moved to the person's zone (_sched_rebase),
-    saved when any moved; not activity for the idle stop. Run by the board's
+    saved when any moved. Run by the board's
     look, by POST /timezone and by each schedule route before it works one
     out, so a change of zone from anywhere is followed. Callers hold _lock."""
     moved = 0
@@ -10476,7 +10301,7 @@ def _schedules_follow(zone) -> bool:
         for s in _card_schedules(card):
             moved += _sched_rebase(s, zone)
     if moved:
-        _save(active=False)
+        _save()
         _info("schedule", outcome="rezoned", count=moved)
     return bool(moved)
 
@@ -12002,7 +11827,6 @@ def _reminder_deliver(box: dict, s: dict, line: str, meta: dict, now: float,
              details={**meta, "line": line, "mid": mid})
     if ends:
         _history("ended", ends, box, s, actor=ended_by, ts=now)
-    # activity for the idle stop, like any send: the agent handed it finds the board up
     _save()
 
 
@@ -12042,8 +11866,7 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
             _history("fired", "missed", box, s, ts=now, count=over, after=_sched_iso(due, _sched_tz(s)))
         if nxt is None:
             _history("ended", "ran out", box, s, ts=now)
-        # the board's own clock with nobody there: not activity for the idle stop
-        _save(active=False)
+        _save()
         _info("schedule", bid, outcome="skipped", id=sid, ended=nxt is None or None)
         return False
     skipped, missed, nxt, over = _sched_int(s, "skipping"), _sched_int(s, "missing"), None, 0
@@ -12179,8 +12002,7 @@ def _post_timezone(q: Query, text: str):
 # "after": the card whose work it waits on, "latest": a date and time}. It is
 # kept with the card's schedules (kind "after"), so it is listed, counted
 # toward their limits, paused, resumed, edited and cancelled as a reminder is,
-# its latest time follows the person's zone as a reminder's time does, and it
-# keeps the board up past its idle stop for as long as it waits.
+# and its latest time follows the person's zone as a reminder's time does.
 #
 # It fires on a mark, not on a card's state or on git: closing a card says
 # nothing about whether its work is finished, and a branch can carry other
@@ -16373,9 +16195,6 @@ class EventsRoute:
             await _plain(503, {"error": "too many pages listening"}, retry_after=5)(scope, receive, send)
             return
         _streams_open += 1
-        # a page's line opening is activity for the idle stop, and the board
-        # clock counts it again every pass while it stays open (_idle_tick)
-        _active()
         gone = asyncio.Event()
         watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
         try:
@@ -17473,7 +17292,7 @@ def _tailnet_status():
 
 
 def main() -> None:
-    global _remote, _door, _last_active
+    global _remote, _door
     _quiet_uvicorn()
     _warn_legacy_config()
 
@@ -17569,17 +17388,7 @@ def main() -> None:
         threading.Thread(target=_update_clock, name="update-check", daemon=True).start()
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
-        # the idle stop, for a board the app does not run: a start
-        # is a fresh three days, and the marker of an earlier idle stop goes,
-        # since `facilitator run` has read it before it starts the board
-        _last_active = time.time()
-        try:
-            IDLE_STOP_MARK.unlink(missing_ok=True)
-        except OSError:
-            pass
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
-        # the schedules' thread, after the idle stop's timer has started: what it posts
-        # is activity, like any send, and a schedule still to post keeps the board up
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()

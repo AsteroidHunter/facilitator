@@ -23,7 +23,6 @@ hands and the Mac's time zone fixed.
   save      a save that fails posts nothing and leaves the schedule due
   bin       a card in the Bin keeps its schedules and posts nothing; a restore
             has them due again; a card deleted for good takes them along
-  idle      a post is activity for the idle stop, and a waiting reminder keeps the board up
   lanes     a page is refused; through the agent door a key works only its own
             lane's cards
   damaged   a schedule record that is not well formed is left alone and does
@@ -803,48 +802,6 @@ class Bin(Base):
         self.assertNotIn("Gone with the card", S.STATE_PATH.read_text())
 
 
-class Idle(Base):
-    def test_a_post_is_activity_for_the_idle_stop(self):
-        self.schedule({"text": "Quiet", "every": "1 hour"})
-        S._last_active = 1000.0
-        try:
-            self.later(HOUR)
-            self.assertEqual(self.tick(), 1)
-            self.assertGreater(S._last_active, 1000.0, "the agent reading the reminder finds the board stopped")
-        finally:
-            S._last_active = None
-
-    def test_a_board_that_has_not_started_its_timer_is_left_so(self):
-        S._last_active = None
-        self.schedule({"text": "Quiet", "every": "1 hour"})
-        self.later(HOUR)
-        self.tick()
-        self.assertIsNone(S._last_active)
-
-    def test_setting_one_is_activity(self):
-        S._last_active = 1000.0
-        try:
-            self.schedule({"text": "An agent at work", "every": "1 hour"})
-            self.assertGreater(S._last_active, 1000.0)
-        finally:
-            S._last_active = None
-
-    def test_a_waiting_reminder_keeps_the_board_up_past_three_days(self):
-        self.schedule({"text": "Later", "every": "1 hour"})
-        started = []
-        try:
-            with mock.patch.object(S, "_idle_stop", lambda: started.append(1)):
-                S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
-                S._idle_tick()
-                self.assertEqual(started, [], "the board stopped itself with a reminder waiting")
-                self.agent("POST", "/schedule/cancel", f"id={self.listed()[0]['id']}&box=m1")
-                S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
-                S._idle_tick()
-                self.assertEqual(started, [1], "with none waiting, the three days are as they were")
-        finally:
-            S._last_active = None
-
-
 class Lanes(Base):
     def setUp(self):
         super().setUp()
@@ -992,17 +949,12 @@ class PileUp(Base):
         self.later(HOUR)
         self.assertEqual(self.tick(), 0)
 
-    def test_a_skip_is_saved_and_is_not_activity(self):
+    def test_a_skip_is_saved(self):
         self.schedule({"text": "Ping", "every": "1 hour"})
         self.later(HOUR)
         self.tick()
-        S._last_active = 1000.0
-        try:
-            self.later(HOUR)
-            self.assertEqual(self.tick(), 0)
-            self.assertEqual(S._last_active, 1000.0)
-        finally:
-            S._last_active = None
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
         self.assertEqual(self.saved_card()["schedules"][0]["skipped"], 1)
 
 
@@ -1404,7 +1356,6 @@ class PauseEdit(Base):
         self.assertTrue(self.saved_card()["schedules"][0]["paused"])
         self.later(3 * HOUR + 30 * MINUTE)
         self.assertEqual(self.tick(), 0)
-        self.assertFalse(S._reminder_waiting(), "a paused reminder kept the board up")
         status, said = self.agent("POST", "/schedule/resume", f"id={sid}&box=m1")
         self.assertEqual((status, said["paused"], said["next"]), (200, False, self.iso(local(2026, 11, 3, 14, 0))))
         self.assertEqual(self.tick(), 0, "a time from while it was paused posted")
@@ -1901,25 +1852,22 @@ class Snooze(Zoned):
         self.tick()
         self.assertIn("snoozed from Tue Nov 3, 10:30 AM MST", self.said()[-1])
 
-    def test_a_once_reminder_is_kept_again_for_its_snooze_and_keeps_the_board_up(self):
+    def test_a_once_reminder_is_kept_again_for_its_snooze(self):
         sid = self.schedule({"text": "Call back", "at": "2026-11-03T10:30"})[1]["id"]
         self.later(30 * MINUTE)
         self.tick()
         self.assertEqual(self.listed(), [])
-        self.assertFalse(S._reminder_waiting())
         status, said = self.snooze(sid, {"until": "2026-11-03T15:00"})
         self.assertEqual((status, said["next"], said["snooze"]["at"]), (200, None, self.iso(local(2026, 11, 3, 15, 0))))
         row = self.listed()[0]
         self.assertEqual((row["id"], row["text"], row["once"], row["snooze"]["at"]),
                          (sid, "Call back", True, self.iso(local(2026, 11, 3, 15, 0))))
-        self.assertTrue(S._reminder_waiting(), "a snooze did not keep the board up")
         self.answer()
         self.now = local(2026, 11, 3, 15, 0)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.said()[0], f"Reminder {sid}, due Tue Nov 3, 3:00 PM MST, snoozed from "
                                                              "Tue Nov 3, 10:30 AM MST. It does not repeat.\n\nCall back")
         self.assertEqual(self.listed(), [])
-        self.assertFalse(S._reminder_waiting())
 
     def test_a_repeats_last_post_snoozed_says_its_repeat_has_ended(self):
         sid = self.schedule({"text": "Twice", "every": "1 hour", "count": 1})[1]["id"]

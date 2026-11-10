@@ -5,9 +5,9 @@ install the tools.
   mac_tools   git is missing and the Python is the folder's own while
               xcode-select -p fails; both are found as before while it passes;
               a git or python3 outside the stand-ins' folder is always used
-  server      the daily update look, the worktree listing and the commands the
-              board starts (the Update button, the three-day stop) run nothing
-              of the stand-ins' and start the folder's own Python
+  server      the daily update look, the worktree listing and the command the
+              board starts (the Update button) run nothing of the stand-ins'
+              and start the folder's own Python
 
 The stand-ins here are files in a temporary folder that the variable
 FACILITATOR_MAC_STUB_DIR names: each git or python3 there only writes a marker
@@ -162,22 +162,6 @@ class Server(Stand):
 
     def test_the_commands_the_board_starts_run_on_the_folders_own_python(self):
         self.assertEqual(S._command_python(), str(self.venv))
-        started = []
-
-        class Child:
-            def __init__(self, argv, **kw):
-                started.append(argv)
-
-            def poll(self):
-                return None
-
-            def wait(self):
-                return 0
-
-        with mock.patch.object(S.subprocess, "Popen", Child), mock.patch.object(S, "_idle_stop_ended", lambda proc: None), \
-                mock.patch.object(S, "_info", lambda *a, **k: None), mock.patch.object(S, "IDLE_STOP_MARK", self.root / "idle"):
-            S._idle_stop()
-        self.assertEqual(started[0][:3], [str(self.venv), str(S.HERE / "facilitator"), "stop"])
         self.assertEqual(self.ran(), [])
 
 

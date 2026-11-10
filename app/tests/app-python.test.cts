@@ -302,7 +302,6 @@ const STARTS = String.raw`
 cli.ensure_uv = lambda quiet=False: (EVENTS.append("ensure_uv"), UV)[1]
 cli.load_config = lambda: {"port": 9100}
 cli.check_lanes = lambda cfg: None
-cli.idle_stop_note = lambda: None
 APP = {"installed": True, "running": True, "bundle": "/fake/Facilitator.app"}
 cli.desktop_app = lambda: APP
 cli.bring_in_new_copy = lambda app, port, dry: (EVENTS.append("app copy"), app)[1]

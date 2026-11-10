@@ -271,26 +271,6 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: not _alive(pid), 10))
         self.assertFalse(self.cli.stop_operator())
 
-    def test_5_the_boards_own_idle_stop_ends_the_operator(self):
-        self.board.stop()
-        self.assertTrue(self.cli.start_operator(self.board.port))
-        pid = self.operator_pid()
-        self.assertTrue(pid and _alive(pid))
-        os.environ["FACILITATOR_UPDATE_FROM_BOARD"] = "1"
-        try:
-            idle = load_cli(self.board.outer)
-        finally:
-            os.environ.pop("FACILITATOR_UPDATE_FROM_BOARD", None)
-        self.assertTrue(idle.FROM_BOARD)
-        import contextlib
-        import io
-        said = io.StringIO()
-        with contextlib.redirect_stdout(said):
-            idle.stop_directly(idle.load_config(), ["stop"])
-        self.assertTrue(until(lambda: not _alive(pid), 10), "the idle stop left the operator running")
-        self.assertNotIn("keeps your agents running", said.getvalue())
-        self.board.start()
-
     def test_6_an_operator_of_an_earlier_version_is_replaced_by_the_next_start(self):
         self.cli.stop_operator()
         self.cli.operator_set_up(self.board.port)

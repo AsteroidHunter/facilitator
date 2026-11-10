@@ -770,21 +770,6 @@ test("the phone link is mentioned last", async () => {
   assert.equal(kinds(run.events).at(-1), "bridge_note");
 });
 
-// TEMPORARY, with the three-day timer it serves (server.py, the idle stop): the
-// stop the board starts itself after three days unused carries the from-board
-// mark, and is the same stop with the phone-link note left out
-test("the stop the board starts after three days unused leaves out the note", async () => {
-  const run = await stop({ bridge: "NOTE" }, ["stop"],
-                         { env: { FACILITATOR_UPDATE_FROM_BOARD: "1" } });
-  assert.equal(run.ok, true, run.stderr);
-  assert.deepEqual(run.said, ["Board stopped."]);
-  assert.deepEqual(sentTo(run.events), [[4242, TERM]], "the stop sent something other than one SIGTERM");
-  assert.ok(run.events.some((e, i) => e[0] === "listener_pids" && e[1] === port + 1
-    && i > run.events.findIndex(x => x[0] === "kill" && x[2] === TERM)), "the phone's port was not read");
-  assert.equal(askedChrome(run.events), false, "Chrome was asked");
-  assert.equal(kinds(run.events).includes("bridge_note"), false, "the phone link was looked at for a note");
-});
-
 // --- side effects: the phone link, saved files, anything started ---------------
 
 test("the phone link is read through Tailscale's status commands only and left on", async () => {

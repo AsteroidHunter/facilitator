@@ -20,9 +20,7 @@
       or when it already was; when it cannot (Tailscale not connected, say) it
       prints one line saying the phone link is off and why, and the board is
       up all the same. With no password set it does nothing about the bridge.
-      When the board stopped itself after three days unused, run says so
-      first, in one line, once (see stop below). It never touches a lane or
-      an agent; a lane's tmux, instruction and prompt in run.config.json,
+      It never touches a lane or an agent; a lane's tmux, instruction and prompt in run.config.json,
       left from older versions, are not read.
       --dry-run says what it would do, the bridge step included, and does
       nothing.
@@ -61,15 +59,9 @@
       that leaves the server running leaves the bridge as it is. With no
       password set it only notes an active bridge. Touches no lane, no tmux
       session and no saved file. --dry-run says what it would do and does
-      nothing. The board also starts this command itself after three days
-      with no activity, with the from-board mark, and that stop prints
-      nothing anyone reads; the next run or status says
-      "The board stopped itself after three days unused." once. While the
-      Facilitator app runs the board, it never stops itself: quitting the
-      app is how it stops.
+      nothing.
   facilitator status
-      one-line board state, saying when the Facilitator app runs it; on a
-      board that is down after stopping itself, the line saying so first, once
+      one-line board state, saying when the Facilitator app runs it
   facilitator app install
       build the Facilitator Mac app from this checkout's desktop/electron and
       put it in ~/Applications; facilitator run opens it from then on. The app
@@ -266,17 +258,9 @@ LOG_KEEP = 30   # dated bridge files kept, oldest deleted
 # set by the board on an update it starts when the person says yes to its
 # pop-up (server.py, the update): the update then writes the stage it has
 # reached on lines of their own for the page's progress bar, and its restart
-# opens the app only as cmd_restart says. The board sets it too on the stop
-# it starts after three days unused (server.py, the idle stop)
+# opens the app only as cmd_restart says
 FROM_BOARD_VARIABLE = "FACILITATOR_UPDATE_FROM_BOARD"
 FROM_BOARD = os.environ.get(FROM_BOARD_VARIABLE) == "1"
-# the idle mark: set beside the from-board mark on the stop the board starts
-# after three days unused. While the app runs, that stop stops nothing and
-# exits IDLE_HELD (server.py, the idle stop, reads the status and starts the
-# three days again); a board no app holds is stopped as before
-IDLE_STOP_VARIABLE = "FACILITATOR_IDLE_STOP"
-IDLE_STOP = os.environ.get(IDLE_STOP_VARIABLE) == "1"
-IDLE_HELD = 75
 TAILSCALE_STATUS_TIMEOUT = 30
 TAILSCALE_CHANGE_TIMEOUT = 120
 # how long run waits for Tailscale's first answer before it leaves the phone
@@ -714,7 +698,7 @@ def start_server():
     because the server writes its own dated file and that file is the only
     place its output belongs. The mark of an update the board started stays
     with that update and is not handed to the board it starts."""
-    env = {k: v for k, v in os.environ.items() if k not in (FROM_BOARD_VARIABLE, IDLE_STOP_VARIABLE)}
+    env = {k: v for k, v in os.environ.items() if k != FROM_BOARD_VARIABLE}
     return subprocess.Popen([server_python(), str(HERE / "server.py")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True, env=env)
@@ -2077,27 +2061,6 @@ def new_window_pass(drop=None):
     return value
 
 
-# --- the idle stop: a board the Facilitator app does not run -----------------
-# The board stops itself after three days with no activity (server.py, the
-# idle stop) and writes this marker before it starts the stop; run and status
-# say so once and take it away, and every start of the board takes away one
-# still there. While the app runs the board, cmd_stop holds that stop
-# (IDLE_HELD): quitting the app is how the board stops.
-IDLE_STOP_MARK = DATA / "idle-stop.json"
-IDLE_STOP_LINE = "The board stopped itself after three days unused."
-
-
-def idle_stop_note():
-    """The line saying the board stopped itself, when it did, and never twice:
-    the marker is taken away as it is read, and one that cannot be taken away
-    is not said, since it would then be said every time."""
-    try:
-        IDLE_STOP_MARK.unlink()
-    except OSError:
-        return None
-    return IDLE_STOP_LINE
-
-
 def cmd_run(args):
     """The app, or the server, and nothing about any lane or agent. A real run says
     the board is up and, with no app installed, how to install it, since only
@@ -2105,16 +2068,10 @@ def cmd_run(args):
     board that had to move to a free pair gets one line more saying so, and
     the phone's link is pointed at the new pair with it. On a checkout with a
     phone password the link is then left on, silently when it is, and in one
-    line when it cannot be. A board that stopped itself after three days
-    unused is said first, once, before the board starts."""
+    line when it cannot be."""
     cfg = load_config()
     check_lanes(cfg)
     dry = "--dry-run" in args
-    if not dry:
-        # read before the board starts, since a start takes the marker away
-        said = idle_stop_note()
-        if said:
-            print(said)
     # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
     # onto APP_PYTHON before anything starts the board on it; one a running
     # board is on is left to restart
@@ -2387,9 +2344,7 @@ def cmd_stop(args):
     """End this board's server, through the app while it runs. Nothing here
     touches a lane, a tmux session or a saved file. On a checkout with a phone
     password the phone link is taken off last, once the server is gone, and
-    left alone when the stop was refused. The stop the board starts itself
-    after three days unused, with the from-board mark, leaves out the
-    phone-link note, which nobody would read. Unknown words are refused rather
+    left alone when the stop was refused. Unknown words are refused rather
     than ignored."""
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
@@ -2400,8 +2355,6 @@ def cmd_stop(args):
     # app's own terminal that would end the very shell, so it says how instead
     app = desktop_app()
     if app["running"]:
-        if IDLE_STOP and FROM_BOARD:
-            sys.exit(IDLE_HELD)
         if os.environ.get("TERM_PROGRAM") == "Facilitator":
             sys.exit("This is Facilitator's own terminal: quit Facilitator (Command + Q) to stop the board.")
         if "--dry-run" in args:
@@ -2467,16 +2420,14 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    # the board's own idle stop ends it too, since only facilitator run brings that
-    # board back, and run starts it again; nobody reads that stop's output
-    if stop_operator() and not FROM_BOARD:
+    if stop_operator():
         print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
         said = follow_bridge("off", port)
         if said:
             print(said)
-    elif owner is not None and not FROM_BOARD:
+    elif owner is not None:
         try:
             note = bridge_note(port)
         except Exception:
@@ -2496,9 +2447,6 @@ def cmd_status():
     if st is REFUSED:
         sys.exit(f"server: {refused_line(cfg['port'])}")
     if st is None:
-        said = idle_stop_note()
-        if said:
-            print(said, flush=True)
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
         f"{ow}: " + ("attached" if st["listening"][ow]

@@ -26,7 +26,6 @@ demo's, the Mac in Phoenix.
             time tells it again; its time follows the person's zone
   manage    cancel, edit (text and latest only), pause and resume as a
             reminder; snoozing its still-waiting post is refused
-  idle      a waiting follow-up, told or not, keeps the board up
   deleted   the card it waits on deleted for good, from the Bin or as an
             empty card, posts that it was deleted; in the Bin it waits
   lanes     a server's agent waits on and marks its own lane's cards only; an
@@ -431,26 +430,6 @@ class Manage(Base):
         row = self.listed()[0]
         self.assertEqual((row["id"], row["text"], row["once"], row["snooze"]["at"]),
                          (sid, "Start the dots build", True, self.iso(self.now + HOUR)))
-
-
-class Idle(Base):
-    def test_a_waiting_follow_up_keeps_the_board_up_told_or_not(self):
-        sid = self.follow()[1]["id"]
-        started = []
-        try:
-            with mock.patch.object(S, "_idle_stop", lambda: started.append(1)):
-                for _ in range(2):
-                    S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
-                    S._idle_tick()
-                    self.assertEqual(started, [])
-                    self.now = ts.local(2026, 11, 10, 17, 0)
-                    self.tick()
-                self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")
-                S._last_active = time.time() - S.IDLE_STOP_AFTER - 1
-                S._idle_tick()
-                self.assertEqual(started, [1])
-        finally:
-            S._last_active = None
 
 
 class Deleted(Base):

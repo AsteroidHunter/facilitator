@@ -378,8 +378,8 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   assert.ok(!/fetch\(/.test(fs.readFileSync(path.join(SHARED_TERMINAL, "terminal.js"), "utf8")));
   // the board's server has no terminal route, and since the board this branch last
   // took in nothing under app/ changed but the command (which goes through the app
-  // that owns the board), its runbook, their tests, the assets' note on running them and the installer's library (which no longer checks for Chrome), and the server only
-  // in its idle stop (the Electron port plan's D5: held while the app runs; never a terminal route). the pages
+  // that owns the board), its runbook, their tests, the assets' note on running them and the installer's library (which no longer checks for Chrome), and the server
+  // (never a terminal route). the pages
   // and their scripts change only as the outputs of their TypeScript sources
   // (app/ts, named in tools/typescript/manifest.json, which the build holds equal),
   // and the pages' web fonts are plain files under app/fonts

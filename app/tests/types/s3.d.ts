@@ -11,7 +11,7 @@ type ServerCopyNetServer = import("node:net").Server;
 interface ServerCopyBoundHttpServer extends ServerCopyHttpServer {
   address(): import("node:net").AddressInfo;
 }
-// the same for a tcp server (data-move's port pair, idle-stop's freePort)
+// the same for a tcp server (data-move's port pair)
 interface ServerCopyBoundNetServer extends ServerCopyNetServer {
   address(): import("node:net").AddressInfo;
 }
@@ -163,14 +163,6 @@ interface CurseWordsRoutesSaved {
 // /search's answer (card_search.py), with the field of each result curse-words reads
 interface CurseWordsRoutesSearch {
   results: { card: string }[];
-}
-
-// ---- idle-stop.test.cts -------------------------------------------------------------
-
-// a sandbox board of idle-stop's board(): the sandbox, and the file its fake osascript
-// writes each call to, which board() adds once the sandbox is made
-interface IdleStopPlace extends BoardSandbox {
-  osascript?: string;
 }
 
 // ---- desk-lean-reads.test.cts -------------------------------------------------------
