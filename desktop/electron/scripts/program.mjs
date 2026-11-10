@@ -4,7 +4,8 @@
 // whether the board folder holds this version and check a copy file by file. the
 // folder is the shape of a cloned board without data/: no tests, no TypeScript
 // sources, nothing the board writes. apart from build.mjs, which runs a build as soon
-// as it is loaded, so the unit tests can read the filter
+// as it is loaded, so the unit tests can read the filter. Facilitator Uno's copy
+// (uno-program.mjs) lists the program with the same programManifest
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -44,24 +45,48 @@ function sha256(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-// the program copied from the checkout into dest, modes kept, and dest/program.json:
-// {"layout": "app", "version": ..., "files": {path: sha256}}
-export function stageProgram(root, dest, version) {
-  const files = programFiles(root);
+// the board's version in a checkout: the label on its home page (app/index.html), as
+// the build reads it
+export function boardVersion(root) {
+  const label = /id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)</.exec(
+    fs.readFileSync(path.join(root, "app", "index.html"), "utf8"));
+  if (!label) throw new Error("app/index.html carries no version label");
+  return label[1];
+}
+
+// the checkout's program as program.json lists it, {"layout": "app", "version": ...,
+// "files": {path: sha256}}, each file hashed as it is in the checkout; copies and
+// writes nothing
+export function programManifest(root, version, files = programFiles(root)) {
   if (!files.length) throw new Error("git lists no program files in " + root);
-  fs.rmSync(dest, { recursive: true, force: true });
-  const manifest = {};
-  for (const { rel, executable } of files) {
+  const listed = {};
+  for (const { rel } of files) {
     const from = path.join(root, rel);
     if (!fs.existsSync(from)) throw new Error(`git tracks ${rel}, which is not in the checkout`);
-    const bytes = fs.readFileSync(from);
+    listed[rel] = sha256(fs.readFileSync(from));
+  }
+  return { layout: "app", version, files: listed };
+}
+
+// program.json's text, as the build writes it and the app reads it
+export function manifestText(manifest) {
+  return JSON.stringify(manifest, null, 2) + "\n";
+}
+
+// the program copied from the checkout into dest, modes kept, and dest/program.json,
+// the program's manifest; a file that changed after it was listed stops the copy
+export function stageProgram(root, dest, version) {
+  const files = programFiles(root);
+  const manifest = programManifest(root, version, files);
+  fs.rmSync(dest, { recursive: true, force: true });
+  for (const { rel, executable } of files) {
+    const bytes = fs.readFileSync(path.join(root, rel));
+    if (sha256(bytes) !== manifest.files[rel]) throw new Error(`${rel} changed while the program was staged`);
     const to = path.join(dest, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.writeFileSync(to, bytes, { mode: executable ? 0o755 : 0o644 });
     fs.chmodSync(to, executable ? 0o755 : 0o644);
-    manifest[rel] = sha256(bytes);
   }
-  fs.writeFileSync(path.join(dest, "program.json"),
-                   JSON.stringify({ layout: "app", version, files: manifest }, null, 2) + "\n");
+  fs.writeFileSync(path.join(dest, "program.json"), manifestText(manifest));
   return { files: files.length, executable: files.filter(file => file.executable).length };
 }
