@@ -22,8 +22,9 @@ answered by the gate, or refused.
             the link's poll needs the server's key, and an agent's key or none
             is 401
   operator  the key the server's operator joins for reaches the routes marked
-            as the operator's, lets its lane's claim go and reads its lane's
-            cards, which the gate answers itself
+            as the operator's, lets its lane's claim go, says its agent is
+            writing on its lane's card, and reads its lane's cards, which the
+            gate answers itself
   seal      the operator's poll and join prove themselves with its operator key
             over a challenge good once, for its own server alone, and never
             with the server's key as a bearer; every answer to a call that
@@ -272,6 +273,9 @@ class Gate(unittest.TestCase):
         # it lets its lane's claim go, by the card, and reads its lane's cards, which the gate answers itself
         self.assertTrue(self.reached("POST", "/release", "box=m5", key=said["key"]))
         self.assertEqual(call(self.gate, "POST", "/release", "box=m1", key=said["key"])[0], 403)
+        # and says its agent is writing on its lane's card, by the card, as this Mac's operator does
+        self.assertTrue(self.reached("POST", "/agent-typing", "box=m5", key=said["key"]))
+        self.assertEqual(call(self.gate, "POST", "/agent-typing", "box=m1", key=said["key"])[0], 403)
         before = len(self.routes.scopes)
         asked = []
         reading = staticmethod(lambda lane: asked.append(lane) or {"busy": {lane: None}, "boxes": []})

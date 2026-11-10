@@ -33,6 +33,11 @@ card is read from the board's state (GET /state), since /fresh would hand over
 words that came meanwhile and the reply would answer them unseen. Words that
 came wait on the card, and the board hands the card out again for them.
 
+While the words of the agent's message come in, the lane says so on the card
+it is writing for (typing, POST /agent-typing), and the board shows three dots
+under the person's last message there until the words stop or the reply lands.
+The board's no, or no answer, changes nothing else.
+
 A claim is never left held. Nothing is posted for a turn that wrote nothing,
 nor for a reply the board kept refusing: the lane's claim on the card is let go
 with nothing posted (release, POST /release, naming the claim's receipt), so
@@ -115,6 +120,7 @@ import urllib.parse
 from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
+TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 # a reminder's fields that are not among its details: the mark, its words and its
@@ -698,6 +704,17 @@ def release(board, card, claim=None):
         problem = said.get("error") if isinstance(said, dict) else None
         raise Refused("the board did not let the claim go: %s" % (problem or status))
     return True
+
+
+def typing(board, card, timeout=TYPING_TIMEOUT):
+    """Tell the board the agent's words are coming in for the card now (POST
+    /agent-typing), which shows three dots under the person's last message
+    there for a moment. True when the board took it; False when it did not:
+    the lane holds no claim on the card (its reply has landed), or a board
+    older than this operator does not know the call. Raises BoardError when the
+    board cannot be reached, or its answer cannot be checked as the board's."""
+    status, said = board.call("POST", "/agent-typing", {"box": card}, timeout=timeout)
+    return status == 200 and _ok(said)
 
 
 def _line(board, card, text):

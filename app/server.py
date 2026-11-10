@@ -1432,6 +1432,16 @@ Endpoints:
                                false) when the lane holds no claim on the card,
                                or not that one. Agents only; the agent door
                                does not let it through. {"ok": true}
+  POST /agent-typing?box=ID -> the lane's agent is writing words on the card
+                               it holds: the operator says so while the words
+                               of the agent's message come in, at most once a
+                               second, and the readings name the card
+                               (agentTyping) until AGENT_TYPING_HOLD passes
+                               with no word more, which the pages draw as
+                               three dots under the person's last message.
+                               Nothing is saved. 409 (held false) when the
+                               lane holds no claim on the card. Agents only.
+                               {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -3047,6 +3057,14 @@ _keepers: dict = {}
 _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
+# the card each lane's agent is writing words on, and when the operator last said
+# so (POST /agent-typing): {lane: (card, epoch seconds)}, runtime only. The readings
+# name the card for AGENT_TYPING_HOLD after that, while the lane still holds it
+# under the same claim (_agent_typing_reading). The operator says it at most once a
+# second while the words come (lanes.py, TYPING_EVERY), so the hold rides over the
+# gaps between its calls and runs out soon after the last word
+_agent_typing: dict = {}
+AGENT_TYPING_HOLD = 2.0
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -3070,8 +3088,8 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "owner", "/fresh": "owner", "/unread": "owner", "/create": "owner",
-    "/reply": "box", "/release": "box", "/working": "box", "/ping": "box", "/title": "box", "/testing": "box",
-    "/park": "box", "/props": "box", "/context": "box", "/link": "from",
+    "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/testing": "box", "/park": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
@@ -6641,7 +6659,24 @@ def _live_section() -> dict:
         } for ow in OWNERS},
         # each server's link, on every reading: it moves without the revision
         "remote": _remote_reading(),
+        # and the card each lane's agent is writing words on, which moves without it too
+        "agentTyping": _agent_typing_reading(),
     }
+
+
+def _agent_typing_reading() -> dict:
+    """{lane: card} for each lane whose agent is writing words on the card it
+    holds: the operator said so (POST /agent-typing) less than AGENT_TYPING_HOLD
+    ago, under the claim the lane holds now. A card the reply has landed on is
+    held no longer, so the dots go with the reply. Callers hold _lock."""
+    now = time.time()
+    out = {}
+    for ow, (bid, at) in list(_agent_typing.items()):
+        if now - at >= AGENT_TYPING_HOLD:
+            del _agent_typing[ow]
+        elif _state["busy"].get(ow) == bid and at >= _state["busy_ts"].get(ow, 0.0):
+            out[ow] = bid
+    return out
 
 
 def _remote_reading() -> dict:
@@ -6928,6 +6963,9 @@ def _ui_state() -> dict:
         # the board's own line; absent once the check has found no old rule
         **({"phoneOff": _serve_hold} if _serve_hold is not None else {}),
         "busy": st["busy"],
+        # the card each lane's agent is writing words on now, {lane: card}: the
+        # pages draw three dots under the person's last message there
+        "agentTyping": _agent_typing_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7244,13 +7282,15 @@ _quiet = ""          # the mark as the board clock last worked it out
 def _quiet_fields() -> dict:
     """What the readings carry that moves with no save, as they carry it:
     who is listening, each lane's agent (its name, alive and off the
-    record), each server's link, what is off while Serve is held, the update,
-    the onboarding, the settings' own revision and the version a phone
-    reloads onto. Callers hold _lock."""
+    record), each server's link, the card each lane's agent is writing words
+    on, what is off while Serve is held, the update, the onboarding, the
+    settings' own revision and the version a phone reloads onto. Callers hold
+    _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
         "remote": _remote_reading(),
+        "agentTyping": _agent_typing_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "onboarding": _profile_needed(),
@@ -7269,8 +7309,16 @@ def _quiet_mark() -> str:
 def _board_tick() -> None:
     """One pass of the board clock: the three clocks, then the mark, rung
     when it moved. Callers hold _lock."""
-    global _quiet
     _sweep_clocks()
+    _ring_quiet()
+
+
+def _ring_quiet() -> None:
+    """The mark worked out again, and rung when it moved: the board clock's
+    own last step, and a route's that moves a field the mark covers, so the
+    pages hear of it now rather than at the clock's next pass. Callers hold
+    _lock."""
+    global _quiet
     mark = _quiet_mark()
     if mark != _quiet:
         _quiet = mark
@@ -12670,6 +12718,31 @@ def _post_release(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _post_agent_typing(q: Query, text: str):
+    """The lane's agent is writing words on the card it holds: the operator
+    says so while the words of the agent's message come in, at most once a
+    second (lanes.py), and the readings name the card (agentTyping) until
+    AGENT_TYPING_HOLD passes with no word more (_agent_typing_reading), which
+    the Mac board and the phone draw as three dots under the person's last
+    message. The pages hear of it at once (_ring_quiet). Nothing is saved, and
+    the card's own state, its spinner and its green are not touched. 409 (held
+    false) when the lane holds no claim on the card, which is what an agent
+    still writing after its reply landed is told."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        ow = box.get("owner", "facilitator")
+        if _state["busy"].get(ow) != bid:
+            return 409, {"error": "the lane holds no claim on this card", "held": False}
+        _agent_typing[ow] = (bid, time.time())
+        _ring_quiet()
+        return 200, {"ok": True}
+
+
 def _post_note_removed(q: Query, text: str):
     # notes were removed 2026-10-19: a note released the claim and started a
     # green heartbeat of its own without answering, so a card could sit green
@@ -16476,6 +16549,7 @@ ROUTES = [
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
     Route("/release", _state_endpoint(_post_release, "text"), methods=["POST"]),
+    Route("/agent-typing", _state_endpoint(_post_agent_typing, "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
     Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),
