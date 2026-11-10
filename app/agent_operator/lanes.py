@@ -294,9 +294,13 @@ seconds while they come, on a thread of the agent's own, so the words are never
 held up. The board shows three dots under the person's last message on that
 card for a moment after each, and only while the lane holds the card; the
 agent's thinking and its tool calls show none. Nothing is posted or logged for
-it. The board's no (the agent answered the card itself and writes on) ends the
-telling for that hand-over, and a board that does not answer changes nothing
-else.
+it. Each call names the claim's receipt, so the board shows nothing for a
+call that comes after the reply landed, even once the card is claimed again;
+the call still waiting when the turn ends is dropped. The board's no (the
+agent answered the card itself and writes on) ends the telling for that
+hand-over; a board that does not know the call (older than this operator) is
+told nothing more by this agent; and a board that does not answer changes
+nothing else.
 
 In the Mac app, the app's agent host runs each agent's program, on the app's own
 Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
@@ -1213,6 +1217,9 @@ class Orchestrator:
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _finished(self, hand):
+        with self._typed_lock:
+            if self._typed is hand:
+                self._typed = None      # its words are over: a call still waiting for them is dropped
         with self._handed_lock:
             hand.finished = True
             self._open_hands.discard(hand)
@@ -1804,17 +1811,20 @@ class Orchestrator:
         self._typed_due.set()
 
     def _typing(self):
-        """Tell the board the card the agent's words are coming in for (POST
-        /agent-typing), at once when they start and then at most every
-        TYPING_EVERY seconds while they come, until the agent ends. The board
-        shows the dots for a moment after each (server.py, AGENT_TYPING_HOLD),
-        and only on a card the lane holds. Nothing is posted and no line goes
-        to the log for it. The board's no (the lane no longer holds the card:
-        the agent answered it itself and writes on in the same turn) ends the
-        telling for that hand-over, so the board is not asked again for words
-        it will not show; the card's next hand-over is told anew. An answer
-        that cannot be checked, or none, changes nothing: the next words try
-        again."""
+        """Tell the board the card the agent's words are coming in for, under
+        the hand-over's claim (POST /agent-typing, naming its receipt), at
+        once when they start and then at most every TYPING_EVERY seconds while
+        they come, until the agent ends. The board shows the dots for a moment
+        after each (server.py, AGENT_TYPING_HOLD), and only while that claim
+        is the lane's. Nothing is posted and no line goes to the log for it. A
+        hand-over whose turn has ended, or that holds no claim (a message with
+        no card's claim, after a restart), is told nothing. The board's no
+        (the lane no longer holds that claim: the agent answered the card
+        itself and writes on in the same turn) ends the telling for that
+        hand-over, so the board is not asked again for words it will not show;
+        the card's next hand-over is told anew. A board that does not know the
+        call is told nothing more by this agent. An answer that cannot be
+        checked, or none, changes nothing: the next words try again."""
         refused = None          # the hand-over the board said no for
         while not self.stopping.is_set():
             if not self._typed_due.wait(1):
@@ -1822,13 +1832,19 @@ class Orchestrator:
             self._typed_due.clear()
             with self._typed_lock:
                 hand, self._typed = self._typed, None
-            if hand is None or hand is refused or self.stopping.is_set():
+            if hand is None or hand is refused or not hand.open() or self.stopping.is_set():
+                continue
+            receipt = hand.claim.get("ack")
+            if not receipt:
                 continue
             try:
-                if not cards.typing(self.api, hand.card):
-                    refused = hand
+                took = cards.typing(self.api, hand.card, receipt)
             except cards.BoardError:
-                pass
+                took = True
+            if took is None:
+                return          # the board has no such call: none is made again for this agent
+            if not took:
+                refused = hand
             self.stopping.wait(TYPING_EVERY)
 
     # -- going off after a quiet time

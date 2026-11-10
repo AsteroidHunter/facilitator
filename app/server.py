@@ -1432,16 +1432,17 @@ Endpoints:
                                false) when the lane holds no claim on the card,
                                or not that one. Agents only; the agent door
                                does not let it through. {"ok": true}
-  POST /agent-typing?box=ID -> the lane's agent is writing words on the card
-                               it holds: the operator says so while the words
-                               of the agent's message come in, at most once a
-                               second, and the readings name the card
-                               (agentTyping) until AGENT_TYPING_HOLD passes
-                               with no word more, which the pages draw as
-                               three dots under the person's last message.
-                               Nothing is saved. 409 (held false) when the
-                               lane holds no claim on the card. Agents only.
-                               {"ok": true}
+  POST /agent-typing?box=ID&claim=ACK -> the lane's agent is writing words
+                               on the card it holds: the operator says so
+                               while the words of the agent's message come
+                               in, at most once a second, and the readings
+                               name the card (agentTyping) until
+                               AGENT_TYPING_HOLD passes with no word more,
+                               which the pages draw as three dots under the
+                               person's last message. claim is the claim's
+                               receipt, as on /release. Nothing is saved. 409
+                               (held false) when the lane holds no claim on the
+                               card, or not that one. Agents only. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -3057,12 +3058,13 @@ _keepers: dict = {}
 _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
-# the card each lane's agent is writing words on, and when the operator last said
-# so (POST /agent-typing): {lane: (card, epoch seconds)}, runtime only. The readings
-# name the card for AGENT_TYPING_HOLD after that, while the lane still holds it
-# under the same claim (_agent_typing_reading). The operator says it at most once a
-# second while the words come (lanes.py, TYPING_EVERY), so the hold rides over the
-# gaps between its calls and runs out soon after the last word
+# the card each lane's agent is writing words on, the receipt of the claim it was
+# said under, and when the operator last said so (POST /agent-typing): {lane: (card,
+# receipt, epoch seconds)}, runtime only. The readings name the card for
+# AGENT_TYPING_HOLD after that, while that claim is still the lane's
+# (_agent_typing_reading). The operator says it at most once a second while the
+# words come (lanes.py, TYPING_EVERY), so the hold rides over the gaps between its
+# calls and runs out soon after the last word
 _agent_typing: dict = {}
 AGENT_TYPING_HOLD = 2.0
 
@@ -6667,16 +6669,25 @@ def _live_section() -> dict:
 def _agent_typing_reading() -> dict:
     """{lane: card} for each lane whose agent is writing words on the card it
     holds: the operator said so (POST /agent-typing) less than AGENT_TYPING_HOLD
-    ago, under the claim the lane holds now. A card the reply has landed on is
-    held no longer, so the dots go with the reply. Callers hold _lock."""
+    ago, under the claim the lane holds now. The reply landing ends that claim,
+    so the dots go with the reply, and a claim made on the card after it has a
+    receipt of its own, so what was said under the last one shows nothing.
+    Callers hold _lock."""
     now = time.time()
     out = {}
-    for ow, (bid, at) in list(_agent_typing.items()):
+    for ow, (bid, claim, at) in list(_agent_typing.items()):
         if now - at >= AGENT_TYPING_HOLD:
             del _agent_typing[ow]
-        elif _state["busy"].get(ow) == bid and at >= _state["busy_ts"].get(ow, 0.0):
+        elif _held_under(ow, bid, claim):
             out[ow] = bid
     return out
+
+
+def _held_under(ow: str, bid: str, claim: str | None) -> bool:
+    """Whether the lane holds the card under the claim with this receipt.
+    Callers hold _lock."""
+    rec = (_state.get("ack") or {}).get(ow) or {}
+    return bool(claim) and _state["busy"].get(ow) == bid and rec.get("box") == bid and rec.get("token") == claim
 
 
 def _remote_reading() -> dict:
@@ -12725,20 +12736,23 @@ def _post_agent_typing(q: Query, text: str):
     AGENT_TYPING_HOLD passes with no word more (_agent_typing_reading), which
     the Mac board and the phone draw as three dots under the person's last
     message. The pages hear of it at once (_ring_quiet). Nothing is saved, and
-    the card's own state, its spinner and its green are not touched. 409 (held
-    false) when the lane holds no claim on the card, which is what an agent
-    still writing after its reply landed is told."""
+    the card's own state, its spinner and its green are not touched. claim is
+    the receipt of the claim the words are for, as on /release. 409 (held
+    false) when the lane holds no claim on the card, or not that one: what an
+    agent still writing after its reply landed is told, and what a call that
+    comes late, after the reply and a new claim on the card, is told."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
+    claim = q.one("claim")
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
         ow = box.get("owner", "facilitator")
-        if _state["busy"].get(ow) != bid:
-            return 409, {"error": "the lane holds no claim on this card", "held": False}
-        _agent_typing[ow] = (bid, time.time())
+        if not _held_under(ow, bid, claim):
+            return 409, {"error": "the lane holds no such claim on this card", "held": False}
+        _agent_typing[ow] = (bid, claim, time.time())
         _ring_quiet()
         return 200, {"ok": True}
 

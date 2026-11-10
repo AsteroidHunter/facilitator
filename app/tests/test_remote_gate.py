@@ -274,8 +274,8 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.reached("POST", "/release", "box=m5", key=said["key"]))
         self.assertEqual(call(self.gate, "POST", "/release", "box=m1", key=said["key"])[0], 403)
         # and says its agent is writing on its lane's card, by the card, as this Mac's operator does
-        self.assertTrue(self.reached("POST", "/agent-typing", "box=m5", key=said["key"]))
-        self.assertEqual(call(self.gate, "POST", "/agent-typing", "box=m1", key=said["key"])[0], 403)
+        self.assertTrue(self.reached("POST", "/agent-typing", "box=m5&claim=a1", key=said["key"]))
+        self.assertEqual(call(self.gate, "POST", "/agent-typing", "box=m1&claim=a1", key=said["key"])[0], 403)
         before = len(self.routes.scopes)
         asked = []
         reading = staticmethod(lambda lane: asked.append(lane) or {"busy": {lane: None}, "boxes": []})

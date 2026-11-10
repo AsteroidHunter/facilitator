@@ -189,6 +189,16 @@ class Cut(BoardError):
     """The call was cut on purpose (Board.cut): the next one may go ahead."""
 
 
+class Unsealed(BoardError):
+    """The board's answer could not be checked as the board's (no seal, or a
+    wrong one); status is the status it came with, which nothing is done on
+    but a call that is only for show (typing)."""
+
+    def __init__(self, words, status):
+        super().__init__(words)
+        self.status = status
+
+
 class Board:
     """The board on its own port, or on a paired server its agent door
     (door.py). base and key_file may each be a function returning the current
@@ -257,7 +267,7 @@ class Board:
                 self._cut.discard(conn)
             conn.close()
         if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
-            raise BoardError("an answer to %s could not be checked as your board's" % route)
+            raise Unsealed("an answer to %s could not be checked as your board's" % route, status)
         try:
             return status, json.loads(raw)
         except ValueError:
@@ -706,14 +716,24 @@ def release(board, card, claim=None):
     return True
 
 
-def typing(board, card, timeout=TYPING_TIMEOUT):
-    """Tell the board the agent's words are coming in for the card now (POST
-    /agent-typing), which shows three dots under the person's last message
-    there for a moment. True when the board took it; False when it did not:
-    the lane holds no claim on the card (its reply has landed), or a board
-    older than this operator does not know the call. Raises BoardError when the
-    board cannot be reached, or its answer cannot be checked as the board's."""
-    status, said = board.call("POST", "/agent-typing", {"box": card}, timeout=timeout)
+def typing(board, card, claim, timeout=TYPING_TIMEOUT):
+    """Tell the board the agent's words are coming in for the card now, under
+    the claim with the receipt claim (POST /agent-typing), which shows three
+    dots under the person's last message there for a moment. True when the
+    board took it; False when the lane holds no such claim on the card (the
+    reply landed, and the card may be claimed again since); None when the
+    board does not know the call (a 404: a board older than this operator,
+    whose answer to a call it does not know carries no seal). Raises
+    BoardError when the board cannot be reached, or another answer cannot be
+    checked as the board's."""
+    try:
+        status, said = board.call("POST", "/agent-typing", {"box": card, "claim": claim}, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status == 404:
+            return None
+        raise
+    if status == 404:
+        return None
     return status == 200 and _ok(said)
 
 
