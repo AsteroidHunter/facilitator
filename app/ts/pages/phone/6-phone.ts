@@ -659,6 +659,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
+    // the three dots under the reader's last message while the card's agent is
+    // writing words for it, as on the desktop (sentTyping in card-logic.js),
+    // drawn first, so an answer that has landed has taken them away before its
+    // page turns
+    sentTyping(el, agentTypingOn(state, b));
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
     // anything of the new one is drawn, and turnGo below glides it. while it
@@ -1737,6 +1742,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   }
   if (lastState) renderTabs(lastState);
   reachLater();
+  cardTrailSaw();   // a step for back and forward (card-logic.js)
   endPhoneTrace(trace, { box: id }, null, true);
 }
 // a swipe, the keys and a tab: the card is shown and nothing is selected or
@@ -2218,7 +2224,7 @@ function applySelection(state: PhoneBoard){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
-  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); }
+  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); cardTrailSaw(); }
   reachLater();
 }
 
@@ -2397,6 +2403,7 @@ function setHome(on: boolean){
   }
   if (lastState) renderTabs(lastState);
   handMadeMoved();
+  if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -3955,6 +3962,8 @@ function openCardLink(id: string){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// back and forward step through the cards this page has shown, and open each as a link does
+cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
   validOwners.has(b.owner!) && !(macHost && parent.macPhoneProject && b.owner !== parent.macPhoneProject));
 // what the log is told of a notification tap, from the card reaching this page
@@ -4432,6 +4441,7 @@ async function readBoard(){
         } else if (lastState){
           const rendering = tracePhone("begin", "render", { rev: lastRev });
           const agentsWere = JSON.stringify(lastState.agents || null);
+          const typingWas = JSON.stringify(lastState.agentTyping || null);
           Object.assign(lastState, data.live || {});
           lastState.fetchedAt = asked;
           sentCatchUp(asked);
@@ -4443,6 +4453,10 @@ async function readBoard(){
           // without one: with the same cards it is drawn again only when an
           // agent moved. its ages move with the clock alone (LIST_TICK_MS)
           if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
+          // and which card each lane's agent is writing on moves without one too:
+          // the dots on the cards that are built are drawn again when it moved
+          if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
+            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b));
           // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();

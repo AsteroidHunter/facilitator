@@ -38,7 +38,11 @@ which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
 held open for a worker it started, ends that turn first. The agent works its
 prompts in the order they were sent, so what it streams belongs to the oldest
-turn that has not ended.
+turn that has not ended. Each piece of the agent's message that comes for that
+turn (an agent_message_chunk with text; never its thinking, a tool call, or its
+own line about the mode) is told to on_words with the turn's tag as it comes,
+on the reader thread, which is how the operator tells the board the agent is
+writing (lanes.py).
 
 It tells the agent it offers no file reading, file writing or terminals, so
 the agent does its own file work and runs its own commands. A request from
@@ -561,21 +565,25 @@ class Turn:
         return self
 
     def add(self, update):
+        """Takes one update of the session in; True when it brought words of
+        the agent's message (text of an agent_message_chunk), and False for
+        anything else: its thinking, a tool call, a usage report, or the
+        agent's own line about the mode."""
         kind = update.get("sessionUpdate")
         if kind == "usage_update":
             self.usage = update
         if kind != "agent_message_chunk":
             self._last_chunk = False
-            return
+            return False
         content = update.get("content")
         text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
         if not isinstance(text, str):
-            return
+            return False
         if text.lstrip().startswith(AUTO_UNAVAILABLE):
             # the agent's own line about the mode, not words of its reply: the
             # operator says so on the card in its own words
             self._last_chunk = False
-            return
+            return False
         mid = update.get("messageId")
         mid = mid if isinstance(mid, str) and mid else None
         target = None
@@ -588,6 +596,7 @@ class Turn:
             self.messages.append(target)
         target["text"] += text
         self._last_chunk = True
+        return bool(text)
 
     def last_message(self):
         """The text of the last message that says anything, or ''."""
@@ -836,7 +845,7 @@ class HostProcess:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None):
+                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None):
         self.argv = list(argv)
         # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
@@ -848,6 +857,8 @@ class Client:
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
         self.on_ended = on_ended            # called with this client once the program's output has ended
+        self.on_words = on_words            # called with the turn's tag each time words of the agent's message
+                                            # come for the oldest open turn, on the reader thread
         self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
         self.session_id = None
         self.config_options = []
@@ -1014,7 +1025,11 @@ class Client:
                 step = self._step(update)
                 late = self._late(update, turn)
             if turn is not None and params.get("sessionId") == self.session_id:
-                turn.add(update)
+                if turn.add(update) and self.on_words is not None:
+                    try:
+                        self.on_words(turn.tag)
+                    except Exception:
+                        pass
                 if step is not None:
                     turn.blocked.append(step)
             elif step is not None and self.on_blocked is not None:
