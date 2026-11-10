@@ -7169,18 +7169,42 @@ def _get_compose_format(q: Query, _):
     return _packed(q, lead + p.read_bytes(), "application/javascript; charset=utf-8")
 
 
+def _steal_back() -> None:
+    """The 15 minute steal-back: a claim older than 15 minutes with no reply is
+    a dead listener, and its card goes back to the FRONT of its lane's queue.
+    Not while the listener it was handed to keeps listening through its agent's
+    turn (the operator's /wait, keep= naming the claim), which can run for
+    hours: that claim is answered when the turn ends. Runs with the other
+    clocks (_sweep_clocks, _wait_poll), so a claim whose listener went away
+    mid-turn, a server dropping off, comes back with no listen call on any
+    lane. Callers hold _lock; this saves when it moves anything."""
+    moved = False
+    for ow in OWNERS:
+        stale = _state["busy"].get(ow)
+        if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
+                and not _listener_in_touch(ow):
+            _state["busy"][ow] = None
+            _state["claimed"][ow] = []
+            if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
+                _state["inbox"].insert(0, stale)
+            moved = True
+    if moved:
+        _save()
+
+
 def _sweep_clocks() -> None:
-    """The two clocks the board clock runs every second, and a reading again
-    before it answers: the unconfirmed hand-off clock and the working flags'
-    lanes going quiet. Callers hold _lock. Either can move a card and save; if
-    that save fails, the state has already been put back to the file and the
-    failure written down, and the reading answers that restored board rather
-    than failing too. A reader must not be blacked out by a disk the commands
-    are already refusing; the clock runs again on the next pass and lands
-    when the disk is back."""
+    """The three clocks the board clock runs every second, and a reading again
+    before it answers: the unconfirmed hand-off clock, the working flags'
+    lanes going quiet and the 15 minute steal-back. Callers hold _lock. Each
+    can move a card and save; if that save fails, the state has already been
+    put back to the file and the failure written down, and the reading answers
+    that restored board rather than failing too. A reader must not be blacked
+    out by a disk the commands are already refusing; the clock runs again on
+    the next pass and lands when the disk is back."""
     try:
         _release_unacked()
         _sweep()
+        _steal_back()
     except SaveFailed:
         pass
 
@@ -7188,14 +7212,14 @@ def _sweep_clocks() -> None:
 # ---- the board clock ------------------------------------------------------------
 # One thread that keeps the board's own time, so nothing waits on a page
 # reading the board: every BOARD_TICK, under the lock, it runs the 90 second
-# hand-off clock and the 10 minute green clock (_sweep_clocks), each of which
-# saves when it moves a card and so rings, and then works out the mark of what
-# the readings carry that moves with no save at all (_quiet_fields). When that
-# mark changes it rings too. The pages' live line (GET /events) sends the
-# committed revision and this mark, so between them every field a reading
-# carries is covered: saved, marked, or worked out on the page from the time
-# (now, listenerGap). The readings still sweep the clocks themselves, which
-# finds nothing to move when the clock has just run.
+# hand-off clock, the 10 minute green clock and the 15 minute steal-back
+# (_sweep_clocks), each of which saves when it moves a card and so rings, and
+# then works out the mark of what the readings carry that moves with no save
+# at all (_quiet_fields). When that mark changes it rings too. The pages' live
+# line (GET /events) sends the committed revision and this mark, so between
+# them every field a reading carries is covered: saved, marked, or worked out
+# on the page from the time (now, listenerGap). The readings still sweep the
+# clocks themselves, which finds nothing to move when the clock has just run.
 
 BOARD_TICK = 1.0     # seconds between the board clock's passes
 _quiet = ""          # the mark as the board clock last worked it out
@@ -7227,8 +7251,8 @@ def _quiet_mark() -> str:
 
 
 def _board_tick() -> None:
-    """One pass of the board clock: the two clocks, then the mark, rung when
-    it moved. Callers hold _lock."""
+    """One pass of the board clock: the three clocks, then the mark, rung
+    when it moved. Callers hold _lock."""
     global _quiet
     _sweep_clocks()
     mark = _quiet_mark()
@@ -7240,8 +7264,7 @@ def _board_tick() -> None:
 def _board_clock() -> None:
     """The board clock's thread, from the start until the stop. A pass that
     fails is written down once for each kind of failure and the clock goes on;
-    while it fails the readings still run the two clocks, as they did before
-    there was a board clock."""
+    while it fails the readings still run the three clocks."""
     said: set = set()
     while True:
         try:
@@ -8589,19 +8612,8 @@ def _wait_poll(owner: str):
         # and a working flag whose lane went quiet drops its card out of
         # green, handing over a turn deferred under it
         _sweep()
-        # a claim older than 15 min with no reply is a dead listener: steal it
-        # back. Not while the listener it was handed to keeps listening through
-        # its agent's turn (the operator's /wait, keep= naming the claim), which
-        # can run for hours: that claim is answered when the turn ends
-        for ow in OWNERS:
-            stale = _state["busy"].get(ow)
-            if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
-                    and not _listener_in_touch(ow):
-                _state["busy"][ow] = None
-                _state["claimed"][ow] = []
-                if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
-                    _state["inbox"].insert(0, stale)
-                _save()
+        # and a claim whose listener is gone comes back after 15 minutes
+        _steal_back()
         if _state["busy"][owner] is None:
             now = time.monotonic()
             queued = [i for i in _state["inbox"]

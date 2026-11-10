@@ -10,6 +10,9 @@ claim's age set back by the test.
             it is taken back
   none      a claim with no listener is taken back after 15 minutes, its card
             first in the lane's queue again, and not before
+  clock     the board clock does the same with no listen call on any lane
+            (_steal_back in _sweep_clocks), and keeps a claim its listener
+            keeps listening through
   terminal  a listener in a terminal holds no /wait while it works, so its
             claim is taken back after 15 minutes as before, even when a /wait of
             its own (no keep) is open on the lane again
@@ -233,6 +236,39 @@ class ClaimHold(unittest.TestCase):
         self.assertFalse(self.held())
         self.assertEqual(S._state["claimed"]["facilitator"], [])
         self.assertEqual(S._state["inbox"][0], "m1")
+
+    def test_the_board_clock_takes_a_claim_back_with_no_listen_call_on_any_lane(self):
+        receipt = self.claimed(keep=True)
+        self.later(2 * MINUTE)      # its listener went away mid-turn, and nothing listens anywhere
+        self.assertEqual(sum(S._waiters.values()), 0)
+        self.aged(14)
+        with S._lock:
+            S._board_tick()
+        self.assertTrue(self.held())
+        self.aged(16)
+        with S._lock:
+            S._board_tick()
+        self.assertFalse(self.held())
+        self.assertEqual(S._state["claimed"]["facilitator"], [])
+        self.assertEqual(S._state["inbox"][0], "m1")
+        # a claim the operator keeps listening through is kept by the board clock too
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m2", b"another long job", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        S._typed_at.clear()
+        S._state["inbox"].remove("m1")
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box")), (200, "m2"), claim)
+        self.assertEqual(self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])[0], 200)
+        self.assertNotEqual(claim["ack"], receipt)
+        S._wait_enter("facilitator", "opus", claim["ack"])
+        try:
+            self.aged(40)
+            self.later(30 * MINUTE)
+            with S._lock:
+                S._board_tick()
+            self.assertEqual(S._state["busy"]["facilitator"], "m2")
+        finally:
+            S._wait_leave("facilitator", claim["ack"])
 
     # -- terminal
     def test_a_terminal_listeners_claim_is_taken_back_even_while_it_waits_again(self):
