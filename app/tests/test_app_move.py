@@ -172,7 +172,7 @@ class MoveTest(unittest.TestCase):
         before = tree(f.old)
         done = f.move()
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertEqual(done.stdout.strip(), "Your cards and settings are now in the Facilitator app.")
+        self.assertEqual(done.stdout.strip(), "Your cards and settings are now in the Facilitator app!")
         # the old board was stopped, once, by the old folder's own command
         self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
         # the old folder is as it was, plus the marker
@@ -277,7 +277,7 @@ class MoveTest(unittest.TestCase):
         f.settings.write_text(broken)
         done = f.move()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app!"])
         self.assertNotIn("status line", done.stdout + done.stderr)
         self.assertEqual(f.settings.read_text(), broken)
         record = json.loads((f.board / "data" / ".moved-from.json").read_text())
@@ -285,7 +285,7 @@ class MoveTest(unittest.TestCase):
         # a move that took it out says the same one line
         g = Fixture()
         self.addCleanup(g.clean)
-        self.assertEqual(g.move().stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+        self.assertEqual(g.move().stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app!"])
 
     def test_a_status_line_added_by_hand_that_runs_the_old_script_is_taken_out(self):
         f = self.f
@@ -295,7 +295,7 @@ class MoveTest(unittest.TestCase):
             "type": "command", "command": f"python3 {script} 'echo mine'", "padding": 1}}, indent=2) + "\n")
         done = f.move()
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app."])
+        self.assertEqual(done.stdout.strip().splitlines(), ["Your cards and settings are now in the Facilitator app!"])
         self.assertEqual(json.loads(f.settings.read_text()),
                          {"model": "x", "statusLine": {"type": "command", "command": "echo mine", "padding": 1}})
         # alone, it is taken out; one running another folder's script is left as it is

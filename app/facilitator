@@ -4761,7 +4761,7 @@ def cmd_move_check(args):
 
 
 # a draft, shown by the app's setup after a board was moved in
-MOVED_LINE = "Your cards and settings are now in the Facilitator app."
+MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
 
 def move_data(number):
