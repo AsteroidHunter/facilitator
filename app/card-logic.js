@@ -2834,9 +2834,11 @@ function sortedPool(state, scoped, held = null){
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
 // pages, and the small card's step on the board, each after the step or the jump
-// has picked its card off the list), when the phone's list comes out over it, and
-// on a click or tap in the list. a card that leaves Doing (closed, docked,
-// deferred) or is deleted is out of the list at once. it is held for the project
+// has picked its card off the list), and on a click or tap in the list. the phone's
+// list coming out over the card is no move away: it shows the card where it
+// stood, as the Mac's list does, and its keys walk that order. a card that
+// leaves Doing (closed, docked, deferred) or is deleted is out of the list at
+// once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder = null;

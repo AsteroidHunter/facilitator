@@ -2990,11 +2990,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need. going back to the list is
-    // moving away from the card, so a card sent on is drawn in its real place
-    // (releaseHeldOrder, card-logic.js)
+    // onto current rows, and as far as they need. the card on show is still the
+    // one on screen, so a card just sent on stays where it stood in the list, as
+    // it does in the Mac's list, until another card is shown or a row is tapped
+    // (holdListOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
-      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }
