@@ -323,7 +323,7 @@ It comes as the card's message, after any words of the person's, marked `Reminde
 
 `text` is its words as they were set, and `line` says which reminder it is, when it was due and when it comes next. Its other fields: `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, who set it (`by`) and when (`made`), and for a follow-up `followUp` (`"done"`, `"late"` or `"deleted"`), `after` (the card it waited on) and `markedBy`. `/fresh` never hands one over: one that goes off on a card you hold comes to you as that card's next message.
 
-- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what you did and found, in full. Until you reply, its later times are skipped. A reply to a card in Done, Docked or Deferred brings the card back to Doing.
+- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what you did and found, in full. Until you reply, its later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment it is handed to you, since a green card is always in Doing (see Delegation).
 - `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
 - A follow-up's `"late"`: say the work it waits on is still not marked done, and ask whether to keep waiting (edit `latest`) or cancel. `"deleted"`: say it will never fire.
 
@@ -414,6 +414,8 @@ Before merging, the review agent looks beyond the files the change edits, at wha
 It changes nothing outside the job's own files. It lists each thing it finds in its report, and the person decides what gets changed.
 
 Any work belonging to a card carries that card's green flag for exactly as long as it is happening: worker runs, but also verifying a worker's result, post-build checks, and committing that card's code after the claim is released. `POST /working?box=ID&v=1` before starting, `v=0` the moment the card's work truly ends. Post the final reply first, while the flag is still on, and only then turn the flag off; turning it off first hands the card to the reader at once, so it shows a stale yellow card with the old reply until the final reply lands. Green means exactly the machine's two green states: working (claimed right now, or that card's work happening anywhere) and deferred (the same, with a reply already waiting to become the person's turn when the work ends).
+
+A green card is always in Doing: the moment a card in Done, Docked or Deferred turns green, by your claim on it or its raised flag, the board moves it to Doing, and it stays in Doing when the green ends.
 
 Green is checked, not trusted: a raised flag stays green while your lane is in touch with the board, and after 10 minutes with no request from your lane (the operator's open listen call counts for as long as it is open) the green expires and the flag drops, so a dead agent can never leave a card stuck green. Every call you make for your lane with the key counts, listening and replying included, so no pinger is needed. When `GET /limits` shows numbers, check it while workers run; near a limit, start no new worker and pause the running ones.
 
