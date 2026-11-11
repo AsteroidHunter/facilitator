@@ -10094,21 +10094,79 @@ function settingsPick(button, opts){
 // ---- the auto-handoff threshold ---------------------------------------------
 // Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
 // the phone: how full a conversation's context window is, in percent, when the operator
-// hands the project's conversation off to a new one. It is a pick from a list
-// (settingsPick) of HANDOFF_PERCENTS, the same choices as HANDOFF_CHOICES in
-// agent_names.py, kept as the board's autohandoff setting: a choice's digits, and none
-// for the default, HANDOFF_DEFAULT, which the board and the operator also take for any
-// value not among the choices, so the row shows the default for such a value too. A
-// choice goes to opts.choose as its digits, or null for the default; show takes the
-// value as the board keeps it
-const HANDOFF_PERCENTS = [30, 35, 40, 45, 50, 55, 60, 65, 67, 70, 75, 80, 85, 90];
+// hands the project's conversation off to a new one. It is a field for a whole number
+// from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
+// the range handoff_percent in agent_names.py takes, kept as the board's autohandoff
+// setting: the number's digits, and none for the default, HANDOFF_DEFAULT, which the
+// board and the operator also take for any other value, so the field shows the default
+// for such a value too. Only digits go in: a key that types anything else does nothing,
+// and a paste holding anything else, or more digits than the field's two, is refused.
+// Up and Down add or take one within the range, again at the key's own repeat while it
+// is held, and change only the number shown. The number is saved on Enter and when the
+// field loses focus (Tab, a press anywhere else), as the profile's fields are: one in
+// the range goes to opts.save as its digits, or null for the default, and anything else,
+// an empty field included, puts the saved number back with nothing saved. show takes the
+// value as the board keeps it; one that comes while the number is being changed waits
+// for the change to be saved or put back
 const HANDOFF_DEFAULT = "67";
-function handoffPick(button, opts){
-  const choices = HANDOFF_PERCENTS.map(n => ({ value: String(n), name: n + "% of context" }));
-  const pick = settingsPick(button, { choose: value => opts.choose(value === HANDOFF_DEFAULT ? null : value) });
+const HANDOFF_LOWEST = 1;
+const HANDOFF_HIGHEST = 99;
+const HANDOFF_DIGITS = 2;
+// the percent a field's text or a saved value names, or null for one out of the range
+function handoffNumber(text){
+  if (typeof text !== "string" || !/^[0-9]{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= HANDOFF_LOWEST && n <= HANDOFF_HIGHEST ? n : null;
+}
+function handoffField(input, opts){
+  let kept = HANDOFF_DEFAULT, changing = false, good = "";
+  const onlyDigits = (text) => /^[0-9]*$/.test(text);
+  const put = (text) => { input.value = good = text; };
+  function commit(){
+    const n = handoffNumber(input.value);
+    changing = false;
+    if (n === null){ put(kept); return; }
+    put(String(n));
+    if (String(n) === kept) return;
+    kept = String(n);
+    opts.save(kept === HANDOFF_DEFAULT ? null : kept);
+  }
+  input.addEventListener("beforeinput", e => {
+    if (e.data != null && !onlyDigits(e.data) && e.cancelable) e.preventDefault();
+  });
+  input.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? from;
+    if (!/^[0-9]+$/.test(text) || input.value.length - (to - from) + text.length > HANDOFF_DIGITS) e.preventDefault();
+  });
+  // what got past the keys (a drop, a word the keyboard finished) goes back out
+  input.addEventListener("input", () => {
+    changing = true;
+    if (onlyDigits(input.value) && input.value.length <= HANDOFF_DIGITS) good = input.value;
+    else input.value = good;
+  });
+  input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown"){
+      e.preventDefault();
+      e.stopPropagation();
+      const now = /^[0-9]+$/.test(input.value) ? Number(input.value) : Number(kept);
+      put(String(Math.min(HANDOFF_HIGHEST, Math.max(HANDOFF_LOWEST, now + (e.key === "ArrowUp" ? 1 : -1)))));
+      input.setSelectionRange(input.value.length, input.value.length);
+      changing = true;
+    } else if (e.key === "Enter"){
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    }
+  });
+  input.addEventListener("blur", commit);
   return {
-    show: value => pick.show(choices, choices.some(e => e.value === value) ? value : HANDOFF_DEFAULT),
-    close: () => pick.close(),
+    show(value){
+      const n = handoffNumber(value);
+      kept = n === null ? HANDOFF_DEFAULT : String(n);
+      if (!changing) put(kept);
+    },
   };
 }
 

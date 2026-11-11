@@ -4235,9 +4235,9 @@
       <div class="setlabel" id="setmodellabel"><span>Model</span></div>
       <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
     </div>
-    <div class="setrow setpickrow">
-      <div class="setlabel" id="sethandofflabel"><span>Auto-handoff</span></div>
-      <button type="button" id="sethandoff" class="setfield setpick" aria-labelledby="sethandofflabel sethandoffname"></button>
+    <div class="setrow">
+      <label class="setlabel" for="sethandoff"><span>Auto-handoff</span></label>
+      <span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%</span></span>
     </div>
   </div>
   <div data-section="improvements" data-label="Improvements">
@@ -15026,10 +15026,10 @@ function updateWatch(state){
     }, () => {});
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
   // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
-  // off (the autohandoff setting, which they follow): a choice's digits, absent for the
-  // default (handoffPick in card-logic.js)
-  const handoff = handoffPick(document.getElementById("sethandoff"), {
-    choose: value => {
+  // off (the autohandoff setting, which they follow): the number's digits, absent for the
+  // default (handoffField in card-logic.js)
+  const handoff = handoffField(document.getElementById("sethandoff"), {
+    save: value => {
       if (value) settingsStore.setItem("autohandoff", value);
       else settingsStore.removeItem("autohandoff");
     },
@@ -15167,7 +15167,6 @@ function updateWatch(state){
     },
     onClose(){
       model.close();
-      handoff.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");
