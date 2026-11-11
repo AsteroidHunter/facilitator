@@ -288,9 +288,20 @@ above it). A turn the operator's own end or the app's agent host going cut
 short counts no try. A file a refused turn left is never removed. A turn that
 does not end in time is stopped, and a program that ends in it, or that does
 not stop, fails as any agent does: the lane's next card picks the conversation
-up again. Ending the conversation and starting the new one from the doc are not
-built yet, so a doc written leaves the conversation going on, taking cards, and
-no further handoff is tried for it.
+up again.
+
+The new conversation from the doc. With the doc kept, at the same safe moment,
+the conversation is ended as Lanes.start_fresh ends one (its session closed,
+its program's whole process group ended, the record saying off), with the
+doc's text as the handoff text and its path as the mark's doc, and the record's
+handoff saying fresh due with that path, in the same write as the mark. The
+lane's next card or reminder then starts the new conversation from the doc, as
+a new conversation from a handoff starts (above), and once a turn of it ends
+well the record moves to it, the handoff and the mark cleared with the move,
+and its own handoff starts from nothing. When something of the agent ran
+between the doc and the end, the record's handoff stays written, the agent
+takes cards again, and the conversation is ended for that doc, read again from
+its file, at its next safe moment.
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -2091,25 +2102,49 @@ class Orchestrator:
         marks = self._own().get("handoff")
         return isinstance(marks, dict) and marks.get("stage") == "due"
 
+    def _handoff_step(self):
+        """The step of this conversation's handoff that waits for a safe
+        moment, or None: "due", its doc is to be written (_handoff_due);
+        "written", its doc is kept and the conversation is to end for it; or
+        "fresh due", it ended for its doc once and was picked up again when
+        the new conversation could not start, so it is to end again. A
+        conversation started from a handoff that has not answered yet waits
+        for its own handoff until it has."""
+        if self._pending is not None:
+            return None
+        marks = self._own().get("handoff")
+        stage = marks.get("stage") if isinstance(marks, dict) else None
+        if stage in ("written", "fresh due"):
+            return stage
+        return "due" if stage == "due" and self._handoff_due() else None
+
+    def handoff_marks(self):
+        """The record's handoff of this conversation (a copy), or None."""
+        marks = self._own().get("handoff")
+        return dict(marks) if isinstance(marks, dict) else None
+
     def _listen_wait(self):
         """At the top of each listen call, after the agent model setting: how
         long the call waits, and whether it settles the safe moment of a due
-        handoff (_listen, then _moment). The moment may have come when a
-        handoff is due, nothing of the agent runs (looked at only) and the loop
-        has not taken this moment since something last ran (looked): the call
-        then does not wait, so it only asks the board whether it hands the lane
-        a card now. After a look that found something waiting all the same
-        (held back), the next call waits for it. While a due handoff waits for
-        its moment and can go ahead (HANDOFF_GOES_AHEAD, in a project where its
-        doc can be written: _handoff_places), the calls wait HANDOFF_LISTEN at
-        most, so the next look comes soon after the agent's work; no listen
-        call is ever cut for it, since the board may be handing it the lane's
-        next card at that instant. Else the call waits as any does."""
+        handoff (_listen, then _moment). The moment may have come when a step
+        of a handoff waits for it (_handoff_step), nothing of the agent runs
+        (looked at only) and the loop has not taken this moment since something
+        last ran (looked): the call then does not wait, so it only asks the
+        board whether it hands the lane a card now. After a look that found
+        something waiting all the same (held back), the next call waits for
+        it. While a step waits for its moment and can go ahead
+        (HANDOFF_GOES_AHEAD; for a doc still to be written, in a project where
+        it can be: _handoff_places), the calls wait HANDOFF_LISTEN at most, so
+        the next look comes soon after the agent's work; no listen call is ever
+        cut for it, since the board may be handing it the lane's next card at
+        that instant. Else the call waits as any does."""
         wait = getattr(self.owner, "wait_seconds", WAIT_SECONDS)
-        if not self._handoff_due():
+        step = self._handoff_step()
+        if step is None:
             self._looked = self._held_back = False
             return wait, False
-        short = min(wait, HANDOFF_LISTEN) if HANDOFF_GOES_AHEAD and self._handoff_places()[2] is None else wait
+        can = HANDOFF_GOES_AHEAD and (step != "due" or self._handoff_places()[2] is None)
+        short = min(wait, HANDOFF_LISTEN) if can else wait
         if not self._nothing_running(hold=False):
             self._looked = self._held_back = False
             return short, False
@@ -2134,8 +2169,10 @@ class Orchestrator:
 
     def _moment(self):
         """The safe moment, on the listen thread, once a listen call that did
-        not wait found nothing waiting for the lane (_listen_wait): when the
-        handoff is still due and nothing of the agent runs (_nothing_running),
+        not wait found nothing waiting for the lane (_listen_wait): when a step
+        of the handoff still waits for it (_handoff_step: the doc is to be
+        written, or the conversation is to end for its doc) and nothing of the
+        agent runs (_nothing_running),
         the lane takes no card from here (no listen call is open, and one taken
         by another thread would be let go). The moment goes to the log, once
         each time the conversation becomes due, and to Lanes.hand_off, on this
@@ -2143,7 +2180,7 @@ class Orchestrator:
         at once (stay_on), and the loop takes this moment no more until
         something has run. Going off is decided apart from it (_settling).
         False when the agent ended (its handoff went ahead)."""
-        if not self._handoff_due():
+        if self._handoff_step() is None:
             self._looked = False
             return True
         if not self._settling.acquire(blocking=False):
@@ -3034,24 +3071,79 @@ class Lanes:
                 one.rejudge()
 
     def hand_off(self, mine):
-        """The safe moment of the due handoff of mine's conversation
-        (Orchestrator._moment), on mine's listen thread: nothing of it runs, it
-        takes no card and no listen call is open. True once the conversation
-        ended for the handoff; False leaves it going on, and mine takes cards
-        again at once. Once a handoff can go ahead (HANDOFF_GOES_AHEAD), the
-        conversation writes its handoff doc (Orchestrator.write_handoff).
-        Ending the conversation and starting the new one from the doc
-        (start_fresh) are not built yet, so the answer is always False: a
-        conversation whose doc was written goes on, and no further handoff is
-        tried for it. HANDOFF_GOES_AHEAD stays off until those steps and their
-        failure handling are built."""
+        """The safe moment of a step of mine's handoff (Orchestrator._moment,
+        _handoff_step), on mine's listen thread: nothing of it runs, it takes
+        no card and no listen call is open. True once the conversation ended
+        for the handoff; False leaves it going on, and mine takes cards again
+        at once. Nothing goes ahead unless HANDOFF_GOES_AHEAD. A due
+        conversation writes its handoff doc first (Orchestrator.write_handoff);
+        with the doc kept, the conversation is ended as start_fresh ends one,
+        the record saying fresh due with the doc's path, so the lane's next
+        card or reminder starts the new conversation from the doc (E6). A
+        conversation whose doc was kept earlier (written), or one picked up
+        again after its new conversation could not start (fresh due), is
+        ended for that doc now, read again from its file (_doc_ended)."""
         if not HANDOFF_GOES_AHEAD or self._closing.is_set():
             return False
         with self._lock:
             if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
                 return False
-        mine.write_handoff()
-        return False
+        step = mine._handoff_step()
+        if step == "due":
+            written = mine.write_handoff()
+            if written is None:
+                return False
+            path, text = written
+        elif step in ("written", "fresh due"):
+            marks = mine.handoff_marks() or {}
+            path = marks.get("doc")
+            text, why = self._doc_text(mine.lane, path, step == "fresh due")
+            if text is None:
+                self._doc_lost(mine.lane, why)
+                return False
+        else:
+            return False
+        return self._doc_ended(mine, path, text)
+
+    def _doc_ended(self, mine, path, text):
+        """End mine's conversation for its kept handoff doc (path, text), as
+        start_fresh ends one, with the record's handoff saying fresh due in the
+        same write as the mark. False, the record's handoff left as it was,
+        when something of the agent ran meanwhile: the conversation goes on,
+        and it ends at its next safe moment."""
+        marks = mine.handoff_marks() or {}
+        tries = marks["tries"] if _whole(marks.get("tries")) else 0
+        went = self.start_fresh(mine.lane, text, path,
+                                handoff={"stage": "fresh due", "since": int(now()), "doc": path, "tries": tries})
+        if not went:
+            self.note("the conversation of lane %s did not end for its handoff doc: something of its agent ran first; "
+                      "it ends at its next safe moment" % mine.lane)
+        return went
+
+    def _doc_text(self, lane, path, kept=False):
+        """(the text of the handoff doc at path, None), or (None, why): the
+        file as the handoff turn's doc is checked (_handoff_doc). kept: the
+        text start_fresh kept here for the lane is taken first."""
+        if kept:
+            with self._lock:
+                text = self._fresh_texts.get(lane)
+            if text:
+                return text, None
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return None, "the record names no file for its handoff doc"
+        if not os.path.lexists(path):
+            return None, "its handoff doc %s is gone" % os.path.basename(path)
+        text, why = _handoff_doc(path)
+        if text is None:
+            return None, "its handoff doc %s can no longer be used (%s)" % (os.path.basename(path), why)
+        return text, None
+
+    def _doc_lost(self, lane, why):
+        """The kept handoff doc of the lane's conversation can no longer be
+        read: the handoff goes back to due (or is left, after HANDOFF_TRIES),
+        its tries kept, and the mark of a new conversation is cleared, so a new
+        doc is written at the conversation's next safe moment."""
+        self._drop_fresh(lane, why)
 
     def wanted(self, setting=None):
         """(agent, pick) for the agent model setting (setting, else the one the
@@ -3203,7 +3295,7 @@ class Lanes:
         self._start(lane, self.agent or "", (self.model or "").strip(), real, project)
 
     # -- a new conversation from the previous one's handoff
-    def start_fresh(self, lane, text, doc_path=None):
+    def start_fresh(self, lane, text, doc_path=None, handoff=None):
         """The operator's own step, which no route, button or command calls:
         the lane's next card or reminder starts a new conversation whose first
         message is what the agent is, PREVIOUS_LINE, text, then the card (see
@@ -3213,9 +3305,10 @@ class Lanes:
         answer is False. When the lane's agent is off, only the mark is
         written. The mark (the record's fresh: doc_path, the file the text was
         kept in or None, and when) is written before the end, and the text is
-        kept here. False, with nothing changed, for an empty text, a doc_path that
-        is not absolute, a lane this operator has no usable record of, one
-        starting now, or an operator that is ending."""
+        kept here; handoff, when given, is the record's handoff written in the
+        same update (hand_off's fresh due). False, with nothing changed, for an
+        empty text, a doc_path that is not absolute, a lane this operator has no
+        usable record of, one starting now, or an operator that is ending."""
         if not isinstance(text, str) or not text.strip() or self._closing.is_set():
             return False
         if doc_path is not None and (not isinstance(doc_path, str) or not os.path.isabs(doc_path)):
@@ -3228,7 +3321,7 @@ class Lanes:
                 return False
             mine = self._running.get(lane)
             if mine is None or mine.failed is not None or mine.stopping.is_set():
-                self._mark_fresh(entry, text, doc_path)
+                self._mark_fresh(entry, text, doc_path, handoff)
                 mine = None
         if mine is None:
             self.note("the next card of lane %s starts a new conversation from the previous one's handoff" % lane)
@@ -3239,7 +3332,7 @@ class Lanes:
             if self._running.get(lane) is not mine or mine.stopping.is_set():
                 mine.stay_on()
                 return False
-            self._mark_fresh(entry, text, doc_path)
+            self._mark_fresh(entry, text, doc_path, handoff)
         mine.close_session()
         mine.end("off")
         with self._lock:
@@ -3250,13 +3343,16 @@ class Lanes:
                   % (mine.agent, lane))
         return True
 
-    def _mark_fresh(self, entry, text, doc_path):
-        """The mark written and the text kept, under the lock. A try before this
-        one that never answered stays named in it (session), for the next try
-        to move into past_sessions."""
+    def _mark_fresh(self, entry, text, doc_path, handoff=None):
+        """The mark written and the text kept, under the lock, with the
+        record's handoff in the same update when given. A try before this one
+        that never answered stays named in it (session), for the next try to
+        move into past_sessions."""
         tried = (_marks(entry) or {}).get("session")
-        self.record.update(entry["lane"], fresh={"doc": doc_path, "since": int(now()),
-                                                 "session": tried if isinstance(tried, str) else None})
+        fields = {"fresh": {"doc": doc_path, "since": int(now()), "session": tried if isinstance(tried, str) else None}}
+        if handoff is not None:
+            fields["handoff"] = handoff
+        self.record.update(entry["lane"], **fields)
         self._fresh_texts[entry["lane"]] = text
 
     def fresh_done(self, lane):
@@ -3299,35 +3395,48 @@ class Lanes:
 
     def _fresh_text(self, lane, marks):
         """(the handoff text for the lane's new conversation, None) as kept
-        here, else as read from the mark's file; (None, why) when there is none."""
+        here, else as read from the mark's file, checked as a handoff turn's
+        doc is (_doc_text); (None, why) when there is none."""
+        doc = (marks or {}).get("doc")
         with self._lock:
             text = self._fresh_texts.get(lane)
-        if text:
-            return text, None
-        doc = (marks or {}).get("doc")
-        if not isinstance(doc, str) or not os.path.isabs(doc):
+        if not text and (not isinstance(doc, str) or not os.path.isabs(doc)):
             return None, "its handoff text was not kept past a restart and no file holds it"
-        try:
-            text = Path(doc).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as problem:
-            return None, "its handoff file could not be read (%s)" % type(problem).__name__
-        if not text.strip():
-            return None, "its handoff file is empty"
-        return text, None
+        return self._doc_text(lane, doc, kept=True)
 
-    def _drop_fresh(self, lane, why):
+    def _drop_fresh(self, lane, why, left=False):
         """The mark cleared: the lane goes on with its conversation. A try that
-        never answered is a past conversation now."""
+        never answered is a past conversation now. A handoff whose doc the mark
+        was for (stage written or fresh due) goes back to due, its tries kept,
+        so a new doc is written at the conversation's next safe moment; with
+        left, or after HANDOFF_TRIES, it is left (stage left) until the
+        conversation is due no more."""
         entry = self.record.get(lane) or {}
-        tried = (_marks(entry) or {}).get("session")
+        marks = _marks(entry)
+        tried = (marks or {}).get("session")
         fields = {"fresh": None}
         past = [x for x in entry.get("past_sessions") or [] if isinstance(x, str)]
         if isinstance(tried, str) and tried != entry.get("session") and tried not in past:
             fields["past_sessions"] = (past + [tried])[-PAST_KEPT:]
+        handoff = entry.get("handoff") if isinstance(entry.get("handoff"), dict) else {}
+        back = tries = None
+        if handoff.get("stage") in ("written", "fresh due"):
+            tries = handoff["tries"] if _whole(handoff.get("tries")) else 0
+            back = "left" if left or tries >= HANDOFF_TRIES else "due"
+            fields["handoff"] = {"stage": back, "since": int(now()), "doc": None, "tries": tries}
         self.record.update(lane, **fields)
         self.fresh_done(lane)
-        self.note("did not start a new conversation from a handoff (lane %s): %s; the lane goes on with its "
-                  "conversation" % (lane, why))
+        if marks is not None:
+            self.note("did not start a new conversation from a handoff (lane %s): %s; the lane goes on with its "
+                      "conversation" % (lane, why))
+        else:
+            self.note("the handoff of lane %s did not go ahead: %s; its conversation goes on" % (lane, why))
+        if back == "due":
+            self.note("the handoff of lane %s is due again: a new doc is written at its conversation's next safe moment "
+                      "(try %d of %d done)" % (lane, tries, HANDOFF_TRIES))
+        elif back == "left":
+            self.note("the handoff of lane %s is left after %d tries: the conversation goes on, and is due again only "
+                      "once it has been under the auto-handoff threshold" % (lane, tries))
 
     def _pick_up(self, entry, real, project, top):
         """Bring the agent of a record entry back on its conversation, in real,
