@@ -685,7 +685,7 @@ Endpoints:
                                a value of agent_names.MODELS, none for
                                Default; see /agent-models), the auto-handoff
                                threshold (autohandoff, the digits of a whole
-                               percent from 1 to 99, agent_names.handoff_percent,
+                               percent from 10 to 80, agent_names.handoff_percent,
                                none for the default), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
@@ -13928,7 +13928,7 @@ def _get_agent_models(q: Query, _):
 
 # Settings > Agents > Auto-handoff: the percent of a conversation's context
 # window at or above which the operators hand a project's conversation off to
-# a new one (agent_names.handoff_percent: a whole percent from 1 to 99, kept as
+# a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
 # its digits, none saved for the default). Kept as a board setting
 # (HANDOFF_SETTING) and sent with every answer to an operator's poll, this
 # Mac's and each paired server's, as handoff, a whole number; a change wakes

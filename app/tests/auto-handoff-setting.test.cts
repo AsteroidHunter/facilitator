@@ -1,7 +1,7 @@
 // The Auto-handoff row: a field in the Agents section of the Mac's settings page and of
 // the phone's settings drawer, under Model, for how full a conversation's context window
 // is, in percent, when the operator hands it off to a new conversation. It takes a whole
-// number from 1 to 99, and it is the board's autohandoff setting: the number's digits,
+// number from 10 to 80, and it is the board's autohandoff setting: the number's digits,
 // absent for the default, 67 (agent_names.py holds the same range, for the board and the
 // operator). The rows are read from each page's #setsrc; handoffField is card-logic.js's
 // own, run in a vm over a fake input that records what each event's default was let do;
@@ -69,10 +69,10 @@ test("the setting is one of the board's settings, kept and refused to agents as 
   assert.match(server, /if q\.agent and HANDOFF_SETTING in changes:/);
 });
 
-test("the range is agent_names.py's, 1 to 99 with the default, 67, and the list of choices is gone", () => {
+test("the range is agent_names.py's, 10 to 80 with the default, 67, and the list of choices is gone", () => {
   const names = readFileSync(path.join(ROOT, "agent_names.py"), "utf8");
-  assert.match(names, /HANDOFF_DEFAULT = 67\nHANDOFF_LOWEST = 1\nHANDOFF_HIGHEST = 99\n/);
-  assert.match(LOGIC, /const HANDOFF_DEFAULT = "67";\nconst HANDOFF_LOWEST = 1;\nconst HANDOFF_HIGHEST = 99;\n/);
+  assert.match(names, /HANDOFF_DEFAULT = 67\nHANDOFF_LOWEST = 10\nHANDOFF_HIGHEST = 80\n/);
+  assert.match(LOGIC, /const HANDOFF_DEFAULT = "67";\nconst HANDOFF_LOWEST = 10;\nconst HANDOFF_HIGHEST = 80;\n/);
   assert.doesNotMatch(names, /HANDOFF_CHOICES/);
   assert.doesNotMatch(LOGIC, /HANDOFF_PERCENTS|handoffPick|% of context/);
   for (const page of [MAC, PHONE]) assert.doesNotMatch(page, /handoffPick|% of context/);
@@ -141,17 +141,19 @@ function field() {
   return { row, input, saved, fire, type, paste, clear, key, enter: () => key("Enter"), blur: () => fire("blur") };
 }
 
-test("the field shows the saved number, the default for none and for anything outside 1 to 99", () => {
+test("the field shows the saved number, the default for none and for anything outside 10 to 80", () => {
   const f = field();
   const shown = (value: string | null | undefined) => { f.row.show(value); return f.input.value; };
   assert.equal(shown(null), "67");
   assert.equal(shown(undefined), "67");
   assert.equal(shown("55"), "55");
-  assert.equal(shown("1"), "1");
-  assert.equal(shown("99"), "99");
+  assert.equal(shown("10"), "10");
+  assert.equal(shown("80"), "80");
   assert.equal(shown("45"), "45", "a value the old list saved shows as it was");
-  assert.equal(shown("07"), "7");
-  for (const wrong of ["0", "100", "150", "", "abc", "5.5", "-5", " 50"]) assert.equal(shown(wrong), "67", `${JSON.stringify(wrong)} is not the default`);
+  // a value saved under the old range, 1 to 99, outside the new one shows the default
+  for (const wrong of ["1", "7", "07", "9", "81", "85", "90", "99", "0", "100", "150", "", "abc", "5.5", "-5", " 50"]) {
+    assert.equal(shown(wrong), "67", `${JSON.stringify(wrong)} is not the default`);
+  }
   assert.deepEqual(f.saved, [], "showing a value saved one");
 });
 
@@ -189,7 +191,7 @@ test("a paste holding anything but digits, or more than two digits, is refused",
   assert.equal(f.input.value, "59");
 });
 
-test("Enter, Tab and a press elsewhere save a number from 1 to 99 as its digits, and 67 as none", () => {
+test("Enter, Tab and a press elsewhere save a number from 10 to 80 as its digits, and 67 as none", () => {
   const f = field();
   f.row.show(null);
   f.clear(); f.type("55"); f.enter();
@@ -199,15 +201,15 @@ test("Enter, Tab and a press elsewhere save a number from 1 to 99 as its digits,
   assert.deepEqual(f.saved, ["55", "40"]);
   f.clear(); f.type("67"); f.enter();
   assert.deepEqual(f.saved, ["55", "40", null], "the default is not saved as none");
-  f.clear(); f.type("1"); f.enter();
-  f.clear(); f.type("99"); f.blur();
-  f.clear(); f.type("07"); f.enter();
-  assert.deepEqual(f.saved, ["55", "40", null, "1", "99", "7"]);
-  assert.equal(f.input.value, "7", "a leading zero stays");
+  f.clear(); f.type("10"); f.enter();
+  assert.equal(f.input.value, "10");
+  f.clear(); f.type("80"); f.blur();
+  assert.equal(f.input.value, "80");
+  assert.deepEqual(f.saved, ["55", "40", null, "10", "80"]);
   // the same number again saves nothing
   f.enter(); f.blur();
-  f.clear(); f.type("7"); f.enter();
-  assert.equal(f.saved.length, 6);
+  f.clear(); f.type("80"); f.enter();
+  assert.equal(f.saved.length, 5);
   // Enter is the field's own
   assert.deepEqual(f.enter(), { prevented: true, stopped: true });
 });
@@ -223,10 +225,17 @@ test("an empty field, 0, or a number out of the range is not saved and the saved
   assert.equal(f.input.value, "40");
   f.input.value = "100"; f.enter();         // more digits than the field takes
   assert.equal(f.input.value, "40");
+  // just outside each end, and the old range's ends
+  for (const wrong of ["9", "81", "1", "99", "07"]) {
+    f.clear(); f.type(wrong); f.enter();
+    assert.equal(f.input.value, "40", `${wrong} was kept on Enter`);
+    f.clear(); f.type(wrong); f.blur();
+    assert.equal(f.input.value, "40", `${wrong} was kept on Tab`);
+  }
   assert.deepEqual(f.saved, []);
 });
 
-test("Up adds one and Down takes one, changing only the number shown, within 1 to 99", () => {
+test("Up adds one and Down takes one, changing only the number shown, within 10 to 80", () => {
   const f = field();
   f.row.show("55");
   assert.deepEqual(f.key("ArrowUp"), { prevented: true, stopped: true }, "the arrow moves the caret, a card or a section");
@@ -238,52 +247,57 @@ test("Up adds one and Down takes one, changing only the number shown, within 1 t
   f.enter();
   assert.deepEqual(f.saved, ["54"]);
   // from what is typed, and from the saved number when nothing is
-  f.clear(); f.type("8"); f.key("ArrowUp");
-  assert.equal(f.input.value, "9");
+  f.clear(); f.type("28"); f.key("ArrowUp");
+  assert.equal(f.input.value, "29");
   f.clear(); f.key("ArrowDown");
   assert.equal(f.input.value, "53");
+  // from a number typed outside the range, to the range's nearer end
   f.clear(); f.type("0"); f.key("ArrowUp");
-  assert.equal(f.input.value, "1");
+  assert.equal(f.input.value, "10");
+  f.clear(); f.type("5"); f.key("ArrowDown");
+  assert.equal(f.input.value, "10");
+  f.clear(); f.type("95"); f.key("ArrowDown");
+  assert.equal(f.input.value, "80");
   f.blur();
-  assert.deepEqual(f.saved, ["54", "1"]);
+  assert.deepEqual(f.saved, ["54", "80"]);
 });
 
 test("a held arrow keeps going at the key's repeat and stops at each end of the range", () => {
   const f = field();
-  f.row.show("90");
+  f.row.show("70");
   f.key("ArrowUp");
   for (let n = 0; n < 5; n++) f.key("ArrowUp", { repeat: true });
-  assert.equal(f.input.value, "96");
+  assert.equal(f.input.value, "76");
   for (let n = 0; n < 10; n++) f.key("ArrowUp", { repeat: true });
-  assert.equal(f.input.value, "99", "Up went past 99");
+  assert.equal(f.input.value, "80", "Up went past 80");
   f.key("ArrowUp");
-  assert.equal(f.input.value, "99");
-  f.clear(); f.type("5");
+  assert.equal(f.input.value, "80");
+  f.clear(); f.type("15");
   f.key("ArrowDown");
   for (let n = 0; n < 10; n++) f.key("ArrowDown", { repeat: true });
-  assert.equal(f.input.value, "1", "Down went under 1");
+  assert.equal(f.input.value, "10", "Down went under 10");
   f.key("ArrowDown");
-  assert.equal(f.input.value, "1");
+  assert.equal(f.input.value, "10");
   f.blur();
-  assert.deepEqual(f.saved, ["1"]);
+  assert.deepEqual(f.saved, ["10"]);
   // a key the keyboard is still composing is left to it
   f.key("ArrowUp", { isComposing: true });
-  assert.equal(f.input.value, "1");
+  assert.equal(f.input.value, "10");
 });
 
 test("a number read off the board while one is being typed waits for it to be saved or put back", () => {
   const f = field();
   f.row.show("40");
   f.clear(); f.type("3");
-  f.row.show("80");                         // another window, or the phone, saved another
+  f.row.show("70");                         // another window, or the phone, saved another
   assert.equal(f.input.value, "3", "the board's number went over what is being typed");
   f.clear(); f.blur();
-  assert.equal(f.input.value, "80", "the board's number did not come back");
+  assert.equal(f.input.value, "70", "the board's number did not come back");
   f.key("ArrowUp");
   f.row.show("20");
-  assert.equal(f.input.value, "81");
+  assert.equal(f.input.value, "71");
   f.enter();
-  assert.deepEqual(f.saved, ["81"]);
+  assert.deepEqual(f.saved, ["71"]);
   f.row.show("20");
   assert.equal(f.input.value, "20");
 });
@@ -399,9 +413,9 @@ test("on the phone a number saved on the Mac shows when Agents opens, and a refu
   const page = phonePage({ values: { autohandoff: "40" } });
   await settle();
   assert.equal(page.row.shown.at(-1), "40");
-  page.board.values.autohandoff = "85";       // saved on the Mac
+  page.board.values.autohandoff = "60";       // saved on the Mac
   await page.openSection();
-  assert.equal(page.row.shown.at(-1), "85", "opening Agents does not read the board again");
+  assert.equal(page.row.shown.at(-1), "60", "opening Agents does not read the board again");
 
   const refused = phonePage({ values: { autohandoff: "40" }, refuse: true });
   await settle();

@@ -10109,8 +10109,8 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
 // value as the board keeps it; one that comes while the number is being changed waits
 // for the change to be saved or put back
 const HANDOFF_DEFAULT = "67";
-const HANDOFF_LOWEST = 1;
-const HANDOFF_HIGHEST = 99;
+const HANDOFF_LOWEST = 10;
+const HANDOFF_HIGHEST = 80;
 const HANDOFF_DIGITS = 2;
 // the percent a field's text or a saved value names, or null for one out of the range
 function handoffNumber(text: string | null | undefined): number | null{

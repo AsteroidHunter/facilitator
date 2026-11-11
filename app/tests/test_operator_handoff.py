@@ -43,7 +43,7 @@ with FAKE_ACP_USAGE):
             report, not before its card
   tuned     lowering the threshold makes a running conversation due at once and
             raising it clears the mark; one raised while the agent is off clears
-            it before the agent's next card; any whole percent from 1 to 99 is
+            it before the agent's next card; any whole percent from 10 to 80 is
             followed, and a value outside that range is the default
   compact   a report under the threshold clears a due handoff, with a line in the
             log saying the agent compacted the conversation
@@ -741,7 +741,7 @@ class Handoff(unittest.TestCase):
         self.assertIsNone(self.entry(lane)["handoff"])
         mine.follow_handoff(70)
         self.assertEqual(self.stage(lane), "due")       # 70 of 70: at it
-        mine.follow_handoff("33")       # any whole percent from 1 to 99 is followed
+        mine.follow_handoff("33")       # any whole percent from 10 to 80 is followed
         self.assertEqual(mine.handoff_percent, 33)
         self.assertEqual(self.stage(lane), "due")
         mine.follow_handoff("150")      # outside the range: the default
@@ -1989,7 +1989,7 @@ class Moment(unittest.TestCase):
         for stage in ("written", "fresh due"):
             self.owner.record.update("demo", handoff={"stage": stage, "since": 1, "doc": "/x.md", "tries": 1})
             self.assertEqual(self.mine._handoff_step(), stage)
-            self.owner.handoff_percent = 90             # the threshold raised mid-handoff: left to its steps
+            self.owner.handoff_percent = 80             # the threshold raised mid-handoff: left to its steps
             self.mine.rejudge()
             self.report(1000)                           # and so is a compaction
             self.assertEqual(self.mine._handoff_step(), stage)
@@ -2056,9 +2056,11 @@ class Setting(unittest.TestCase):
         self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"autohandoff": None}), page=True)
         return said
 
-    def test_any_whole_percent_from_1_to_99_is_a_threshold_and_anything_else_the_default(self):
-        self.assertEqual((agent_names.HANDOFF_LOWEST, agent_names.HANDOFF_HIGHEST), (1, 99))
-        for value, percent in (("1", 1), ("7", 7), ("07", 7), ("56", 56), ("99", 99), (1, 1), (56, 56), (99, 99),
+    def test_any_whole_percent_from_10_to_80_is_a_threshold_and_anything_else_the_default(self):
+        self.assertEqual((agent_names.HANDOFF_LOWEST, agent_names.HANDOFF_HIGHEST), (10, 80))
+        for value, percent in (("10", 10), ("010", 10), ("56", 56), ("80", 80), (10, 10), (56, 56), (80, 80),
+                               ("9", 67), ("81", 67), (9, 67), (81, 67), ("1", 67), ("7", 67), ("07", 67), ("99", 67),
+                               (1, 67), (99, 67),
                                ("0", 67), ("100", 67), ("150", 67), (0, 67), (100, 67), (-5, 67), ("-5", 67),
                                ("7.5", 67), (7.5, 67), (33.0, 67), ("", 67), (" 50", 67), ("abc", 67),
                                (None, 67), (True, 67)):
@@ -2074,9 +2076,9 @@ class Setting(unittest.TestCase):
         said = self.save("50")
         self.assertEqual(said["values"]["autohandoff"], "50")
         self.assertTrue(until(lambda: self.lanes.handoff_percent == 50, 20), self.notes[-5:])
-        self.save("90")
-        self.assertTrue(until(lambda: self.lanes.handoff_percent == 90, 20), self.notes[-5:])
-        # any whole percent from 1 to 99 is followed
+        self.save("80")
+        self.assertTrue(until(lambda: self.lanes.handoff_percent == 80, 20), self.notes[-5:])
+        # any whole percent from 10 to 80 is followed
         self.save("33")
         self.assertTrue(until(lambda: self.lanes.handoff_percent == 33, 20), self.notes[-5:])
         # a value outside the range is kept as it is, and the operator hears the default
@@ -2114,8 +2116,10 @@ class Setting(unittest.TestCase):
 
     def test_a_paired_servers_poll_answer_carries_the_same_threshold(self):
         board = server()
-        for saved, sent in (({"autohandoff": "45"}, 45), ({"autohandoff": "33"}, 33), ({"autohandoff": "1"}, 1),
-                            ({"autohandoff": "99"}, 99), ({"autohandoff": "0"}, 67), ({"autohandoff": "100"}, 67), ({}, 67)):
+        for saved, sent in (({"autohandoff": "45"}, 45), ({"autohandoff": "33"}, 33), ({"autohandoff": "10"}, 10),
+                            ({"autohandoff": "80"}, 80), ({"autohandoff": "9"}, 67), ({"autohandoff": "81"}, 67),
+                            ({"autohandoff": "1"}, 67), ({"autohandoff": "99"}, 67), ({"autohandoff": "0"}, 67),
+                            ({"autohandoff": "100"}, 67), ({}, 67)):
             with self.subTest(saved=saved), \
                     mock.patch.object(board, "_settings", {"rev": 1, "values": saved, "spotify": {}}):
                 self.assertEqual(board._handoff_now(), sent)

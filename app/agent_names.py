@@ -151,8 +151,8 @@ def model_choices(agents, pins=None) -> list:
 # HANDOFF_LOWEST to HANDOFF_HIGHEST (handoffField in card-logic.js, the same
 # range); the value saved is its digits, and none saved is the default
 HANDOFF_DEFAULT = 67
-HANDOFF_LOWEST = 1
-HANDOFF_HIGHEST = 99
+HANDOFF_LOWEST = 10
+HANDOFF_HIGHEST = 80
 
 
 def handoff_percent(value) -> int:
