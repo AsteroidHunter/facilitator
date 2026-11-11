@@ -533,10 +533,9 @@ PAST_KEPT = 500                 # past conversation ids a record keeps
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "effort", "mode", "follows", "usage",
               "introduced", "handoff")
-HANDOFF_GOES_AHEAD = False      # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
+HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
-                                # it takes and answers its cards exactly as before. Off until the steps after the
-                                # doc (the new conversation from it) and their failure handling are built
+                                # it takes and answers its cards exactly as before (a test turns it off)
 HANDOFF_LISTEN = 5              # seconds a listen call waits while a handoff is due and can go ahead, so the top of
                                 # the listen loop, where the safe moment is taken, comes soon after the agent's work
 HANDOFF_TRIES = 3               # handoff turns a conversation is given while it stays due, before its handoff is left

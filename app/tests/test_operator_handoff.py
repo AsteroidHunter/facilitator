@@ -57,7 +57,7 @@ with FAKE_ACP_USAGE):
             the person's OK is open; nor, with a scripted client, while a card
             is being handed over or claimed, a cut-off card waits, an answer or
             blocked steps are owed, or late work is being gathered
-  alone     while a handoff cannot go ahead (HANDOFF_GOES_AHEAD off, as shipped),
+  alone     while a handoff cannot go ahead (HANDOFF_GOES_AHEAD off for this test),
             a due lane at its safe moment takes and answers its next card, no
             listen call is cut for it, no handoff turn is sent and no doc is
             written, though its project has an internal folder and the skill
@@ -65,7 +65,7 @@ with FAKE_ACP_USAGE):
             signed-in phone save, and it reaches the operator in its poll's
             answer, this Mac's and a paired server's
 
-The handoff turn and the doc (HANDOFF_GOES_AHEAD on for these tests alone; the
+The handoff turn and the doc (HANDOFF_GOES_AHEAD on, as shipped; the
 stand-in answers the turn as FAKE_ACP_HANDOFF says; the skill's file and the
 internal folders are in the scratch folder, never the person's):
 
@@ -923,7 +923,10 @@ class Handoff(unittest.TestCase):
 
     # -- alone
     def test_with_no_handoff_step_a_due_lane_at_its_safe_moment_takes_and_answers_its_next_card(self):
-        self.assertFalse(lanes.HANDOFF_GOES_AHEAD)      # as shipped: nothing writes a doc or ends a conversation
+        self.assertTrue(lanes.HANDOFF_GOES_AHEAD)       # as shipped; turned off here, so nothing writes a doc
+        patch = mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.use(150000)
         internal = self.internal(self.allowed / "alone")        # a project a handoff could go ahead in
         # short listen calls, so the top of the listen loop, where the safe moment is taken, comes often
@@ -1067,7 +1070,8 @@ class Handoff(unittest.TestCase):
         self.due_now(lane)
         self.assertTrue(until(lambda: self.entry(lane)["state"] == "failed", 30), mine.notes)
         self.assertIn(state_why, self.entry(lane)["reason"])
-        self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 1))
+        # the rollback is written on the listen thread once the failure is recorded
+        self.assertTrue(until(lambda: (self.stage(lane), self.tries(lane)) == ("due", 1), 10), self.entry(lane))
         # the conversation is kept: the next card picks it up again
         card = self.next_card(mine, lane, folder, "words after the failure")
         self.assertEqual(self.reply_of(card), "ECHO: words after the failure")
@@ -1536,9 +1540,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
         host.crash()
         self.assertTrue(until(lambda: lane not in mine.running(), 20), mine.notes)
-        self.assertTrue(until(lambda: self.stage(lane) == "due", 10), mine.notes)
-        left = self.entry(lane)
-        self.assertEqual((left["state"], left["handoff"]["tries"], left.get("failures")), ("off", 0, None))
+        # the host's going is recorded (off) and the turn rolled back (due, no try) on two threads
+        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane), self.tries(lane))
+                              == ("off", "due", 0), 10), (self.entry(lane), mine.notes))
+        self.assertIsNone(self.entry(lane).get("failures"))
         self.assertEqual(self.posts(), {**before, card: 1})
         # the app is open again: the next card picks the conversation up, and the handoff goes on
         given["FAKE_ACP_HANDOFF"] = "write"
@@ -1696,6 +1701,10 @@ class Moment(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-moment-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
+        # a handoff cannot go ahead unless a test says so: the listen waits below are those of one that cannot
+        patch = mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.owner = Owner(self.root)
         # a project a handoff can go ahead in: its internal folder inside it, and the handoff skill
         self.project = self.root / "demo"
