@@ -153,15 +153,17 @@ LATE_UNNAMED = "a step it did not name"
 # what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names
 HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
-                "its context window, at or above the project's auto-handoff threshold of %d%%, so the project's "
-                "work moves to a new conversation, which starts from the handoff doc you write now. The new "
-                "conversation receives the doc in its first message, beside the project's cards, and knows "
-                "nothing else of this conversation.\n\n"
+                "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
+                "to a new conversation, which starts from the handoff doc you write now. The new conversation "
+                "receives the doc in its first message, beside the project's cards, and knows nothing else of "
+                "this conversation.\n\n"
                 "Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
                 "to exactly this file, in the project's internal folder:\n\n%s\n\n"
                 "- Write that one file. It does not exist yet; do not choose another name or folder.\n"
                 "- In this turn, post nothing on any card, start no worker or background command, and ask the "
                 "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+                "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
+                "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
 
 # a request for the person's OK, as the card shows it

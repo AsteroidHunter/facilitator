@@ -103,8 +103,16 @@ The new conversation from the doc (HANDOFF_GOES_AHEAD on, as above):
             the doc and the card; once that is answered the record moves over,
             the old id in past_sessions, the handoff and the mark cleared, and
             nothing of the handoff was posted on any card
-  during    a card that comes during the handoff turn waits on the board and
-            goes to the new conversation, after the doc
+  during    a card that comes during the handoff turn waits on the board and is
+            answered once, after the turn: by the new conversation, after the
+            doc, when the doc is kept, and by the old one when the turn rolls
+            back
+  decides   where the handoff skill, or the frontmatter skill it calls, says to
+            ask the person, the turn has the agent decide and write its choice;
+            without that line the stand-in asks, which stops every try
+  late      a turn that overran its time and was stopped, answered only after
+            the stop with a doc written, rolls back with the try counted, the
+            file left and not kept, and the agent goes on taking cards
   ran       when something of the agent runs between the doc and the end, the
             conversation goes on taking cards and ends for the same doc, read
             again from its file, at its next safe moment, with no second
@@ -1101,6 +1109,67 @@ class Handoff(unittest.TestCase):
         first = self.prompts_seen()[-1]
         self.assertTrue(first.startswith(self.first_prompt(lane, folder, waiting, "Meanwhile", DOC)), first)
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        time.sleep(2)
+        self.assertEqual(self.posts()[waiting], 1)      # answered once, by the new conversation
+        self.assertEqual(sum("words that came during the handoff" in p for p in self.prompts_seen()), 1)
+
+    def test_a_card_that_comes_during_a_handoff_turn_that_rolls_back_goes_to_the_old_conversation_once(self):
+        mine, lane, folder, internal = self.writes("during-back", "empty", FAKE_ACP_HANDOFF_SECONDS="3")
+        self.due_now(lane)
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        waiting = self.say(lane, "Meanwhile", "words that came during the handoff")
+        self.assertEqual(self.reply_of(waiting), "ECHO: words that came during the handoff")
+        self.assertTrue(self.said(mine, "the handoff of lane %s did not go ahead (its file is empty)" % lane))
+        seen = self.prompts_seen()
+        asked = next(i for i, p in enumerate(seen) if ASKED in p)
+        came = [i for i, p in enumerate(seen) if "words that came during the handoff" in p]
+        self.assertEqual(len(came), 1)
+        self.assertGreater(came[0], asked)      # after the handoff turn, not during it
+        self.assertTrue(seen[came[0]].startswith("Card %s:" % waiting))
+        self.assertNotIn(lanes.PREVIOUS_LINE, seen[came[0]])
+        time.sleep(2)
+        self.assertEqual(self.posts()[waiting], 1)
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+        self.assertEqual(mine.running(), [lane])
+
+    # -- decides
+    def test_where_a_skill_says_to_ask_the_person_the_handoff_turn_has_the_agent_decide(self):
+        mine, lane, folder, internal = self.writes("decides", "importance")
+        self.ended_for_doc(lane)
+        self.assertIn("make the choice yourself and write it into the doc; never ask", self.handoff_prompts()[0])
+        self.assertEqual(self.logged("permission"), [])
+        self.assertEqual(self.doc_of(internal, lane).read_text(), DOC)
+        # without that line the stand-in asks, as the frontmatter skill says, which stops every try
+        note = "\n".join(line for line in lanes.cards.HANDOFF_NOTE.split("\n") if "make the choice" not in line)
+        with mock.patch.object(lanes.cards, "HANDOFF_NOTE", note):
+            other, lane, folder, internal = self.writes("would-ask", "importance")
+            self.due_now(lane)
+            self.assertTrue(until(lambda: self.said(other, "did not go ahead (its agent asked for the person's OK"),
+                                  20), other.notes)
+        self.assertEqual(self.logged("permission"), ["withdrawn"])
+        self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 1))
+
+    # -- late
+    def test_a_handoff_turn_answered_only_after_it_was_stopped_rolls_back_and_the_agent_goes_on(self):
+        patch = mock.patch.object(lanes, "HANDOFF_TURN_SECONDS", 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        mine, lane, folder, internal = self.writes("late", "late")
+        before = self.posts()
+        card = self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (its turn did not end "
+                                                      "within 1 second, so it was stopped)" % lane), 20), mine.notes)
+        marks = self.entry(lane)["handoff"]
+        self.assertEqual((marks["stage"], marks["doc"], marks["tries"]), ("due", None, 1))
+        # the doc it wrote after the stop is not kept, and stays where it is
+        self.assertEqual(len(list(internal.iterdir())), 1)
+        self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))
+        self.assertEqual(self.logged("closed"), [])
+        self.use(1000)      # under the threshold: no further try
+        nxt = self.say(lane, "Next", "words after the stop")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words after the stop")
+        self.assertEqual(self.posts(), {**before, card: 1, nxt: 1})
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
 
     # -- ran
     def test_a_conversation_that_ran_again_after_its_doc_ends_for_that_doc_at_its_next_safe_moment(self):

@@ -506,7 +506,9 @@ HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is 
 HANDOFF_STOP_SECONDS = 60       # how long a handoff turn may take to end once stopped, before its agent fails
 HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window at or above which no
-                                # handoff starts for Claude Code (Mac only: only its operator writes the limits file)
+                                # handoff starts for Claude Code (Mac only: only its operator writes the limits file).
+                                # The mark is the person's own standing rule for their plan: start nothing new at 98
+                                # percent (and stop work at 99)
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
 INTERNAL_END = "-internal"      # how a project's internal folder's name ends (internal_folder)
 LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits file's windows, as the log names them
@@ -2326,7 +2328,7 @@ class Orchestrator:
             if self.stopping.is_set():
                 return
             if tag.stopped is None and time.monotonic() >= ends:
-                tag.stopped = "its turn did not end within %d minutes, so it was stopped" % (HANDOFF_TURN_SECONDS // 60)
+                tag.stopped = "its turn did not end within %s, so it was stopped" % _span(HANDOFF_TURN_SECONDS)
                 self._stop_handoff()
             elif tag.stopped is not None and time.monotonic() >= ends + HANDOFF_STOP_SECONDS:
                 self._fail("the handoff turn did not end once it was stopped")
@@ -2588,6 +2590,14 @@ class Orchestrator:
 
 def _short(words):
     return " ".join(str(words).split())[:200]
+
+
+def _span(seconds):
+    """A time limit in words: whole minutes, else seconds."""
+    seconds = int(seconds)
+    if seconds >= 60 and seconds % 60 == 0:
+        return "%d minute%s" % (seconds // 60, "" if seconds == 60 else "s")
+    return "%d second%s" % (seconds, "" if seconds == 1 else "s")
 
 
 def _marks(entry):
