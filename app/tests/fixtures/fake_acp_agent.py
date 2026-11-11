@@ -177,9 +177,10 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            writing; "crash" ends the program before the turn ends; "stall" never
                            answers; "open" writes the doc and leaves a tool call in progress after
                            the turn, which a prompt holding "end the call" ends (FAKE_ACP_BACKGROUND);
-                           "limit" sends the usage reports FAKE_ACP_RATE_LIMITS gives and answers the
-                           prompt with JSON-RPC's Internal error saying the plan's limit was reached,
-                           the program going on; "importance" asks permission ("Ask about the note's
+                           "limit" sends a usage report whose plan limits show the five-hour window
+                           used up, as the Claude agent sends them, and answers the prompt with
+                           JSON-RPC's Internal error saying the plan's limit was reached, the program
+                           going on; "importance" asks permission ("Ask about the note's
                            importance"), as the frontmatter skill says to ask the person, unless the
                            prompt says to make the choice itself (HANDOFF_DECIDE), then writes the doc;
                            "late" answers nothing until a session/cancel comes, then writes the doc and
@@ -527,8 +528,8 @@ def handoff_turn(ident, path, text=""):
     if os.environ.get("FAKE_ACP_HANDOFF_SECONDS"):
         time.sleep(float(os.environ["FAKE_ACP_HANDOFF_SECONDS"]))
     if how == "limit":
-        for info in json.loads(os.environ.get("FAKE_ACP_RATE_LIMITS") or "[]"):
-            update({**usage(1234), "_meta": {"_claude/rateLimit": info}})
+        used_up = {"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": time.time() + 3600}}}
+        update({**usage(1234), "_meta": {"_claude/rateLimit": used_up}})
         send({"jsonrpc": "2.0", "id": ident,
               "error": {"code": -32603, "message": "Internal error: the plan's usage limit was reached"}})
         return True

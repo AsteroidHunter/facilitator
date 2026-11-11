@@ -208,13 +208,19 @@ past_sessions as they were) until a turn of the new one ends well, with
 end_turn and the agent not failing; until then it names the new conversation
 only in fresh's session, which the board counts as board use too. Then the
 record moves to the new conversation, the previous id goes to past_sessions,
-and fresh is cleared. Before that, an operator restart, or the app's agent
-host going away, brings the previous conversation back as a reload does; a new
-conversation that cannot start has the previous one picked up in its place
-(not when the setting asks for the other agent, nor while the host is away);
-and one that fails on its card counts the failure on the card as any agent's
-does. The mark stays in each case, so the lane's next start tries again, and a
-try that never answered is a past conversation from then on.
+and fresh is cleared. Until then fresh also keeps a copy of the new
+conversation's own fields (entry; OWN_FIELDS). Before that, an operator
+restart, or the app's agent host going away, with a turn of the new
+conversation open or a request of its own for the person's OK waiting, brings
+the new conversation back, as a reload does (its cards handed to it again, it
+told of the worker the restart ended), and the record stays on the previous
+one until a turn of it ends well; with nothing of it open, the lane's next
+card starts another new conversation. A new conversation that cannot start
+has the previous one picked up in its place (not when the setting asks for the
+other agent, nor while the host is away); and one that fails on its card
+counts the failure on the card as any agent's does. The mark stays in each
+case, so the lane's next start tries again, and a try that never answered is a
+past conversation from then on.
 
 When a handoff is due, and the safe moment. The board's answer to each poll
 carries the auto-handoff threshold the person picked in Settings (handoff: a
@@ -302,6 +308,34 @@ and its own handoff starts from nothing. When something of the agent ran
 between the doc and the end, the record's handoff stays written, the agent
 takes cards again, and the conversation is ended for that doc, read again from
 its file, at its next safe moment.
+
+A handoff that fails half way. A stage is written before each step, so the
+record says where a handoff stood when the operator restarted, the app quit or
+a step failed, and nothing in it is ever deleted: the project keeps its
+conversation in every case. Due stays due. A handoff the record still says is
+writing (the operator or the app ended in its turn without the turn's end
+being seen) goes back to due with the try counted when the conversation is
+picked up. A doc kept (written) whose conversation was not ended for it is
+ended for it at the lane's next start, which starts the new conversation
+from the doc. A doc that is gone or can no longer be read when the
+conversation is to end for it, or when the new conversation is to start from
+it, sends the handoff back to due with its tries, the mark cleared, so the
+conversation goes on and writes a new doc at its next safe moment. A handoff
+turn the agent answers with an error, its program going on (the plan's limit
+reached, say), rolls back as a refused doc does, and the agent goes on; one
+under way when the Claude plan's five-hour or weekly window reaches
+HANDOFF_LIMIT_STOP is stopped and rolls back with no try counted. A new
+conversation that cannot start, or that fails before it answered, counts a
+try of the handoff; the previous conversation, picked up again, is ended for
+the same doc at its next safe moment; after HANDOFF_TRIES tries the mark is
+cleared and the handoff left. The app's agent host going away at any stage
+posts nothing and counts no failure, as for any agent: the stage stays, and
+goes on once the host answers. A switch of the agent model setting to the
+other agent ends the conversation before the safe moment (above); with a doc
+kept, the new conversation on the other agent starts from it, and with none
+yet, the other agent starts a new conversation with no doc, as before. Each
+lane's handoff is its own: lanes due at once each write their doc and end at
+their own safe moment.
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -495,6 +529,10 @@ QUIET_SECONDS = 33 * 60         # an agent with nothing running for this long go
 QUIET_EVERY = 60                # seconds between the checks
 TYPING_EVERY = 1.0              # seconds between the board's words that an agent is writing on a card, at most
 PAST_KEPT = 500                 # past conversation ids a record keeps
+# a conversation's own record fields, which a conversation started from a handoff keeps apart until it
+# answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
+OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "effort", "mode", "follows", "usage",
+              "introduced", "handoff")
 HANDOFF_GOES_AHEAD = False      # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before. Off until the steps after the
@@ -508,7 +546,7 @@ HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window at or above which no
                                 # handoff starts for Claude Code (Mac only: only its operator writes the limits file).
                                 # The mark is the person's own standing rule for their plan: start nothing new at 98
-                                # percent (and stop work at 99)
+HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
 INTERNAL_END = "-internal"      # how a project's internal folder's name ends (internal_folder)
 LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits file's windows, as the log names them
@@ -640,6 +678,19 @@ class Record:
         with self._lock:
             return [dict(e) for e in self.entries]
 
+    def keep_pending(self, lane, session, kept):
+        """fresh's entry set to kept (a conversation's own fields that has not
+        answered yet, OWN_FIELDS) when fresh names that conversation (session),
+        in one step, so a mark cleared meanwhile is not written back."""
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    marks = entry.get("fresh")
+                    if isinstance(marks, dict) and marks.get("session") == session:
+                        entry["fresh"] = {**marks, "entry": dict(kept)}
+                        self._save()
+                    return
+
     def add_card(self, lane, card):
         with self._lock:
             for entry in self.entries:
@@ -746,11 +797,13 @@ class _HandoffTurn:
     """The tag of a handoff turn (Orchestrator.write_handoff): it is for no
     card, so nothing of it is posted, and the board is not told the agent
     writes. asked: the agent asked for the person's OK in it; stopped: why the
-    operator stopped it, or None."""
+    operator stopped it, or None; uncounted: it was stopped for the plan's
+    limit, which counts no try."""
 
     def __init__(self):
         self.asked = False
         self.stopped = None
+        self.uncounted = False
 
 
 class Orchestrator:
@@ -874,13 +927,16 @@ class Orchestrator:
         coming back, or the next start picks that one up, until a turn of this
         one ends well (_answered). This one's own fields are kept here until
         then (entry, as a start records them); the record names it only in
-        fresh's session, so the board counts its tokens as board use. A try
-        before this one that never answered is a past conversation now."""
+        fresh's session, so the board counts its tokens as board use, and keeps
+        a copy of its own fields in fresh's entry, so a restart during its
+        first turn brings this one back (Lanes._reload_one). A try before this
+        one that never answered is a past conversation now."""
         with self._pending_lock:
             self._pending = dict(entry)
             marks = _marks(before) or {}
             fields = {"state": "running", "reason": None, "working": [], "asking": None,
-                      "fresh": {**marks, "session": entry["session"]}}
+                      "fresh": {**marks, "session": entry["session"],
+                                "entry": {name: entry.get(name) for name in OWN_FIELDS}}}
             tried = marks.get("session")
             past = [x for x in before.get("past_sessions") or [] if isinstance(x, str)]
             if isinstance(tried, str) and tried not in (before.get("session"), entry["session"]) and tried not in past:
@@ -902,9 +958,7 @@ class Orchestrator:
             if isinstance(old, str) and old != entry["session"] and old not in past:
                 past.append(old)
             # handoff is this conversation's own too: the previous one's goes with it
-            fields = {name: entry.get(name) for name in ("name", "agent", "session", "folder", "program_folder",
-                                                         "started", "model", "effort", "mode", "follows", "usage",
-                                                         "introduced", "handoff")}
+            fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -922,10 +976,13 @@ class Orchestrator:
 
     def _record_own(self, **fields):
         """Record fields of this conversation's own, kept for it alone while it
-        has not answered after a start from a handoff (_keep_back)."""
+        has not answered after a start from a handoff (_keep_back), with their
+        copy in the mark (Record.keep_pending)."""
         with self._pending_lock:
             if self._pending is not None:
                 self._pending.update(fields)
+                self.owner.record.keep_pending(self.lane, self._pending.get("session"),
+                                               {name: self._pending.get(name) for name in OWN_FIELDS})
             else:
                 self.owner.record.update(self.lane, **fields)
 
@@ -955,13 +1012,17 @@ class Orchestrator:
             thread.start()
             self._threads.append(thread)
 
-    def reload(self, table, entry, top):
+    def reload(self, table, entry, top, previous=None):
         """Bring this agent back from its record entry: start its program, pick
         its conversation up again, set the model recorded, and listen. Raises
         Refusal, with the program ended and the record saying failed with the
         reason, when it cannot be brought back; nothing is recorded when the
-        operator ended meanwhile."""
+        operator ended meanwhile. A handoff the record says is writing was cut
+        off with its turn (_writing_lost). previous is the handoff text of a
+        conversation started from one that is brought back before its first
+        card went (Lanes._reload_one), which goes with that card."""
         self.table = table
+        self._writing_lost()
         # a record from before the setting was Default's: that is what the operator ran then
         self._follows = entry["follows"] if isinstance(entry.get("follows"), str) else ""
         asked = entry.get("asking") if isinstance(entry.get("asking"), dict) else {}
@@ -988,8 +1049,24 @@ class Orchestrator:
         if entry.get("introduced") is False:
             # the conversation never got as far as its first card: what the agent is goes with it
             self._intro = INTRO.format(project=self.project, lane=self.lane)
+            if previous:
+                self._intro += "\n\n" + PREVIOUS_LINE + "\n\n" + previous.strip()
         self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder)
         self._go()
+
+    def _writing_lost(self):
+        """A conversation being picked up again whose record's handoff says
+        writing: the operator or the app ended in its handoff turn without the
+        turn's end being seen (a graceful end rolls it back itself,
+        _handoff_cut), so the turn is lost. The handoff rolls back to due, the
+        try counted, as any turn that did not end well (_handoff_back)."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            if not (isinstance(marks, dict) and marks.get("stage") == "writing"):
+                return
+            tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 1
+            since = marks["since"] if _whole(marks.get("since")) else int(now())
+        self._handoff_back(since, tries, "the operator or the app ended during its turn, which was lost")
 
     def _come_back(self, table, entry, top):
         """None when the conversation was picked up again, else a Refusal saying
@@ -1007,7 +1084,7 @@ class Orchestrator:
             argv, env = self._launch(table)
         except Refusal as refused:
             return Refusal(_short(refused), refused.kind)
-        self.owner.record.update(self.lane, program_folder=self.program_folder)
+        self._record_own(program_folder=self.program_folder)
         known = table.get(self.agent) or {}
         # the setting the session is set up by: a changed one now (due), else the one it was set up by
         due = self._setting_due()
@@ -1041,7 +1118,7 @@ class Orchestrator:
                 if due is None:
                     effort = entry["effort"] if "effort" in entry else known.get("effort")
                     model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
-                    self.owner.record.update(self.lane, model=model, effort=effort, mode=mode)
+                    self._record_own(model=model, effort=effort, mode=mode)
                 else:
                     # set up by the setting now, as a switch would be after it, so a model the agent
                     # does not offer fails the pick-up, whose refusal answers the card
@@ -1253,6 +1330,8 @@ class Orchestrator:
                 steps = cards.steps_of(hand.turns)
                 if steps:
                     self._post_steps(hand.card, steps)
+                if turn.stop_reason == "end_turn":
+                    self._answered()        # a conversation started from a handoff: the record moves to it
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -2254,7 +2333,11 @@ class Orchestrator:
             self._fail(str(problem))
             return None
         self._handoff_wait(turn, tag)
-        if turn.error is not None or self.stopping.is_set():
+        # a prompt the agent answered with an error, its program going on (the plan's limit reached, say), is
+        # a turn that did not end well: it rolls back, and the agent goes on
+        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed) \
+            and not self.client.host_gone
+        if (turn.error is not None and not refused) or self.stopping.is_set():
             self._handoff_cut(since, tries, "its turn did not end (%s)" % _short(turn.error or "the agent ended"))
             if turn.error is not None and not self.stopping.is_set():
                 self._fail(str(turn.error))
@@ -2263,7 +2346,9 @@ class Orchestrator:
             self.owner.note("auto mode blocked %d step(s) in the handoff turn of lane %s; nothing was posted for them"
                             % (len(turn.blocked), self.lane))
         text = None
-        if tag.asked:
+        if refused:
+            why = "its agent refused the turn (%s)" % _short(turn.error)
+        elif tag.asked:
             why = "its agent asked for the person's OK, which a handoff turn asks on no card, so the turn was stopped"
         elif tag.stopped:
             why = tag.stopped
@@ -2272,7 +2357,7 @@ class Orchestrator:
         else:
             text, why = _handoff_doc(path)
         if why is not None:
-            self._handoff_back(since, tries, why)
+            self._handoff_back(since, tries - 1 if tag.uncounted and not refused else tries, why)
             return None
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": tries})
@@ -2293,9 +2378,9 @@ class Orchestrator:
             return None, None, "the handoff skill is not installed"
         return internal, skill, None
 
-    def _limit_near(self):
+    def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
         """(window, percent used) of the Claude plan's five-hour or weekly
-        window at or above HANDOFF_LIMIT_MARK, as the limits file the operator
+        window at or above mark (HANDOFF_LIMIT_MARK), as the limits file the operator
         writes from Claude Code's reports says (acp.write_limit), or None. Only
         for Claude Code on the Mac, whose operator alone writes the file; a
         window whose reset time has passed counts as none."""
@@ -2314,23 +2399,33 @@ class Orchestrator:
                 continue
             if isinstance(resets, (int, float)) and not isinstance(resets, bool) and resets <= now():
                 continue
-            if used >= HANDOFF_LIMIT_MARK:
+            if used >= mark:
                 return name, int(used)
         return None
 
     def _handoff_wait(self, turn, tag):
         """Wait for the handoff turn's end. One that does not end within
-        HANDOFF_TURN_SECONDS is stopped (tag.stopped says so); one that does not
-        end HANDOFF_STOP_SECONDS after that fails the agent. Returns once the
-        turn ended, or the agent ended."""
+        HANDOFF_TURN_SECONDS is stopped (tag.stopped says so), and so is one
+        under way when the Claude plan's five-hour or weekly window reaches
+        HANDOFF_LIMIT_STOP (_limit_near), which counts no try (tag.uncounted);
+        one that does not end HANDOFF_STOP_SECONDS after its stop fails the
+        agent. Returns once the turn ended, or the agent ended."""
         ends = time.monotonic() + HANDOFF_TURN_SECONDS
         while not turn.done.wait(1):
             if self.stopping.is_set():
                 return
-            if tag.stopped is None and time.monotonic() >= ends:
-                tag.stopped = "its turn did not end within %s, so it was stopped" % _span(HANDOFF_TURN_SECONDS)
-                self._stop_handoff()
-            elif tag.stopped is not None and time.monotonic() >= ends + HANDOFF_STOP_SECONDS:
+            if tag.stopped is None:
+                near = self._limit_near(HANDOFF_LIMIT_STOP)
+                if near is not None:
+                    tag.stopped = ("the Claude plan's %s limit reached %d%%, at or above %d%%, so its turn was stopped"
+                                   % (LIMIT_NAMES.get(near[0], near[0]), near[1], HANDOFF_LIMIT_STOP))
+                    tag.uncounted = True
+                elif time.monotonic() >= ends:
+                    tag.stopped = "its turn did not end within %s, so it was stopped" % _span(HANDOFF_TURN_SECONDS)
+                if tag.stopped is not None:
+                    ends = time.monotonic()
+                    self._stop_handoff()
+            elif time.monotonic() >= ends + HANDOFF_STOP_SECONDS:
                 self._fail("the handoff turn did not end once it was stopped")
                 return
 
@@ -2524,6 +2619,9 @@ class Orchestrator:
             fields["failures"] = {"card": failing.card, "count": count}
         self.owner.record.update(self.lane, **fields)
         self.owner.note("an agent failed: %s" % self.failed)
+        if self._pending is not None:
+            # a conversation started from a handoff that failed before it answered: a try of the handoff
+            self.owner.fresh_failed(self.lane, "the new conversation failed before it answered (%s)" % self.failed)
         self.api.abort()
         self.client.close()
         if failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
@@ -2606,6 +2704,24 @@ def _marks(entry):
     mark (a record written before the field reads as unset)."""
     marks = entry.get("fresh") if isinstance(entry, dict) else None
     return marks if isinstance(marks, dict) else None
+
+
+def _first_turn(entry):
+    """The own fields (OWN_FIELDS) of the conversation started from a handoff
+    that had not answered yet, as the record entry's mark keeps them (fresh's
+    entry, naming fresh's session), or None."""
+    marks = _marks(entry) or {}
+    kept = marks.get("entry")
+    session = marks.get("session")
+    if not isinstance(kept, dict) or not isinstance(session, str) or kept.get("session") != session:
+        return None
+    return {name: kept[name] for name in OWN_FIELDS if name in kept}
+
+
+def _stage(entry):
+    """The stage of a record entry's handoff, or None."""
+    marks = entry.get("handoff") if isinstance(entry, dict) else None
+    return marks.get("stage") if isinstance(marks, dict) else None
 
 
 def _whole(number):
@@ -2984,9 +3100,19 @@ class Lanes:
                 self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
 
     def _reload_one(self, entry):
+        """One agent the record says was running with a turn open or a request
+        for the person's OK waiting, brought back. When the lane's mark keeps
+        the own fields of a conversation started from a handoff that had not
+        answered yet (_first_turn), the open work is that conversation's: it
+        is the one brought back, and the record stays on the previous
+        conversation until a turn of it ends well, so the previous one is never
+        told of a worker or a request it did not have."""
         lane = entry["lane"]
         mine = None
         try:
+            own = _first_turn(entry)
+            if own is not None:
+                entry = {**entry, **own}
             why = self._unusable(entry)
             if why is not None:
                 self.record.update(lane, state="failed", reason=why, working=[])
@@ -2994,10 +3120,15 @@ class Lanes:
                 return
             top = self.home if self.home is not None else folders.top()
             mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
+            previous = None
+            if own is not None:
+                mine._pending = dict(own)
+                if own.get("introduced") is False:
+                    previous, _ = self._fresh_text(lane, _marks(entry))
             with self._lock:
                 self._loading[lane] = mine
             try:
-                mine.reload(self.table, entry, top)
+                mine.reload(self.table, entry, top, previous)
             except Refusal as refused:
                 if refused.kind == HOST_KIND:
                     self.host_lost()
@@ -3012,6 +3143,9 @@ class Lanes:
                 self._running[lane] = mine
             self.note("reloaded an agent (%s, lane %s, session %s) with session/%s"
                       % (entry["agent"], lane, entry["session"], mine.reloaded_by))
+            if own is not None:
+                self.note("the agent reloaded for lane %s is the new conversation from a handoff, whose turn was cut "
+                          "off before it answered; the record keeps the previous conversation until it answers" % lane)
         except Exception as problem:
             self.note("could not reload an agent (lane %s): unexpected %s" % (lane, type(problem).__name__))
             ended = mine is not None and mine.stopping.is_set()
@@ -3295,6 +3429,10 @@ class Lanes:
             raise Refusal(cards.START_FOLDER % (folder, why), "folder")
         project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
         entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and _marks(entry) is None \
+                and _stage(entry) == "written":
+            self._end_written(entry)
+            entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and _marks(entry) is not None:
             if self._start_from(entry, real, project, top):
                 return
@@ -3395,6 +3533,8 @@ class Lanes:
                 raise
             self.note("could not start a new conversation from the previous one's handoff (lane %s): %s; the "
                       "previous conversation is picked up again" % (lane, " ".join(str(refused).split())))
+            self.fresh_failed(lane, "the new conversation did not start (%s)" % _short(refused))
+            entry = self.record.get(lane) or entry
             try:
                 if self._pick_up(entry, real, project, top):
                     return True
@@ -3448,6 +3588,59 @@ class Lanes:
             self.note("the handoff of lane %s is left after %d tries: the conversation goes on, and is due again only "
                       "once it has been under the auto-handoff threshold" % (lane, tries))
 
+    def fresh_failed(self, lane, why):
+        """A try at the new conversation from a handoff failed: it did not
+        start, or it failed before a turn of it ended well. It counts as a try
+        of the handoff (E9) on the record's handoff (stage fresh due); the mark
+        stays, so the lane's next start, or the previous conversation's next
+        safe moment once it is picked up again, tries again. At HANDOFF_TRIES
+        the mark is cleared and the handoff left (_drop_fresh), so the lane
+        goes on with its previous conversation. A mark outside a handoff
+        (start_fresh called alone) counts nothing."""
+        entry = self.record.get(lane) or {}
+        marks = entry.get("handoff") if isinstance(entry.get("handoff"), dict) else None
+        if marks is None or marks.get("stage") != "fresh due" or _marks(entry) is None:
+            return
+        tries = (marks["tries"] if _whole(marks.get("tries")) else 0) + 1
+        self.record.update(lane, handoff={**marks, "tries": tries})
+        if tries >= HANDOFF_TRIES:
+            self._drop_fresh(lane, why)
+            return
+        self.note("the handoff of lane %s did not go ahead: %s; it is tried again with the same doc (try %d of %d done)"
+                  % (lane, why, tries, HANDOFF_TRIES))
+
+    def _end_written(self, entry):
+        """A lane whose conversation's handoff doc was kept (stage written) but
+        which was not ended for it (the operator or the app ended first, or the
+        agent went off after something ran): the mark is written from the doc
+        now, the record saying fresh due, so this start is the new
+        conversation's (_start_from). A doc that can no longer be read sends
+        the handoff back to due (_drop_fresh), and this start picks the
+        conversation up."""
+        lane = entry["lane"]
+        marks = entry["handoff"]
+        path = marks.get("doc")
+        text, why = self._doc_text(lane, path)
+        if text is None:
+            self._drop_fresh(lane, why)
+            return
+        tries = marks["tries"] if _whole(marks.get("tries")) else 0
+        with self._lock:
+            self._mark_fresh(entry, text, path, {"stage": "fresh due", "since": int(now()), "doc": path, "tries": tries})
+        self.note("the handoff doc of lane %s was kept before its conversation ended, so this start is the new "
+                  "conversation's, from that doc" % lane)
+
+    def _drop_try(self, lane):
+        """The record's own conversation is picked up again: a copy the mark
+        keeps of a try that has not answered (fresh's entry) is no longer the
+        lane's open work, so a reload never brings that try back in its place.
+        The try's id stays in the mark, for the next try to move into
+        past_sessions."""
+        entry = self.record.get(lane) or {}
+        marks = _marks(entry)
+        if marks is not None and "entry" in marks:
+            self.record.update(lane, fresh={name: value for name, value in marks.items() if name != "entry"})
+
     def _pick_up(self, entry, real, project, top):
         """Bring the agent of a record entry back on its conversation, in real,
         the project's folder now. True once it listens; False when the agent no
@@ -3458,6 +3651,7 @@ class Lanes:
             old = self._running.pop(lane, None)
         if old is not None:
             old.end()       # one that failed on its own is cleared away
+        self._drop_try(lane)
         mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], real, project)
         with self._lock:
             self._loading[lane] = mine
@@ -3703,6 +3897,9 @@ class Lanes:
             keep = {o.program_folder for o in mine if o.program_folder}
             keep.update(e["program_folder"] for e in self.record.all()
                         if e.get("state") == "running" and isinstance(e.get("program_folder"), str))
+            keep.update((_first_turn(e) or {}).get("program_folder") for e in self.record.all()
+                        if e.get("state") == "running" and isinstance((_first_turn(e) or {}).get("program_folder"),
+                                                                      str))
             for name, entry in sorted(self.table.items()):
                 if isinstance(entry, dict) and entry.get("package"):
                     for gone in agents.tidy(name, entry, self.folder, keep):
