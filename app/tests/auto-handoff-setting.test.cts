@@ -1,11 +1,12 @@
-// The Auto-handoff row: a pick in the Agents section of the Mac's settings page and
-// of the phone's settings drawer, under Model, of how full a conversation's context
-// window is when the operator hands it off to a new conversation. It is the board's
-// autohandoff setting: the digits of one of the choices, absent for the default, 67
-// (agent_names.py holds the same choices, for the board and the operator). The rows
-// are read from each page's #setsrc; handoffPick is card-logic.js's own, run in a vm
-// over a fake settingsPick; and each page's own wiring is run in a vm with the store,
-// the board and the elements replaced by small fakes. No browser and no server.
+// The Auto-handoff row: a field in the Agents section of the Mac's settings page and of
+// the phone's settings drawer, under Model, for how full a conversation's context window
+// is, in percent, when the operator hands it off to a new conversation. It takes a whole
+// number from 1 to 99, and it is the board's autohandoff setting: the number's digits,
+// absent for the default, 67 (agent_names.py holds the same range, for the board and the
+// operator). The rows are read from each page's #setsrc; handoffField is card-logic.js's
+// own, run in a vm over a fake input that records what each event's default was let do;
+// and each page's own wiring is run in a vm with the store, the board and the elements
+// replaced by small fakes. No browser and no server.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -17,13 +18,10 @@ const ROOT = path.resolve(__dirname, "..");
 const LOGIC = readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const MAC = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
-const PERCENTS = [30, 35, 40, 45, 50, 55, 60, 65, 67, 70, 75, 80, 85, 90];
-const NAMES = PERCENTS.map(n => n + "% of context");
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
 
-type Choose = (value: string | null) => void;
-type Shown = { entries: { value: string; name: string }[] | null; value: string | null | undefined };
-type Row = { show(value: string | null | undefined): void; close(): void };
+type Save = (value: string | null) => void;
+type Field = { show(value: string | null | undefined): void };
 type MacElement = { id: string; checked: boolean; events: Record<string, () => void>; closest(): object;
                     setAttribute(): void; addEventListener(type: string, fn: () => void): void };
 
@@ -47,16 +45,21 @@ const VIEWS = {
 };
 
 for (const [name, setsrc] of Object.entries(VIEWS)) {
-  test(`the ${name} settings hold the Auto-handoff row in Agents, under Model, with no other words`, () => {
+  test(`the ${name} settings hold the Auto-handoff field in Agents, under Model, with a % and no other words`, () => {
     const section = agents(setsrc());
     assert.equal(section.label, "Agents");
     assert.equal([...section.html.matchAll(/class="setrow/g)].length, 2, "Agents holds a row more or less than Model and Auto-handoff");
-    assert.match(section.html, /<div class="setrow setpickrow">\s*<div class="setlabel" id="sethandofflabel"><span>Auto-handoff<\/span><\/div>\s*<button type="button" id="sethandoff" class="setfield setpick" aria-labelledby="sethandofflabel sethandoffname"><\/button>\s*<\/div>/,
-      "the row is not a pick row like Model's, with its name");
+    assert.match(section.html, /<div class="setrow">\s*<label class="setlabel" for="sethandoff"><span>Auto-handoff<\/span><\/label>\s*<span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%<\/span><\/span>\s*<\/div>/,
+      "the row is not a number field with its name and a % after it");
     assert.ok(section.html.indexOf('id="setmodel"') < section.html.indexOf('id="sethandoff"'), "the row is not under Model");
+    assert.doesNotMatch(section.html, /sethandofflabel|sethandoffname|setpick" aria-labelledby="sethandoff/, "the list's markup is left");
     assert.doesNotMatch(section.html, /sethelp|#432BFF|—|…/i);
   });
 }
+
+test("the phone's field types at 16px, so iOS does not zoom the page in on it", () => {
+  assert.match(PHONE, /#sethandoff, #sethandoff \+ \.setnumunit\{font-size:16px\}/);
+});
 
 test("the setting is one of the board's settings, kept and refused to agents as the agent model is", () => {
   assert.equal(isSetting("autohandoff"), true);
@@ -66,20 +69,26 @@ test("the setting is one of the board's settings, kept and refused to agents as 
   assert.match(server, /if q\.agent and HANDOFF_SETTING in changes:/);
 });
 
-test("the choices are agent_names.py's, every fifth percent from 30 to 90 with the default, 67, among them", () => {
+test("the range is agent_names.py's, 1 to 99 with the default, 67, and the list of choices is gone", () => {
   const names = readFileSync(path.join(ROOT, "agent_names.py"), "utf8");
-  const listed = /HANDOFF_CHOICES = \(([^)]*)\)/.exec(names);
-  assert.ok(listed, "no HANDOFF_CHOICES in agent_names.py");
-  assert.deepEqual(listed[1].split(",").map(n => Number(n.trim())), PERCENTS);
-  assert.match(names, /HANDOFF_DEFAULT = 67\n/);
-  assert.match(LOGIC, /const HANDOFF_PERCENTS = \[30, 35, 40, 45, 50, 55, 60, 65, 67, 70, 75, 80, 85, 90\];/);
-  assert.match(LOGIC, /const HANDOFF_DEFAULT = "67";/);
+  assert.match(names, /HANDOFF_DEFAULT = 67\nHANDOFF_LOWEST = 1\nHANDOFF_HIGHEST = 99\n/);
+  assert.match(LOGIC, /const HANDOFF_DEFAULT = "67";\nconst HANDOFF_LOWEST = 1;\nconst HANDOFF_HIGHEST = 99;\n/);
+  assert.doesNotMatch(names, /HANDOFF_CHOICES/);
+  assert.doesNotMatch(LOGIC, /HANDOFF_PERCENTS|handoffPick|% of context/);
+  for (const page of [MAC, PHONE]) assert.doesNotMatch(page, /handoffPick|% of context/);
 });
 
-// ---- handoffPick, card-logic.js's own --------------------------------------------
-function pick() {
-  const shown: Shown[] = [];
-  const made: { choose: ((value: string) => void) | null; button: unknown; closed: number } = { choose: null, button: null, closed: 0 };
+// ---- handoffField, card-logic.js's own, over a fake input ----------------------------
+type Happened = { prevented: boolean; stopped: boolean };
+type FakeEvent = Happened & { preventDefault(): void; stopPropagation(): void } & Record<string, unknown>;
+type FakeInput = {
+  value: string; selectionStart: number | null; selectionEnd: number | null; maxLength: number;
+  events: Record<string, (e: FakeEvent) => void>;
+  addEventListener(type: string, fn: (e: FakeEvent) => void): void;
+  setSelectionRange(from: number, to: number): void;
+};
+
+function field() {
   const sandbox: Record<string, unknown> = {
     console, Date, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { createElement: () => ({}), body: {} },
@@ -92,48 +101,198 @@ function pick() {
   };
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
-  sandbox.settingsPick = (button: unknown, opts: { choose: (value: string) => void }) => {
-    made.button = button;
-    made.choose = opts.choose;
-    return { show: (entries: Shown["entries"], value: Shown["value"]) => shown.push({ entries, value }), close: () => { made.closed++; } };
+  const input: FakeInput = {
+    value: "", selectionStart: 0, selectionEnd: 0, maxLength: 2, events: {},
+    addEventListener(type, fn) { this.events[type] = fn; },
+    setSelectionRange(from, to) { this.selectionStart = from; this.selectionEnd = to; },
   };
-  const chosen: (string | null)[] = [];
-  const row = (sandbox.handoffPick as (button: unknown, opts: { choose: Choose }) => Row)(
-    { id: "sethandoff" }, { choose: value => chosen.push(value) });
-  return { row, shown, made, chosen };
+  const saved: (string | null)[] = [];
+  const row = (sandbox.handoffField as (input: unknown, opts: { save: Save }) => Field)(input, { save: value => saved.push(value) });
+  const fire = (type: string, fields: Record<string, unknown> = {}): Happened => {
+    const e: FakeEvent = { prevented: false, stopped: false, cancelable: true, isComposing: false, keyCode: 0, repeat: false, ...fields,
+                           preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+    input.events[type](e);
+    return { prevented: e.prevented, stopped: e.stopped };
+  };
+  // a key typed as a browser types it: the key goes down, then the text goes in unless
+  // the field's beforeinput refused it, and the input event follows
+  const type = (text: string) => {
+    for (const ch of text) {
+      fire("keydown", { key: ch });
+      if (fire("beforeinput", { inputType: "insertText", data: ch }).prevented) continue;
+      if (input.value.length >= input.maxLength) continue;
+      input.value += ch;
+      input.selectionStart = input.selectionEnd = input.value.length;
+      fire("input");
+    }
+  };
+  // a paste of text over the whole field, or at its end
+  const paste = (text: string, over = true) => {
+    if (over) { input.selectionStart = 0; input.selectionEnd = input.value.length; }
+    const refused = fire("paste", { clipboardData: { getData: (kind: string) => (kind === "text/plain" ? text : "") } }).prevented;
+    if (!refused) {
+      input.value = input.value.slice(0, input.selectionStart!) + text + input.value.slice(input.selectionEnd!);
+      fire("input");
+    }
+    return !refused;
+  };
+  const clear = () => { input.value = ""; input.selectionStart = input.selectionEnd = 0; fire("input"); };
+  const key = (name: string, fields: Record<string, unknown> = {}) => fire("keydown", { key: name, ...fields });
+  return { row, input, saved, fire, type, paste, clear, key, enter: () => key("Enter"), blur: () => fire("blur") };
 }
 
-test("handoffPick shows the choices, the default for no value and for one not among them", () => {
-  const { row, shown, made } = pick();
-  assert.deepEqual(made.button, { id: "sethandoff" });
-  row.show(null);
-  row.show("50");
-  row.show("33");
-  row.show("");
-  row.show("90");
-  assert.deepEqual(shown.map(s => s.value), ["67", "50", "67", "67", "90"]);
-  for (const s of shown) {
-    // copied out of the vm's own arrays, which strict equality tells apart from this file's
-    assert.deepEqual([...s.entries!.map(e => e.name)], NAMES);
-    assert.deepEqual([...s.entries!.map(e => e.value)], PERCENTS.map(String));
-  }
-  row.close();
-  assert.equal(made.closed, 1);
+test("the field shows the saved number, the default for none and for anything outside 1 to 99", () => {
+  const f = field();
+  const shown = (value: string | null | undefined) => { f.row.show(value); return f.input.value; };
+  assert.equal(shown(null), "67");
+  assert.equal(shown(undefined), "67");
+  assert.equal(shown("55"), "55");
+  assert.equal(shown("1"), "1");
+  assert.equal(shown("99"), "99");
+  assert.equal(shown("45"), "45", "a value the old list saved shows as it was");
+  assert.equal(shown("07"), "7");
+  for (const wrong of ["0", "100", "150", "", "abc", "5.5", "-5", " 50"]) assert.equal(shown(wrong), "67", `${JSON.stringify(wrong)} is not the default`);
+  assert.deepEqual(f.saved, [], "showing a value saved one");
 });
 
-test("handoffPick hands a choice on as its digits, and the default as none", () => {
-  const { made, chosen } = pick();
-  made.choose!("50");
-  made.choose!("67");
-  made.choose!("30");
-  assert.deepEqual(chosen, ["50", null, "30"]);
+test("only digits go in: a letter, a dot, a minus or anything else typed does nothing", () => {
+  const f = field();
+  f.row.show(null);
+  f.clear();
+  for (const ch of ["a", "Z", ".", ",", "-", "+", "e", "E", " ", "%", "٣", "½"]) {
+    assert.equal(f.fire("beforeinput", { inputType: "insertText", data: ch }).prevented, true, `${ch} was let in`);
+  }
+  f.type("5a.-x5");
+  assert.equal(f.input.value, "55");
+  // a deletion has no text and goes ahead
+  assert.equal(f.fire("beforeinput", { inputType: "deleteContentBackward", data: null }).prevented, false);
+  assert.equal(f.fire("beforeinput", { inputType: "insertText", data: "7" }).prevented, false);
+});
+
+test("a paste holding anything but digits, or more than two digits, is refused", () => {
+  const f = field();
+  f.row.show("40");
+  for (const wrong of ["5a", "5.5", "-5", " 55", "55 ", "5%", "abc", "", "123"]) {
+    assert.equal(f.paste(wrong), false, `${JSON.stringify(wrong)} was pasted`);
+    assert.equal(f.input.value, "40");
+  }
+  assert.equal(f.paste("55"), true);
+  assert.equal(f.input.value, "55");
+  f.clear();
+  f.type("5");
+  assert.equal(f.paste("9", false), true);
+  assert.equal(f.input.value, "59");
+  assert.equal(f.paste("1", false), false, "a paste past the second digit was let in");
+  // text that got past the keys some other way (a drop, a word the keyboard finished) goes back out
+  f.input.value = "5x";
+  f.fire("input");
+  assert.equal(f.input.value, "59");
+});
+
+test("Enter, Tab and a press elsewhere save a number from 1 to 99 as its digits, and 67 as none", () => {
+  const f = field();
+  f.row.show(null);
+  f.clear(); f.type("55"); f.enter();
+  assert.deepEqual(f.saved, ["55"]);
+  assert.equal(f.input.value, "55");
+  f.clear(); f.type("40"); f.blur();         // Tab, or a press anywhere else
+  assert.deepEqual(f.saved, ["55", "40"]);
+  f.clear(); f.type("67"); f.enter();
+  assert.deepEqual(f.saved, ["55", "40", null], "the default is not saved as none");
+  f.clear(); f.type("1"); f.enter();
+  f.clear(); f.type("99"); f.blur();
+  f.clear(); f.type("07"); f.enter();
+  assert.deepEqual(f.saved, ["55", "40", null, "1", "99", "7"]);
+  assert.equal(f.input.value, "7", "a leading zero stays");
+  // the same number again saves nothing
+  f.enter(); f.blur();
+  f.clear(); f.type("7"); f.enter();
+  assert.equal(f.saved.length, 6);
+  // Enter is the field's own
+  assert.deepEqual(f.enter(), { prevented: true, stopped: true });
+});
+
+test("an empty field, 0, or a number out of the range is not saved and the saved number comes back", () => {
+  const f = field();
+  f.row.show("40");
+  f.clear(); f.enter();
+  assert.equal(f.input.value, "40");
+  f.clear(); f.type("0"); f.blur();
+  assert.equal(f.input.value, "40");
+  f.clear(); f.type("00"); f.enter();
+  assert.equal(f.input.value, "40");
+  f.input.value = "100"; f.enter();         // more digits than the field takes
+  assert.equal(f.input.value, "40");
+  assert.deepEqual(f.saved, []);
+});
+
+test("Up adds one and Down takes one, changing only the number shown, within 1 to 99", () => {
+  const f = field();
+  f.row.show("55");
+  assert.deepEqual(f.key("ArrowUp"), { prevented: true, stopped: true }, "the arrow moves the caret, a card or a section");
+  assert.equal(f.input.value, "56");
+  f.key("ArrowDown"); f.key("ArrowDown");
+  assert.equal(f.input.value, "54");
+  assert.deepEqual(f.saved, [], "an arrow saved the number");
+  assert.equal(f.input.selectionStart, 2);
+  f.enter();
+  assert.deepEqual(f.saved, ["54"]);
+  // from what is typed, and from the saved number when nothing is
+  f.clear(); f.type("8"); f.key("ArrowUp");
+  assert.equal(f.input.value, "9");
+  f.clear(); f.key("ArrowDown");
+  assert.equal(f.input.value, "53");
+  f.clear(); f.type("0"); f.key("ArrowUp");
+  assert.equal(f.input.value, "1");
+  f.blur();
+  assert.deepEqual(f.saved, ["54", "1"]);
+});
+
+test("a held arrow keeps going at the key's repeat and stops at each end of the range", () => {
+  const f = field();
+  f.row.show("90");
+  f.key("ArrowUp");
+  for (let n = 0; n < 5; n++) f.key("ArrowUp", { repeat: true });
+  assert.equal(f.input.value, "96");
+  for (let n = 0; n < 10; n++) f.key("ArrowUp", { repeat: true });
+  assert.equal(f.input.value, "99", "Up went past 99");
+  f.key("ArrowUp");
+  assert.equal(f.input.value, "99");
+  f.clear(); f.type("5");
+  f.key("ArrowDown");
+  for (let n = 0; n < 10; n++) f.key("ArrowDown", { repeat: true });
+  assert.equal(f.input.value, "1", "Down went under 1");
+  f.key("ArrowDown");
+  assert.equal(f.input.value, "1");
+  f.blur();
+  assert.deepEqual(f.saved, ["1"]);
+  // a key the keyboard is still composing is left to it
+  f.key("ArrowUp", { isComposing: true });
+  assert.equal(f.input.value, "1");
+});
+
+test("a number read off the board while one is being typed waits for it to be saved or put back", () => {
+  const f = field();
+  f.row.show("40");
+  f.clear(); f.type("3");
+  f.row.show("80");                         // another window, or the phone, saved another
+  assert.equal(f.input.value, "3", "the board's number went over what is being typed");
+  f.clear(); f.blur();
+  assert.equal(f.input.value, "80", "the board's number did not come back");
+  f.key("ArrowUp");
+  f.row.show("20");
+  assert.equal(f.input.value, "81");
+  f.enter();
+  assert.deepEqual(f.saved, ["81"]);
+  f.row.show("20");
+  assert.equal(f.input.value, "20");
 });
 
 // ---- the Mac page's wiring --------------------------------------------------------
 function macPage(stored: Record<string, string> = {}) {
   const store = new Map(Object.entries(stored));
   const changed: ((keys: string[]) => void)[] = [];
-  const row: { choose: Choose | null; shown: (string | null | undefined)[]; closed: number; button: unknown } = { choose: null, shown: [], closed: 0, button: null };
+  const row: { save: Save | null; shown: (string | null | undefined)[]; input: unknown } = { save: null, shown: [], input: null };
   const elements = new Map<string, MacElement>();
   const element = (id: string): MacElement => {
     if (!elements.has(id)) {
@@ -155,10 +314,10 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
-    handoffPick: (button: unknown, opts: { choose: Choose }) => {
-      row.button = button;
-      row.choose = opts.choose;
-      return { show: (value: string | null | undefined) => row.shown.push(value), close: () => { row.closed++; } };
+    handoffField: (input: unknown, opts: { save: Save }) => {
+      row.input = input;
+      row.save = opts.save;
+      return { show: (value: string | null | undefined) => row.shown.push(value) };
     },
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},
@@ -167,31 +326,30 @@ function macPage(stored: Record<string, string> = {}) {
   return { store, row, changed, open() { element("setbtn").events.click(); }, close() { hooks!.onClose(); } };
 }
 
-test("on the Mac page the row shows the board's setting, and a choice keeps it with the board's settings", () => {
+test("on the Mac page the field shows the board's setting, and a number saved is kept with the board's settings", () => {
   const page = macPage();
-  assert.equal((page.row.button as { id: string }).id, "sethandoff");
-  assert.deepEqual(page.row.shown, [null], "the row did not show the board's setting as the page started");
-  page.row.choose!("50");
-  assert.equal(page.store.get("autohandoff"), "50");
-  page.row.choose!(null);
+  assert.equal((page.row.input as { id: string }).id, "sethandoff");
+  assert.deepEqual(page.row.shown, [null], "the field did not show the board's setting as the page started");
+  page.row.save!("55");
+  assert.equal(page.store.get("autohandoff"), "55");
+  page.row.save!(null);
   assert.equal(page.store.has("autohandoff"), false, "the default is kept as a value");
 
   const kept = macPage({ autohandoff: "80" });
   assert.deepEqual(kept.row.shown, ["80"]);
-  kept.store.set("autohandoff", "45");        // another window, or the phone, chose another
+  kept.store.set("autohandoff", "45");        // another window, or the phone, saved another
   kept.open();
-  assert.equal(kept.row.shown.at(-1), "45", "opening Settings does not show the board's choice");
+  assert.equal(kept.row.shown.at(-1), "45", "opening Settings does not show the board's number");
   kept.store.set("autohandoff", "70");
   for (const fn of kept.changed) fn(["autohandoff"]);
   assert.equal(kept.row.shown.at(-1), "70", "a change read off the board is not shown");
   kept.close();
-  assert.equal(kept.row.closed, 1, "closing Settings leaves the list out");
 });
 
 // ---- the phone's wiring -----------------------------------------------------------
 function phonePage({ values = {}, refuse = false }: { values?: Record<string, string>; refuse?: boolean } = {}) {
   const board: { values: Record<string, string>; calls: [string, string, unknown][]; refuse: boolean } = { values: { ...values }, calls: [], refuse };
-  const row: { choose: Choose | null; shown: (string | null | undefined)[]; button: unknown } = { choose: null, shown: [], button: null };
+  const row: { save: Save | null; shown: (string | null | undefined)[]; input: unknown } = { save: null, shown: [], input: null };
   const item: { events: Record<string, () => void>; addEventListener(type: string, fn: () => void): void } =
     { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
   const context = vm.createContext({
@@ -199,10 +357,10 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
       getElementById: (id: string) => ({ id }),
       querySelector: (sel: string) => (sel === '#setpage .sp-item[data-section="agents"]' ? item : null),
     },
-    handoffPick: (button: unknown, opts: { choose: Choose }) => {
-      row.button = button;
-      row.choose = opts.choose;
-      return { show: (value: string | null | undefined) => row.shown.push(value), close() {} };
+    handoffField: (input: unknown, opts: { save: Save }) => {
+      row.input = input;
+      row.save = opts.save;
+      return { show: (value: string | null | undefined) => row.shown.push(value) };
     },
     fetch: async (url: string, init: { method?: string; body?: string } = {}) => {
       board.calls.push([url, init.method || "GET", init.body ? JSON.parse(init.body) : null]);
@@ -219,35 +377,35 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
   return { board, row, async openSection() { item.events.click(); await settle(); } };
 }
 
-test("on the phone the row reads the board's setting and a choice writes it back", async () => {
+test("on the phone the field reads the board's setting and a number saved writes it back", async () => {
   const page = phonePage();
   await settle();
-  assert.equal((page.row.button as { id: string }).id, "sethandoff");
+  assert.equal((page.row.input as { id: string }).id, "sethandoff");
   assert.deepEqual(page.board.calls, [["/settings", "GET", null]]);
   assert.deepEqual(page.row.shown, [null]);
-  page.row.choose!("55");
+  page.row.save!("55");
   await settle();
   assert.deepEqual(page.board.calls.at(-1), ["/settings", "POST", { autohandoff: "55" }]);
   assert.equal(page.board.values.autohandoff, "55");
   assert.equal(page.row.shown.at(-1), "55");
-  page.row.choose!(null);
+  page.row.save!(null);
   await settle();
   assert.deepEqual(page.board.calls.at(-1), ["/settings", "POST", { autohandoff: null }]);
   assert.equal("autohandoff" in page.board.values, false);
   assert.equal(page.row.shown.at(-1), null);
 });
 
-test("on the phone a choice made on the Mac shows when Agents opens, and a refused choice goes back", async () => {
+test("on the phone a number saved on the Mac shows when Agents opens, and a refused one goes back", async () => {
   const page = phonePage({ values: { autohandoff: "40" } });
   await settle();
   assert.equal(page.row.shown.at(-1), "40");
-  page.board.values.autohandoff = "85";       // chosen on the Mac
+  page.board.values.autohandoff = "85";       // saved on the Mac
   await page.openSection();
   assert.equal(page.row.shown.at(-1), "85", "opening Agents does not read the board again");
 
   const refused = phonePage({ values: { autohandoff: "40" }, refuse: true });
   await settle();
-  refused.row.choose!("75");
+  refused.row.save!("75");
   await settle();
-  assert.equal(refused.row.shown.at(-1), "40", "a choice the board did not keep stays shown");
+  assert.equal(refused.row.shown.at(-1), "40", "a number the board did not keep stays shown");
 });

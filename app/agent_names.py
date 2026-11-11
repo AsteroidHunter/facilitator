@@ -147,20 +147,21 @@ def model_choices(agents, pins=None) -> list:
 # the auto-handoff threshold (the autohandoff setting, Settings > Agents >
 # Auto-handoff): the percent of a conversation's context window, as its agent
 # reports it (used of size), at or above which the operator hands the
-# conversation off to a new one (lanes.py). The choices are the ones Settings
-# shows (HANDOFF_PERCENTS in card-logic.js, the same list), every fifth percent
-# from 30 to 90 with the default among them; the value saved is a choice's
-# digits, and none saved is the default
+# conversation off to a new one (lanes.py). Settings takes a whole number from
+# HANDOFF_LOWEST to HANDOFF_HIGHEST (handoffField in card-logic.js, the same
+# range); the value saved is its digits, and none saved is the default
 HANDOFF_DEFAULT = 67
-HANDOFF_CHOICES = (30, 35, 40, 45, 50, 55, 60, 65, 67, 70, 75, 80, 85, 90)
+HANDOFF_LOWEST = 1
+HANDOFF_HIGHEST = 99
 
 
 def handoff_percent(value) -> int:
-    """The threshold a value names: a HANDOFF_CHOICES percent, given as its
-    digits (a saved autohandoff value) or as a whole number (the operator's
-    poll answer); anything else, none included, is HANDOFF_DEFAULT."""
+    """The threshold a value names: a whole percent from HANDOFF_LOWEST to
+    HANDOFF_HIGHEST, given as its digits (a saved autohandoff value) or as a
+    whole number (the operator's poll answer); anything else, none included,
+    is HANDOFF_DEFAULT."""
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
         value = int(value)
-    if isinstance(value, int) and not isinstance(value, bool) and value in HANDOFF_CHOICES:
+    if isinstance(value, int) and not isinstance(value, bool) and HANDOFF_LOWEST <= value <= HANDOFF_HIGHEST:
         return value
     return HANDOFF_DEFAULT

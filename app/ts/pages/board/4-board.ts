@@ -10600,10 +10600,10 @@ function updateWatch(state: BoardReading){
     }, () => {});
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
   // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
-  // off (the autohandoff setting, which they follow): a choice's digits, absent for the
-  // default (handoffPick in card-logic.js)
-  const handoff = handoffPick(document.getElementById<HTMLButtonElement>("sethandoff")!, {
-    choose: value => {
+  // off (the autohandoff setting, which they follow): the number's digits, absent for the
+  // default (handoffField in card-logic.js)
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
       if (value) settingsStore.setItem("autohandoff", value);
       else settingsStore.removeItem("autohandoff");
     },
@@ -10741,7 +10741,6 @@ function updateWatch(state: BoardReading){
     },
     onClose(){
       model.close();
-      handoff.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");

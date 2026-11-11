@@ -2698,7 +2698,7 @@ class Lanes:
     # -- the auto-handoff threshold
     def follow_handoff(self, value):
         """The auto-handoff threshold from the board's sealed answer to a poll,
-        in percent (agent_names.handoff_percent: a value not among its choices
+        in percent (agent_names.handoff_percent: a value outside its range
         is the default). Kept for the agents (see the top of this file); when it
         changed, each running agent's conversation is judged by it at once on
         its last usage report (Orchestrator.rejudge); the safe moment of one it

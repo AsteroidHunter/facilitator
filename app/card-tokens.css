@@ -1186,6 +1186,16 @@
   border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
+/* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
+   which stand at its right against the unit after them, the % in the sub ink inside
+   the field's edge. the room is in the field's own type size, so it holds where the
+   phone sets the type larger. the unit takes no press, so a press anywhere on the
+   field types in it */
+.sp-pane .setrow .setnum{flex:none; position:relative; display:flex}
+.sp-pane .setrow .setnum .setfield{flex:none; width:calc(28px + 2.6em); padding-right:calc(14px + 1em);
+  text-align:right; font-variant-numeric:tabular-nums}
+.sp-pane .setnumunit{position:absolute; right:11px; top:50%; transform:translateY(-50%);
+  font:14px/1.35 var(--sans); color:var(--sub); pointer-events:none}
 /* a choice from a list (settingsPick in card-logic.js) is that field as a button: its
    white, edge, corner, type and room, with the chosen entry's name and the page's own
    chevron (its next mark, turned down) in the sub ink, as wide as its longest name.
@@ -1218,7 +1228,7 @@
 .setpicklist[data-down]::after{display:block; bottom:-4px; margin:-18px 0 -4px;
   background:linear-gradient(to bottom, color-mix(in srgb, var(--card) 0%, transparent), var(--card))}
 /* wide, the picks of one box share one width, the longest name of any of them, so
-   their fields stand as one column (Agents: Model and Auto-handoff): the box lays its
+   their fields stand as one column: the box lays its
    rows on two columns, the words and the fields, and a pick row takes both as its own,
    its field filling the column with its chevron at the right */
 .sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(0, 1fr) auto;

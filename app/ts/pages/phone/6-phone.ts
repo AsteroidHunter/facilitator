@@ -5960,13 +5960,13 @@ ComposeFormat.preload();
   read();
 }
 // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
-// off, the board's autohandoff setting (handoffPick in card-logic.js), so the Mac and this
-// phone show the same choice. Read from the board when the page starts and again when
-// its section is opened, and a choice goes straight back to the board; one the board
-// does not take goes back
+// off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
+// phone show the same number. Read from the board when the page starts and again when
+// its section is opened, and a number saved goes straight back to the board; one the
+// board does not take goes back
 {
-  const handoff = handoffPick(document.getElementById<HTMLButtonElement>("sethandoff")!, {
-    choose: value => {
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
       const mine = ++asked;
       fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
         .then(r => r.ok ? r.json() : Promise.reject(r.status))
