@@ -811,7 +811,7 @@ class Orchestrator:
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
                           on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
-                          on_words=self._words)
+                          on_words=self._wrote)
 
     def _program_ended(self, client):
         """The program's output ended. One the app's agent host's going ended is
@@ -1908,7 +1908,7 @@ class Orchestrator:
 
     # -- the agent writing: words of its message coming in for a card are told to the board, which
     # shows three dots under the person's last message there while they come
-    def _words(self, tag):
+    def _wrote(self, tag):
         """Words of the agent's message came for the turn of a hand-over (on the
         client's reader thread, which is never held up): the hand-over is noted,
         and the thread that tells the board (_typing) is woken."""
