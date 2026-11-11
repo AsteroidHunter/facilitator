@@ -1187,15 +1187,12 @@
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
 /* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
-   which stand at its right against the unit after them, the % in the sub ink inside
-   the field's edge. the room is in the field's own type size, so it holds where the
-   phone sets the type larger. the unit takes no press, so a press anywhere on the
-   field types in it */
-.sp-pane .setrow .setnum{flex:none; position:relative; display:flex}
-.sp-pane .setrow .setnum .setfield{flex:none; width:calc(28px + 2.6em); padding-right:calc(14px + 1em);
-  text-align:right; font-variant-numeric:tabular-nums}
-.sp-pane .setnumunit{position:absolute; right:11px; top:50%; transform:translateY(-50%);
-  font:14px/1.35 var(--sans); color:var(--sub); pointer-events:none}
+   which stand from its left as the other fields' words do, with the % after it in the
+   sub ink. the field's room is in its own type size, so it holds where the phone sets
+   the type larger, and leaves the block caret room after the second digit */
+.sp-pane .setrow .setnum{flex:none; display:flex; align-items:center; gap:6px}
+.sp-pane .setrow .setnum .setfield{flex:none; width:calc(24px + 1.6em); font-variant-numeric:tabular-nums}
+.sp-pane .setnumunit{font:14px/1.35 var(--sans); color:var(--sub)}
 /* a choice from a list (settingsPick in card-logic.js) is that field as a button: its
    white, edge, corner, type and room, with the chosen entry's name and the page's own
    chevron (its next mark, turned down) in the sub ink, as wide as its longest name.
