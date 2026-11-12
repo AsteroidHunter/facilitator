@@ -1506,7 +1506,8 @@ class DoneCards(Base):
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Look into this later")[0], 200)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
         self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
-        # the claim keeps the card green, so only its agent may defer it now
+        # the claim keeps the card green: the person's defer is refused, and
+        # its agent's is made once its reply is posted
         self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 409)
         self.assertEqual(self.agent("POST", "/park", "box=m1&v=1")[0], 200)
         # a reminder going off meanwhile is not in this claim

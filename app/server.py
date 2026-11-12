@@ -284,8 +284,10 @@ Endpoints:
                                while the card is green (409, green true, with
                                its sections as they stand): while its working
                                flag is live, and for the board's own pages
-                               while its lane holds the claim on it too
-                               (_green_stays)
+                               while its lane holds the claim on it too. The
+                               agent's own move under its claim alone is kept
+                               ({ok, pending, note}) and made when its answer
+                               is posted or the claim ends (_green_move)
   POST /context?box=ID      -> body = the box's two-line context strip (agent-kept)
   POST /title?box=ID        -> body = replacement title (agent keeps titles brief;
                                auto-names are just the chopped first message)
@@ -4887,6 +4889,9 @@ def _bin_box(box: dict) -> None:
         _state["busy"][ow] = None
         _state["claimed"][ow] = []
         _state["ack"][ow] = None
+    # a move its agent asked for while it answered goes with the claim: the
+    # Bin is a move of its own, and a restored card is back in its own section
+    box.pop("move_after", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -5746,8 +5751,9 @@ def _pages(owner: str) -> list:
 # itself and when a quiet lane is heard again (_heard).
 # A card that turns green, by its raised flag or its lane's claim, leaves
 # Done, Docked or Deferred for Doing in that same move (_lit), and stays in
-# Doing when its green ends. While it is green no move takes it out of Doing
-# (_green_stays).
+# Doing when its green ends. While it is green no move takes it out of Doing:
+# one is refused, or, asked by its agent under its claim, made once the claim
+# ends (_green_move, _move_after).
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -5790,7 +5796,7 @@ def _lit(b: dict, was: bool) -> None:
     return from the Bin with a live flag, and a board starting on a saved
     state that held one green (_migrate). A reply or a message under a live
     flag keeps a green the card already had, so neither lights it. A green
-    card is not moved out of Doing while it stays green (_green_stays), and a
+    card is not moved out of Doing while it stays green (_green_move), and a
     card whose green ends stays in Doing. Callers hold _lock and save."""
     if not was and _green_now(b):
         _to_doing(b)
@@ -5801,30 +5807,75 @@ def _lit(b: dict, was: bool) -> None:
 # reply or release ends
 GREEN_FLAG_STAYS = "the card is green, so it stays in Doing: it moves only after its working flag is off"
 GREEN_CLAIM_STAYS = "the card is green, so it stays in Doing: it moves only after its agent's claim on it ends"
+# the sections a move out of Doing can ask for, and the name an agent is told
+# its kept move goes to (_green_move)
+MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
 
 
-def _green_stays(q: Query, b: dict):
-    """The other half of the rule _lit keeps, a green card is in Doing: the
-    answer that refuses a move of a green card to Done, Docked or Deferred
-    (/done, /dock and /park with v=1, /close and /delete), or None when the
-    move may go ahead. A move back to Doing is never refused, and neither is
-    the Bin, which holds a card in no section.
+def _green_move(q: Query, b: dict, to: str | None):
+    """The other half of the rule _lit keeps, a green card is in Doing: what a
+    move of a card is answered when the card is green, or None when the route
+    makes the move now and saves. to is the section the move asks for
+    (deferred, docked or done, from /park, /dock and /done with v=1; close,
+    from /close and /delete), None for a move back to Doing, which always goes.
+    The Bin is no move: it holds a card in no section.
 
-    A live working flag (_flag_live) refuses every caller, the Mac board, the
-    phone and an agent alike, until the flag is off or its green expires. The
-    lane's claim refuses the board's own pages, since they paint a claimed
-    card green (_green_now), but not an agent: the claim is the agent's turn,
-    and a card it closes or parks on the person's word is moved before the
-    reply that ends that turn, as it always was. The answer is a 409 with the
-    card's sections as they stand (_section_fields) and green true, so a page
-    puts the card back where the board holds it. Callers hold _lock."""
-    if _flag_live(b):
-        why = GREEN_FLAG_STAYS
-    elif not q.agent and _green_now(b):
-        why = GREEN_CLAIM_STAYS
-    else:
-        return None
-    return 409, {"error": why, "green": True, **_section_fields(b)}
+    Every move call lets go of a move pending on the card (_move_after), since
+    it is newer: a move the person makes, the agent's next one, a move back
+    to Doing. Under a live working flag (_flag_live) a move out of Doing is
+    refused, to every caller alike, until the flag is off or its green
+    expires. Under the lane's claim alone a page's is refused, since the
+    pages paint a claimed card green (_green_now), and the agent's is kept:
+    the card stays in Doing, the move is held on the card as move_after,
+    saved with it, and made the moment the card stops being green, when its
+    reply is posted or its claim ends without one (_move_after). A refusal
+    is a 409 with green true and the card's sections as they stand
+    (_section_fields), so a page puts the card back where the board holds it.
+    Callers hold _lock."""
+    dropped = b.pop("move_after", None) is not None
+    answer = None
+    if to is not None and _green_now(b):
+        if _flag_live(b):
+            answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
+        elif not q.agent:
+            answer = 409, {"error": GREEN_CLAIM_STAYS, "green": True, **_section_fields(b)}
+        else:
+            b["move_after"] = {"to": to, "ts": time.time()}
+            dropped = True   # the card changed: saved below
+            answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
+                           "note": f"the card stays in Doing while you answer it: it moves to "
+                                   f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
+    # a pending move let go is saved here, whatever the route does next
+    if dropped:
+        _save()
+    return answer
+
+
+def _move_after(b: dict) -> bool:
+    """Make the move an agent asked for while it answered the card (move_after,
+    _green_move), once the card is no longer green: the same move its route
+    makes, with the same transcript row, and the pending move let go in the
+    same change, so it is made once. One still green waits; one naming no
+    section this board knows is let go. Called where the claim ends with the
+    answer (/reply, /release) and by _sweep for every other end, so a board
+    that starts with one waiting makes it at its first sweep. True when the
+    card changed. Callers hold _lock and save."""
+    if "move_after" not in b or _green_now(b):
+        return False
+    move = b.pop("move_after")
+    to = move.get("to") if isinstance(move, dict) else None
+    if to in ("deferred", "docked"):
+        flag = "parked" if to == "deferred" else "docked"
+        b[flag] = True
+        b["done"] = False
+        b["parked" if flag == "docked" else "docked"] = False
+        _stamp_rest(b, time.time())
+        _log("park" if to == "deferred" else "dock", b["id"], "")
+    elif to == "done":
+        _mark_box_done(b)
+    elif to == "close":
+        _close_box(b)
+    return True
 
 
 def _rest(b: dict) -> str:
@@ -6206,6 +6257,11 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    # a move an agent asked for under its claim, made once the claim has
+    # ended by any way this sweep is behind (_move_after). A close can take
+    # an empty card off the board, so the cards are walked from a copy
+    for b in [b for b in _state["boxes"] if "move_after" in b]:
+        moved = _move_after(b) or moved
     if moved and persist:
         _save()
     return moved
@@ -10136,10 +10192,11 @@ def _post_send(q: Query, text: str):
 # reminder, which none of them reads. The card keeps its section and its colour
 # while a post waits; the claim that hands it over turns the card green as any
 # claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
-# The agent's reply to that claim brings it to Doing again if the agent moved
-# it out meanwhile, as the claim lets it (_green_stays, _to_doing). A board
-# from before kept a reminder's post among the card's messages, from the agent
-# "reminder"; _migrate moves one still waiting into the queue.
+# The agent's reply to that claim brings it to Doing again if it left Doing
+# meanwhile (_to_doing), and then makes any move the agent asked for under the
+# claim (_move_after). A board from before kept a reminder's post among the
+# card's messages, from the agent "reminder"; _migrate moves one still waiting
+# into the queue.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
@@ -12716,11 +12773,11 @@ def _post_reply(q: Query, text: str):
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
         # comes back to Doing for the person to see it (_to_doing). The claim
-        # already brought it there when it turned the card green (_lit); this
-        # brings back one the agent moved out while it held the claim, which
-        # no page can (_green_stays). Any other reply leaves the card where it
-        # is: one under a live flag keeps a green the card already had, and one
-        # with no flag turns it yellow
+        # already brought it there when it turned the card green (_lit), and no
+        # move takes a green card out (_green_move); a move the agent asked for
+        # under the claim is made after the reply (_move_after). Any other
+        # reply leaves the card where it is: one under a live flag keeps a
+        # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
@@ -12771,6 +12828,9 @@ def _post_reply(q: Query, text: str):
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"reply_refs": refs} if refs else {}))
+        # the reply ended the claim: a move the agent asked for under it is
+        # made now, when no working flag keeps the card green
+        _move_after(box)
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
@@ -12823,6 +12883,7 @@ def _post_release(q: Query, text: str):
             box["state"] = _rest(box)
         _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
+        _move_after(box)   # the turn ended with no answer: a move it asked for is made
         _save()
         return 200, {"ok": True}
 
@@ -12877,9 +12938,9 @@ def _post_done(q: Query, text: str):
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
         want = q.one("v", "1") == "1"
-        refused = want and _green_stays(q, box)
-        if refused:
-            return refused
+        held = _green_move(q, box, "done" if want else None)
+        if held:
+            return held
         box["done"] = want
         if box["done"]:
             box["docked"] = False
@@ -12904,8 +12965,11 @@ def _post_working(q: Query, text: str):
         if box["flag"]:
             _green(box)
             # raised, even again or over its lane's claim, the flag brings the
-            # card to Doing: an agent may move a card it holds by its claim
-            # alone (_green_stays), and the flag keeps it green from here
+            # card to Doing, and a move its agent asked for while it held the
+            # card by its claim alone is let go (_green_move): the flag keeps
+            # the card green from here, and a move out of Doing is refused
+            # until it is off
+            box.pop("move_after", None)
             _lit(box, False)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
@@ -13091,9 +13155,9 @@ def _post_shelf(q: Query, flag: str, event: str):
         kept = _section_fields(box)
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **kept}
-        refused = want and _green_stays(q, box)
-        if refused:
-            return refused
+        held = _green_move(q, box, ("deferred" if flag == "parked" else "docked") if want else None)
+        if held:
+            return held
         if want and basis:
             newest = max((m.get("ts", 0) for m in box["pending"]), default=0)
             if newest > basis:
@@ -14086,9 +14150,9 @@ def _post_close(q: Query, text: str):
             return 400, {"error": "bad box"}
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
-        refused = _green_stays(q, box)
-        if refused:
-            return refused
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         action = _close_box(box)
         _save()
         return 200, {"ok": True, "action": action}
@@ -14100,9 +14164,9 @@ def _post_delete(q: Query, text: str):
         box = _box(bid)
         if box is None or box["bucket"] != "meta":
             return 400, {"error": "only meta boxes can be deleted"}
-        refused = _green_stays(q, box)
-        if refused:
-            return refused
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         # Compatibility for already-open pages and other old clients:
         # the current persisted record decides, never their stale copy.
         action = _close_box(box)
