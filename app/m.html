@@ -3280,7 +3280,13 @@ function wakeOps(){
 }
 function runOps(lane){
   if (opWorkers[lane]) return;
-  opWorkers[lane] = (async () => {
+  // a loop that never waits (every operation it finds stopped on the spot, as
+  // after a reload) has run its finally before the line under it, so it is
+  // kept only while it is still running: kept once ended, it would hold its
+  // card for the life of the page, with the arrow and every later send on it
+  // making no request
+  let ended = false;
+  const worker = (async () => {
     try {
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
@@ -3296,8 +3302,9 @@ function runOps(lane){
           await retrySleep(backoffMs(op.tries));
         }
       }
-    } finally { delete opWorkers[lane]; }
+    } finally { ended = true; delete opWorkers[lane]; }
   })();
+  if (!ended) opWorkers[lane] = worker;
 }
 // one try. done means the operation is settled either way; retry means the
 // board could not be reached or was busy, which says nothing about whether
