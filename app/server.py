@@ -1153,9 +1153,10 @@ Endpoints:
                                what the home page's limits box draws: {"claude":
                                {...}, "codex": {...}} holding only the tools with
                                a window to show, each window ("five_hour",
-                               "weekly") {used, resets}: a whole percent from 0
-                               to 100, 0 once the reset time has passed, and the
-                               reset as epoch seconds or null, plus "fetched"
+                               "weekly", and Claude's "fable") only when there
+                               is one, {used, resets}: a whole percent from 0
+                               to 100, 0 once the reset time has passed, and
+                               the reset as epoch seconds or null, plus "fetched"
                                (epoch seconds when the Codex reading was taken,
                                a session log's own time for one from the logs,
                                or null), "now" (this server's clock) and
@@ -7994,11 +7995,12 @@ def _installed_day():
 
 
 # the limits box on the home page: the 5-hour and weekly windows of Claude Code
-# and of Codex as a percent used, for the tools that have a number to show.
-# Claude's come from the file the operator writes into data/ from what the
-# agents it starts report (gitignored); Codex's from its own app server, at most once in five minutes,
-# or, until it has answered once in this run, from its session logs, dated by
-# their own time. limits.py is loaded when the page first asks. The first ask
+# and of Codex, and Claude's weekly Fable window, as a percent used, for the
+# tools that have a number to show. Claude's come from the file the operator
+# writes into data/ from what the agents it starts report (gitignored); Codex's
+# from the app server of Facilitator's own copy of Codex in data/operator, for a
+# person who uses Codex, at most once in five minutes, or, until it has answered
+# once in this run, from its session logs, dated by their own time. limits.py is loaded when the page first asks. The first ask
 # waits for Codex; every later one is answered at once from the last reading,
 # with the time it was taken, while a stale reading is renewed in the
 # background (`refreshing` says so). Each change of source writes one
@@ -8014,7 +8016,7 @@ def _get_limits(q: Query, _):
     with _limits_lock:
         if _limits is None:
             _limits = limits.Limits(
-                CLAUDE_LIMITS, lambda: _ledger().latest_limits(),
+                CLAUDE_LIMITS, lambda: _ledger().latest_limits(), operator=DATA / "operator",
                 note=lambda old, new, why: _info("limitsource", old=old, new=new, reason=why))
         reader = _limits
     shown = reader.answer()

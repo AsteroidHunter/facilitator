@@ -2884,7 +2884,8 @@ function installHeldOrder(list: Element | null, redraw: () => void){
 function sampleLane(state: HostState | null, owner: string | null){
   return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
 }
-// project rows in fixed order: tool meta on top, the rest as the board lists them
+// project rows in fixed order: tool meta on top, the rest as the board lists them.
+// the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state: HostState){
   let owners: string[] = [];
   for (const b of state.boxes)
@@ -2894,21 +2895,37 @@ function allRowsOf(state: HostState){
     if (!owners.includes(p.id)) owners.push(p.id);
   owners = owners.filter(ow => !sampleLane(state, ow));
   owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  // a dragged tab order outlives reloads, server restarts and the device it
-  // was dragged on: saved lanes lead in their saved sequence, lanes the record
-  // does not know keep the natural order after them, and stale saved ids must
-  // never throw
-  const saved = tabRecord(state).order;
-  const lead = saved.filter(ow => owners.includes(ow));
-  return [...lead, ...owners.filter(ow => !lead.includes(ow))];
+  return owners;
+}
+// the one order of every list of projects: the Mac's pill list, its home
+// page's list and its faint names, and the phone's list, whose numbers are
+// the Command + number keys. the project the pill names stands first, and the
+// rest follow by their newest message, the newest first, the reader's and the
+// agents' alike. a card's ts moves when the reader sends and when an agent
+// replies, and once when the card is made, so a card that has never held a
+// message counts for nothing rather than for its making. projects with no
+// message keep the order they were handed in, after the rest
+function laneMessageTimes(state: HostState){
+  const at = new Map<string, number>();
+  for (const b of state.boxes){
+    if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
+    at.set(b.owner!, Math.max(at.get(b.owner!) || 0, b.ts || 0, b.agentTs || 0));
+  }
+  return at;
+}
+function projectOrder(state: HostState, owners: string[], lead: string | null){
+  const at = laneMessageTimes(state);
+  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
-// which lanes the bar shows and in what order is the board's own record, kept
-// on the server and handed out with the state, so the desktop and the phone
-// draw one bar and either of them may reorder it. an empty order is a board
-// that has never had an arrangement written, and both pages then fall back to
-// the natural lane order they always used.
+// which lanes the bar shows is the board's own record, kept on the server and
+// handed out with the state, so the desktop and the phone close the same
+// projects. the record still holds the order rows were once dragged into, which
+// the server asks for with every write, but no list reads it: they stand in
+// projectOrder's order. an empty order is a board that has never had a record
+// written, which the board's one-time carry-over (seedTabsOnce) looks for.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld: { rec: BoardTabs; until: number } | null = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state: HostState | null){
@@ -2924,7 +2941,7 @@ function tabRecord(state: HostState | null){
   return now;
 }
 function tabShut(state: HostState | null, ow: string){ return tabRecord(state).closed.includes(ow); }
-// one write, the whole record at once, so a reorder can never half land. what
+// one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec: Partial<BoardTabs>){
   const clean = { order: (rec.order || []).slice(), closed: (rec.closed || []).slice() };

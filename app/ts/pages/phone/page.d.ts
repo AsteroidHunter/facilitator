@@ -186,33 +186,6 @@ interface CreateDiagnostic {
   selected?: unknown;
 }
 
-// a finger on the project list (projCarry): the row under it and its project, where it
-// came down, and the timer that lifts the row once the press is held
-interface ProjCarryBase {
-  el: Element;
-  ow: string;
-  x: number;
-  y: number;
-  timer?: number;
-}
-// before the row lifts: no resting rectangles yet, and the rows and the held row's place
-// among them while liftRow reads them
-interface ProjCarryResting extends ProjCarryBase {
-  rects: null;
-  rows?: Element[];
-  idx?: number;
-  slot?: number;
-}
-// once lifted (liftRow): the rows and their resting rectangles, the held row's place
-// among them and the place it would land in now
-interface ProjCarryLifted extends ProjCarryBase {
-  rects: DOMRect[];
-  rows: Element[];
-  idx: number;
-  slot: number;
-}
-type ProjCarry = ProjCarryResting | ProjCarryLifted;
-
 // the home heading's mark and version as kept in this phone (brandAsk, BRAND_KEY): the
 // version, the mark's picture as a data address, and when they were read
 interface HomeBrand {

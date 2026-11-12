@@ -463,11 +463,18 @@ interface LimitWindow {
   used: number;
   resets: number | null;
 }
+// the windows of one tool that /limits has: fable, the weekly Fable limit, is only
+// ever Claude's
+interface LimitWindows {
+  five_hour?: LimitWindow;
+  weekly?: LimitWindow;
+  fable?: LimitWindow;
+}
 // /limits (limits.py, answer): each tool that has a window to show, when codex was
 // last read, the clock's own time and whether a renewal is running
 interface LimitsAnswer {
-  claude?: { five_hour?: LimitWindow; weekly?: LimitWindow };
-  codex?: { five_hour?: LimitWindow; weekly?: LimitWindow };
+  claude?: LimitWindows;
+  codex?: LimitWindows;
   fetched: number | null;
   now: number;
   refreshing: boolean;

@@ -2,14 +2,15 @@
 // session-log fallback is used only until Codex has answered once in a server
 // run, a reading from the logs carries the log record's own time, and each
 // change of source writes one info line with the reason. The Codex here is a
-// small fake on a PATH of its own, so no real codex is started, and HOME points
-// into the fixture, so no real log is read. Every number is invented.
+// small fake set where Facilitator's own copy goes in an operator folder of the
+// test's own, so no real codex is started, and HOME points into the fixture, so
+// no real log is read. Every number is invented.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { installCodex, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
+const { installCopy, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const DAY = 86400;
@@ -34,15 +35,20 @@ const NOW = 1791482486;
 const OLD = NOW - 2 * DAY;
 const record = { at: OLD, primary: { used_percent: 55, window_minutes: 10080, resets_at: FUTURE } };
 
+// Facilitator's copy of Codex in dir's operator folder, as a fake (installCopy)
+const copyIn: (dir: string, options?: Parameters<typeof installCopy>[1]) => ReturnType<typeof installCopy> =
+  (dir, options) => installCopy(path.join(dir, "operator"), options);
+
 // a run of asks on a fake clock: each step sets a mode of the fake codex ("" for
 // none installed), moves the clock past the five minutes, asks, waits for any
-// renewal, and reports what the page would be told and what was noted
-function run(dir: string, steps: string[], { logged = record } = {}): LimitsKeepsLiveRun {
+// renewal, and reports what the page would be told and what was noted. bin is
+// the folder of the fake copy, when there is one
+function run(dir: string, steps: string[], { logged = record, bin = path.join(dir, "no-copy") } = {}): LimitsKeepsLiveRun {
   return py(`import json, limits, os
-bin = ${lit(path.join(dir, "bin"))}
+bin = ${lit(bin)}
 clock = [float(${NOW})]
 notes = []
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, path=bin,
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, operator=${lit(path.join(dir, "operator"))},
                     timeout=10.0, clock=lambda: clock[0],
                     note=lambda old, new, why: notes.append([old, new, why]))
 out = []
@@ -64,9 +70,9 @@ print(json.dumps({"out": out, "notes": notes}))`);
 
 test("a live 0% stays when the next read fails, with its own time, whatever the failure", () => {
   const dir = scratch();
-  installCodex(path.join(dir, "bin"), { reply: weekly(0) });
+  const copy = copyIn(dir, { reply: weekly(0) });
   // ok, then an error reply, a good one, a hang, and no codex at all
-  const got = run(dir, ["ok", "error", "ok", "hang", "gone"]);
+  const got = run(dir, ["ok", "error", "ok", "hang", "gone"], { bin: copy.folder });
   // the second ask is 400 seconds after the first, so it is a renewal each time
   const shown = got.out.map(o => [o.weekly, o.fetched === NOW ? "first" : o.fetched - NOW, o.source]);
   assert.deepEqual(shown[0], [0, "first", "app-server"]);
@@ -85,14 +91,14 @@ test("a live 0% stays when the next read fails, with its own time, whatever the 
 
 test("a codex with no limits in its answer is a reason, and the live number stays", () => {
   const dir = scratch();
-  const codex2 = installCodex(path.join(dir, "bin"), { reply: weekly(0) });
+  const codex2 = copyIn(dir, { reply: weekly(0) });
   const mixed = py(`import json, limits
 clock = [float(${NOW})]
 notes = []
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(record)}, path=${lit(path.join(dir, "bin"))},
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(record)}, operator=${lit(path.join(dir, "operator"))},
                     clock=lambda: clock[0], note=lambda *a: notes.append(list(a)))
 box.read()
-open(${lit(path.join(dir, "bin", "reply.json"))}, "w").write("{}")
+open(${lit(path.join(codex2.folder, "reply.json"))}, "w").write("{}")
 clock[0] += 400
 box.read()
 box.idle()
@@ -105,7 +111,7 @@ print(json.dumps({"shown": box.read(), "notes": notes, "fetched": box.answer()["
 
 test("a cold start with Codex unreachable shows the log record with the record's own time", () => {
   const dir = scratch();
-  fs.mkdirSync(path.join(dir, "bin"));
+  fs.mkdirSync(path.join(dir, "operator"));
   const got = run(dir, [""]);
   assert.deepEqual(got.out[0], { weekly: 55, fetched: OLD, now: NOW + 1, source: "log", notes: 1 });
   assert.deepEqual(got.notes, [["none", "log", "not started"]]);
@@ -114,23 +120,23 @@ test("a cold start with Codex unreachable shows the log record with the record's
 
 test("a log record from the future is not dated later than now", () => {
   const dir = scratch();
-  fs.mkdirSync(path.join(dir, "bin"));
+  fs.mkdirSync(path.join(dir, "operator"));
   const got = run(dir, [""], { logged: { ...record, at: NOW + 5000 } });
   assert.equal(got.out[0].fetched, NOW);
 });
 
 test("a live read after a fallback replaces it, and the log is not asked while a live reading stands", () => {
   const dir = scratch();
-  const codex = installCodex(path.join(dir, "bin"), { reply: weekly(0), mode: "error" });
+  const codex = copyIn(dir, { reply: weekly(0), mode: "error" });
   const got = py(`import json, limits, os
-bin = ${lit(path.join(dir, "bin"))}
+bin = ${lit(codex.folder)}
 clock = [float(${NOW})]
 notes = []
 looked = []
 def logged():
     looked.append(clock[0])
     return ${lit(record)}
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, logged, path=bin, clock=lambda: clock[0],
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, logged, operator=${lit(path.join(dir, "operator"))}, clock=lambda: clock[0],
                     note=lambda old, new, why: notes.append([old, new, why]))
 steps = []
 def step(mode):

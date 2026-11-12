@@ -1,11 +1,6 @@
 [
   {
     "file": "app/ts/pages/board/4-board.ts",
-    "text": "laneUnread(st, ow) as any",
-    "why": "laneUnread answers a boolean, and the sort subtracts two of them (b.unread - a.unread), which JavaScript reads as 1 and 0 and TypeScript refuses on a boolean"
-  },
-  {
-    "file": "app/ts/pages/board/4-board.ts",
     "text": "whole = false): any",
     "why": "pipeLines answers a line's foot, a number, or with whole the line itself; each caller reads the one its flag asked for"
   },
