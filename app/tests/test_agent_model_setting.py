@@ -25,7 +25,7 @@ Code and Codex; no real claude, codex or node is started.
             card picks its conversation up naming it; a model the agent refuses
             answers that card once, with the reason, and nothing more is tried
             until a newer message
-  page      the row is the one row of its own section, Agents, after Editor, on
+  page      the row is the first row of its own section, Agents, after Editor, on
             the Mac and the phone, with the robot as the section's mark
   start     a picked model reaches the agent's start, and the card's ticket names it
   switch    a change takes hold from the next card in the same conversation; a
@@ -220,7 +220,7 @@ class Page(unittest.TestCase):
              ("m.html", '<div id="setsrc">', '<div id="setfoot">',
               ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
 
-    def test_the_model_row_is_the_one_row_of_agents_after_editor(self):
+    def test_the_model_row_is_the_first_row_of_agents_after_editor(self):
         for page, start, end, order in self.PAGES:
             text = (HERE.parent / page).read_text()
             source = text[text.index(start):text.index(end, text.index(start))]
@@ -230,7 +230,9 @@ class Page(unittest.TestCase):
             self.assertEqual([m.group(1) for m in found], order, page)
             label, html = groups["agents"]
             self.assertEqual(label, "Agents", page)
-            self.assertEqual(len(re.findall(r'class="setrow', html)), 1, page)
+            # Model, then Auto-handoff (auto-handoff-setting.test.cts)
+            self.assertEqual(len(re.findall(r'class="setrow', html)), 2, page)
+            self.assertLess(html.index('id="setmodel"'), html.index('id="sethandoff"'), page)
             self.assertIn('<div class="setlabel" id="setmodellabel"><span>Model</span></div>', html, page)
             self.assertIn('id="setmodel" class="setfield setpick"', html, page)
             self.assertNotIn("sethelp", html, page)

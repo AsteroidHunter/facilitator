@@ -48,9 +48,11 @@ hands and the Mac's time zone fixed.
             over, and nothing new; other answers keep their shape
   pause     pause, resume and edit, on the reminder's own card only
   done      a reminder going off leaves its card in its section, in Done too;
-            the agent's reply to a claim that carried one brings a card in Done,
-            Docked or Deferred to Doing, and a reply to the person's own words
-            alone leaves it where it is
+            the claim that carries one turns the card green and so brings it
+            from Done, Docked or Deferred to Doing (test_green_to_doing.py),
+            the agent's reply to that claim brings it back if it was moved
+            out meanwhile, and a reply to the person's own words alone leaves
+            it where it is
   nobubble  nothing of it reaches the card's thread or the readings, and the
             transcript keeps it as a row of its own; with no listener it
             waits; a claim nobody confirms, or a widget answer, leaves it

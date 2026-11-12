@@ -2834,9 +2834,11 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
 // pages, and the small card's step on the board, each after the step or the jump
-// has picked its card off the list), when the phone's list comes out over it, and
-// on a click or tap in the list. a card that leaves Doing (closed, docked,
-// deferred) or is deleted is out of the list at once. it is held for the project
+// has picked its card off the list), and on a click or tap in the list. the phone's
+// list coming out over the card is no move away: it shows the card where it
+// stood, as the Mac's list does, and its keys walk that order. a card that
+// leaves Doing (closed, docked, deferred) or is deleted is out of the list at
+// once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder: { owner: string; newest: boolean; cards: Map<string, HostBox> } | null = null;
@@ -9680,6 +9682,12 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
   root.replaceChildren(head, body);
 
   let current = sections[0], view = "list";
+  // whether the page was last worked with keys or with a pointer: a section opened by a
+  // key shows the focus ring where the focus lands, one opened by a press, a tap or the
+  // page's own script does not
+  let keyed = false;
+  root.addEventListener("keydown", () => { keyed = true; }, true);
+  root.addEventListener("pointerdown", () => { keyed = false; }, true);
   function paint(){
     const detail = narrow.matches && view === "pane";
     root.dataset.view = view;
@@ -9694,6 +9702,8 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
       else s.item.removeAttribute("aria-current");
     }
   }
+  // narrow, the focus goes to the back mark over the section; wide, a focus in the list
+  // goes to the section chosen, so the ring is never on one section while another shows
   function show(id: string){
     const next = sections.find(s => s.id === id);
     if (!next) return;
@@ -9701,7 +9711,9 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
     view = "pane";
     panes.scrollTop = 0;
     paint();
-    if (narrow.matches) back.focus({ preventScroll: true });
+    const held = root.ownerDocument.activeElement;
+    if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
+    else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
   }
   function toList(){
     view = "list";
@@ -9920,7 +9932,9 @@ function textSizeStart(control: HTMLElement | null, win: Window = window){
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
 // page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
-// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// its longest name, so it does not move as the choice changes, and where the page is
+// wide every field of one section is as wide as the longest name of any of them, so
+// they stand as one column. An entry is chosen by a
 // press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
 // Tab, a press anywhere else, a scroll of the page and a resize put the list away with
 // nothing chosen, and an Escape it spends does not reach the page. A choice goes to
@@ -9961,8 +9975,11 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.replaceChildren(...items);
   }
   // under the field, its left edge on the field's, and at least as wide; over it when
-  // there is more room above, and never past the page's edge: a list longer than the
-  // room scrolls
+  // only the room above holds it whole, and never past the page's edge. a list that
+  // neither side holds whole but the page does stands on the page's edge on the side
+  // with more room, over the field only as far as it must, so it shows whole; only a
+  // list longer than the page is cut, to the side with more room, and scrolls, the edge
+  // it can still scroll past fading out (edges)
   const EDGE = 8, GAP = 4;
   function place(host: HTMLElement){
     const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
@@ -9971,15 +9988,36 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.style.minWidth = b.width + "px";
     list.style.maxHeight = "";
     const tall = list.offsetHeight, wide = list.offsetWidth;
-    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
-    const down = tall <= below || below >= above;
-    const fits = Math.min(tall, down ? below : above);
+    const first = room.top + EDGE, last = room.bottom - EDGE;
+    const below = last - (b.bottom + GAP), above = b.top - GAP - first;
+    let top = b.bottom + GAP, fits = tall;
+    if (tall > below){
+      if (tall <= above) top = b.top - GAP - tall;
+      else if (tall <= last - first) top = below >= above ? last - tall : first;
+      else if (below >= above) fits = below;
+      else { fits = above; top = b.top - GAP - above; }
+    }
     if (fits < tall) list.style.maxHeight = fits + "px";
-    const top = down ? b.bottom + GAP : b.top - GAP - fits;
     const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
     // from the parent's padding edge, inside its border
     list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
     list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  // a list that scrolls is marked at each edge it can still scroll past (data-up,
+  // data-down), where its entries fade out into its white (.setpicklist in
+  // card-tokens.css), so the cut reads as more to come
+  function edges(){
+    list.toggleAttribute("data-up", list.scrollTop > 0);
+    list.toggleAttribute("data-down", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  }
+  list.addEventListener("scroll", edges);
+  // the entry the focus is on is kept in view, clear of the fades
+  const FADE = 22;
+  function reveal(item: HTMLElement){
+    const over = list.clientHeight < list.scrollHeight ? FADE : 0;
+    if (item.offsetTop - over < list.scrollTop) list.scrollTop = item.offsetTop - over;
+    else if (item.offsetTop + item.offsetHeight + over > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight + over - list.clientHeight;
   }
   function openList(){
     if (open || !entries.length) return;
@@ -9988,6 +10026,9 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     host.appendChild(list);
     button.setAttribute("aria-expanded", "true");
     place(host);
+    list.scrollTop = 0;
+    reveal(items[at()]);
+    edges();
     items[at()].focus({ preventScroll: true });
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("scroll", scrolled, true);
@@ -10029,6 +10070,7 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
       e.stopPropagation();
       const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
       items[next].focus({ preventScroll: true });
+      reveal(items[next]);
     } else if (e.key === "Escape" && !imeKey(e)){
       e.preventDefault();
       e.stopPropagation();
@@ -10048,6 +10090,85 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
       if (was) openList();
     },
     close: () => close(),
+  };
+}
+
+// ---- the auto-handoff threshold ---------------------------------------------
+// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// the phone: how full a conversation's context window is, in percent, when the operator
+// hands the project's conversation off to a new one. It is a field for a whole number
+// from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
+// the range handoff_percent in agent_names.py takes, kept as the board's autohandoff
+// setting: the number's digits, and none for the default, HANDOFF_DEFAULT, which the
+// board and the operator also take for any other value, so the field shows the default
+// for such a value too. Only digits go in: a key that types anything else does nothing,
+// and a paste holding anything else, or more digits than the field's two, is refused.
+// Up and Down add or take one within the range, again at the key's own repeat while it
+// is held, and change only the number shown. The number is saved on Enter and when the
+// field loses focus (Tab, a press anywhere else), as the profile's fields are: one in
+// the range goes to opts.save as its digits, or null for the default, and anything else,
+// an empty field included, puts the saved number back with nothing saved. show takes the
+// value as the board keeps it; one that comes while the number is being changed waits
+// for the change to be saved or put back
+const HANDOFF_DEFAULT = "67";
+const HANDOFF_LOWEST = 10;
+const HANDOFF_HIGHEST = 80;
+const HANDOFF_DIGITS = 2;
+// the percent a field's text or a saved value names, or null for one out of the range
+function handoffNumber(text: string | null | undefined): number | null{
+  if (typeof text !== "string" || !/^[0-9]{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= HANDOFF_LOWEST && n <= HANDOFF_HIGHEST ? n : null;
+}
+function handoffField(input: HTMLInputElement, opts: { save: (value: string | null) => void }): HandoffFieldApi{
+  let kept = HANDOFF_DEFAULT, changing = false, good = "";
+  const onlyDigits = (text: string) => /^[0-9]*$/.test(text);
+  const put = (text: string) => { input.value = good = text; };
+  function commit(){
+    const n = handoffNumber(input.value);
+    changing = false;
+    if (n === null){ put(kept); return; }
+    put(String(n));
+    if (String(n) === kept) return;
+    kept = String(n);
+    opts.save(kept === HANDOFF_DEFAULT ? null : kept);
+  }
+  input.addEventListener("beforeinput", e => {
+    if (e.data != null && !onlyDigits(e.data) && e.cancelable) e.preventDefault();
+  });
+  input.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? from;
+    if (!/^[0-9]+$/.test(text) || input.value.length - (to - from) + text.length > HANDOFF_DIGITS) e.preventDefault();
+  });
+  // what got past the keys (a drop, a word the keyboard finished) goes back out
+  input.addEventListener("input", () => {
+    changing = true;
+    if (onlyDigits(input.value) && input.value.length <= HANDOFF_DIGITS) good = input.value;
+    else input.value = good;
+  });
+  input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown"){
+      e.preventDefault();
+      e.stopPropagation();
+      const now = /^[0-9]+$/.test(input.value) ? Number(input.value) : Number(kept);
+      put(String(Math.min(HANDOFF_HIGHEST, Math.max(HANDOFF_LOWEST, now + (e.key === "ArrowUp" ? 1 : -1)))));
+      input.setSelectionRange(input.value.length, input.value.length);
+      changing = true;
+    } else if (e.key === "Enter"){
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    }
+  });
+  input.addEventListener("blur", commit);
+  return {
+    show(value){
+      const n = handoffNumber(value);
+      kept = n === null ? HANDOFF_DEFAULT : String(n);
+      if (!changing) put(kept);
+    },
   };
 }
 

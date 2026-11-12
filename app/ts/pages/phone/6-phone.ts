@@ -1160,7 +1160,13 @@ function wakeOps(){
 }
 function runOps(lane: string){
   if (opWorkers[lane]) return;
-  opWorkers[lane] = (async () => {
+  // a loop that never waits (every operation it finds stopped on the spot, as
+  // after a reload) has run its finally before the line under it, so it is
+  // kept only while it is still running: kept once ended, it would hold its
+  // card for the life of the page, with the arrow and every later send on it
+  // making no request
+  let ended = false;
+  const worker = (async () => {
     try {
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
@@ -1176,8 +1182,9 @@ function runOps(lane: string){
           await retrySleep(backoffMs(op.tries));
         }
       }
-    } finally { delete opWorkers[lane]; }
+    } finally { ended = true; delete opWorkers[lane]; }
   })();
+  if (!ended) opWorkers[lane] = worker;
 }
 // one try. done means the operation is settled either way; retry means the
 // board could not be reached or was busy, which says nothing about whether
@@ -2990,11 +2997,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need. going back to the list is
-    // moving away from the card, so a card sent on is drawn in its real place
-    // (releaseHeldOrder, card-logic.js)
+    // onto current rows, and as far as they need. the card on show is still the
+    // one on screen, so a card just sent on stays where it stood in the list, as
+    // it does in the Mac's list, until another card is shown or a row is tapped
+    // (holdListOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
-      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }
@@ -5955,6 +5962,34 @@ ComposeFormat.preload();
         if (answer && answer.values) kept = answer.values.agentmodel || "";
         model.show(models, kept);
       });
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
+// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
+// phone show the same number. Read from the board when the page starts and again when
+// its section is opened, and a number saved goes straight back to the board; one the
+// board does not take goes back
+{
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) handoff.show(kept); });
+    },
+  });
+  let kept: string | null = null, asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.autohandoff || null;
+    handoff.show(kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();

@@ -199,10 +199,10 @@ test("the Fable window is a row of its own after Claude weekly, drawn like the o
   const names: (host: Element) => string[] = host => host.children[0].children.find(c => c.className === "lm-rows")!.children
     .filter(c => c.className === "lm-row").map(row => row.children[0].textContent);
   const all = await draw(answer(5));
-  assert.deepEqual(names(all), ["Claude 5-hour", "Claude weekly", "Claude Fable weekly", "Codex 5-hour", "Codex weekly"]);
+  assert.deepEqual(names(all), ["Claude 5-hour", "Claude weekly", "Fable weekly", "Codex 5-hour", "Codex weekly"]);
   const row = all.children[0].children.find(c => c.className === "lm-rows")!.children[2];
   assert.deepEqual(row.children.map(c => c.className), ["lm-name", "lm-bar", "lm-pct"]);
-  assert.equal(row.children[1].attrs["aria-label"], "Claude Fable weekly");
+  assert.equal(row.children[1].attrs["aria-label"], "Fable weekly");
   assert.equal(row.children[1].children[0].style.width, "12%");
   assert.equal(row.children[2].textContent, "12%");
   const plain = all.children[0].children.find(c => c.className === "lm-rows")!.children[1];
@@ -210,7 +210,7 @@ test("the Fable window is a row of its own after Claude weekly, drawn like the o
   assert.equal(row.children[1].children[0].style.background, plain.children[1].children[0].style.background, "the same fill");
   // an Ultra plan: weekly and Fable, no 5-hour
   assert.deepEqual(names(await draw({ claude: { weekly: win(40), fable: win(7) }, fetched: 1000, now: 1000 })),
-    ["Claude weekly", "Claude Fable weekly"]);
+    ["Claude weekly", "Fable weekly"]);
   // no Fable window, no Fable row
   assert.deepEqual(names(await draw(THREE)), ["Claude 5-hour", "Claude weekly", "Codex weekly"]);
   // an answer whose Fable window is not a number is refused whole, as one with a bad weekly window is

@@ -65,7 +65,7 @@
 //            stays there as new days arrive or the window is resized
 //   limits   a second, shorter panel of the same make: one row for each plan
 //            window GET /limits has a number for, Claude 5-hour, Claude
-//            weekly, Claude Fable weekly, Codex 5-hour, Codex weekly, each a
+//            weekly, Fable weekly, Codex 5-hour, Codex weekly, each a
 //            name, a bar and the percent used, and under them, small and
 //            faint, when the numbers were taken ("Last updated: 3 mins ago").
 //            The bars are drawn in the token chart's own colours: the line's
@@ -2327,7 +2327,7 @@
   // the tool, the window and the words on the row. fable is Claude's weekly
   // Fable limit, there only for a plan that has one
   const LIMIT_ROWS: ["claude" | "codex", "five_hour" | "weekly" | "fable", string][] = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
-                      ["claude", "fable", "Claude Fable weekly"], ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
+                      ["claude", "fable", "Fable weekly"], ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
   // the bars wear the chart's colours: the daily line's colour for the fill and
   // the heatmap's second tint for the track
   const LIMIT_FILL = LINE, LIMIT_TRACK = PALETTE[2];

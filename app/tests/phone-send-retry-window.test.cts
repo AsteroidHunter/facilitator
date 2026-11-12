@@ -182,3 +182,66 @@ test("a send the board has confirmed is never marked not delivered, even past th
   assert.equal(op.state, "applied");
   assert.equal(q.ops().length, 0);
 });
+
+// A card's loop can end without waiting on anything: after a reload, every send
+// it finds is past its 15 minutes and is stopped on the spot. That loop must
+// still let its card go, or the card's arrow and every later message on it stay
+// on the ring in this page with no request made, until the page is closed and
+// opened again.
+const lanesHeld = (p: ReturnType<typeof phone>): string[] => JSON.parse(vm.runInContext("JSON.stringify(Object.keys(opWorkers))", p.ctx));
+const stale = (id: string, text: string): PhoneSendRetryKeptOp =>
+  ({ id, kind: "send", box: "1", text, ts: 1_800_000_000_000 - 40 * MINUTE, tries: 6, waiting: true, asked: 0, state: "pending" });
+
+test("after a reload stops an old send, the arrow on it sends it", async () => {
+  const p = phone([stale("kept-stale-1", "Typed before the phone slept")]);
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  const [op] = p.ops();
+  assert.equal(op.state, "unsure");
+  assert.equal(p.sent.length, 0);
+  assert.deepEqual(lanesHeld(p), [], "a loop that has ended still holds the card");
+  p.answerWith(ok);
+  p.ctx.sentMarkAct(p.ctx.els[1], "kept-stale-1", "retry");
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => opOf(s.url)), ["kept-stale-1"], "the arrow sent nothing");
+  assert.equal(p.sent[0].body, "Typed before the phone slept");
+  assert.deepEqual(p.landed, ["kept-stale-1"]);
+  assert.deepEqual(lanesHeld(p), []);
+});
+
+test("after a reload stops an old send, a new message on that card goes out", async () => {
+  const p = phone([stale("kept-stale-2", "The old one")]);
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  p.answerWith(ok);
+  const next = p.ctx.mintOp("send", { box: "1", text: "Did you get my message" });
+  p.ctx.runOps("send:1");
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => opOf(s.url)), [next.id], "the new message was held behind the stopped one");
+  assert.deepEqual(p.landed, [next.id]);
+  assert.equal(p.ops()[0].state, "unsure", "the old one was sent again on its own");
+});
+
+test("after a reload stops a new card's old request, the next press on the plus makes a card", async () => {
+  const p = phone([{ id: "kept-create", kind: "create", owner: "facilitator", src: "phone-plus", box: "",
+    text: "", ts: 1_800_000_000_000 - 2 * MINUTE, tries: 1, waiting: true, asked: 0, state: "pending" }]);
+  Object.assign(p.ctx, { homeOpen: false, activeOwner: "facilitator", createSource: () => "phone-plus" });
+  const made: string[] = [];
+  p.ctx.landCreate = (op: { id: string }) => made.push(op.id);
+  p.ctx.loadOps();
+  p.ctx.wakeOps();
+  await p.settle();
+  assert.equal(p.ops()[0].state, "unsure");
+  assert.equal(p.sent.length, 0);
+  p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m9" }) }));
+  const press = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  press.fresh = true;
+  p.ctx.runOps("create");
+  await p.settle();
+  assert.equal(p.sent.length, 1, "the press made no request");
+  assert.match(p.sent[0].url, /^\/create\?/);
+  assert.equal(opOf(p.sent[0].url), press.id);
+  assert.deepEqual(made, [press.id]);
+});

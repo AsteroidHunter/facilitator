@@ -10599,6 +10599,18 @@ function updateWatch(state: BoardReading){
       showModel();
     }, () => {});
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
+  // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+  // off (the autohandoff setting, which they follow): the number's digits, absent for the
+  // default (handoffField in card-logic.js)
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
+      if (value) settingsStore.setItem("autohandoff", value);
+      else settingsStore.removeItem("autohandoff");
+    },
+  });
+  const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
+  showHandoff();
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10723,6 +10735,7 @@ function updateWatch(state: BoardReading){
       curses.checked = masking();
       showModel();
       readModels();
+      showHandoff();
       readProfile();
       readBin();
     },

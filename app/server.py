@@ -683,7 +683,10 @@ Endpoints:
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the home chart,
+                               Default; see /agent-models), the auto-handoff
+                               threshold (autohandoff, the digits of a whole
+                               percent from 10 to 80, agent_names.handoff_percent,
+                               none for the default), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
                                text values the browsers kept them under. They
@@ -710,9 +713,10 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel is a 403 with nothing stored: only
-                               the board's own pages and the signed-in phone
-                               choose the agent model. seed=1 is a browser's one-time
+                               agentmodel or autohandoff is a 403 with nothing
+                               stored: only the board's own pages and the
+                               signed-in phone choose the agent model and the
+                               auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
@@ -725,7 +729,7 @@ Endpoints:
                                never asked) that their pinned versions know
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
-                               at once
+                               at once, and so does one of autohandoff (handoff)
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -1204,11 +1208,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version} in, {asks, wanted, model,
-                               challenge} out, wanted being the lanes whose
+                               handoff, challenge} out, wanted being the lanes whose
                                agent the operator starts by itself (see agents
                                started by themselves): [{lane, folder, project,
-                               since}], and model the agent model setting
-                               (agentmodel, "" for Default).
+                               since}], model the agent model setting
+                               (agentmodel, "" for Default), and handoff the
+                               auto-handoff threshold, a whole percent
+                               (autohandoff, agent_names.handoff_percent).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -4494,6 +4500,12 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
+    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
+    # sat green in Done, Docked or Deferred, as one could before the rule,
+    # starts with that card in Doing, each move written down like a move by
+    # hand. Nothing else on the card changes, and the Bin is not looked at
+    for b in _state["boxes"]:
+        _lit(b, False)
     _save()
 
 
@@ -4886,6 +4898,9 @@ def _restore_binned(entry: dict) -> dict:
     if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
+    # a card in the Bin is green nowhere; one that comes back under a live
+    # flag turns green here, and a green card is in Doing (_lit)
+    _lit(card, False)
     _connect_waiting(card)
     return card
 
@@ -5723,6 +5738,9 @@ def _pages(owner: str) -> list:
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
 # itself and when a quiet lane is heard again (_heard).
+# A card that turns green, by its raised flag or its lane's claim, leaves
+# Done, Docked or Deferred for Doing in that same move (_lit), and stays in
+# Doing when its green ends.
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -5743,6 +5761,31 @@ def _green(b: dict) -> None:
     and deferred stay exactly what they were."""
     if b["state"] not in GREEN:
         b["state"] = "working"
+
+
+def _green_now(b: dict) -> bool:
+    """Whether the card is green this moment, as both pages paint it: its
+    working flag is live (_flag_live) or its lane holds the claim on it.
+    Callers hold _lock."""
+    return _flag_live(b) or _state["busy"].get(b.get("owner", "facilitator")) == b["id"]
+
+
+def _lit(b: dict, was: bool) -> None:
+    """The one rule for a card that turns green: a green card is in Doing. was
+    is whether the card was green (_green_now) before the move that may have
+    lit it; a card that was not and is now leaves Done, Docked or Deferred
+    the way those sections' own routes take it out (_to_doing).
+
+    A card turns green in four places, and each calls this: its flag raised
+    (/working v=1), its lane's claim on it (/wait, a reminder or a follow-up
+    handed over with it included), its return from the Bin with a live flag,
+    and a board starting on a saved state that held one green (_migrate). A
+    reply or a message under a live flag keeps a green the card already had,
+    so neither lights it. A card moved into a section by hand while green
+    stays where it was put until it turns green again, and a card whose green
+    ends stays in Doing. Callers hold _lock and save."""
+    if not was and _green_now(b):
+        _to_doing(b)
 
 
 def _rest(b: dict) -> str:
@@ -8709,7 +8752,10 @@ def _wait_poll(owner: str):
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
+                was = _green_now(box)
                 _state["busy"][owner] = bid
+                # the claim turns the card green, which brings it to Doing
+                _lit(box, was)
                 _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -10050,12 +10096,12 @@ def _post_send(q: Query, text: str):
 # card's messages, replies, answered batches, /thread and the pages' readings
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
-# while a post waits, and a claim on it shows green as any claim does; the
-# agent's reply to a claim that handed one over brings a card resting in Done,
-# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
-# words alone does not. A board from before kept a reminder's post among the
-# card's messages, from the agent "reminder"; _migrate moves one still waiting
-# into the queue.
+# while a post waits; the claim that hands it over turns the card green as any
+# claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
+# The agent's reply to that claim brings it to Doing again if it was moved
+# back by hand meanwhile (_to_doing). A board from before kept a reminder's
+# post among the card's messages, from the agent "reminder"; _migrate moves
+# one still waiting into the queue.
 #
 # A schedule is kept on its card, box["schedules"], in state.json with the
 # rest of the card, so it is written the way every card change is (atomic, in
@@ -12631,8 +12677,11 @@ def _post_reply(q: Query, text: str):
             box["context"] = ctx
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
-        # comes back to Doing for the person to see it (_to_doing). A reply to
-        # the person's own words alone leaves the card where it is
+        # comes back to Doing for the person to see it (_to_doing). The claim
+        # already brought it there when it turned the card green (_lit); this
+        # brings back one moved out by hand while the agent held it. Any other
+        # reply leaves the card where it is: one under a live flag keeps a
+        # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
@@ -12808,9 +12857,11 @@ def _post_working(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        was = _green_now(box)
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
+            _lit(box, was)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
@@ -13773,6 +13824,10 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def handoff_percent():
+        return _handoff_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -13824,9 +13879,14 @@ class OperatorPollRoute:
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes), and the
-    agent model setting (_agent_model_now)."""
-    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    questions: the lanes it is to start an agent for (_wanted_lanes), the agent
+    model setting (_agent_model_now) and the auto-handoff threshold
+    (_handoff_now, left out by a copy of the board without agent_names.py)."""
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    handoff = _handoff_now()
+    if handoff is not None:
+        answer["handoff"] = handoff
+    return answer
 
 
 # ---- the agent model setting ------------------------------------------------------
@@ -13868,8 +13928,32 @@ def _get_agent_models(q: Query, _):
     return 200, {"models": agent_names.model_choices(agents)}
 
 
+# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# window at or above which the operators hand a project's conversation off to
+# a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
+# its digits, none saved for the default). Kept as a board setting
+# (HANDOFF_SETTING) and sent with every answer to an operator's poll, this
+# Mac's and each paired server's, as handoff, a whole number; a change wakes
+# their held polls as the agent model's does (lanes.py takes it from there)
+HANDOFF_SETTING = "autohandoff"
+
+
+def _handoff_now() -> int | None:
+    """The auto-handoff threshold as the operators are sent it, in percent: the
+    saved number, or the default for none or any other value; None for a copy
+    of the board without agent_names.py, whose operators keep their own default."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(HANDOFF_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return None
+    return agent_names.handoff_percent(value)
+
+
 def _agent_model_changed() -> None:
-    """The setting changed: the operators' held polls go home with it at once."""
+    """The agent model setting or the auto-handoff threshold changed: the
+    operators' held polls go home with it at once."""
     remote = _remote
     if remote is None:
         return
@@ -14343,7 +14427,8 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -14450,10 +14535,12 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model is chosen on the board's own pages and the signed-in
-    # phone, never by an agent's call
+    # the agent model and the auto-handoff threshold are chosen on the board's
+    # own pages and the signed-in phone, never by an agent's call
     if q.agent and AGENT_MODEL_SETTING in changes:
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
+    if q.agent and HANDOFF_SETTING in changes:
+        return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):
@@ -14483,9 +14570,11 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        model_changed = store["values"].get(AGENT_MODEL_SETTING) != values.get(AGENT_MODEL_SETTING)
+        # the two settings the operators follow: a change goes to them at once
+        operators_follow = any(store["values"].get(key) != values.get(key)
+                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
-    if model_changed:
+    if operators_follow:
         _agent_model_changed()
     return 200, answer
 

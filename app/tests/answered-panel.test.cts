@@ -164,6 +164,13 @@ function element(tag: string) {
         node.parentNode = el;
       }
     },
+    insertBefore(node, ref) {
+      if (!ref) return el.appendChild(node);
+      node.remove();
+      nodes.splice(nodes.indexOf(ref), 0, node);
+      node.parentNode = el;
+      return node;
+    },
     remove() {
       const parent = el.parentNode;
       if (!parent) return;

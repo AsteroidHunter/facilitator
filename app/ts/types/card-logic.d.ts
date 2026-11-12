@@ -909,6 +909,11 @@ interface SettingsPickApi {
   show(entries: PickEntry[] | null, value: string | null | undefined): void;
   close(): void;
 }
+// the auto-handoff field's move for its page (handoffField): the board's autohandoff value
+// shown again (none for the default)
+interface HandoffFieldApi {
+  show(value: string | null | undefined): void;
+}
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
 interface FeedbackEls {
