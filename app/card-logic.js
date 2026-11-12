@@ -7812,7 +7812,7 @@ function flagShown(id, kind){
 function toggleFlag(id, kind){ return setFlag(id, kind, !flagShown(id, kind)); }
 
 // a green card stays in Doing, which the board holds to (server.py
-// _green_stays): work is under way on it, so a move to Docked, Deferred or
+// _green_move): work is under way on it, so a move to Docked, Deferred or
 // Done is neither drawn nor asked for, and the card stays where it stands. A
 // move back to Doing always goes. Green is the green the ticket wears
 // (ticketGreen), the card's working flag or its lane's claim on it

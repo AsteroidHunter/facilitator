@@ -884,7 +884,7 @@ function selectNextDoing(id: string){
 }
 
 // a green card stays in Doing, which the board holds to (server.py
-// _green_stays): while its lane holds the claim on it or its working flag is
+// _green_move): while its lane holds the claim on it or its working flag is
 // live, a move to Done or Deferred is not asked for. A move back always goes
 function greenStays(id: string){
   const b = lastState?.boxes.find(x => x.id === id);

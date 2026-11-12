@@ -17,8 +17,8 @@ and /done with v=0 take it out, on the Mac's reading and the phone's alike.
   pending   the agent's own move under its claim alone keeps the card in Doing
             and is made once, when its answer is posted or the claim ends
             without one (_move_after); a newer move, the person's included, a
-            raised flag and the Bin let it go; a restart keeps it and makes it
-            once
+            message from the person, a raised flag and the Bin let it go; a
+            restart keeps it and makes it once
   old data  a board saved with a green card in a section starts with it in
             Doing, nothing else on the card changed, and the Bin untouched
 
@@ -487,6 +487,26 @@ class Pending(Moves):
         self.assertEqual((status, said["ok"]), (200, True), said)
         self.agent("POST", "/reply", "box=m2", b"Looked at it.")
         self.assertEqual((self.section("m2"), self.rows("m2")), ("doing", []))
+
+    def test_a_message_from_the_person_lets_it_go(self):
+        # a message takes a card back to Doing, so one written while the move
+        # waits keeps the card there with the message waiting, from the Mac
+        # and the phone alike, whichever section the move asked for
+        for (route, query, _section), bid in zip(OUT, self.CARDS):
+            for who in ("mac", "phone"):
+                with self.subTest(route=route, who=who):
+                    self.held(bid)
+                    status, said = self.move("agent", route, query, bid)
+                    self.assertEqual((status, said["ok"]), (200, True), said)
+                    headers, server = CALLERS[who]
+                    status, said = asyncio.run(ask(self.app, "POST", "/send", f"box={bid}",
+                                                   b"One more thing", headers, server=server))
+                    self.assertEqual(status, 200, said)
+                    self.assertNotIn("move_after", self.saved(bid))
+                    self.agent("POST", "/reply", f"box={bid}", b"Looked at it.")
+                    self.assertEqual((self.section(bid), self.rows(bid)), ("doing", []))
+                    self.assertEqual(self.desk(bid)["state"], "queued")
+                    self.answer(self.wait())
 
     def test_a_newer_move_a_raised_flag_and_the_bin_let_it_go(self):
         # the agent's next move replaces the first

@@ -10131,6 +10131,10 @@ def _post_send(q: Query, text: str):
         box["pending"].append(msg)
         box["docked"] = False
         box["parked"] = False
+        # a message takes the card back to Doing, so a move its agent asked
+        # for while it answered (_green_move) is let go: the card stays in
+        # Doing with the message waiting, as it did when the move was made at once
+        box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
