@@ -3421,15 +3421,15 @@
   body.focus #tabbar .psug:hover{color:var(--ink)}
   body.focus #tabbar .psug.unread .plabel{font-weight:600}
   @keyframes psugin{from{opacity:0}}
-  /* the list: every open project in the board's order, each with its number,
-     the unread ones in the bold, then "Open a new folder" with its plus. no
+  /* the list: every open project in the projects' one order (the pill's
+     first, then the rest by newest message), each with its number, the
+     unread ones in the bold, then "Open a new folder" with its plus. no
      row is marked as the open one (the pill says which).
      the phone's project list (#projmenu in m.html) on the Mac: the same
      glass, standing just under the pill from its left edge. resting on a row
      fades in a cross at its right end that closes that project; a row held
-     and dragged up or down reorders the projects, and one dragged out of the
-     list opens in its own window. it fades in and out, and a long list
-     scrolls inside it.
+     and dragged out of the list opens in its own window. it fades in and
+     out, and a long list scrolls inside it.
      while it is open the board behind it dims exactly as it does under the
      settings page (.sp-veil in card-tokens.css): the board's ink at 24%, its
      colour fading in and out over .26s, over the whole window and the bar,
@@ -3499,10 +3499,9 @@
     width:10px; height:1.4px; background:currentColor; border-radius:1px}
   #projmenu .projx::before{transform:translate(-50%,-50%) rotate(45deg)}
   #projmenu .projx::after{transform:translate(-50%,-50%) rotate(-45deg)}
-  /* a row held and carried lifts on a shadow; the others glide aside on the
-     board's one 220ms curve. carried out of the list it fades, to say that
-     letting go there opens it in a window of its own */
-  #projmenu.carrying .projrow{transition:transform 220ms cubic-bezier(0.25, 1, 0.5, 1)}
+  /* a row held and carried lifts on a shadow where it stands. carried out of
+     the list it fades, to say that letting go there opens it in a window of
+     its own */
   #projmenu .projrow.lifted{z-index:1; background:var(--card); box-shadow:0 4px 14px rgba(0,0,0,.14); transition:none}
   #projmenu .projrow.tearing{opacity:.45}
   #projsep{flex:none; height:var(--edge); margin:4px 8px; background:var(--line)}
@@ -3882,10 +3881,9 @@
     width:calc(var(--home-font) * 10 / 14); height:calc(var(--home-font) * 1.4 / 14); background:currentColor; border-radius:1px}
   #homelist .projx::before{transform:translate(-50%,-50%) rotate(45deg)}
   #homelist .projx::after{transform:translate(-50%,-50%) rotate(-45deg)}
-  /* a row held and carried: its name in the full ink while the others glide
-     aside on the board's one 220ms curve; carried out of the list it fades,
-     to say that letting go there opens it in a window of its own */
-  #homeglass.carrying .homerow{transition:transform 220ms cubic-bezier(0.25, 1, 0.5, 1)}
+  /* a row held and carried: its name in the full ink where it stands; carried
+     out of the list it fades, to say that letting go there opens it in a
+     window of its own */
   #homelist .homerow.lifted{z-index:1; transition:none}
   #homelist .homerow.lifted .homename{color:var(--ink)}
   #homelist .homerow.tearing{opacity:.45}
@@ -4363,7 +4361,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.78</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.79</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -4974,11 +4972,6 @@ function setTab(owner){
   // stepped onto
   if (homeOpen && !tabShut(lastState, activeOwner)) setHome(false);
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
-  // the project being left leads the faint suggestions beside the pill
-  if (owner !== activeOwner && validActiveOwnerIds.has(activeOwner)){
-    projLeft = activeOwner;
-    try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
-  }
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one saved from the
   // last session, or applySelection's pick), so leaving records it too. this
@@ -5071,26 +5064,22 @@ function seedSeenOnce(st){
 }
 // ---- the project pill, its list and the faint suggestions ---------------------
 // the bar names the open project on a glass pill beside the house, and a click
-// on the pill opens the list of every open project in the board's order, the
-// phone's project list on the Mac. after the pill stand a few faint names,
-// open projects worth one click, so switching stays quick without a row of
-// every project. the list and the names are built again only when the
-// projects, their names or the suggestions change, so a poll that changes
+// on the pill opens the list of every open project in the projects' one order
+// (rowsOf), the phone's project list on the Mac. after the pill stand a few
+// faint names, open projects worth one click, so switching stays quick without
+// a row of every project. the list and the names are built again only when the
+// projects, their names or their order change, so a poll that changes
 // nothing touches only the marks
 const projPill = document.getElementById("projpill");
 const projName = document.getElementById("projname");
 const projChev = document.getElementById("projchev");
 const projMenu = document.getElementById("projmenu");
 const projList = document.getElementById("projlist");
-// the project last left (setTab), which always leads the suggestions. it is
-// this browser's own, like the open project, so a reload keeps it
-let projLeft = null;
-try { projLeft = localStorage.getItem("projleft"); } catch (err) {}
 let projCarry = null;    // the press on a row of the list, before and during its carry
 let projCarried = false; // a carry just ended: the release is not a choice
 function renderTabs(st){
   if (!FOCUS || !st) return;
-  if (projCarry?.rects) return;   // a row being carried owns the list; the repaint lands after the drop
+  if (projCarry?.lifted) return;   // a row being carried owns the list; the next paint lands after the drop
   // a board with no project to show opens on the home page, where one is added,
   // and so does one whose open project was the onboarding's sample.
   // asked once per load, so leaving home for a new folder is not undone on the next paint
@@ -5142,7 +5131,7 @@ function renderTabs(st){
 }
 // the list's rows: the project's number, the name, bold while it holds a reply
 // not yet read, and the cross that fades in on the row under the pointer. the
-// numbers are rebuilt with the rows, so a reorder renumbers them. the open project's row
+// numbers are rebuilt with the rows, so a new order renumbers them. the open project's row
 // (none while home is up) is marked for assistive tech only (aria-current)
 function renderProjList(st, owners){
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
@@ -5183,10 +5172,10 @@ function renderProjList(st, owners){
 // the home page's list: the pill's list's rows in home's glass box, built from
 // the same projects in the same paint, so an order, a name, a close or a new
 // project shows in both at once. what a row does is what the pill's list's
-// rows do: a click opens its project, a row held and carried reorders the
-// projects or, carried out of the box, opens in a window of its own, and the
-// cross on the row under the pointer closes it. the names take the bold while
-// a reply is unread, as there. with no project open the box says so
+// rows do: a click opens its project, a row held and carried out of the box
+// opens in a window of its own, and the cross on the row under the pointer
+// closes it. the names take the bold while a reply is unread, as there. with
+// no project open the box says so
 const homeRows = document.getElementById("homerows");
 const homeListBox = document.getElementById("homelistbox");
 const homeGlass = document.getElementById("homeglass");
@@ -5242,34 +5231,17 @@ function homeFades(){
   if (down !== homeRows._down){ homeRows._down = down; homeRows.style.setProperty("--downband", down + "px"); }
 }
 homeRows.addEventListener("scroll", homeFades, { passive: true });
-// the faint names: every open project in one order, those holding a reply not
-// yet read first and then the rest, each group by its most recent activity,
-// the newest first. the bar shows that order without the open project, with
-// the project just left moved to the front, and never more than SUGGEST_MAX.
-// so a switch only swaps the open project and the one just left, and the
-// other names stay as they were. a project's activity is the newest message
-// on any of its cards, the reader's or an agent's; a project with none stands
-// last, in the board's order, and shows if there is room. unread is the same
-// test the names' bold uses (laneUnread)
+// the faint names: the pill's list after the project the pill names, in the
+// same order (rowsOf), never more than SUGGEST_MAX
 const SUGGEST_MAX = 4;
-function laneActiveAt(st, ow){
-  let at = 0;
-  for (const b of st.boxes) if (b.owner === ow && b.id !== "q") at = Math.max(at, b.ts || 0, b.agentTs || 0);
-  return at;
-}
-function suggestedProjects(st, active, left){
-  const ranked = rowsOf(st)
-    .map(ow => ({ ow, unread: laneUnread(st, ow), at: laneActiveAt(st, ow) }))
-    .sort((a, b) => b.unread - a.unread || b.at - a.at)
-    .map(p => p.ow).filter(ow => ow !== active);
-  const out = left && ranked.includes(left) ? [left, ...ranked.filter(ow => ow !== left)] : ranked;
-  return out.slice(0, SUGGEST_MAX);
+function suggestedProjects(st, active){
+  return rowsOf(st).filter(ow => ow !== active).slice(0, SUGGEST_MAX);
 }
 function renderSuggestions(st){
   const bar = document.getElementById("tabbar");
   // on Home the project the reader came from (still the active one) is named in
   // the pill, so it is not repeated here: the names are the same on Home as on it
-  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner, projLeft);
+  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner);
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
   if (bar.dataset.sig !== sig){
     bar.dataset.sig = sig;
@@ -5346,7 +5318,7 @@ projMenu.addEventListener("click", e => {
 });
 // the cross on the row under the pointer, and on that row alone
 projMenu.addEventListener("mouseover", e => {
-  const row = projCarry?.rects ? null : e.target.closest?.("#projlist .projrow");
+  const row = projCarry?.lifted ? null : e.target.closest?.("#projlist .projrow");
   for (const r of projList.querySelectorAll(".projrow.hot")) if (r !== row) r.classList.remove("hot");
   row?.classList.add("hot");
 });
@@ -5388,82 +5360,39 @@ function projCloseMark(ow){
   });
   return b;
 }
-// ---- carrying a project along the list -----------------------------------------
-// a row held down and dragged up or down reorders the projects, as on the
-// phone, and the order goes to the board, so the phone follows on its next
-// poll. dragged out past the list's edge it fades, and let go there it opens
-// in a window of its own, as a tab tugged down out of the bar did. the pill's
-// list and the home page's carry alike: the carry knows which list its rows
-// are in and which box it is pulled out of
+// ---- carrying a project out of the list ----------------------------------------
+// a row held down and dragged out past its list's edge fades, and let go there
+// it opens in a window of its own, as a tab tugged down out of the bar did.
+// over the list the held row stays in its place, since the list keeps the
+// projects' one order (rowsOf). the pill's list and the home page's carry
+// alike: the carry knows which list its row is in and which box it is pulled
+// out of
 const ROW_PULL = 24;   // px past the list's edge that make a carried row a window of its own
 function endProjCarry(){
   const t = projCarry;
   if (!t) return;
   projCarry = null;
-  for (const el of (t.rows || [])) el.style.transform = "";
   t.el.classList.remove("lifted", "tearing");
-  t.box.classList.remove("carrying");
 }
-// the press has moved: the resting spots are measured once, the held row
-// lifts, and every swap reads against those fixed midpoints
+// the press has moved: the held row lifts where it stands
 function liftRow(){
   const t = projCarry;
-  t.rows = [...t.list.querySelectorAll(t.row)];
-  t.idx = t.rows.indexOf(t.el);
-  if (t.idx < 0){ projCarry = null; return; }   // the list rebuilt under the pointer
-  t.rects = t.rows.map(el => el.getBoundingClientRect());
-  t.slot = t.idx;
+  if (!t.list.contains(t.el)){ projCarry = null; return; }   // the list rebuilt under the pointer
+  t.lifted = true;
   for (const r of projList.querySelectorAll(".projrow.hot")) r.classList.remove("hot");
-  t.box.classList.add("carrying");
   t.el.classList.add("lifted");
-}
-function moveRow(y){
-  const t = projCarry, r = t.rects, i = t.idx;
-  const raw = y - t.y;
-  // the held row pins at the ends of the list
-  const dy = Math.max(r[0].top - r[i].top, Math.min(r[r.length - 1].bottom - r[i].bottom, raw));
-  t.el.style.transform = "translateY(" + dy + "px)";
-  const center = r[i].top + r[i].height / 2 + raw;
-  let slot = 0;
-  for (let j = 0; j < r.length; j++)
-    if (j !== i && center > r[j].top + r[j].height / 2) slot++;
-  if (slot === t.slot) return;
-  t.slot = slot;
-  const shift = r[i].height;   // the rows stand edge to edge
-  for (let j = 0; j < t.rows.length; j++){
-    if (j === i) continue;
-    const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
-    t.rows[j].style.transform = move ? "translateY(" + move + "px)" : "";
-  }
 }
 function dropRow(e){
   const t = projCarry;
-  if (!t?.rects){ projCarry = null; return; }   // a press that never moved is the row's own click
+  if (!t?.lifted){ projCarry = null; return; }   // a press that never moved is the row's own click
   projCarried = true;
   setTimeout(() => { projCarried = false; }, 0);
-  if (t.out){
-    endProjCarry();
-    if (!e) return;   // let go outside the window: nothing opens
-    closeProjMenu();
-    open(location.pathname + "?project=" + t.ow, "_blank",
-         "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
-    return;
-  }
-  if (t.slot === t.idx){ endProjCarry(); return; }   // put back where it was
-  const strip = t.rows.map(el => el.dataset.owner);
-  strip.splice(t.slot, 0, strip.splice(t.idx, 1)[0]);
-  // closed projects sat out of the carry, so the strip is not the whole order:
-  // the held lane is lifted out of the full order and set down behind the
-  // visible lane it now follows, which leaves every closed lane where it was
-  const rec = tabRecord(lastState);
-  const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
-  const prev = strip[strip.indexOf(t.ow) - 1];
-  order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
   endProjCarry();
-  writeTabs({ order, closed: rec.closed });
-  projList.dataset.sig = "";
-  homeRows.dataset.sig = "";
-  if (lastState) renderTabs(lastState);
+  if (lastState) renderTabs(lastState);   // the paint the carry held back
+  if (!t.out || !e) return;   // let go over the list, or outside the window: nothing opens
+  closeProjMenu();
+  open(location.pathname + "?project=" + t.ow, "_blank",
+       "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
 }
 // a press on a project's row, in the pill's list or on home, may become a carry
 function carryFrom(list, box, row){
@@ -5471,7 +5400,7 @@ function carryFrom(list, box, row){
     if (e.button !== 0 || LOCKED) return;
     const el = e.target.closest?.(row);
     if (!el) return;
-    projCarry = { el, ow: el.dataset.owner, x: e.clientX, y: e.clientY, rects: null, out: false, list, box, row };
+    projCarry = { el, ow: el.dataset.owner, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
   });
 }
 carryFrom(projList, projMenu, ".projrow");
@@ -5480,7 +5409,7 @@ addEventListener("mousemove", e => {
   const t = projCarry;
   if (!t) return;
   if (!e.buttons){ dropRow(null); return; }   // let go outside the window
-  if (!t.rects){
+  if (!t.lifted){
     if (Math.abs(e.clientX - t.x) < 5 && Math.abs(e.clientY - t.y) < 5) return;
     liftRow();
     if (!projCarry) return;
@@ -5489,7 +5418,6 @@ addEventListener("mousemove", e => {
   const out = e.clientX < m.left - ROW_PULL || e.clientX > m.right + ROW_PULL ||
     e.clientY < m.top - ROW_PULL || e.clientY > m.bottom + ROW_PULL;
   if (out !== t.out){ t.out = out; t.el.classList.toggle("tearing", out); }
-  moveRow(out ? t.y : e.clientY);   // pulled out, the others go back to their places
 });
 addEventListener("mouseup", e => { if (projCarry) dropRow(e); });
 addEventListener("blur", () => endProjCarry());
@@ -5666,10 +5594,6 @@ async function pickFolder(slot){
     }
     const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
     endDraft();
-    if (validActiveOwnerIds.has(activeOwner)){
-      projLeft = activeOwner;   // the project left leads the suggestions, as in setTab
-      try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
-    }
     trustedOwners.add(pr.id);
     activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
@@ -6695,9 +6619,13 @@ function updatePwd(st){
 }
 
 // the lanes the bar is showing, which is what the keys walk and what counts as
-// a neighbour: a closed tab is simply not among them
+// a neighbour: a closed tab is simply not among them. they stand in the
+// projects' one order (projectOrder): the project the pill names first, which
+// is none while a new project is choosing its folder, then the rest by their
+// newest message
 function rowsOf(state){
-  return allRowsOf(state).filter(ow => !tabClosed(ow, state));
+  const open = allRowsOf(state).filter(ow => !tabClosed(ow, state));
+  return projectOrder(state, open, draft ? null : activeOwner);
 }
 
 function nav(dx, dy, opts){

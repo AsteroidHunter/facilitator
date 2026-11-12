@@ -60,7 +60,9 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     tickets: nodes.tickets, settings: nodes.settings, projBtn: nodes.projbtn, projMenu: nodes.projmenu,
     ensureCard: id => els[id], markSeen: id => read.push(id),
     tracePhone() {}, endPhoneTrace() {}, cancelAutoNext() {}, syncPhoneHistory() {}, wearEditor() {},
-    openAtHead() {}, seatScroll() {}, renderTabs() {}, reachLater() {}, endProjCarry() {}, syncSpinner() {},
+    openAtHead() {}, seatScroll() {}, renderTabs() {}, reachLater() {}, syncSpinner() {},
+    // where the folder question would stand (setTab's trustHold), never asked here
+    trustPlace: () => ({}),
     menuOut: () => menu ? nodes[menu] : null,
     // less motion asked for, so a project switch is the plain cut and the
     // crossfade's copy (which needs a real page) is never taken
@@ -81,7 +83,7 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   run(between("function setBrowsing(on){", "// ---- the project's capsule"));
   run(between("function projOpen(){", "// the list's own taps."));
   run(between('projMenu.addEventListener("click", e => {', 'document.getElementById("projshade")'));
-  context.house = element(); context.projCarried = false;
+  context.house = element();
   run(between("function ticketsShown(){", "// each button writes the view"));
   run(between("const phoneShortcutTyping =", "// a tap anywhere on the card on screen"));
   run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// releases, other keys"));
@@ -168,6 +170,33 @@ test("settings, missing state and unavailable numbers do not switch projects", (
     assert.equal(f.key(opts.number || "2").defaultPrevented, false);
     assert.deepEqual(f.snapshot(), before, JSON.stringify(opts));
   }
+});
+
+test("Command+number follows the phone's list: the open project is 1, the rest by newest message, and on Home every project by its newest", () => {
+  const f = fixture({ menu: null });
+  const now = Date.now() / 1000;
+  // beta's agent replied a minute ago and empty holds no message; alpha is open
+  f.context.lastState.boxes.push({ id: "b4", owner: "beta", bucket: "meta", replies: 1, agentTs: now - 60, ts: now - 60 });
+  const order = () => [...f.context.barOwners(f.context.lastState)];
+  assert.deepEqual(order(), ["alpha", "beta", "empty"]);
+  // the reader's own message on empty, still waiting for its answer, makes it the newest
+  f.context.lastState.boxes.push({ id: "e1", owner: "empty", bucket: "meta", replies: 0, agentTs: 0, ts: now, pending: 1 });
+  assert.deepEqual(order(), ["alpha", "empty", "beta"]);
+  assert.equal(f.key("2").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "empty");
+  // empty is in the capsule now: alpha, which holds no message, comes last
+  assert.deepEqual(order(), ["empty", "beta", "alpha"]);
+  assert.equal(f.key("3").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "alpha");
+  // on Home the capsule names Home, so no project is held first
+  f.context.homeOpen = true;
+  assert.deepEqual(order(), ["empty", "beta", "alpha"]);
+  assert.equal(f.key("1").defaultPrevented, true);
+  assert.equal(f.snapshot().home, false);
+  assert.equal(f.snapshot().owner, "empty");
+  // the closed project takes no number, and the saved order sets nothing
+  assert.equal(order().includes("hidden"), false);
+  assert.deepEqual(f.context.lastState.tabs.order, ["alpha", "hidden", "beta", "empty"]);
 });
 
 test("Control+Shift+M is inert and propagates while off in Home, either drawer and the card", () => {
