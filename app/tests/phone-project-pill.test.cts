@@ -48,11 +48,10 @@ function picker() {
     getComputedStyle: () => ({ width: "200px" }),
     lastState: null,
     dismissEditor() {},
-    endProjCarry() {},
   };
   vm.runInNewContext(
     between("function projOpen(){", "// a project chosen in the list") +
-    between("// ---- the capsule: a tap opens the list", "// ---- carrying a project"), context);
+    between("// ---- the capsule: a tap opens the list", "function applySelection("), context);
   return {
     fire: (type: string, values: object = {}) => handlers[type]?.({ button: 0, pointerId: 1, clientX: 20, clientY: 20, ...values }),
     heard: () => Object.keys(handlers),
@@ -87,7 +86,7 @@ test("the capsule takes its tap from the click alone, a key's press included, an
   p.fire("click", { detail: 0 });
   assert.equal(p.open(), false);
   // nothing on the capsule may cancel a touch, so the phone never waits on the page for one
-  assert.doesNotMatch(between("// ---- the capsule: a tap opens the list", "// ---- carrying a project"), /passive\s*:\s*false|preventDefault/);
+  assert.doesNotMatch(between("// ---- the capsule: a tap opens the list", "function applySelection("), /passive\s*:\s*false|preventDefault/);
 });
 
 // ---- the markup and the sheet -----------------------------------------------------------
@@ -172,7 +171,7 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
   };
   const context: PhoneProjectPillNewFolderContext = {
     Date, JSON, Promise, Math, setTimeout, clearTimeout, encodeURIComponent,
-    console, lastState: state, homeOpen: true, activeOwner: "orchard", projCarried: false,
+    console, lastState: state, homeOpen: true, activeOwner: "orchard",
     house: el("homeico"), projBtn: el("projbtn"),
     projMenu: el("projmenu"),
     document: { getElementById: id => ids[id], addEventListener() {} },
@@ -184,6 +183,9 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
     setHome: on => { context.homeOpen = on; calls.push("home " + on); },
     setTab: ow => calls.push("tab " + ow),
     paneFadeTake: () => null,
+    // where the folder question would stand (landOnProject's trustHold): the
+    // folder was chosen in the picker, which asked it already
+    trustPlace: () => ({}),
     fetch: async (url, init) => {
       fetches.push({ url, method: init?.method || "GET", body: init?.body });
       if (url === "/tabs") return { json: async () => ({ tabs: JSON.parse(init!.body!) }) };

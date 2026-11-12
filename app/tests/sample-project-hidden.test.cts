@@ -20,8 +20,8 @@ function between(page: string, start: string, end: string) {
 }
 
 // a board with the sample project beside three ordinary ones and the quick chat
-// lane: the sample has a card, a folder, an unread reply and the first place in
-// the board's saved order
+// lane: the sample has a card, a folder, an unread reply, the newest message and
+// the first place in the board's saved order
 function board({ mark = true } = {}) {
   const lanes = ["facilitator-sample", "orchard", "quarry", "rookery"];
   const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
@@ -46,9 +46,9 @@ test("allRowsOf leaves the marked sample out and every other lane where it stood
   assert.equal(c.sampleLane(board({ mark: false }), "facilitator-sample"), false);
   assert.equal(c.sampleLane(null, "facilitator-sample"), false);
   assert.equal(c.sampleLane({ boxes: [] }, "facilitator-sample"), false);
-  // the saved order leads, the rest follow as the board lists them, the quick chat lane never shows
-  assert.deepEqual([...c.allRowsOf(board())], ["rookery", "orchard", "quarry"]);
-  assert.deepEqual([...c.allRowsOf(board({ mark: false }))], ["facilitator-sample", "rookery", "orchard", "quarry"]);
+  // the lanes as the board lists them, the saved order setting nothing, the quick chat lane never shows
+  assert.deepEqual([...c.allRowsOf(board())], ["orchard", "quarry", "rookery"]);
+  assert.deepEqual([...c.allRowsOf(board({ mark: false }))], ["facilitator-sample", "orchard", "quarry", "rookery"]);
   // a folder that matches the project made from it only counts once it is an ordinary project
   assert.equal(c.folderProject(board(), { machine: "this", path: "/Users/me/facilitator-sample" }), null);
   assert.equal(c.folderProject(board(), { machine: "this", path: "/Users/me/orchard" }), "orchard");
@@ -78,7 +78,7 @@ function phone({ state, activeOwner = "facilitator-sample", store = {} }: { stat
   const c = logic({
     document: { getElementById: id => ids[id], body: el("body"), createElement: () => el() },
     localStorage: { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: k => saved.delete(k) },
-    macHost: false, parent: {}, homeOpen: false, projCarry: null, activeOwner, validOwners: new Set(),
+    macHost: false, parent: {}, homeOpen: false, activeOwner, validOwners: new Set(), trustOnLoad: false,
   });
   vm.runInContext(between(PHONE, "function validateOwners(state){", "// a card asked for by a notification"), c);
   vm.runInContext(between(PHONE, "function barOwners(st){", "function projOpen(){"), c);
@@ -96,20 +96,20 @@ test("the phone's project list and its number keys go without the sample, and th
   assert.equal(p.saved.get("activeproj"), undefined, "the sample stayed the saved project");
   assert.equal(p.c.activeOwner, "facilitator");
   p.c.renderTabs(board());
-  assert.deepEqual(p.list(), ["rookery", "orchard", "quarry"]);
-  assert.deepEqual(p.moves, ["rookery"]);
-  assert.deepEqual([...p.c.barOwners(board())], ["rookery", "orchard", "quarry"]);
+  assert.deepEqual(p.list(), ["orchard", "quarry", "rookery"]);
+  assert.deepEqual(p.moves, ["orchard"]);
+  assert.deepEqual([...p.c.barOwners(board())], ["orchard", "quarry", "rookery"]);
   // its unread reply makes no other project look unread
-  assert.equal(p.ids.projbtn.attributes["aria-label"], "rookery, choose a project");
+  assert.equal(p.ids.projbtn.attributes["aria-label"], "orchard, choose a project");
   // a board that closed every other project still lists those, never the sample
   const shut = { ...board(), tabs: { order: ["facilitator-sample", "rookery", "orchard"], closed: ["rookery", "orchard", "quarry"] } };
-  assert.deepEqual([...p.c.barOwners(shut)], ["rookery", "orchard", "quarry"]);
-  // and without the mark it is a project like any other
+  assert.deepEqual([...p.c.barOwners(shut)], ["orchard", "quarry", "rookery"]);
+  // and without the mark it is a project like any other, standing by its newest message
   const plain = phone({ state: board({ mark: false }), activeOwner: "orchard" });
   plain.c.validateOwners(board({ mark: false }));
   assert.equal(plain.c.validOwners.has("facilitator-sample"), true);
   plain.c.renderTabs(board({ mark: false }));
-  assert.deepEqual(plain.list(), ["facilitator-sample", "rookery", "orchard", "quarry"]);
+  assert.deepEqual(plain.list(), ["orchard", "facilitator-sample", "quarry", "rookery"]);
 });
 
 // ---- the Mac -----------------------------------------------------------------

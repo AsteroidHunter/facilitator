@@ -1875,10 +1875,13 @@ test("visible and locked desktop tabs define command-number ordinals", async () 
   await api("/tabs", JSON.stringify({
     order: ["pastureland", "facilitator"], closed: ["pastureland", "facilitator"],
   }));
+  // a board that closed every lane lists them all, the open project first, so
+  // Command + 2 on the phone is the other one
   const phone = await openPhone("/m");
   try {
-    await chord(phone.page, "2", "Meta");
     await phone.page.waitForFunction(() => activeOwner === "facilitator");
+    await chord(phone.page, "2", "Meta");
+    await phone.page.waitForFunction(() => activeOwner === "pastureland");
     assert.deepEqual(phone.problems, []);
   } finally {
     await phone.page.close();

@@ -108,7 +108,7 @@ function phone() {
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
   sandbox.seenSync(state);
   vm.runInContext(
-    between(PHONE, "function setBrowsing(on){", "// the board's tabs, in the board's order"),
+    between(PHONE, "function setBrowsing(on){", "// the board's tabs, without the ones the board has"),
     sandbox, { filename: "m.html" });
   // the page element and the page-tap listener as the page hangs them
   const page = nodes.page;
