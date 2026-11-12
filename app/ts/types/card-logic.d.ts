@@ -825,10 +825,11 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, and the flags as it holds them now
+// what it had, whether it kept a green card in Doing, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
+  green?: boolean;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;

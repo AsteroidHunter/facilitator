@@ -183,7 +183,7 @@ test('pending destinations replace each other and closing uses the same increasi
 });
 
 test('optimistic docking and undocking preserve server work states absent from the legacy flags', () => {
-  for (const state of ['note', 'deferred', 'rest', 'working', 'yours']) {
+  for (const state of ['deferred', 'rest', 'yours']) {
     const { ctx } = world();
     const b = box({ state }); ctx.lastState.boxes = [b]; ctx.els.a = { box: node() };
     const before = ctx.cardState(b);
@@ -193,6 +193,30 @@ test('optimistic docking and undocking preserve server work states absent from t
     ctx.setFlag('a', 'dock', false);
     assert.equal(ctx.cardState(b), before, `${state} changed colour when undocked`);
     assert.equal(ctx.cardSection(b), 'todo');
+  }
+});
+
+test('a green card stays in Doing: no move out of it is drawn or sent, and one in Docked undocks green', () => {
+  // green as the board's readings carry it: under a working flag (bg), and under the lane's claim (writing)
+  for (const extra of [{ state: 'note', bg: true }, { state: 'working', bg: true }, { state: 'working', writing: true }]) {
+    const { ctx, requests } = world();
+    const b = box(extra); ctx.lastState.boxes = [b]; ctx.els.a = { box: node() };
+    for (const kind of ['dock', 'park', 'done']) {
+      ctx.setFlag('a', kind, true);
+      assert.equal(ctx.cardSection(b), 'todo', `${JSON.stringify(extra)} left Doing by ${kind}`);
+      assert.equal(ctx.els.a.box.classList.contains(kind === 'park' ? 'parked' : kind === 'dock' ? 'docked' : 'done'), false);
+    }
+    ctx.closeCardNow('a', (id: string) => { requests.push('/close?box=' + id); return new Promise(() => {}); });
+    assert.equal(ctx.sectionKeyMove('a', 'docked', { dock: node() }, () => requests.push('close')), false);
+    assert.equal(ctx.sectionKeyMove('a', 'done', { x: node() }, () => requests.push('close')), false);
+    assert.deepEqual(requests, []);
+    assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 0);
+    // a green card a board from before left in Docked still goes back to Doing, keeping its green
+    b.docked = true;
+    ctx.setFlag('a', 'dock', false);
+    assert.equal(ctx.cardSection(b), 'todo');
+    assert.equal(ctx.ticketGreen(b), true);
+    assert.deepEqual(requests.map(u => new URL(u, 'http://fixture').pathname), ['/dock']);
   }
 });
 

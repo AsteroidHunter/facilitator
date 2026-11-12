@@ -7794,6 +7794,16 @@ function flagShown(id: string, kind: string){
 
 function toggleFlag(id: string, kind: string){ return setFlag(id, kind, !flagShown(id, kind)); }
 
+// a green card stays in Doing, which the board holds to (server.py
+// _green_stays): work is under way on it, so a move to Docked, Deferred or
+// Done is neither drawn nor asked for, and the card stays where it stands. A
+// move back to Doing always goes. Green is the green the ticket wears
+// (ticketGreen), the card's working flag or its lane's claim on it
+function greenStays(id: string){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && ticketGreen(b);
+}
+
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
 // already shows, then use the same ordered flag requests as a tap.
@@ -7942,6 +7952,7 @@ const SECTION_KEY_CHIPS: Record<string, "sun" | "dock" | "arc" | "x"> = { doing:
 function sectionKeyMove(id: string, section: string, el: Partial<CardParts>, close: (id: string) => unknown){
   const chip = el && el[SECTION_KEY_CHIPS[section]];
   if (!chip || chipOff(chip)) return false;
+  if (section !== "doing" && greenStays(id)) return false;   // a green card stays in Doing
   if (section === "doing") wakeCard(id);
   else if (section === "docked" || section === "deferred") setCardDestination(id, section);
   else close(id);
@@ -7958,6 +7969,7 @@ function sectionKeyMove(id: string, section: string, el: Partial<CardParts>, clo
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id: string, kind: string, want: boolean){
+  if (want && greenStays(id)) return;   // a green card stays in Doing
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
@@ -8037,6 +8049,14 @@ function flagAnswered(key: string, tap: number, sent: boolean, status: number, b
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
+  if (answer && answer.green === true){
+    // the card turned green before the board had the tap, and a green card
+    // stays in Doing (greenStays): it goes back to where the board holds it
+    // with no note, as a tap this page would not have sent had it known
+    flagTell(hold.id, spec, said, "");
+    poll();
+    return;
+  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8264,6 +8284,7 @@ function closeCardUrl(id: string){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id: string, send: (id: string) => Promise<Response>){
+  if (greenStays(id)) return;   // a green card stays in Doing
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");

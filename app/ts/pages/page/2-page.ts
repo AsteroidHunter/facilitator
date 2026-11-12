@@ -587,6 +587,7 @@ function makeBox(b: PageBox, i: number, state: PageState){
     x.dataset.tip = "Done";
     x.addEventListener("click", async e => {
       e.stopPropagation();
+      if (greenStays(b.id)) return;   // a green card stays in Doing
       // classify against the current server record, never this render's copy
       await fetch("/close?box=" + encodeURIComponent(b.id), { method: "POST" }).catch(() => {});
       // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
@@ -882,9 +883,18 @@ function selectNextDoing(id: string){
   if (doing.length) select(doing[0].id); else deselect();
 }
 
+// a green card stays in Doing, which the board holds to (server.py
+// _green_stays): while its lane holds the claim on it or its working flag is
+// live, a move to Done or Deferred is not asked for. A move back always goes
+function greenStays(id: string){
+  const b = lastState?.boxes.find(x => x.id === id);
+  return !!b && !!(b.writing || b.bg);
+}
+
 async function toggleFlag(id: string, kind: string){
   const cls = kind === "done" ? "done" : "parked";
   const on = els[id].box.classList.contains(cls);
+  if (!on && greenStays(id)) return;
   const current = lastState?.boxes.find(b => b.id === id);
   const advance = kind === "park" && !on && selectedId === id && curView() === "todo" &&
     current && current.owner === activeOwner && !current.done && !current.parked;

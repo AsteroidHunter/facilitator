@@ -8206,7 +8206,7 @@ function renderMiniCards(state: BoardReading){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;
+        if (chipOff(x) || greenStays(b.id)) return;   // a green card stays in Doing
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
