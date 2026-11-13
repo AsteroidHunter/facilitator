@@ -652,18 +652,24 @@ class SessionCaps(unittest.TestCase):
         self.assertEqual(self.fake.elsewhere, [])
 
 
-def _load_server():
-    os.environ.setdefault("FACILITATOR_LOG_DIR", tempfile.mkdtemp(prefix="speech-test-logs-", dir="/tmp"))
-    spec = importlib.util.spec_from_file_location("facilitator_server_speech_test", APP / "server.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def _load_server(logs):
+    """The server as a module, its log folder logs."""
+    with mock.patch.dict(os.environ, {"FACILITATOR_LOG_DIR": str(logs)}):
+        spec = importlib.util.spec_from_file_location("facilitator_server_speech_test", APP / "server.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
     return module
 
 
 class SettingsFile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.S = _load_server()
+        cls.logs = Path(tempfile.mkdtemp(prefix="speech-test-logs-", dir="/tmp"))
+        cls.S = _load_server(cls.logs)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.logs, True)
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="speech-test-settings-", dir="/tmp"))
