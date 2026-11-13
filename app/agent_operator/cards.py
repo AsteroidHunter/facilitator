@@ -399,12 +399,18 @@ def prompt_text(claim):
                                   "\n\n".join(p for p in parts if p))
 
 
+HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "
+             "Review the new message alongside the previous ones and modify the previous response or draft a "
+             "new, better response.")
+
+
 def more_text(card, fresh):
-    """The prompt for what came on the card after it was handed over."""
+    """The prompt for what came on the card after it was handed over, with
+    HELD_BACK under its first line: the reply the agent wrote before it was not posted."""
     parts = [_messages(fresh.get("messages") or [], fresh.get("message_via") or [],
                        fresh.get("message_by") or [], fresh.get("message_agent") or []),
              _widget_messages(fresh.get("widget_messages") or [])]
-    return "More came on card %s:\n\n%s" % (card, "\n\n".join(p for p in parts if p))
+    return "More came on card %s:\n\n%s\n\n%s" % (card, HELD_BACK, "\n\n".join(p for p in parts if p))
 
 
 def again_text(claim):
@@ -795,11 +801,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     released (nothing was posted and the lane's claim on the card was let go),
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
-    carried. Raises BoardError when the board cannot be reached or refuses a
+    carried, and held, how many replies the agent wrote that were not posted because new
+    words came. Raises BoardError when the board cannot be reached or refuses a
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
-            "again": False, "unposted": []}
+            "again": False, "unposted": [], "held": 0}
     taken = []
 
     def steps():
@@ -874,6 +881,8 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             return done
         if held == card and (fresh.get("messages") or fresh.get("widget_messages")):
             text = more_text(card, fresh)
+            if turn.last_message().strip():
+                done["held"] += 1       # a reply was written and is not posted: the new words went instead
         else:
             reply = turn.last_message()
             if not reply.strip():

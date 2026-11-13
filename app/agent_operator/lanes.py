@@ -552,7 +552,7 @@ LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits fi
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
-- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering.
+- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
 - Post a reply yourself only before your turn ends, such as a note that work went to a worker, or for a card that is not this turn's. A card you answered yourself is not answered again.
@@ -1596,6 +1596,9 @@ class Orchestrator:
                 self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
                 self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
             else:
+                for _ in range(done["held"]):
+                    self.owner.note("an agent's reply on %s was held back: new words came on the card, so they were "
+                                    "sent to the agent instead" % card)
                 if done["why"] and done["reply"] is not None:
                     self.owner.note("an agent's turn gave no full reply (%s); what it gave was posted" % done["why"])
                 elif done["released"]:
