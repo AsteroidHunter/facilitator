@@ -1047,6 +1047,9 @@
   }
   .clipbtn:active{transform:translateY(1px)}
   .clipbtn:active::before{opacity:1}
+  /* while speech to text is armed a held paperclip listens (dictation.js), so the
+     phone's own long press, its callout and a selection, is kept off it */
+  body.speechon .clipbtn{-webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
   .clipfile{display:none}
   /* the field the new-card plus focuses on its own tap, to hold the keyboard up until the card's name exists (titleCatch, in the script). it is on the page and painted, as a field has to be for the phone to raise a keyboard for it, but nothing of it shows or takes a touch. 16px keeps the phone from zooming to it */
   #titlecatch{
@@ -2234,6 +2237,16 @@ for (const type of ["gesturestart", "gesturechange"])
             <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
           <input type="checkbox" role="switch" id="setcurses">
         </div>
+        <div class="setrow setspeech">
+          <label class="setlabel" for="setspeechkey"><span>Speech to text</span>
+            <small class="sethelp">Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.</small>
+            <small id="setspeechnote" class="sethelp" role="status" aria-live="polite"></small></label>
+          <div class="setspeechkey">
+            <input type="text" id="setspeechkey" class="setfield" placeholder="Cartesia API key" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button type="button" id="setspeechadd" class="sp-btn">Add key</button>
+            <button type="button" id="setspeechremove" class="sp-btn" hidden>Remove</button>
+          </div>
+        </div>
       </div>
       <div data-section="agents" data-label="Agents">
         <div class="setrow setpickrow">
@@ -2324,6 +2337,7 @@ for (const type of ["gesturestart", "gesturechange"])
 </script>
 <script src="/card-report.js"></script>
 <script src="/compose-format.js"></script>
+<script src="/dictation.js"></script>
 <script src="/home-widgets.js"></script>
 <script src="/m-splash.js"></script>
 <script src="/board-line.js"></script>
@@ -6614,6 +6628,7 @@ async function readBoard(){
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
       versionSeen(data.version);
+      speechWatch(data);
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -8064,6 +8079,56 @@ function keyBytes(b64url){
   const pad = "=".repeat((4 - b64url.length % 4) % 4);
   const raw = atob((b64url + pad).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(raw, ch => ch.charCodeAt(0));
+}
+// ---- speech to text ---------------------------------------------------------------
+// holding the reply box's paperclip, or the space bar of a keyboard paired with the
+// phone while the on-screen keyboard is down, talks into the box (dictation.js). it is
+// armed by the board's reading alone (speechWatch): while the reading says no speech to
+// text key is kept, none of its listeners is on the page, and the paperclip and the space
+// bar do exactly what they did before. a hold switches the phone's sound to record as
+// well as play, and every end of it puts the sound back to playback, the setting the
+// box sounds play through in silent mode. a line it has for the person goes in the
+// page's one-line toast (toastNote)
+const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "phone",
+  // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
+  // with the on-screen keyboard up is that keyboard's, which moves the caret with it
+  focusedBox: () => {
+    if (document.body.classList.contains("kb")) return null;
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // the paperclip's own press rules hold: a press that comes while the last picker is
+  // still being taken down, or while the card's name is being typed, stays as it is
+  clipBox: clip => {
+    if (pickPhase === "closing") return null;
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  },
+  shown: () => shownId,
+  note: (box, text) => toastNote(text),
+  beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+}) : null;
+function speechWatch(data){
+  if (phoneDictation) phoneDictation.setOn(!!data.speech);
+}
+// Editor, Speech to text: the key the board keeps for the provider, which this phone
+// never sees (Dictation.settings in dictation.js). Read from the board when the page
+// starts and again when its section is opened; a key added or taken away arms or
+// disarms the holds at the board's next reading, which is asked for at once
+{
+  const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById("setspeechkey"),
+    add: document.getElementById("setspeechadd"),
+    remove: document.getElementById("setspeechremove"),
+    note: document.getElementById("setspeechnote"),
+  }, { changed: () => { poll(); } }) : null;
+  if (item){
+    document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());
+    item.read();
+  }
 }
 // the composer's typed formatting, the one choice this page holds that the
 // board's own settings hold too. the mark writes straight through to it
