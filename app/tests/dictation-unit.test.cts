@@ -214,6 +214,7 @@ function fakePage(over: any = {}) {
     clipBox: el => (el === (clip as any) && !state.titleEdited ? { box: "b1", ta: ta as any } : null),
     shown: () => state.shown,
     note: (to, text) => notes.push(text),
+    clipWords: over.clipWords,
   }, { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
@@ -552,6 +553,142 @@ test("a selection, the title being typed and the phone's on-screen keyboard each
   // the phone page's own rule: no box to listen into while the on-screen keyboard is up
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   assert.match(phone, /focusedBox: \(\) => \{\n\s*if \(document\.body\.classList\.contains\("kb"\)\) return null;/);
+});
+
+// ---- the phone's strip over the typing row -------------------------------------------
+
+test("a paperclip hold hands the page its words for the strip from start to end, a space hold none, and the words still go into the box", async () => {
+  // the board hears one phrase being said, finishes it, starts another, and finishes
+  // that one after the release
+  const said = [
+    [{ kind: "update", text: "so the", n: 1 }],
+    [{ kind: "final", text: "So the plan works.", n: 2 }, { kind: "update", text: "and", n: 3 }],
+  ];
+  let posts = 0;
+  const strip: any[] = [];
+  const page = fakePage({
+    platform: "phone",
+    clipWords: (to: DictationTarget, heard: DictationHeard | null) => strip.push(heard && [to.box, heard.said, heard.words]),
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: said[posts++] || [] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [
+        { kind: "final", text: "And it ships.", n: posts === 2 ? 4 : 1 }], done: true } };
+      return undefined;
+    },
+  });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(D.HOLD_MS - 1);
+  await settle();
+  assert.deepEqual(strip, [], "nothing before the press is a hold");
+  page.clock.advance(1);
+  await settle();
+  assert.deepEqual(strip, [["b1", "", ""]], "the strip comes as the hold starts listening");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(strip.at(-1), ["b1", "", "so the"], "the phrase being heard, to be drawn faint");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(strip.slice(-2), [["b1", "So the plan works.", ""], ["b1", "So the plan works.", "and"]],
+    "a finished phrase stays in the strip, the next one faint after it");
+  page.doc.fire("pointerup", point());
+  page.doc.fire("click", clickEvent(page.clip));
+  await settle();
+  assert.deepEqual(strip.slice(-2), [["b1", "So the plan works. And it ships.", ""], null],
+    "the last phrase after the release, then the strip goes as the listening ends");
+  assert.deepEqual(page.compose.words(), ["So the plan works.", "And it ships."], "the words go into the reply box as before");
+  assert.deepEqual(page.compose.faint().slice(-3), ["and", "", null], "and the faint words stand at the caret as before");
+  // a space hold on the same page: the box gets its words, the strip is never asked for
+  const before = strip.length;
+  posts = 0;
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(D.PIECE_MS * 2);
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(strip.length, before, "a space hold shows no strip");
+  assert.deepEqual(page.compose.words(), ["So the plan works.", "And it ships.", "So the plan works.", "And it ships."]);
+  // the Mac page hands no strip: its paperclip is under a mouse, not a thumb
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  assert.doesNotMatch(mac, /clipWords|heardstrip/);
+});
+
+test("the phone draws the strip over its typing row: the phrases put in, then the one being heard as faint as at the caret, and takes it away", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("const phoneDictation");
+  const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("function heardStrip("));
+  // just enough of the page's elements to hold the strip: children, a class, an
+  // attribute, a style and words
+  const node = (tag: string): any => {
+    const el: any = { tag, className: "", children: [], parentElement: null, attrs: {}, style: {}, textContent: "",
+      setAttribute(name: string, value: string) { el.attrs[name] = value; },
+      appendChild(child: any) { child.remove(); child.parentElement = el; el.children.push(child); return child; },
+      replaceChildren(...kids: any[]) { for (const kid of [...el.children]) kid.remove(); for (const kid of kids) el.appendChild(kid); },
+      remove() {
+        if (!el.parentElement) return;
+        el.parentElement.children.splice(el.parentElement.children.indexOf(el), 1);
+        el.parentElement = null;
+      },
+      get firstElementChild() { return el.children.find((kid: any) => kid.tag !== "#text") || null; },
+    };
+    return el;
+  };
+  const card = () => ({ ta: { selectionStart: 0, selectionEnd: 0 }, clip: {}, titleEl: { isContentEditable: false },
+                        bottombar: node("div") });
+  const first = card(), second = card();
+  const context: any = vm.createContext({
+    els: { a1: first, a2: second }, pickPhase: "", shownId: "a1", navigator: {}, toastNote() {},
+    document: { body: { classList: { contains: () => false } },
+                createTextNode: (text: string) => Object.assign(node("#text"), { textContent: text }) },
+    h: (tag: string, cls?: string, text?: string) => {
+      const el = node(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    },
+    ComposeFormat: { focused: () => false, FAINT: CF.FAINT },
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  const to = { box: "a1", ta: first.ta as any, by: "clip" as const };
+  const strip = () => first.bottombar.children.find((el: any) => el.className === "heardstrip");
+  const lines = () => strip().firstElementChild.firstElementChild.children
+    .map((el: any) => [el.tag === "#text" ? "text" : el.className, el.textContent, el.style.opacity]);
+  page.clipWords!(to, { said: "", words: "" });
+  assert.ok(strip(), "the strip stands on the card's typing row from the start of the listening");
+  assert.equal(strip().attrs["aria-hidden"], "true");
+  assert.equal(strip().firstElementChild.className, "heardwords");
+  page.clipWords!(to, { said: "", words: "so the" });
+  assert.deepEqual(lines(), [["text", "", undefined], ["cf-faint", "so the", String(CF.FAINT)]],
+    "the phrase being heard, as faint as the words at the caret");
+  page.clipWords!(to, { said: "So the plan works.", words: "and" });
+  assert.deepEqual(lines(), [["text", "So the plan works.", undefined], ["cf-faint", " and", String(CF.FAINT)]],
+    "the finished phrase in the row's ink, the next one faint after it");
+  assert.equal(first.bottombar.children.length, 1, "one strip, drawn again in place");
+  page.clipWords!(to, null);
+  assert.equal(strip(), undefined, "gone when the listening ends");
+  // a card that is no longer the one built for that reply box gets none
+  page.clipWords!({ box: "a2", ta: first.ta as any, by: "clip" }, { said: "", words: "x" });
+  assert.equal(second.bottombar.children.length, 0);
+  // the strip's own rules: over the row, one line to two, clipped from the top, no touch
+  const css = phone.slice(phone.indexOf(".heardstrip{"), phone.indexOf(".clipfile{display:none}"));
+  assert.match(phone, /\.bottombar\{position:relative\}/);
+  assert.match(css, /position:absolute; left:0; right:0; bottom:100%/);
+  assert.match(css, /pointer-events:none/);
+  assert.match(css, /background:var\(--card\)/);
+  assert.match(css, /font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\); color:var\(--ink\)/);
+  assert.match(css, /justify-content:flex-end;\s*min-height:1\.5em; max-height:3em; overflow:hidden; overflow:clip/);
+  assert.doesNotMatch(css, /#432BFF/i);
 });
 
 // ---- the Mac page's reply boxes ----------------------------------------------------

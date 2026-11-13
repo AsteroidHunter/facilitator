@@ -52,7 +52,7 @@ from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Pin
 
 VERSION = "2026-08-14"
 QUERY = {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
-         "cartesia_version": [VERSION], "turn_end_timeout_ms": ["640"]}
+         "cartesia_version": [VERSION], "turn_end_timeout_ms": ["2000"]}
 UNAUTHORIZED = {"error_code": None, "title": "Unauthorized", "message": "Invalid API key.",
                 "request_id": "00000000-0000-0000-0000-000000000000"}
 

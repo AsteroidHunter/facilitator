@@ -334,7 +334,10 @@
   // end the microphone is closed at once, the rest of the audio goes with the
   // end, and the listening lasts until the board has answered the end and
   // every post before it, or END_MS has passed. Every way out goes through
-  // close, once, which puts in every final that has come.
+  // close, once, which puts in every final that has come. A page that shows the
+  // words somewhere else as well (heard) is handed them at each step, with the
+  // phrases already put in during this hold, from the start of the listening
+  // until close, which hands it null.
   function session(o) {
     let cur = null;
 
@@ -354,7 +357,9 @@
       "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
 
     function show(r) {
-      if (cur === r) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (cur !== r) return;
+      o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (o.heard) o.heard(r.target, { said: r.said, words: r.words });
     }
     // the microphone closed, and the page's step after it taken, once each
     function closeMic(r) {
@@ -374,7 +379,11 @@
         r.words = String(event.text || "");
         show(r);
       } else if (event.kind === "final") {
-        o.compose.insertWords(r.target.ta, String(event.text || ""));
+        const text = String(event.text || "");
+        o.compose.insertWords(r.target.ta, text);
+        // the phrases put in during this hold, set apart as the box sets them
+        const said = text.trim();
+        if (said) r.said = r.said ? r.said + " " + said : said;
         r.words = "";
         show(r);
       }
@@ -398,6 +407,7 @@
         ask(route(r, "end", r.seq), null);
       }
       o.compose.listening(r.target.ta, null);
+      if (o.heard) o.heard(r.target, null);
       const said = line(kind, o.platform);
       if (said) o.note(r.target, said);
     }
@@ -408,7 +418,7 @@
         state: "opening", why: "", target: to, id: "", mic: null, micReady: false,
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
-        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
+        words: "", said: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
       };
       cur = r;
       if (o.beforeMic) o.beforeMic();
@@ -687,6 +697,11 @@
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
+      // the words a paperclip hold hears, for a page that shows them clear of the
+      // finger on the paperclip; a space hold keeps them at the caret alone
+      heard: page.clipWords
+        ? (to, heard) => { if (to.by === "clip") page.clipWords(to, heard); }
+        : undefined,
     });
     const space = spaceHold({
       clock,
@@ -699,7 +714,7 @@
       },
       onHold: to => {
         compose().unType(to.ta, " ");
-        talk.start(to);
+        talk.start({ ...to, by: "space" });
       },
       onEnd: why => talk.end(why),
     });
@@ -712,7 +727,7 @@
       },
       onPress: () => audio.prime(),
       onLetGo: () => audio.rest(),
-      onHold: to => talk.start(to),
+      onHold: to => talk.start({ ...to, by: "clip" }),
       onEnd: why => talk.end(why),
     });
     const stopAll = (why) => {
