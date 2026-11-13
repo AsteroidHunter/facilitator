@@ -79,7 +79,8 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
-    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping"},
+    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping",
+               "speech"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
     "frame": {"epoch", "delta", "count", "gone", "after", "ids", "keys", "set"},
@@ -94,7 +95,7 @@ DESK_CARD = {
 }
 PHONE_READING = {
     "saved": {"rev", "title", "tabs", "pwds", "projects", "boxes", "ops"},
-    "marked": {"version", "live"},
+    "marked": {"version", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
@@ -434,6 +435,7 @@ class Fields(Board):
         with mock.patch.object(S, "_profile_needed", lambda: True), \
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
+                mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
                 mock.patch.object(S, "QUICK_NOTES_ON", True):
             readings = self.run_(go())
             with S._lock:
@@ -459,9 +461,10 @@ class Fields(Board):
         whole, _, phone, _, quiet = self.readings()
         self.assertEqual(set(quiet), DESK["marked"] | {"version"})
         for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
-                      "agentTyping"):
+                      "agentTyping", "speech"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["version"], quiet["version"])
+        self.assertEqual(phone["speech"], quiet["speech"])
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
         self.assertEqual(phone["live"]["agentTyping"], quiet["agentTyping"])
@@ -479,6 +482,7 @@ class Fields(Board):
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
             "agentTyping": lambda: mock.patch.object(S, "_agent_typing_reading", lambda: {"facilitator": "m1"}),
+            "speech": lambda: mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}),
         }
         with S._lock:
             self.assertEqual(set(movers), set(S._quiet_fields()))
