@@ -46,6 +46,10 @@ let turnAgain = null;
 // first); until it does, and wherever it is not set, they are listed oldest
 // turn first
 let waitNewestFirst = () => false;
+// typingSign: the sign a card shows under the reader's newest message while its
+// agent writes (sentTyping): "dots", three dots, or "word", a turning symbol, a
+// word and an ellipsis. the desktop shows the word; the phone keeps the dots
+let typingSign = "dots";
 
 // Browser defaults shared by the Mac board and the phone document. Install in
 // the head, before fields, drawers or other handlers can stop an event.
@@ -6092,7 +6096,7 @@ function syncSent(el, batch, arrive){
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap.insertBefore(panel, standing[later.id]);
-      else el.sentwrap.insertBefore(panel, sentDotsIn(el));
+      else el.sentwrap.insertBefore(panel, sentSignIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -6244,7 +6248,9 @@ function dropSent(el){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
-  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
+  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  // the reader's messages answered: the card's next answer takes a new word
+  if (el.typingId != null) typingWords.delete(el.typingId);
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
@@ -6255,48 +6261,114 @@ function dropSent(el){
 
 // ---- the agent writing ---------------------------------------------------------------------
 // while the card's agent is writing words for it (the board's agentTyping names the
-// card: the words of the agent's message are coming in through the operator), three
-// dots stand under the reader's last message, the newest bubble at the foot, as a
-// messaging app shows the other side typing, with no bubble round them. they stand in
-// the room that bubble already keeps under its foot for its word (Delivered, Read),
-// at the seat's left where the word stands at the right, and take no room of their own
-// (card-tokens.css), so nothing moves when they come or go: no message is covered or
-// pushed, the answer does not scroll, and the row the reader types in keeps its size
-// and its place. a message sent while they show is seated above them (syncSent puts
-// every new bubble in before them), so they stay under whatever the reader sends, and
-// they go with the last bubble when the answer lands. they come and go at once, with
-// no motion but their own blink. a card with nothing of the reader's at its foot has
-// no message for them to stand under, and shows none. on is the page's last reading
+// card: the words of the agent's message are coming in through the operator), a sign
+// stands under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing (typingSign): on the phone three dots
+// with no bubble round them, on the desktop a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
+// back, a word and an ellipsis, as "✻ Drafting …". it stands in a row of its own
+// under that bubble, a little in from the seat's left (card-tokens.css), so the
+// bubbles move up by that row when it comes and back down when it goes: no message
+// is covered, the answer does not scroll, and the row the reader types in keeps its
+// size and its place. a message sent while it shows is seated above it (syncSent
+// puts every new bubble in before it), so it stays under whatever the reader sends,
+// and it goes with the last bubble when the answer lands. it comes and goes at once,
+// with no motion but its own. a card with nothing of the reader's at its foot has no
+// message for it to stand under, and shows none. on is the page's last reading, id
+// the card's
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
   return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
 }
-function sentTyping(el, on){
+function sentTyping(el, on, id){
   if (!el) return;
   el.agentTyping = on;
+  el.typingId = id;
   sentTypingDraw(el);
 }
-// the dots as the card stands now: under the newest bubble while the agent writes and
-// a bubble stands, else gone. dots already standing last in the seat are not touched,
-// so their blink runs on through a send
+// the sign as the card stands now: under the newest bubble while the agent writes and
+// a bubble stands, else gone. a sign already standing last in the seat is not touched,
+// so its motion runs on through a send
 function sentTypingDraw(el){
   const seat = el.sentwrap;
-  let dots = el.sentDots || null;
+  let sign = el.sentSign || null;
   if (!seat || !el.agentTyping || !sentPanels(el).length){
-    if (dots){ dots.remove(); el.sentDots = null; }
+    if (sign){ sign.remove(); el.sentSign = null; }
     return;
   }
-  if (!dots){
-    dots = el.sentDots = h("div", "sentdots");
-    dots.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  if (!sign){
+    sign = el.sentSign = typingSign === "word" ? typingWordSign(el.typingId || "") : typingDots();
+    sign.setAttribute("aria-hidden", "true");
   }
-  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+  if (seat.lastElementChild !== sign) seat.appendChild(sign);
+  typingTurn();
 }
-// the dots when they stand in the card's seat, which a new bubble is put in before
-function sentDotsIn(el){
-  const dots = el.sentDots;
-  return dots && dots.parentNode === el.sentwrap ? dots : null;
+// the sign when it stands in the card's seat, which a new bubble is put in before
+function sentSignIn(el){
+  const sign = el.sentSign;
+  return sign && sign.parentNode === el.sentwrap ? sign : null;
+}
+// the phone's: three dots, blinking in a wave (card-tokens.css)
+function typingDots(){
+  const dots = h("div", "sentdots");
+  for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  return dots;
+}
+// the desktop's: the symbol, a space, the card's word, a space and an ellipsis, and
+// nothing after it. the word stands still; only the symbol moves
+function typingWordSign(id){
+  const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
+  sign.appendChild(sym);
+  sign.appendChild(document.createTextNode(" " + typingWordFor(id) + " …"));
+  typingTurning.set(sym, performance.now());
+  return sign;
+}
+// the desktop's words, Facilitator's own. a card's sign takes one at random when it
+// first comes for an answer and keeps it, through any pause in the agent's words,
+// until that answer lands and the reader's waiting messages leave the card
+// (dropSent), so one answer has one word and the next takes a new one. they are
+// kept by card, so a card's large face and its small one show the same word
+const TYPING_WORDS = [
+  "Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
+  "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating",
+  "Sanity-checking", "Cherry-picking", "Forking", "Spawning", "Matchmaking", "Tag-teaming",
+  "Load-balancing", "Multiplexing", "Swarming", "Ringmastering", "Quarterbacking",
+  "Masterminding", "Conducting", "Grokking", "Spitballing", "Whiteboarding", "Scaffolding",
+  "Scribbling", "Grasping", "Nine-braining", "Stage-managing",
+];
+const typingWords = new Map();
+function typingWordFor(id){
+  let word = typingWords.get(id);
+  if (!word){
+    word = TYPING_WORDS[Math.floor(Math.random() * TYPING_WORDS.length)];
+    typingWords.set(id, word);
+  }
+  return word;
+}
+// the desktop's symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
+// eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
+// never as an emoji. ms is the time since the sign came
+const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
+const TYPING_ROUND_MS = 2000;
+function typingFrame(ms){
+  const m = (1 - Math.cos(2 * Math.PI * ms / TYPING_ROUND_MS)) / 2;
+  return TYPING_FRAMES[Math.round(m * (TYPING_FRAMES.length - 1))] + "\uFE0E";
+}
+// the symbols on the page, each with the time its sign came, turned on every frame
+// while any stands, and written only when the frame changes; a symbol whose sign
+// has gone is let go
+const typingTurning = new Map();
+let typingAsked = 0;
+function typingTurn(){
+  if (typingAsked || !typingTurning.size) return;
+  typingAsked = requestAnimationFrame(now => {
+    typingAsked = 0;
+    for (const [sym, from] of typingTurning){
+      if (!sym.isConnected){ typingTurning.delete(sym); continue; }
+      const glyph = typingFrame(now - from);
+      if (sym.textContent !== glyph) sym.textContent = glyph;
+    }
+    typingTurn();
+  });
 }
 
 // ---- the merge ---------------------------------------------------------------------------

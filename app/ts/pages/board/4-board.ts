@@ -2277,6 +2277,9 @@ function statusOf(b: BoardBox){
 // waited for a merge of the waiting bubbles is shown by asking the board again
 answeredRoomChanged = snapCard;
 turnAgain = () => poll();
+// while a card's agent writes, this page's sign under the newest message is a turning
+// symbol and a word, as "✻ Drafting …", where the phone keeps its three dots
+typingSign = "word";
 
 // the chevron the top-bar history buttons draw, the phone page's same path and
 // dimensions
@@ -3528,10 +3531,10 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const el = els[b.id];
     if (!el) continue;
     const rawReply = replyFull(b);
-    // the three dots under the reader's last message while the card's agent is
-    // writing words for it (sentTyping in card-logic.js), drawn first, so an
-    // answer that has landed has taken them away before its page turns
-    sentTyping(el, agentTypingOn(state, b));
+    // the sign under the reader's last message while the card's agent is writing
+    // words for it, a turning symbol and a word here (sentTyping in card-logic.js),
+    // drawn first, so an answer that has landed has taken it away before its page turns
+    sentTyping(el, agentTypingOn(state, b), b.id);
     // a new answer on the card on show turns the page (card-logic.js): the sheet
     // over the page the reader was on is laid here, before anything of the new
     // one is drawn, and turnGo below glides it once the new page stands under
@@ -8243,8 +8246,8 @@ function renderMiniCards(state: BoardReading){
     // place when nothing was sent. it waits for a merge of the waiting bubbles,
     // as the large card's does, and a card built just now has nothing to turn from
     const shortReply = replyShort(b);
-    // the three dots while the card's agent writes, drawn before a page turn, as on the large card
-    sentTyping(el, agentTypingOn(state, b));
+    // the sign while the card's agent writes, drawn before a page turn, as on the large card
+    sentTyping(el, agentTypingOn(state, b), b.id);
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;

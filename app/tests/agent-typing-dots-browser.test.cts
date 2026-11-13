@@ -1,23 +1,34 @@
-// The three dots under the reader's last message while the card's agent is
-// writing words for it, on the Mac board and on the phone at once, on a card
-// the lane holds, with the board told of the words as the operator tells it
-// (POST /agent-typing, test_agent_typing.py has the operator's side).
+// The sign under the reader's last message while the card's agent is writing
+// words for it, on the Mac board and on the phone at once, on a card the lane
+// holds, with the board told of the words as the operator tells it (POST
+// /agent-typing, test_agent_typing.py has the operator's side). The Mac board
+// shows a turning symbol, a word and an ellipsis, as "✻ Drafting …"; the
+// phone shows three dots.
 //
-//   placed    they stand under the newest bubble, at the seat's left, level
-//             with its word (Delivered, Read), which stays; they cover no
-//             bubble and take no room: no bubble, no seat, no typing row and
-//             no scroll of the answer moves when they come; they take no
-//             pointer, no keys and no focus, and a screen reader is not read them
+//   placed    it stands in a row of its own under the newest bubble, whose
+//             word (Delivered, Read) stays, in the owner's measures: its top 22
+//             under the bubble's foot, its foot over the typing row's line by
+//             11.9625 on the Mac and 17 on the phone, and 7 in from the seat's
+//             left on the Mac, 5 on the phone, each in the page's own pixel
+//             and at the Mac stage's scale. it covers no bubble; the bubbles
+//             move up together by its row, and the seat's foot, the typing row
+//             and the scroll of the answer stay where they were. the Mac's
+//             reads the symbol, a space, a word of the list, a space and an
+//             ellipsis and nothing more, in #660000 at 12, its symbol turning
+//             and its word still; the phone's is three dots, blinking. it takes
+//             no pointer, no keys and no focus, and a screen reader is not read it
 //   sends     a message sent from the Mac board's own row and one from the
-//             phone's, while they show, are seated above them: the dots stay
-//             under the newest bubble and do not move, through the flight too
+//             phone's, while it shows, are seated above it: the sign stays
+//             under the newest bubble and does not move, through the flight too,
+//             and the Mac's keeps its word
 //   others    a card of the same lane with a message waiting, which its agent
 //             is not writing on, shows none
-//   reply     the reply landing takes them away on both pages, and words after
+//   reply     the reply landing takes it away on both pages, and words after
 //             it bring none back, nor does a word under that claim coming late,
 //             once the card is claimed again
-//   gap       with no word more, they go a short while after the last one
-//   motion    a reader who asked for less motion has them stand still
+//   gap       with no word more, it goes a short while after the last one
+//   motion    one style for every reader: with less motion asked for, the dots
+//             still blink and the symbol still turns
 //
 // The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
@@ -28,6 +39,13 @@ const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-
 
 const { DESKTOP, PHONE, settle, until, clearLane, open, shot, pickDesktopCard, pickPhoneCard, lay, origin } = fixture;
 const LANE = "facilitator";
+// the owner's measures, in the page's own pixel: under the bubble, over the typing row's line, in from the seat's left
+const MEASURES = { mac: { under: 22, over: 11.9625, inset: 7 }, phone: { under: 22, over: 17, inset: 5 } };
+const WORDS = ["Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
+  "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating", "Sanity-checking",
+  "Cherry-picking", "Forking", "Spawning", "Matchmaking", "Tag-teaming", "Load-balancing", "Multiplexing",
+  "Swarming", "Ringmastering", "Quarterbacking", "Masterminding", "Conducting", "Grokking", "Spitballing",
+  "Whiteboarding", "Scaffolding", "Scribbling", "Grasping", "Nine-braining", "Stage-managing"];
 
 // a call as the lane's agent makes it (the unlocked copy reads no Origin as an
 // agent), or as the board's own page sends the person's words
@@ -100,12 +118,17 @@ function seat(page: any, id: string): Promise<any> {
     const rect = (n: Element) => { const b = n.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
     const kids = [...wrap.children];
     const bubbles = kids.filter(n => n.classList.contains("answered"));
-    const dots = wrap.querySelector(".sentdots") as HTMLElement | null;
+    const dots = wrap.querySelector(":is(.sentsign, .sentdots)") as HTMLElement | null;
     const row = box.querySelector(".bottombar");
     const view = box.querySelector(".replyview");
-    const last = bubbles[bubbles.length - 1];
+    const last = bubbles[bubbles.length - 1] as HTMLElement | undefined;
     return {
-      kinds: kids.map(n => n.classList.contains("sentdots") ? "dots" : n.classList.contains("answered") ? "bubble" : "other"),
+      kinds: kids.map(n => n.matches(":is(.sentsign, .sentdots)") ? "dots" : n.classList.contains("answered") ? "bubble" : "other"),
+      // the screen's pixels to the page's own (the Mac board's stage is drawn smaller than
+      // the window at most sizes), and the page's own pixel, --u, read off the room the
+      // newest bubble keeps under its foot, 17 of them
+      k: last ? last.getBoundingClientRect().width / last.offsetWidth : 1,
+      u: last ? parseFloat(getComputedStyle(last).marginBottom) / 17 : 1,
       bubbles: bubbles.map(rect),
       words: bubbles.map(n => n.textContent),
       wrap: rect(wrap),
@@ -115,13 +138,16 @@ function seat(page: any, id: string): Promise<any> {
       mark: last ? getComputedStyle(last, "::after").content : null,
       dots: dots ? {
         ...rect(dots), height: dots.getBoundingClientRect().height,
+        kind: dots.className, text: dots.textContent, color: getComputedStyle(dots).color,
+        size: parseFloat(getComputedStyle(dots).fontSize),
         animation: getComputedStyle(dots.firstElementChild!).animationName,
+        still: getComputedStyle(dots).animationName,
         pointer: getComputedStyle(dots).pointerEvents, hidden: dots.getAttribute("aria-hidden"),
         keys: dots.tabIndex >= 0, focused: document.activeElement === dots,
         shown: [...dots.children].map(dot => { const b = dot.getBoundingClientRect(); return b.width > 0 && b.height > 0; }),
       } : null,
       // dots anywhere but this card, its large face and on the Mac its small one
-      elsewhere: [...document.querySelectorAll(".sentdots")].filter(d => !box.contains(d) &&
+      elsewhere: [...document.querySelectorAll(":is(.sentsign, .sentdots)")].filter(d => !box.contains(d) &&
         !(typeof miniEls !== "undefined" && miniEls[cardId] && miniEls[cardId].box.contains(d))).length,
     };
   }, id);
@@ -130,15 +156,31 @@ const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) <
 function same(a: any, b: any, what: string){
   for (const side of ["top", "bottom", "left", "right"]) near(a[side], b[side], what + " " + side);
 }
-function standing(at: any, what: string){
-  assert.equal(at.kinds[at.kinds.length - 1], "dots", what + ": the dots are not the last in the seat");
+// the sign as it stands on the Mac board (mac) or the phone: its row, its place and its look
+function standing(at: any, what: string, mac: boolean){
+  assert.equal(at.kinds[at.kinds.length - 1], "dots", what + ": the sign is not the last in the seat");
   const last = at.bubbles[at.bubbles.length - 1];
-  assert.ok(at.dots.top >= last.bottom - 0.5, what + ": the dots stand over the newest bubble's foot");
-  assert.ok(at.dots.bottom <= at.wrap.bottom + 0.5, what + ": the dots stand out of the seat");
-  near(at.dots.left, at.wrap.left + at.inset, what + ": the dots' left");
+  const want = mac ? MEASURES.mac : MEASURES.phone, step = at.u * at.k;
+  near(at.dots.top - last.bottom, want.under * step, what + ": the sign's distance under the newest bubble");
+  near(at.row.top - at.dots.bottom, want.over * step, what + ": the sign's gap over the typing row's line");
+  near(at.dots.left, at.wrap.left + at.inset * at.k + want.inset * step, what + ": the sign's left");
+  assert.ok(at.dots.bottom <= at.wrap.bottom + 0.5, what + ": the sign stands out of the seat");
   for (const b of at.bubbles) assert.ok(at.dots.top >= b.bottom - 0.5 || at.dots.bottom <= b.top + 0.5, what + ": a bubble is covered");
   assert.match(String(at.mark), /Delivered|Read/, what + ": the word under the newest bubble went");
-  assert.deepEqual(at.dots.shown, [true, true, true], what);
+  if (mac){
+    assert.equal(at.dots.kind, "sentsign", what);
+    const m = /^([·✢✳✶✻✽●])\uFE0E? (\S+) …$/u.exec(at.dots.text);
+    assert.ok(m, what + ": not the symbol, a space, a word, a space and an ellipsis: " + JSON.stringify(at.dots.text));
+    assert.ok(WORDS.includes(m[2]), what + ": " + m[2] + " is not one of the words");
+    assert.equal(at.dots.color, "rgb(102, 0, 0)", what);
+    near(at.dots.size, 12 * at.u, what + ": the sign's type");
+    near(at.dots.height, 15 * step, what + ": the sign's line");
+    assert.equal(at.dots.still, "none", what + ": the sign moves as a whole");
+    assert.equal(at.dots.animation, "none", what + ": the symbol has a motion of the sheet's");
+  } else {
+    assert.equal(at.dots.kind, "sentdots", what);
+    assert.deepEqual(at.dots.shown, [true, true, true], what);
+  }
   assert.equal(at.dots.pointer, "none", what);
   assert.equal(at.dots.hidden, "true", what);
   assert.equal(at.dots.keys, false, what);
@@ -174,22 +216,49 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
     stop = writing(id, ack);
     const shown: Record<string, any> = {};
     for (const [name, page] of pages){
-      await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentdots`),
-                  name + ": the dots to come", 8000, id);
+      await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} :is(.sentsign, .sentdots)`),
+                  name + ": the sign to come", 8000, id);
+      await settle(400);   // the seat's band follows the row the sign takes
       const at = shown[name] = await seat(page, id);
-      standing(at, name);
-      assert.equal(at.dots.animation, "sentdots", name);
-      assert.equal(at.elsewhere, 0, name + ": dots on another card");
-      at.bubbles.forEach((b: any, i: number) => same(b, before[name].bubbles[i], name + ": bubble " + i + " moved"));
-      same(at.wrap, before[name].wrap, name + ": the seat moved");
+      const onMac = page === mac.page;
+      standing(at, name, onMac);
+      if (!onMac) assert.equal(at.dots.animation, "sentdots", name);
+      assert.equal(at.elsewhere, 0, name + ": a sign on another card");
+      // its row of its own: the bubbles move up together by it, and the seat's foot,
+      // the typing row and the answer stay
+      const lift = before[name].bubbles[0].top - at.bubbles[0].top;
+      assert.ok(lift > 0, name + ": the bubbles did not make room for the sign");
+      at.bubbles.forEach((b: any, i: number) => {
+        near(before[name].bubbles[i].top - b.top, lift, name + ": bubble " + i + " moved apart from the others");
+        near(before[name].bubbles[i].bottom - b.bottom, lift, name + ": bubble " + i + " changed its height");
+      });
+      near(at.wrap.bottom, before[name].wrap.bottom, name + ": the seat's foot moved");
       same(at.row, before[name].row, name + ": the typing row moved");
       assert.equal(at.scroll, before[name].scroll, name + ": the answer scrolled");
-      t.diagnostic(name + " dots " + JSON.stringify(at.dots));
+      t.diagnostic(name + " sign " + JSON.stringify({ ...at.dots, lift, k: at.k, u: at.u }));
     }
+    // the Mac's symbol turns, and its word stays as it turns
+    const turns: string[] = [];
+    for (let i = 0; i < 16; i++){
+      turns.push(await mac.page.evaluate(() => document.querySelector(".sentsign")!.textContent!));
+      await settle(90);
+    }
+    const symbols = new Set(turns.map(text => text.split(" ")[0]));
+    assert.ok(symbols.size >= 3, "the symbol did not turn: " + [...symbols].join(" "));
+    assert.equal(new Set(turns.map(text => text.slice(text.indexOf(" ")))).size, 1, "the word changed as the symbol turned");
+    // the Mac shows the word and the phone the dots; the card's small face on the Mac, built
+    // beside its large one, shows the same word
+    const [macSigns, phoneSigns] = await Promise.all(pages.map(([, page]) => page.evaluate(() => ({
+      words: [...document.querySelectorAll(".sentsign")].map(n => n.textContent!.slice(n.textContent!.indexOf(" "))),
+      dots: document.querySelectorAll(".sentdots").length }))));
+    assert.ok(macSigns.words.length >= 1, "the Mac shows no word");
+    assert.equal(new Set(macSigns.words).size, 1, "the card's faces on the Mac show other words: " + macSigns.words.join(","));
+    assert.equal(macSigns.dots, 0, "the Mac shows dots");
+    assert.deepEqual(phoneSigns, { words: [], dots: 1 }, "the phone does not keep its dots");
     const elsewhere = await mac.page.evaluate((otherId: string) => {
       const box = document.querySelector("#box-" + otherId);
       return { built: !!box, waiting: !!(box && box.querySelector(".sentwrap .answered")),
-               dots: !!(box && box.querySelector(".sentdots")) };
+               dots: !!(box && box.querySelector(":is(.sentsign, .sentdots)")) };
     }, other);
     assert.deepEqual(elsewhere, { built: true, waiting: true, dots: false }, "the card nobody is writing on");
     await shot(mac.page, "agent-typing-mac-1");
@@ -205,8 +274,8 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
       for (let i = 0; i < 16; i++){ dotsAt.push((await seat(page, id)).dots); await settle(50); }
       assert.equal((await sent).status(), 200, name + ": the send did not land");
       for (const at of dotsAt){
-        assert.ok(at, name + ": the dots went in the send's flight");
-        same(at, shown[name].dots, name + ": the dots moved in the send's flight");
+        assert.ok(at, name + ": the sign went in the send's flight");
+        same(at, shown[name].dots, name + ": the sign moved in the send's flight");
       }
     }
     for (const [name, page] of pages){
@@ -216,8 +285,10 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
       }, name + ": both later messages to stand at the foot", 15000, id);
       await settled(page, id, name);   // the later bubbles' words come in and they join
       const at = await seat(page, id);
-      standing(at, name + " after two more sends");
-      same(at.dots, shown[name].dots, name + ": the dots moved after the sends");
+      standing(at, name + " after two more sends", page === mac.page);
+      same(at.dots, shown[name].dots, name + ": the sign moved after the sends");
+      const word = (text: string) => text.slice(text.indexOf(" "));
+      if (page === mac.page) assert.equal(word(at.dots.text), word(shown[name].dots.text), name + ": the word changed with the sends");
       same(at.row, before[name].row, name + ": the typing row moved after the sends");
       assert.ok(at.words.join(" ").includes("And the spacing under it, please"));
     }
@@ -226,14 +297,14 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
 
     // reply: the answer lands, and words after it bring nothing back
     assert.equal((await call("agent", "POST", "/reply?box=" + id, "The cards line up now.")).status, 200);
-    await onEvery(pages, () => !document.querySelector(".sentdots"), "the dots to go with the reply");
+    await onEvery(pages, () => !document.querySelector(":is(.sentsign, .sentdots)"), "the sign to go with the reply");
     await settle(2500);
     const said = await stop();
     stop = null;
     assert.ok(said.includes(409), "the board took a word after the reply");
     for (const [name, page] of pages){
       const at = await seat(page, id);
-      assert.equal(at.dots, null, name + ": dots after the reply");
+      assert.equal(at.dots, null, name + ": a sign after the reply");
       assert.equal(at.elsewhere, 0, name);
     }
     await shot(mac.page, "agent-typing-mac-3");
@@ -244,26 +315,33 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
     const again = await claim(id);
     assert.equal(await typed(id, ack), 409, "a word under the claim the reply ended was taken");
     await settle(1500);
-    for (const [name, page] of pages) assert.equal((await seat(page, id)).dots, null, name + ": a late word brought the dots back");
+    for (const [name, page] of pages) assert.equal((await seat(page, id)).dots, null, name + ": a late word brought the sign back");
 
     // gap: one word, then none
     assert.equal(await typed(id, again), 200);
     const from = Date.now();
-    await onEvery(pages, () => !!document.querySelector(".sentdots"), "the dots for one word");
-    await onEvery(pages, () => !document.querySelector(".sentdots"), "the dots to go after the last word");
+    await onEvery(pages, () => !!document.querySelector(":is(.sentsign, .sentdots)"), "the sign for one word");
+    await onEvery(pages, () => !document.querySelector(":is(.sentsign, .sentdots)"), "the sign to go after the last word");
     const gone = (Date.now() - from) / 1000;
-    t.diagnostic("the dots went " + gone.toFixed(1) + " s after the one word");
-    assert.ok(gone >= 1.5 && gone <= 5.5, "the dots went " + gone + " s after the last word");
+    t.diagnostic("the sign went " + gone.toFixed(1) + " s after the one word");
+    assert.ok(gone >= 1.5 && gone <= 5.5, "the sign went " + gone + " s after the last word");
 
     // motion: a reader who asked for less
     for (const [, page] of pages) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     stop = writing(id, again);
-    await onEvery(pages, () => !!document.querySelector(".sentdots"), "the dots, with less motion");
+    await onEvery(pages, () => !!document.querySelector(":is(.sentsign, .sentdots)"), "the sign, with less motion");
     for (const [name, page] of pages){
+      await settle(400);
       const at = await seat(page, id);
-      standing(at, name + " with less motion");
-      assert.equal(at.dots.animation, "none", name + ": the dots blink for a reader who asked for less motion");
+      standing(at, name + " with less motion", page === mac.page);
+      if (page === phone.page) assert.equal(at.dots.animation, "sentdots", name + ": the dots blink for a reader who asked for less motion");
     }
+    const seen = new Set<string>();
+    for (let i = 0; i < 30; i++){
+      seen.add(await mac.page.evaluate(() => document.querySelector(".sentsign .sym")!.textContent!));
+      await settle(120);
+    }
+    assert.ok(seen.size >= 3 && !seen.has("●"), "the symbol turns for a reader who asked for less motion: " + [...seen].join(" "));
     await stop();
     stop = null;
     assert.equal((await call("agent", "POST", "/reply?box=" + id, "Done.")).status, 200);
