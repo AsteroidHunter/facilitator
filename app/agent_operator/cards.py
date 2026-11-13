@@ -405,12 +405,12 @@ HELD_BACK = ("The user sent additional messages after you read and replied, so y
 
 
 def more_text(card, fresh):
-    """The prompt for what came on the card after it was handed over, opening
-    with HELD_BACK: the reply the agent wrote before it was not posted."""
+    """The prompt for what came on the card after it was handed over, with
+    HELD_BACK under its first line: the reply the agent wrote before it was not posted."""
     parts = [_messages(fresh.get("messages") or [], fresh.get("message_via") or [],
                        fresh.get("message_by") or [], fresh.get("message_agent") or []),
              _widget_messages(fresh.get("widget_messages") or [])]
-    return "%s\n\nMore came on card %s:\n\n%s" % (HELD_BACK, card, "\n\n".join(p for p in parts if p))
+    return "More came on card %s:\n\n%s\n\n%s" % (card, HELD_BACK, "\n\n".join(p for p in parts if p))
 
 
 def again_text(claim):
