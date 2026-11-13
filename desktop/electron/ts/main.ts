@@ -356,7 +356,7 @@ function run() {
     const got = await prepareBoardFolder({ folder: config.folder!, resources: process.resourcesPath, port: config.port!, log });
     if (quitState !== "running") return;
     if (!got.ok) {
-      status!.show("error", got.text, begin);
+      status!.show("error", got.text, begin, undefined, got.code);
       return;
     }
     // the folder exists now: its real path is the one the guard and the board agree on
@@ -388,7 +388,8 @@ function run() {
   // the setup is written down and the board starts
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    if (!setup) setup = new SetupView(win()!, { folder: config.folder!, version: app.getVersion(), log, onDone: setupDone });
+    if (!setup) setup = new SetupView(win()!, { folder: config.folder!, version: app.getVersion(), log, onDone: setupDone,
+                                                openOutside: createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log }) });
     setup.show().catch(() => {});
   }
 

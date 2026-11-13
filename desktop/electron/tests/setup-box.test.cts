@@ -27,7 +27,8 @@ if (!fs.existsSync(h.RELEASE_APP))
 
 const USE_CLAUDE = "Do you use Claude Code? (y / n)";
 const USE_CODEX = "Do you use Codex? (y / n)";
-const NEEDS = "Facilitator needs Claude Code or Codex. Run setup again once you use one of them.";
+const NEEDS = "Facilitator needs Claude Code or Codex. Press Check again once you use one of them.";
+const INSTALL_PAGES = "Claude Code: https://code.claude.com/docs/en/setup Codex: https://learn.chatgpt.com/docs/codex/cli";
 const PHONE = "Would you like to use the phone client? (y / n)";
 const BOTH = "Is Tailscale installed on both your devices? (y / n)";
 const SHOTS = process.env.SETUP_SHOTS || "";
@@ -183,7 +184,7 @@ test("no to both questions stops with the line that says an agent is needed and 
       await type(info, "n");
       await until(info, USE_CODEX);
       await type(info, "n");
-      await until(info, NEEDS);
+      await until(info, NEEDS + " " + INSTALL_PAGES);
       const stopped = await h.waitFor(() => state(info), f => !!f.button, 30000, 250);
       assert.equal(stopped.button, "Check again");
       assert.equal(stopped.running, false);

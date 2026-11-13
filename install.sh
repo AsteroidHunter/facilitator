@@ -72,6 +72,24 @@ stop_plain() {
   exit "${STOP_STATUS:-1}"
 }
 
+# code_block <line>: a step's raw line as the app's box shows it, in a code block: on
+# the paper colour with a space at each end when standard error is a terminal, else plain.
+code_block() {
+  if [ -t 2 ]; then printf '\033[48;2;245;244;241m %s \033[0m' "$1"; else printf '%s' "$1"; fi
+}
+
+# The official install pages shown in the app to a person who uses neither agent;
+# keep in step with LINKS in desktop/electron/ts/pure/setup.ts, the only addresses
+# the app's box opens.
+CLAUDE_CODE_URL='https://code.claude.com/docs/en/setup'
+CODEX_URL='https://learn.chatgpt.com/docs/codex/cli'
+
+# web_link <address>: the address as a link (OSC 8), which the app's box opens in the
+# default browser when it is clicked, when standard error is a terminal; else plain.
+web_link() {
+  if [ -t 2 ]; then printf '\033]8;;%s\007%s\033]8;;\007' "$1" "$1"; else printf '%s' "$1"; fi
+}
+
 # held <who> <output>: the output a failed step held back, cut to its last
 # HELD_LINES lines with colour codes, progress redraws and blank lines taken
 # out, put in HELD as lines for stop to show under the headline: one naming
@@ -290,7 +308,7 @@ fi
 # carries (FACILITATOR_APP_PYTHON, set by the app), as the app makes it at every
 # start, and checked to use that Python. Nothing is printed unless it fails.
 remake_app_venv() {
-  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var
+  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var raw=''
   local why="The app did not say where its Python is."
   if [ -n "$app_py" ]; then why="$app_py is not there."; fi
   if [ -n "$app_py" ] && [ -x "$app_py" ]; then
@@ -301,7 +319,8 @@ remake_app_venv() {
         PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
         "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)"; then
       why="$(printf '%s\n' "$out" | sed -e '/^[[:space:]]*$/d' | tail -n 1)"
-      if [ -z "$why" ]; then why="python3 -m venv failed."; fi
+      # it said nothing: a plain reason, and its raw line in a code block under it
+      if [ -z "$why" ]; then raw='python3 -m venv failed.'; fi
     else
       home="$(sed -n 's/^home[[:space:]]*=[[:space:]]*//p' "$venv/pyvenv.cfg" 2>/dev/null | head -n 1)"
       if [ -z "$home" ] || [ ! "$(cd -P "$home" 2>/dev/null && pwd -P)" = "$(cd -P "$(dirname "$app_py")" && pwd -P)" ] \
@@ -310,6 +329,7 @@ remake_app_venv() {
       fi
     fi
   fi
+  if [ -n "$raw" ]; then stop "Could not set up the board's Python." "$(code_block "$raw")"; fi
   if [ -n "$why" ]; then stop "Facilitator could not set up the board's Python." "$why"; fi
 }
 
@@ -337,8 +357,16 @@ USE_CODEX=''
 ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
-  # in the app, status 3, which the window answers with its Check again button
-  if [ "$APP_MODE" -eq 1 ]; then STOP_STATUS=3; fi
+  # in the app, status 3, which the window answers with its Check again button, and
+  # the official install pages under the line, which the window opens in the browser
+  if [ "$APP_MODE" -eq 1 ]; then
+    STOP_STATUS=3
+    stop_plain 'Facilitator needs Claude Code or Codex. Press Check again once you use one of them.' \
+      '' \
+      "Claude Code: $(web_link "$CLAUDE_CODE_URL")" \
+      "Codex: $(web_link "$CODEX_URL")" \
+      ''
+  fi
   stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
 

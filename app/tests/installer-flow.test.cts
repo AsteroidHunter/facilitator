@@ -752,13 +752,20 @@ test("in the app, the two questions are read from the keys the box passes on, wi
   }
 });
 
-test("in the app, no to both stops with the line that says an agent is needed and status 3, which the window answers with Check again; the next run asks both again", async () => {
+// in the app, a person who uses neither: the line names the window's Check again, and the
+// official install pages follow it, each a link (OSC 8) the box opens in the browser
+const link = (url: string) => `\x1b]8;;${url}\x07${url}\x1b]8;;\x07`;
+const NEEDS_APP = "⚠ Facilitator needs Claude Code or Codex. Press Check again once you use one of them.\n\n"
+  + `Claude Code: ${link("https://code.claude.com/docs/en/setup")}\n`
+  + `Codex: ${link("https://learn.chatgpt.com/docs/codex/cli")}\n\n`;
+
+test("in the app, no to both stops with the line that says an agent is needed, the two install pages and status 3, which the window answers with Check again; the next run asks both again", async () => {
   await using({}, async f => {
     await inApp(f);
     const { code, text } = await f.terminal(asked("n", "n"), [], { answers: "" });
     assert.equal(code, 3, text);
-    assert.ok(text.endsWith(`${USE_CLAUDE_APP}n\n${USE_CODEX_APP}n\n\n${NEEDS}`), text);
-    assert.doesNotMatch(text, /2\. Python|install\.sh again|Check again/);
+    assert.ok(text.endsWith(`${USE_CLAUDE_APP}n\n${USE_CODEX_APP}n\n\n${NEEDS_APP}`), JSON.stringify(text));
+    assert.doesNotMatch(text, /2\. Python|install\.sh|Run setup again/);
     assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
     assert.equal(await f.has(path.join(f.data, "run.config.json")), false, "nothing was made");
     // Check again runs the script again from its start: both questions, then it goes through
@@ -825,6 +832,38 @@ test("in the app, a remake that fails stops with the Python line and its reason,
     assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n  Error: no ensurepip (fake)\n"), text);
     assert.doesNotMatch(text, /2\. Python|3\. Mobile app|Quit Facilitator|inside the app was not found/);
   });
+});
+
+test("in the app, a remake that fails without saying why stops with the plain reason and the raw line in a code block", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const silent = path.join(f.home, "silent-python");
+    await fs.writeFile(silent, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = silent;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
+    assert.equal(code, 1, text);
+    // the raw line on the paper colour, a space at each end, under the reason
+    assert.ok(text.includes("⚠ Could not set up the board's Python.\n  \x1b[48;2;245;244;241m python3 -m venv failed. \x1b[0m\n"), JSON.stringify(text));
+    assert.doesNotMatch(text, /Facilitator could not set up|2\. Python/);
+  });
+});
+
+test("in the app, a stop's line says to press Try again; on the terminal it says to run ./install.sh again", async () => {
+  for (const app of [true, false]) {
+    await using({}, async f => {
+      const bin = path.join(f.home, ".local/share/facilitator/bin/facilitator");
+      await fs.mkdir(path.dirname(bin), { recursive: true });
+      await fs.writeFile(bin, "something else\n");
+      if (app) await inApp(f);
+      const { code, text } = app ? await f.terminal(asked("y", "n"), [], { answers: "" }) : await f.piped();
+      assert.equal(code, 1, text);
+      assert.ok(text.includes(`⚠ The facilitator command could not be set up: a file already exists at ${bin}.\n\n`
+        + (app ? "Move or remove that file, then press Try again. Nothing was changed.\n"
+               : "Move or remove that file, then run ./install.sh again. Nothing was changed.\n")), text);
+      if (app) assert.doesNotMatch(text, /install\.sh/);
+    });
+  }
 });
 
 test("in the app, a missing venv and no Python from the app stops with the same line and a reason", async () => {

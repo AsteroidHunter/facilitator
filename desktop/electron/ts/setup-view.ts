@@ -9,13 +9,15 @@
 // questions too. a person who already has a board, in an older cloned Facilitator, gets
 // the same box: the installer finds that board and shows the steps that move it into the
 // app in place of its own (install.sh, move_steps), with Try again where a step stops,
-// and the board starts when they end well. nothing here reaches the board. the
-// installer's shell is ended like any terminal job when the app quits
+// and the board starts when they end well. a page that could not start shows Try
+// again, which loads it again; the official install pages the installer shows, and
+// only those (LINKS), open in the person's default browser. nothing here reaches the
+// board. the installer's shell is ended like any terminal job when the app quits
 const path: typeof import("node:path") = require("node:path");
 const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
 const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
 const { Shells }: import("./shells").Api = require("./shells");
-const { setupOutcome, BUTTONS }: import("./pure/setup").Api = require("./pure/setup");
+const { setupOutcome, BUTTONS, LINKS }: import("./pure/setup").Api = require("./pure/setup");
 
 // a packaged app keeps the page and xterm's files beside the archive, where chromium's
 // own file loader reads them (as the status page is kept); the preload is read by
@@ -40,14 +42,15 @@ class SetupView {
   declare version: string;
   declare log: Logger;
   declare onDone: () => void;
+  declare openOutside: OpenOutside;
   declare shells: InstanceType<typeof Shells>;
   declare view: Electron.WebContentsView | null;
   declare running: number | null;
   declare stopped: string | null;
   declare ending: boolean;
   declare fit: () => void;
-  constructor(win: Electron.BrowserWindow, { folder, version, log, onDone }: { folder: string; version: string; log: Logger; onDone: () => void }) {
-    Object.assign(this, { win, folder, version, log, onDone });
+  constructor(win: Electron.BrowserWindow, { folder, version, log, onDone, openOutside }: SetupViewOptions) {
+    Object.assign(this, { win, folder, version, log, onDone, openOutside });
     this.view = null;
     this.running = null;     // the installer's shell, while it runs
     this.stopped = null;     // the button's words, while it has stopped
@@ -73,6 +76,10 @@ class SetupView {
       if (mine(event) && m && this.running !== null) this.shells.resize(this.running, m.cols, m.rows);
     });
     ipcMain.on("facilitator-setup-again", (event, size) => { if (mine(event)) this.again(size); });
+    ipcMain.on("facilitator-setup-reload", event => { if (mine(event)) this.reload(); });
+    ipcMain.on("facilitator-setup-open", (event, url) => {
+      if (mine(event) && typeof url === "string" && LINKS.includes(url)) this.openOutside(url, "setup-link");
+    });
   }
 
   _fit() {
@@ -116,6 +123,15 @@ class SetupView {
 
   again(size: { cols?: number; rows?: number }) {
     if (this.running === null && this.stopped !== null) this.run(size);
+  }
+
+  // the page could not start (its Try again): it is loaded again, and starts the installer
+  // once it can. never while the installer runs
+  reload() {
+    if (!this.view || this.running !== null) return;
+    this.stopped = null;
+    this.log({ kind: "setup", event: "reload" });
+    this.view.webContents.reload();
   }
 
   exited(id: number, code: number) {

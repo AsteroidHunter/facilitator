@@ -299,6 +299,12 @@ def section(title):
     print()
 
 
+def code_block(line):
+    """A step's raw line as the app's setup box shows it, in a code block: on
+    the paper colour with a space at each end on a terminal, plain otherwise."""
+    return style("48;2;245;244;241", f" {line} ") if sys.stdout.isatty() else line
+
+
 def problem(headline, *next_steps, blank=None):
     """The text for sys.exit: the problem, then each next step indented two
     spaces. A blank line comes first, unless the step intro just before it
@@ -4856,6 +4862,8 @@ def cmd_move_from(args):
         app_move.move_from(args[1], CLONE, statusline=statusline_retire)
     except app_move.Refused as refused:
         print(refused.headline, file=sys.stderr)
+        if refused.raw:
+            print("  " + refused.raw, file=sys.stderr)
         sys.exit(refused.code)
     print(MOVED_LINE)
 
@@ -4866,7 +4874,7 @@ def move_with_steps(old):
         app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire)
     except app_move.Refused as refused:
         sys.stdout.flush()
-        sys.exit(problem(refused.headline))
+        sys.exit(problem(refused.headline, *([code_block(refused.raw)] if refused.raw else [])))
     print()
     print(f"{style('38;2;0;114;0', '✦')} {MOVED_LINE}")
 

@@ -36,10 +36,11 @@ interface BoardFolderOptions {
 
 // what laying out a release build's board folder came to (board-folder.js): either
 // ready (what was done, and whether the first-open setup still has to run), or the step
-// that failed with the sentence the status view shows
+// that failed with the sentence the status view shows, and the raw line it shows under it
+// in a code block when the step's command said nothing of its own
 type BoardFolderResult =
   | { ok: true; copied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
-  | { ok: false; step: string; text: string };
+  | { ok: false; step: string; text: string; code?: string };
 
 // what the check of a moved folder is given (board-folder.js checkMoveFrom): the board folder,
 // the log, and the Trash call, which a test run replaces with a recorder; the environment for
@@ -157,6 +158,11 @@ interface RefitResult {
 // a web address handed outside the app (routing-wiring.js): the default browser, or
 // in agent runs a line in FACILITATOR_APP_OPEN_LOG
 type OpenOutside = (url: string, why: string, kind?: string) => void;
+// what the first-open setup view is given (setup-view.js): the board folder the installer
+// runs in, the app's version, the log, what runs once the setup ended well, and how one of
+// the official install pages is opened outside the app
+type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside };
+
 // what the routing is wired with (routing-wiring.js)
 interface RouteWiring {
   origin: () => string | null;

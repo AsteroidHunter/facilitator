@@ -1,13 +1,23 @@
 // the first-open screen's page: the installer's output drawn by xterm.js in the box, keys
-// sent back to it, and one button that appears only where the installer stopped. it speaks
-// only to window.facilitatorSetup. xterm's files are named by the query (the app knows where
-// it keeps them), and the version under the logo too
+// sent back to it, and one button that appears only where the installer stopped, or where
+// the page itself could not start. the installer's links (OSC 8) are handed to the app,
+// which opens only the official install pages, in the browser. it speaks only to
+// window.facilitatorSetup. xterm's files are named by the query (the app knows where it
+// keeps them), and the version under the logo too
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
   const bridge = window.facilitatorSetup;
   document.getElementById("homeversion")!.textContent = query.get("version") || "";
   (document.getElementById("xtermcss") as HTMLLinkElement).href = vendor + "xterm.css";
+  const again = document.getElementById("again") as HTMLButtonElement;
+  const action = document.getElementById("action")!;
+  // what the button does: run the installer again, or load the page again when it could not start
+  let press = () => {};
+  again.addEventListener("click", () => {
+    again.disabled = true;
+    press();
+  });
 
   const SYSTEM_MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
   const THEME = {
@@ -104,11 +114,10 @@
     const term = new Terminal({
       fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
       scrollback: 2000, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, allowProposedApi: false,
+      linkHandler: { activate: (event: MouseEvent, uri: string) => bridge.open(uri) },
     });
     const box = document.getElementById("term")!;
     term.open(box);
-    const again = document.getElementById("again") as HTMLButtonElement;
-    const action = document.getElementById("action")!;
     let sent = { cols: 0, rows: 0 };
     // the cells that fill the box inside its padding (16px above and below, 18px at the sides):
     // counted here, not by xterm's fit add-on, which also takes a scrollbar's width off the
@@ -148,20 +157,26 @@
       else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; term.focus(); }
       else if (message.type === "stopped") { again.textContent = message.button; action.hidden = false; again.disabled = false; }
     });
-    again.addEventListener("click", () => {
-      again.disabled = true;
+    press = () => {
       refit();
       bridge.again({ cols: term.cols, rows: term.rows });
-    });
+    };
     // the cell's size is known once xterm has drawn its first frame
     for (let tries = 0; tries < 100 && !refit(); tries++) await new Promise(done => setTimeout(done, 30));
     sent = { cols: term.cols, rows: term.rows };
     term.focus();
     await bridge.start(sent);
   }
+  // the page could not start (xterm.js did not load, say): the line, and under it the
+  // window's own Try again, which loads the page again
   main().catch(() => {
     const note = document.createElement("p");
+    note.id = "notstarted";
     note.textContent = "The setup could not start.";
-    document.getElementById("boxwrap")!.appendChild(note);
+    action.before(note);
+    press = () => bridge.reload();
+    again.textContent = "Try again";
+    again.disabled = false;
+    action.hidden = false;
   });
 })();

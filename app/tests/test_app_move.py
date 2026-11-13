@@ -28,6 +28,9 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
 """
 
 import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shlex
@@ -38,6 +41,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
@@ -505,6 +509,34 @@ class StepsTest(unittest.TestCase):
         self.addCleanup(h.clean)
         (h.old / "data" / ".facilitator-install.json").write_text(json.dumps({"tests/node_modules": "directory"}))
         self.assertEqual(h.run("_move-from", str(h.old), "--steps").returncode, 1)
+
+    def test_a_stop_that_fails_without_saying_why_gives_a_plain_reason_and_its_raw_line(self):
+        f = self.f
+        # the old board's stop ends with 1 and prints nothing: the plain reason, then the
+        # raw line under it, which the app's box shows in a code block (plain off a terminal)
+        (f.old / "facilitator").write_text("import sys\nsys.exit(1)\n")
+        done = self.steps()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "\n2. Stopping your board\n──────────────────────\n\n")
+        self.assertEqual(done.stderr, "⚠ Could not stop your old board.\n  facilitator stop ended with 1.\n")
+        self.assertFalse((f.board / "data" / "state.json").exists())
+        # the plain command says the same in two lines
+        plain = f.move()
+        self.assertEqual(plain.returncode, 1)
+        self.assertEqual(plain.stderr, "Could not stop your old board.\n  facilitator stop ended with 1.\n")
+        # on a terminal the raw line is on the paper colour, a space at each end
+        loader = importlib.machinery.SourceFileLoader("move_steps_facilitator", str(f.board / "app" / "facilitator"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        with mock.patch("sys.stdout", new=Terminal()):
+            self.assertEqual(cli.code_block("facilitator stop ended with 1."),
+                             "\033[48;2;245;244;241m facilitator stop ended with 1. \033[0m")
+        with mock.patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(cli.code_block("facilitator stop ended with 1."), "facilitator stop ended with 1.")
 
     def test_only_the_steps_word_is_taken(self):
         f = self.f

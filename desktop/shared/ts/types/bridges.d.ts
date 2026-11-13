@@ -29,6 +29,8 @@ interface FacilitatorSetup {
   write: (text: string) => void;
   resize: (cols: number, rows: number) => void;
   again: (size: { cols: number; rows: number }) => void;
+  reload: () => void;
+  open: (url: string) => void;
   on: (listen: (message: SetupMessage) => void) => void;
 }
 

@@ -15,10 +15,15 @@ function setupOutcome(code) {
 
 const BUTTONS = { "check-again": "Check again", "try-again": "Try again" };
 
+// the only addresses the setup box opens, in the person's default browser and never in the
+// app's window: the official install pages install.sh shows in the app to a person who
+// answers no to both agent questions (keep in step with CLAUDE_CODE_URL and CODEX_URL there)
+const LINKS = ["https://code.claude.com/docs/en/setup", "https://learn.chatgpt.com/docs/codex/cli"];
+
 // only a release build, outside a test run, that is not already in an Applications
 // folder (electron says so through app.isInApplicationsFolder) moves itself
 function movesToApplications({ layout, testRun, inApplications }) {
   return layout === "app" && !testRun && !inApplications;
 }
 
-module.exports = { setupOutcome, BUTTONS, movesToApplications };
+module.exports = { setupOutcome, BUTTONS, LINKS, movesToApplications };

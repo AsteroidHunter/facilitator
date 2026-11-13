@@ -45,12 +45,20 @@ GONE_KINDS = ("expire", "delete")
 
 class Refused(Exception):
     """The move will not go on. headline is the one line; code is the exit code:
-    1 for a refusal, 3 when the old folder is a developer install, which stays."""
+    1 for a refusal, 3 when the old folder is a developer install, which stays;
+    raw, for a step whose command failed without saying why, is that command's
+    raw line, which is shown under the headline in a code block."""
 
-    def __init__(self, headline, code=1):
+    def __init__(self, headline, code=1, raw=""):
         super().__init__(headline)
         self.headline = headline
         self.code = code
+        self.raw = raw
+
+
+# the plain reason when the old board's stop fails without saying why; a draft for
+# the person to approve
+STOP_FAILED = "Could not stop your old board."
 
 
 def _skipped(name):
@@ -150,11 +158,12 @@ def _stop_old_board(old):
     try:
         done = subprocess.run(command, cwd=str(old), capture_output=True, text=True, timeout=STOP_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(f"The old board in {old} could not be stopped ({type(error).__name__}).")
+        raise Refused(STOP_FAILED, raw=f"facilitator stop: {type(error).__name__}")
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
-        raise Refused(f"The old board in {old} could not be stopped"
-                      + (f": {lines[-1]}" if lines else f" (it ended with {done.returncode})."))
+        if lines:
+            raise Refused(f"The old board in {old} could not be stopped: {lines[-1]}")
+        raise Refused(STOP_FAILED, raw=f"facilitator stop ended with {done.returncode}.")
 
 
 def _write_json(path, value):

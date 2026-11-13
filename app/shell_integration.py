@@ -114,7 +114,7 @@ def profiles():
             raise SystemExit(problem(f"ZDOTDIR {zdot} does not exist."))
         return [zdot / ".zshrc"]
     raise SystemExit(problem("SHELL is not bash or zsh.",
-                             "Set SHELL to bash or zsh, then run ./install.sh again."))
+                             f"Set SHELL to bash or zsh, then {again()}."))
 
 
 def recorded_profiles():
@@ -141,6 +141,12 @@ def owned_link():
 def in_app():
     """The Facilitator app's setup runs this (FACILITATOR_INSTALL_FROM_APP=1)."""
     return os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1"
+
+
+def again():
+    """How a stop's last line says to run the setup again: in the app's setup
+    window that is its Try again button, not ./install.sh."""
+    return "press Try again" if in_app() else "run ./install.sh again"
 
 
 def facilitator_shaped(link):
@@ -213,7 +219,7 @@ def inspect_profile(rc):
 def preflight():
     if (BIN.exists() or BIN.is_symlink()) and not owned_link() and not app_takes(BIN):
         raise SystemExit(plain_problem(f"The facilitator command could not be set up: a file already exists at {BIN}.",
-                                       "Move or remove that file, then run ./install.sh again. Nothing was changed."))
+                                       f"Move or remove that file, then {again()}. Nothing was changed."))
     for rc in set(profiles() + [Path(p) for p in recorded_profiles()]):
         inspect_profile(rc)
     skills_preflight()

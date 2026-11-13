@@ -1,13 +1,15 @@
 // the two decisions of the first-open setup (ts/pure/setup.ts): what the installer's end
-// means, and when a release build moves itself into Applications; and the board's first
+// means, and when a release build moves itself into Applications; the board's first
 // page after the setup moved in a board set up earlier, which is asked to open on home
-// (main.js's own setupDone, boardPage and commit, run in a vm)
+// (main.js's own setupDone, boardPage and commit, run in a vm); and, in a vm too, the
+// setup page that could not start, the install pages its box opens, and the raw line of
+// a step that failed without saying why, in the status view
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
 const { test }: typeof import("node:test") = require("node:test");
-const { setupOutcome, BUTTONS, movesToApplications }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
+const { setupOutcome, BUTTONS, LINKS, movesToApplications }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
 
 test("exit 0 starts the board, exit 3 is Check again, every other end is Try again", () => {
@@ -73,4 +75,161 @@ test("a board the setup moved in asks for home at its first page, and the pages 
     assert.match(part, /boardPage\(\)/, start);
     assert.doesNotMatch(part, /load(URL)?\(origin \+ "\/"\)/, start);
   }
+});
+
+// the pages' own scripts, run in a vm on a few stand-in elements: nothing is drawn and no
+// window opens
+const SRC = path.join(__dirname, "..", "..", "src");
+function fakeElement(id: string): any {
+  const clicks: Function[] = [];
+  return { id, textContent: "", hidden: true, disabled: false, href: "", src: "", onload: null, onerror: null,
+           addEventListener(type: string, listen: Function) { if (type === "click") clicks.push(listen); },
+           click() { for (const listen of clicks) listen(); } };
+}
+
+// setup.js on a page whose xterm.js does not load: the order of the box's parts after it gave up
+async function notStarted() {
+  const boxwrap: any[] = [];
+  const els: Record<string, any> = {};
+  for (const id of ["homeversion", "xtermcss", "boxwrap", "term", "action", "again"]) els[id] = fakeElement(id);
+  boxwrap.push(els.term, els.action);
+  els.action.before = (node: any) => boxwrap.splice(boxwrap.indexOf(els.action), 0, node);
+  const calls: string[] = [];
+  const bridge = { start: () => calls.push("start"), write() {}, resize() {}, again: () => calls.push("again"),
+                   reload: () => calls.push("reload"), open: (url: string) => calls.push("open " + url), on() {} };
+  const document = {
+    getElementById: (id: string) => els[id],
+    createElement: (tag: string) => fakeElement(tag),
+    head: { appendChild: (script: any) => setTimeout(() => script.onerror()) },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+    document, location: { search: "?vendor=/nowhere&version=v0.0.0" }, URLSearchParams, setTimeout, clearTimeout,
+    window: { facilitatorSetup: bridge }, Promise, Error,
+  });
+  await new Promise(done => setTimeout(done, 20));
+  return { boxwrap, els, calls };
+}
+
+test("a setup page that could not start shows its line with the window's Try again under it, which loads the page again", async () => {
+  const { boxwrap, els, calls } = await notStarted();
+  // the box, then the line, then the button: the button stays where a stopped installer shows it
+  assert.deepEqual(boxwrap.map(el => el.id), ["term", "notstarted", "action"]);
+  assert.equal(boxwrap[1].textContent, "The setup could not start.");
+  assert.equal(els.action.hidden, false);
+  assert.equal(els.again.textContent, BUTTONS["try-again"]);
+  assert.equal(els.again.disabled, false);
+  assert.deepEqual(calls, [], "the installer was not asked to start");
+  els.again.click();
+  assert.deepEqual(calls, ["reload"]);
+  assert.equal(els.again.disabled, true);
+  // the line has its place in the window's own style: under the box, centred over the button
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /#notstarted\{[^}]*text-align:center/);
+});
+
+// setup-view.js with stand-ins for electron and the shells: the handlers it gives the page
+function setupView() {
+  const handlers = new Map<string, Function>();
+  const reloads: string[] = [];
+  const opened: string[] = [];
+  const page: any = { reload: () => reloads.push("reload"), setWindowOpenHandler() {}, on() {}, loadFile: async () => {},
+                      isDestroyed: () => false, send() {} };
+  class FakeShells { startSetup() { return { id: 7 }; } }
+  const modules: Record<string, unknown> = {
+    "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" }, "./shells": { Shells: FakeShells },
+    "./pure/setup": require("../../src/pure/setup"),
+    electron: {
+      WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
+      app: { isPackaged: false, getSystemLocale: () => "en-US" },
+      ipcMain: { handle: (name: string, f: Function) => handlers.set(name, f), on: (name: string, f: Function) => handlers.set(name, f) },
+    },
+  };
+  const module: any = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8"), {
+    require: (name: string) => modules[name], module, exports: module.exports, __dirname: "/app/src",
+    process: { env: {}, resourcesPath: "/app/Resources" }, setTimeout, Error, String, Number,
+  });
+  const win = { on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {}, removeChildView() {} } };
+  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {},
+                                                   openOutside: (url: string, why: string) => opened.push(`${url} ${why}`) });
+  view.show();
+  return { view, handlers, page, reloads, opened };
+}
+
+test("the setup view loads its page again for that page alone and never while the installer runs", () => {
+  const { view, handlers, page, reloads } = setupView();
+  const reload = handlers.get("facilitator-setup-reload")!;
+  reload({ sender: {} });
+  assert.deepEqual(reloads, [], "another page asked");
+  reload({ sender: page });
+  assert.deepEqual(reloads, ["reload"]);
+  // once loaded again, the page's start runs the installer
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  assert.equal(view.facts().running, true);
+  reload({ sender: page });
+  assert.deepEqual(reloads, ["reload"], "the page was loaded again under a running installer");
+});
+
+test("the box opens the two official install pages outside the app and nothing else", () => {
+  const { handlers, page, opened } = setupView();
+  const open = handlers.get("facilitator-setup-open")!;
+  for (const url of LINKS) open({ sender: page }, url);
+  for (const url of ["https://example.com/", "file:///etc/passwd", LINKS[0] + "?x", 42]) open({ sender: page }, url);
+  open({ sender: {} }, LINKS[0]);
+  assert.deepEqual(opened, LINKS.map(url => `${url} setup-link`));
+  assert.deepEqual(LINKS, ["https://code.claude.com/docs/en/setup", "https://learn.chatgpt.com/docs/codex/cli"]);
+  // the installer prints the same two addresses (keep in step)
+  const install = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "install.sh"), "utf8");
+  assert.ok(install.includes(`CLAUDE_CODE_URL='${LINKS[0]}'`) && install.includes(`CODEX_URL='${LINKS[1]}'`));
+  // the box hands a link it is clicked on to the app, which opens it outside
+  assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => bridge\.open\(uri\) \}/);
+});
+
+// status.js with the query a step's failure gives it
+function statusPage(query: Record<string, string>) {
+  const els: Record<string, any> = {};
+  for (const id of ["words", "code", "retry"]) els[id] = fakeElement(id);
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "status", "status.js"), "utf8"), {
+    document: { getElementById: (id: string) => els[id] }, location: { search: "?" + new URLSearchParams(query) },
+    URLSearchParams, window: { facilitatorStatus: { retry() {} } },
+  });
+  return els;
+}
+
+test("a step that failed without saying why shows its plain reason, and its raw line in a code block under it", () => {
+  const silent = statusPage({ state: "error", text: "Could not stop your old board.", button: "Try again", code: "facilitator stop ended with 1." });
+  assert.equal(silent.words.textContent, "Could not stop your old board.");
+  assert.equal(silent.code.textContent, "facilitator stop ended with 1.");
+  assert.equal(silent.code.hidden, false);
+  assert.equal(silent.retry.hidden, false);
+  // a failure with its own words, and the starting line, have no code block
+  for (const query of [{ state: "error", text: "The board that was running could not be stopped. stop said this" }, { state: "starting", text: "Starting the board" }]) {
+    const page = statusPage(query);
+    assert.equal(page.code.hidden, true, query.text);
+    assert.equal(page.code.textContent, "");
+  }
+  // the code block is monospace, in a box of the page's own white, edge and corners, between the words and the button
+  const html = fs.readFileSync(path.join(SRC, "status", "status.html"), "utf8");
+  assert.match(html, /<p id="words"><\/p>\s*<pre id="code" hidden><\/pre>\s*<button id="retry"/);
+  assert.match(html, /#code \{[^}]*ui-monospace[^}]*border: 1px solid #cbc7bf; background: #fff;/);
+});
+
+test("the status view hands the raw line to its page, and main hands it a step's", async () => {
+  const loads: any[] = [];
+  const page: any = { setWindowOpenHandler() {}, on() {}, loadFile: async (file: string, options: any) => loads.push({ ...options.query }) };
+  const module: any = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "status-view.js"), "utf8"), {
+    require: (name: string) => ({ "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" },
+                                   electron: { WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
+                                               app: { isPackaged: false }, ipcMain: { on() {} } } } as Record<string, unknown>)[name],
+    module, __dirname: "/app/src", process: { resourcesPath: "/app/Resources" },
+  });
+  const status = new module.exports.StatusView({ on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {} } });
+  await status.show("error", "Could not set up the board's Python.", () => {}, undefined, "python3 -m venv ended with 1.");
+  await status.show("starting", "Starting the board");
+  assert.deepEqual(loads, [
+    { state: "error", text: "Could not set up the board's Python.", button: "Try again", code: "python3 -m venv ended with 1." },
+    { state: "starting", text: "Starting the board", button: "Try again", code: "" },
+  ]);
+  assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code\)/);
 });
