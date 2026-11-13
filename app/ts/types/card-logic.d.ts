@@ -226,6 +226,7 @@ interface CardShortcutValues {
   create: true;
   tab: number;
   home: true;
+  cardTrail: number;
   escape: true;
   enter: true;
   unfold: true;

@@ -5431,6 +5431,11 @@ const phoneShortcutActions: ShortcutActions = {
     e.preventDefault();
     house.click();
   },
+  // command+shift+comma and period: back and forward through the cards shown
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
+  },
   tab(e, shortcut){
     if (!lastState || (homeOpen && menuOut())) return;
     const ow = barOwners(lastState)[shortcut.value];
