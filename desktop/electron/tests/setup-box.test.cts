@@ -2,8 +2,9 @@
 // set up earlier, the board folder's own install.sh runs in the box, through the person's login
 // shell, and its questions are answered with keys as in Terminal. the states: asking the two agent
 // questions and y / n, asking Tailscale, no to both with Check again, Ctrl+C with Try again, and
-// done, after which the board opens; and a board set up earlier, moved in at the first open with
-// no box at all. pictures of each go to the folder SETUP_SHOTS names, when it is set. the build is
+// done, after which the board opens; and a board set up earlier, moved in at the first open in the
+// same box, with the move's steps in place of the setup's. pictures of each go to the folder
+// SETUP_SHOTS names, when it is set. the build is
 // named here before the helpers read it; build it first with
 // `npm --prefix desktop/electron run build:release`. HOME is the fixture's fake home, and the
 // board folder is the fixture's (FACILITATOR_APP_BOARD), whose data/operator holds a stand-in of
@@ -222,11 +223,13 @@ test("quitting while the installer waits for an answer ends it", { timeout: 3000
 });
 
 // a person with a board set up earlier: an older cloned Facilitator the fixture home's command
-// link leads to (not a developer install), with its cards. at the first open the app moves it
-// in with no window and opens the board: the setup box is never made
-test("a board set up earlier is moved in at the first open with no setup box, and the board opens",
+// link leads to (not a developer install), with its cards. at the first open the same box shows
+// the steps that move it in, each as it runs, in place of the setup's own, and the board opens
+// when they end. the box is held a moment after, to read its lines
+const MOVED = "Your cards and settings are now in the Facilitator app!";
+test("a board set up earlier is moved in with the move's steps in the setup box, and the board opens",
   { timeout: 300000 }, async () => {
-    const info = setupFixture();
+    const info = setupFixture({ holdMs: 4000 });
     const old = path.join(path.dirname(info.board), "old-clone");
     fs.mkdirSync(path.join(old, "data"), { recursive: true });
     fs.writeFileSync(path.join(old, "data", "state.json"), JSON.stringify({ cards: [] }));
@@ -238,9 +241,24 @@ test("a board set up earlier is moved in at the first open with no setup box, an
     let app;
     try {
       app = await launch(info);
+      await until(info, MOVED);
+      const rows = await lines(info);
+      assert.ok(rows[0].startsWith("Facilitator is an opinionated and"), rows[0]);
+      const all = flat(rows);
+      let at = -1;
+      for (const step of ["1. Finding your board", `✓ Found your board in ${fs.realpathSync(old)}.`, "2. Stopping your board",
+                          "✓ Your board is stopped.", "3. Copying your cards and settings", "✓ Copied 1 file",
+                          "4. Command and skill", "✓ The facilitator command in your terminal now opens the app's board.",
+                          `✦ ${MOVED}`, "Starting the board."]) {
+        const next = all.indexOf(step, at + 1);
+        assert.ok(next > at, `${step} is missing or out of order: ${all}`);
+        at = next;
+      }
+      assert.doesNotMatch(all, /Claude Code or Codex|█|Python|Mobile app/);
+      await shot(info, "moved.png");
       await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
-      await assert.rejects(state(info), /no setup box/, "the setup box was made");
-      assert.ok(fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), "the move wrote the setup marker");
+      const marker = JSON.parse(fs.readFileSync(path.join(info.board, "data", ".facilitator-app-setup.json"), "utf8"));
+      assert.equal(marker.moved_from, fs.realpathSync(old), "the move's own setup marker is kept");
       assert.ok(fs.existsSync(path.join(info.board, "data", ".moved-from.json")));
       assert.equal(fs.readlinkSync(link), path.join(info.board, "facilitator-command"));
       assert.ok(fs.existsSync(path.join(old, "data", "state.json")), "the old folder keeps its cards");

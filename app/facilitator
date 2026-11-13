@@ -4811,13 +4811,47 @@ def statusline_retire(old, clone):
         shell_integration.statusline_unrecorded(scripts=scripts)
 
 
+def say_move_step(kind, *words):
+    """The move's steps 2 to 4 as the app's setup window shows them, each title
+    when its stage begins and each tick when it is done; install.sh shows step 1,
+    the board it found, first. The words are drafts."""
+    if kind == "stopping":
+        section("2. Stopping your board")
+    elif kind == "stopped":
+        ok("Your board is stopped.")
+    elif kind == "copying":
+        section("3. Copying your cards and settings")
+    elif kind == "copied":
+        count, size = words
+        ok(f"Copied {'1 file' if count == 1 else f'{count} files'} ({human_size(size)}) and checked each one.")
+    elif kind == "placed":
+        ok("Put them in the app's board folder and checked each one again.")
+    elif kind == "linking":
+        section("4. Command and skill")
+    elif kind == "linked":
+        lines = words[0]
+        if any(line.startswith("Command linked at ") for line in lines):
+            ok("The facilitator command in your terminal now opens the app's board.")
+        if any(line.startswith("Skill linked at ") for line in lines):
+            ok("Your agents now use the Facilitator skill from the app.")
+        if not any(line.startswith(("Command linked at ", "Skill linked at ")) for line in lines):
+            skipped("The facilitator command and the agent skill were left as they were.")
+
+
 def cmd_move_from(args):
-    """The internal `_move-from <old folder>`: see app_move.py."""
+    """The internal `_move-from <old folder> [--steps]`: see app_move.py. With
+    --steps (install.sh in the app's setup window) each stage is shown as a
+    step of the setup, a refusal as the setup's stop, and the run ends on the
+    moved line with the setup's closing mark; Ctrl+C ends it quietly."""
     import app_move
     if not app_layout():
         sys.exit("facilitator _move-from runs only in the Facilitator app's board folder.")
-    if len(args) != 2:
-        sys.exit("usage: facilitator _move-from <old folder>")
+    steps = args[2:] == ["--steps"]
+    if len(args) != 2 and not steps:
+        sys.exit("usage: facilitator _move-from <old folder> [--steps]")
+    if steps:
+        installer_step(move_with_steps, args[1])
+        return
     try:
         app_move.move_from(args[1], CLONE, statusline=statusline_retire)
     except app_move.Refused as refused:
@@ -4826,12 +4860,23 @@ def cmd_move_from(args):
     print(MOVED_LINE)
 
 
+def move_with_steps(old):
+    import app_move
+    try:
+        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire)
+    except app_move.Refused as refused:
+        sys.stdout.flush()
+        sys.exit(problem(refused.headline))
+    print()
+    print(f"{style('38;2;0;114;0', '✦')} {MOVED_LINE}")
+
+
 def cmd_old_board(args):
     """The internal `_old-board`: the older cloned Facilitator this Mac's command
-    and skill links lead to, which the app moves in at its first open before it
-    decides on the setup window (app_move.find_old_clone: developer installs and
-    folders without data/state.json are skipped). Prints its path, or nothing
-    when there is none."""
+    and skill links lead to, which install.sh moves in, in the app's setup
+    window, in place of the setup's own steps (app_move.find_old_clone:
+    developer installs and folders without data/state.json are skipped). Prints
+    its path, or nothing when there is none."""
     import app_move
     if not app_layout():
         sys.exit("facilitator _old-board runs only in the Facilitator app's board folder.")
@@ -4949,7 +4994,7 @@ def cmd_uno_program(args):
         sys.exit(1)
 
 
-# a draft, shown by the app's setup after a board was moved in
+# the last line of the app's setup window after a board set up earlier was moved in
 MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
 

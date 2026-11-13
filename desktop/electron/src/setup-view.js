@@ -6,11 +6,11 @@
 // starts; when it stops (exit status 3: no to both questions, or a yes whose agent is not
 // signed in; anything else: a failure, a download that did not finish, or Ctrl+C) the box
 // stays and a button with the words for that runs the whole installer again, both
-// questions too. the box is shown only when no board set up earlier was found: a move of
-// such a board at first open that did not end well shows the move's own output here
-// instead, and its Try again looks and moves again (onRetry), never the installer, so a
-// person who already has a board is never shown the setup. nothing here reaches the
-// board. the installer's shell is ended like any terminal job when the app quits
+// questions too. a person who already has a board, in an older cloned Facilitator, gets
+// the same box: the installer finds that board and shows the steps that move it into the
+// app in place of its own (install.sh, move_steps), with Try again where a step stops,
+// and the board starts when they end well. nothing here reaches the board. the
+// installer's shell is ended like any terminal job when the app quits
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
@@ -35,13 +35,11 @@ const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "nod
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
 class SetupView {
-  constructor(win, { folder, version, log, onDone, onRetry }) {
-    Object.assign(this, { win, folder, version, log, onDone, onRetry });
+  constructor(win, { folder, version, log, onDone }) {
+    Object.assign(this, { win, folder, version, log, onDone });
     this.view = null;
     this.running = null;     // the installer's shell, while it runs
     this.stopped = null;     // the button's words, while it has stopped
-    this.refusal = null;     // what a move at first open said when it did not end well
-    this.size = null;        // the box's size, once the page has said it
     this.ending = false;
     this.shells = new Shells({
       pty, env: process.env, locale: app.getSystemLocale(), version, log,
@@ -54,11 +52,7 @@ class SetupView {
       event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-setup-start", async (event, size) => {
       if (!mine(event)) throw new Error("only the setup page starts the installer");
-      if (this.running === null && this.stopped === null && this.size === null) {
-        this.size = size;
-        if (this.refusal !== null) this.refused();
-        else this.run(size);
-      }
+      if (this.running === null && this.stopped === null) this.run(size);
       return true;
     });
     ipcMain.on("facilitator-setup-write", (event, m) => {
@@ -77,18 +71,9 @@ class SetupView {
   }
 
   // lays the page over the window; the installer starts when the page asks, once it knows
-  // the box's size. refusal: what a move at first open said, shown in place of the
-  // installer. shown again (after Try again looked and moved again), the box takes the
-  // new outcome: the move's output again, or the installer when no board was found
-  show(refusal = null) {
-    this.refusal = refusal;
-    if (this.view) {
-      if (this.size !== null && this.running === null) {
-        if (refusal !== null) this.refused();
-        else this.run(this.size);
-      }
-      return Promise.resolve();
-    }
+  // the box's size
+  show() {
+    if (this.view) return Promise.resolve();
     this.view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
@@ -117,26 +102,8 @@ class SetupView {
     }
   }
 
-  // the move's output, with Try again
-  refused() {
-    this.stopped = BUTTONS["try-again"];
-    this.log({ kind: "setup", event: "move-refused" });
-    this.send({ type: "clear" });
-    this.send({ type: "data", text: this.refusal.replace(/\r?\n/g, "\r\n") + "\r\n" });
-    this.send({ type: "stopped", button: this.stopped });
-  }
-
   again(size) {
-    if (this.running !== null || this.stopped === null) return;
-    this.size = size;
-    if (this.refusal === null) {
-      this.run(size);
-      return;
-    }
-    // after a refused move: look and move again, with no window; show() comes back with
-    // what that found
-    this.stopped = null;
-    this.onRetry();
+    if (this.running === null && this.stopped !== null) this.run(size);
   }
 
   exited(id, code) {
@@ -165,7 +132,6 @@ class SetupView {
     const view = this.view;
     if (!view) return;
     this.view = null;
-    this.size = null;
     try { this.win.contentView.removeChildView(view); } catch (e) { /* the window is gone */ }
     try { view.webContents.close(); } catch (e) { /* already closed */ }
   }

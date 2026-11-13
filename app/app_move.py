@@ -184,7 +184,9 @@ def _refuse_checks(old, clone):
 
 
 def _copy_checked(old, staging, files, folders):
+    """Copies and checks every file; returns their size in bytes, together."""
     base = Path(old) / data_folder.DATA_NAME
+    size = 0
     for rel in folders:
         os.makedirs(staging / rel, mode=0o700, exist_ok=True)
     for rel, digest in files.items():
@@ -193,6 +195,8 @@ def _copy_checked(old, staging, files, folders):
         data_folder.copy_entry(base / rel, target)
         if data_folder.file_hash(target) != digest or data_folder.file_hash(base / rel) != digest:
             raise Refused(f"{rel} did not copy whole, so nothing was moved. The old folder is as it was.")
+        size += os.lstat(target).st_size
+    return size
 
 
 def _merge(source, target, aside):
@@ -252,17 +256,25 @@ def repoint_records(old, clone):
             _write_json(path, swapped)
 
 
-def move_from(old, clone, say=lambda text: None, statusline=None):
+def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
     """Move the old folder's board into clone (the app's board folder). Raises
     Refused with one line when it will not, with nothing changed except that the
     old board may have been stopped. statusline(old, clone) takes out the status
     line entry the old folder's install added, saying nothing (the command owns
     that step); shell_integration re-points the links.
+    say(kind, *words) is told each stage, in order, for a run that shows them:
+    "stopping" and "stopped" around the old board's stop; "copying", then
+    ("copied", files, bytes) once every file is copied and checked; "placed"
+    once they are in data/ and checked again; "linking", then ("linked", lines)
+    with shell_integration's line for each link it changed or kept; "moved".
     Returns the move's record."""
     old, clone = Path(old), Path(clone)
     old = Path(os.path.realpath(old)) if old.exists() else old
     _refuse_checks(old, clone)
+    say("stopping")
     _stop_old_board(old)
+    say("stopped")
+    say("copying")
     data = clone / data_folder.DATA_NAME
     data.mkdir(mode=0o700, exist_ok=True)
     staging = data / STAGING
@@ -270,7 +282,8 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
         shutil.rmtree(staging)
     staging.mkdir(mode=0o700)
     files, folders = data_files(old)
-    _copy_checked(old, staging, files, folders)
+    size = _copy_checked(old, staging, files, folders)
+    say("copied", len(files), size)
     when = time.time()
     record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
               "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
@@ -288,9 +301,11 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
     _put_in_place(staging, data, aside, True)
     os.rmdir(staging)
     _verify_landed(files, data, True)
+    say("placed")
+    say("linking")
     import shell_integration
     shell_integration.QUIET = True
-    shell_integration.repoint_from(old)
+    say("linked", shell_integration.repoint_from(old))
     if statusline:
         statusline(old, clone)
     repoint_records(old, clone)

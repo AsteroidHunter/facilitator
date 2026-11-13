@@ -39,8 +39,9 @@ fi
 # board's Python, so there is no banner, no uv and no Python to fetch, and the
 # last lines are the app's. Exit status 3 means no to both agent questions, or a
 # yes whose agent is not signed in, which the window answers with its Check again
-# button. A person who already has a board never sees this script: the app moves
-# that board in before it decides on the window (desktop/electron/ts/board-folder.ts).
+# button. A person who already has a board, in an older cloned Facilitator, gets
+# the steps that move that board into the app in place of the setup's own steps
+# (move_steps below).
 APP_MODE=0
 [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
 if [ "$APP_MODE" -eq 1 ]; then banner() { :; }; fi
@@ -250,6 +251,26 @@ preflight() {
   fi
 }
 
+# In the app: the steps that move a board set up earlier, in the older cloned
+# folder $1, into the app, in place of the setup's own steps. Step 1 is the
+# board found; the move's own command shows steps 2 to 4 as each one runs
+# (app_move.py: stopping the old board, copying its data/ with every file
+# checked, pointing the command and skill links at the app) and ends on the
+# moved line. The move writes the setup's marker, and the run ends with the
+# board starting, as the setup's does. A step that cannot finish stops the run
+# with its reason, status 1, which the window answers with Try again: that runs
+# this script again, so the look and the move run again too.
+move_steps() {
+  local old="$1"
+  section '1. Finding your board'
+  say 'You already have a Facilitator board on this Mac. Setup moves it into the app.'
+  printf '\n'
+  ok "Found your board in $old."
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _move-from "$old" --steps || exit 1
+  printf '\nStarting the board.\n'
+  exit 0
+}
+
 banner
 about
 
@@ -263,6 +284,20 @@ if [ "$(uname -s)" != Darwin ]; then
     'then run the line it prints here, on this server.' \
     '' \
     'Nothing was changed.'
+fi
+
+PY=''
+if [ "$APP_MODE" -eq 1 ]; then
+  # the Python the app carries, which the app made data/.venv from
+  PY="$CLONE/data/.venv/bin/python3"
+  [ -x "$PY" ] || stop 'The Python inside the app was not found.' 'Quit Facilitator and open it again.'
+  # a board set up earlier, in an older cloned Facilitator this Mac's command
+  # and skill links lead to (a developer install and a folder with no cards are
+  # passed over), is moved in with its own steps; with none, the setup goes on
+  if ! old="$("$PY" "$REPO/facilitator" _old-board)"; then
+    stop 'Facilitator could not look for a board you set up before.'
+  fi
+  if [ -n "$old" ]; then move_steps "$old"; fi
 fi
 
 section '1. Claude Code or Codex'
@@ -280,11 +315,7 @@ if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
   stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
 
-PY=''
 if [ "$APP_MODE" -eq 1 ]; then
-  # the Python the app carries, which the app made data/.venv from
-  PY="$CLONE/data/.venv/bin/python3"
-  [ -x "$PY" ] || stop 'The Python inside the app was not found.' 'Quit Facilitator and open it again.'
   preflight
 elif usable_python3; then
   PY=python3

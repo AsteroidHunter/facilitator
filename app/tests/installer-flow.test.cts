@@ -799,24 +799,106 @@ test("the app-mode switch is not in the help text", async () => {
   });
 });
 
-test("in the app, setup moves no board: an older clone's command and skill links are pointed at the app, and its cards stay where they are", async () => {
+// a person who already has a board, in an older cloned Facilitator this Mac's links lead to,
+// gets the same box: the two paragraphs, then the steps that move that board into the app in
+// place of the setup's own, each shown as it runs, and the run ends with the board starting
+const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
+  + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n";
+const rule = (title: string) => `\n${title}\n${"─".repeat(title.length)}\n\n`;
+const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board.\n";
+// the box's run when it moves a board: there is nothing to answer
+const moving = (f: InstallerSandbox) => f.terminal([], [], { answers: "" });
+
+test("in the app, a board set up earlier is moved in with the move's steps in place of the setup's, then the board starts", async () => {
   await using({}, async f => {
     await inApp(f);
     const old = path.join(f.dir, "old");
     await clone(old);
+    await fs.writeFile(path.join(old, "data", "run.config.json"), JSON.stringify({ port: 8123 }));
+    await fs.mkdir(path.join(old, "data", "uploads", "m1"), { recursive: true });
+    await fs.writeFile(path.join(old, "data", "uploads", "m1", "photo.png"), "png bytes");
+    const size = (await Promise.all(["state.json", "run.config.json", "uploads/m1/photo.png"]
+      .map(rel => fs.stat(path.join(old, "data", rel))))).reduce((sum, stat) => sum + stat.size, 0);
     const links = await linksInto(f, old);
-    const { code, text } = await inBox(f);
+    const { code, text, unsent } = await moving(f);
     assert.equal(code, 0, text);
-    assert.doesNotMatch(text, /Your cards and settings|This app left it as it was/);
+    assert.deepEqual(unsent, []);
+    assert.equal(text, APP_ABOUT
+      + rule("1. Finding your board")
+      + "You already have a Facilitator board on this Mac. Setup moves it into the app.\n\n"
+      + `✓ Found your board in ${old}.\n`
+      + rule("2. Stopping your board")
+      + "✓ Your board is stopped.\n"
+      + rule("3. Copying your cards and settings")
+      + `✓ Copied 3 files (${size} bytes) and checked each one.\n`
+      + "✓ Put them in the app's board folder and checked each one again.\n"
+      + rule("4. Command and skill")
+      + "✓ The facilitator command in your terminal now opens the app's board.\n"
+      + "✓ Your agents now use the Facilitator skill from the app.\n"
+      + MOVED);
+    // none of the setup's steps ran: no question, no download, no Python step
+    assert.doesNotMatch(text, /Claude Code or Codex|\(y.\/.n\)|Python|Mobile app|Facilitator is ready/);
+    assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
+    // the board is in the app, with the setup's marker the move wrote, naming where it came from
+    assert.equal(await fs.readFile(path.join(f.data, "state.json"), "utf8"), JSON.stringify({ cards: [] }));
+    assert.equal(await fs.readFile(path.join(f.data, "uploads", "m1", "photo.png"), "utf8"), "png bytes");
+    assert.equal(JSON.parse(await fs.readFile(path.join(f.data, ".facilitator-app-setup.json"), "utf8")).moved_from, old);
+    assert.equal(await f.has(path.join(f.data, ".moved-from.json")), true);
+    assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), true);
+    assert.equal(await fs.readFile(path.join(old, "data", "state.json"), "utf8"), JSON.stringify({ cards: [] }), "the old folder keeps its cards");
     assert.equal(await fs.readlink(links.command), path.join(f.repo, "facilitator-command"));
     for (const name of ["agents", "claude"] as const) assert.equal(await fs.readlink(links[name]), path.join(f.repo, ".agents", "skills", "facilitator"), name);
-    assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), false, "the old folder was moved");
-    assert.equal(await f.has(path.join(f.data, ".moved-from.json")), false, "the old folder was moved");
-    assert.equal(await fs.readFile(path.join(old, "data", "state.json"), "utf8"), JSON.stringify({ cards: [] }));
   });
-  // the moving step is the app's own at its first open, before this script would run
-  const source = await fs.readFile(path.join(root, "..", "install.sh"), "utf8");
-  assert.doesNotMatch(source, /move_old_board|_move-from|find_old_clone/);
+});
+
+test("in the app, a move step that cannot finish stops with its reason and status 1, which the window answers with Try again; the next run looks and moves again", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const old = path.join(f.dir, "old");
+    await clone(old);
+    await linksInto(f, old);
+    await fs.writeFile(path.join(old, "facilitator"), "import sys\nsys.exit('the old board would not stop')\n");
+    const stopped = await moving(f);
+    assert.equal(stopped.code, 1, stopped.text);
+    assert.ok(stopped.text.endsWith(`✓ Found your board in ${old}.\n` + rule("2. Stopping your board")
+      + `⚠ The old board in ${old} could not be stopped: the old board would not stop\n`), stopped.text);
+    assert.doesNotMatch(stopped.text, /3\. Copying|Claude Code or Codex|Starting the board/);
+    for (const file of ["state.json", ".facilitator-app-setup.json", ".moved-from.json"]) assert.equal(await f.has(path.join(f.data, file)), false, file);
+    assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), false);
+    // Try again runs the script again from its start: the look finds the board again and moves it
+    await fs.writeFile(path.join(old, "facilitator"), "print('stopped')\n");
+    const again = await moving(f);
+    assert.equal(again.code, 0, again.text);
+    assert.ok(again.text.startsWith(APP_ABOUT + rule("1. Finding your board")), again.text);
+    assert.ok(again.text.endsWith(MOVED), again.text);
+    assert.equal(await f.has(path.join(f.data, ".facilitator-app-setup.json")), true);
+  });
+});
+
+test("in the app, a refused move is shown under the step that found the board, and a look that fails stops before any step", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const old = path.join(f.dir, "old");
+    await clone(old);
+    await linksInto(f, old);
+    // the app's board already holds cards: the move will not go on, and the old board is not stopped
+    await fs.writeFile(path.join(f.data, "state.json"), "{}");
+    const refused = await moving(f);
+    assert.equal(refused.code, 1, refused.text);
+    assert.ok(refused.text.endsWith(`✓ Found your board in ${old}.\n\n`
+      + `⚠ This board already holds cards (${path.join(f.data, "state.json")}), so ${old} was not moved.\n`), refused.text);
+    assert.doesNotMatch(refused.text, /2\. Stopping/);
+  });
+  await using({}, async f => {
+    await inApp(f);
+    // the look itself fails (here: the folder is not laid out as the app's): its words, then the stop
+    await fs.writeFile(path.join(f.repo, "program.json"), JSON.stringify({ layout: "clone" }));
+    const failed = await moving(f);
+    assert.equal(failed.code, 1, failed.text);
+    assert.ok(failed.text.endsWith("facilitator _old-board runs only in the Facilitator app's board folder.\n\n"
+      + "⚠ Facilitator could not look for a board you set up before.\n"), failed.text);
+    assert.doesNotMatch(failed.text, /1\. /);
+  });
 });
 
 test("in the app, a developer install's command and skill links are kept, on both skill hosts, with one line for each", async () => {
