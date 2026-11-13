@@ -26,10 +26,18 @@
 //             and keeps its word
 //   others    a card of the same lane with a message waiting, which its agent
 //             is not writing on, shows none
-//   reply     the reply landing takes it away on both pages, and words after
-//             it bring none back, nor does a word under that claim coming late,
-//             once the card is claimed again
-//   gap       with no word more, it goes a short while after the last one
+//   comes     it comes gently: the person's message over it only moves up as
+//             its row opens, a little at a time, never in one jump
+//   hold      with no word more it stays, past the board's two seconds, while
+//             the lane holds the card, and the message over it does not move
+//   reply     the reply landing turns the page with it still standing, so the
+//             person's message only rises, never down, from the sign's first
+//             word to the reply at the head of the card; then it is gone on
+//             both pages, and words after it bring none back, nor does a word
+//             under that claim coming late, once the card is claimed again
+//   gap       the lane letting the card go with no reply takes it away from
+//             under a message still waiting, which moves down gently as its
+//             row closes, back to where it stood before the sign
 //   motion    one style for every reader: with less motion asked for, the
 //             symbol still turns on both pages
 //
@@ -156,6 +164,45 @@ function seat(page: any, id: string): Promise<any> {
     };
   }, id);
 }
+// the top of one of the person's messages as it is seen, the bubble holding words, or
+// the newest one when no words are given, read as fast as the page answers while the
+// motion runs: in the seat, on the page turn's picture of the seat while the page
+// turns, and at the head of the card once the reply has landed. a background tab draws
+// no frames, so the page is asked from here, and every read lays the page out as it
+// stands at that moment of its motions
+function readTop([cardId, words]: [string, string]){
+  const box = document.querySelector("#box-" + cardId)!;
+  const sheet = box.querySelector(".turnsheet");
+  const holding = (within: Element | null, which: string) => {
+    const all = within ? [...within.querySelectorAll(which)].filter(n => within === sheet || !n.closest(".turnsheet")) : [];
+    return words ? all.find(n => (n.textContent || "").includes(words)) || null : all.at(-1) || null;
+  };
+  const node = holding(sheet, ".turnpage > .sentwrap .answered") || holding(box, ".sentwrap .answered.sent") ||
+    holding(box, ".answwrap .answered");
+  const sign = box.querySelector(".sentwrap > .sentsign");
+  return { top: node ? node.getBoundingClientRect().top : null, turning: !!sheet,
+           where: node && node.closest(".turnsheet") ? "turn" : node && node.closest(".sentwrap") ? "seat" : "panel",
+           sign: sign ? sign.getBoundingClientRect().height : 0 };
+}
+type TopRead = { top: number | null; turning: boolean; where: string; sign: number };
+function watchTop(page: any, id: string, words = ""){
+  const seen: TopRead[] = [];
+  let on = true;
+  const loop = (async () => { while (on) seen.push(await page.evaluate(readTop, [id, words])); })();
+  return async () => { on = false; await loop; return seen; };
+}
+// how a run of reads moved: the steps down, the largest step either way, and how many
+// places it stood at on the way
+function moved(seen: { top: number | null }[]){
+  const tops = seen.map(s => s.top).filter((top): top is number => top != null);
+  let down = 0, up = 0;
+  for (let i = 1; i < tops.length; i++){
+    down = Math.max(down, tops[i] - tops[i - 1]);
+    up = Math.max(up, tops[i - 1] - tops[i]);
+  }
+  return { down, up, places: new Set(tops.map(top => top.toFixed(1))).size, from: tops[0], to: tops[tops.length - 1] };
+}
+
 // the word each sign on a page reads, the large face's and on the Mac the small one's
 function signWords(page: any): Promise<string[]> {
   return page.evaluate(() => [...document.querySelectorAll(".sentsign")].map(n => {
@@ -227,13 +274,24 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
       assert.equal(before[name].dots, null, name + ": a sign before any word");
     }
 
-    // placed: the first words
+    // placed: the first words. comes: the message over it moves up a little at a time
+    const coming = pages.map(([, page]) => watchTop(page, id));
     stop = writing(id, ack);
     const shown: Record<string, any> = {};
     for (const [name, page] of pages){
       await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentsign`),
                   name + ": the sign to come", 8000, id);
-      await settle(400);   // the seat's band follows the row the sign takes
+    }
+    await settle(600);   // its row opens, and the seat's band follows it
+    const came = await Promise.all(coming.map(stop => stop()));
+    for (const [i, [name]] of pages.entries()){
+      const way = moved(came[i]);
+      t.diagnostic(name + " coming " + JSON.stringify(way));
+      assert.ok(way.down <= 0.5, name + ": the message moved down as the sign came: " + way.down);
+      assert.ok(way.places >= 4, name + ": the message jumped to its place as the sign came: " + way.places + " places");
+      assert.ok(way.up < (way.from - way.to) * 0.8, name + ": most of the way up in one step: " + way.up);
+    }
+    for (const [name, page] of pages){
       const at = shown[name] = await seat(page, id);
       standing(at, name, page === mac.page);
       assert.equal(at.elsewhere, 0, name + ": a sign on another card");
@@ -311,13 +369,46 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
     await shot(mac.page, "agent-typing-mac-2");
     await shot(phone.page, "agent-typing-phone-2");
 
-    // reply: the answer lands, and words after it bring nothing back
-    assert.equal((await call("agent", "POST", "/reply?box=" + id, "The cards line up now.")).status, 200);
-    await onEvery(pages, () => !document.querySelector(".sentsign"), "the sign to go with the reply");
-    await settle(2500);
-    const said = await stop();
+    // hold: the words stop, and the lane still holds the card: the sign stays past the
+    // board's two seconds, and nothing moves
+    const held: Record<string, any> = {};
+    for (const [name, page] of pages) held[name] = await seat(page, id);
+    assert.ok((await stop()).every(status => status === 200), "the board refused a word before the reply");
     stop = null;
-    assert.ok(said.includes(409), "the board took a word after the reply");
+    await settle(3500);
+    for (const [name, page] of pages){
+      const at = await seat(page, id);
+      assert.ok(at.dots, name + ": the sign went while the lane still held the card");
+      same(at.dots, held[name].dots, name + ": the sign moved in the pause");
+      at.bubbles.forEach((b: any, i: number) => same(b, held[name].bubbles[i], name + ": bubble " + i + " moved in the pause"));
+    }
+
+    // reply: the answer lands and the page turns with the sign still standing. the
+    // message it answers only rises, from where it stood over the sign to the head of
+    // the card. the two sent after the claim wait on at the foot, standing still through
+    // the turn, and the sign goes from under them once it has landed, so they come down
+    // gently by its row. words after the reply bring nothing back
+    const rising = pages.map(([, page]) => watchTop(page, id, "Can you look at how the cards line up?"));
+    const waiting = pages.map(([, page]) => watchTop(page, id, "And the spacing under it, please"));
+    assert.equal((await call("agent", "POST", "/reply?box=" + id, "The cards line up now.")).status, 200);
+    await onEvery(pages, () => !document.querySelector(".sentsign"), "the sign to go after the reply");
+    await settle(400);
+    const rose = await Promise.all(rising.map(stop => stop())), stood = await Promise.all(waiting.map(stop => stop()));
+    for (const [i, [name]] of pages.entries()){
+      const seen = rose[i], way = moved(seen), first = seen.findIndex(s => s.where === "turn");
+      t.diagnostic(name + " reply, the answered message " + JSON.stringify(way));
+      assert.ok(first > 0, name + ": the page did not turn");
+      assert.ok(seen[first - 1].sign > 0, name + ": the sign went before the page turned");
+      assert.ok(way.down <= 0.5, name + ": the answered message moved down before or as the reply came in: " + way.down);
+      assert.equal(seen.at(-1)!.where, "panel", name + ": the answered message is not at the head of the card");
+      const during = moved(stood[i].filter(s => s.turning)), after = moved(stood[i].slice(stood[i].findLastIndex(s => s.turning)));
+      t.diagnostic(name + " reply, the waiting message " + JSON.stringify({ during, after }));
+      assert.ok(during.places === 1, name + ": the waiting message moved while the page turned");
+      assert.ok(after.up <= 0.5 && after.places >= 4, name + ": the waiting message did not come down gently: " + JSON.stringify(after));
+      const rise = moved(came[i]);
+      near(after.to - after.from, rise.from - rise.to, name + ": the waiting message did not come down by the sign's row");
+    }
+    assert.equal(await typed(id, ack), 409, "the board took a word after the reply");
     for (const [name, page] of pages){
       const at = await seat(page, id);
       assert.equal(at.dots, null, name + ": a sign after the reply");
@@ -334,9 +425,16 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
     for (const [name, page] of pages) assert.equal((await seat(page, id)).dots, null, name + ": a late word brought the sign back");
 
     // gap: one word, then none. it is the next answer's, and both pages show the word
-    // that answer picks
+    // that answer picks. a message sent after the claim waits on past it
+    assert.equal((await call("person", "POST", "/send?box=" + id, "And after that, the footer")).status, 200);
+    for (const [name, page] of pages){
+      await until(page, (cardId: string) => (document.querySelector(`#box-${cardId} .sentwrap`)!.textContent || "").includes("And after that, the footer"),
+                  name + ": the message after the claim", 15000, id);
+      await settled(page, id, name);
+    }
+    const quiet: Record<string, any> = {};
+    for (const [name, page] of pages) quiet[name] = await seat(page, id);
     assert.equal(await typed(id, again), 200);
-    const from = Date.now();
     await onEvery(pages, () => !!document.querySelector(".sentsign"), "the sign for one word");
     // read at once: the sign stands only a short while after the one word
     const [macNext, phoneNext] = await Promise.all(pages.map(([, page]) => signWords(page)));
@@ -345,14 +443,31 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
     assert.deepEqual([...new Set(macNext)], [next], "the Mac board does not show the next answer's word");
     assert.deepEqual(phoneNext, [next], "the phone does not show the next answer's word");
     t.diagnostic("the next answer's word: " + next);
-    await onEvery(pages, () => !document.querySelector(".sentsign"), "the sign to go after the last word");
-    const gone = (Date.now() - from) / 1000;
-    t.diagnostic("the sign went " + gone.toFixed(1) + " s after the one word");
-    assert.ok(gone >= 1.5 && gone <= 5.5, "the sign went " + gone + " s after the last word");
+    await settle(3500);
+    for (const [name, page] of pages) assert.ok((await seat(page, id)).dots, name + ": the sign went while the lane still held the card");
+    // the lane lets the card go with no reply: the message it was given leaves the card,
+    // and the sign goes from under the one still waiting, which comes down gently
+    const going = pages.map(([, page]) => watchTop(page, id, "And after that, the footer"));
+    assert.equal((await call("agent", "POST", `/release?box=${id}&claim=${again}`)).status, 200);
+    await onEvery(pages, () => !document.querySelector(".sentsign"), "the sign to go with the lane's hold");
+    await settle(300);
+    const went = await Promise.all(going.map(stop => stop()));
+    for (const [i, [name, page]] of pages.entries()){
+      const seen = went[i].filter(s => s.where === "seat");
+      const way = moved(seen.slice(seen.findIndex(s => s.sign > 0)));
+      t.diagnostic(name + " going " + JSON.stringify(way));
+      assert.ok(way.up <= 0.5, name + ": the waiting message moved up as the sign went: " + way.up);
+      assert.ok(way.places >= 4, name + ": the waiting message dropped in one step: " + way.places + " places");
+      const at = await seat(page, id);
+      assert.equal(at.dots, null, name);
+      assert.deepEqual(at.words, quiet[name].words.slice(-1), name + ": not the message that waits on");
+      near(at.bubbles[0].bottom, quiet[name].bubbles[quiet[name].bubbles.length - 1].bottom, name + ": the waiting message is not back where it stood");
+    }
+    const third = await claim(id);
 
     // motion: a reader who asked for less
     for (const [, page] of pages) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-    stop = writing(id, again);
+    stop = writing(id, third);
     await onEvery(pages, () => !!document.querySelector(".sentsign"), "the sign, with less motion");
     for (const [name, page] of pages){
       await settle(400);

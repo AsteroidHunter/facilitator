@@ -662,7 +662,7 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     // the sign under the reader's last message while the card's agent is writing
     // words for it, a turning symbol and a word, as on the desktop and with the
     // same word for the same answer (sentTyping in card-logic.js), drawn first, so
-    // an answer that has landed has taken it away before its page turns
+    // an answer that has landed leaves it standing for its page turn
     sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before

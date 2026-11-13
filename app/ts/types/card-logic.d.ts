@@ -1037,6 +1037,13 @@ interface UpdateViewApi {
 interface SentRewordRun {
   land: ((quiet?: boolean | number) => void) | null;
 }
+// the agent's sign coming (open) or going (signMove): its one motion, and the clock that
+// ends it
+interface SignRun {
+  open: boolean;
+  motion: Animation;
+  timer: ReturnType<typeof setTimeout>;
+}
 // what a bubble's change to its saved words starts from (sentRewording): the flight
 // still carrying it, or its box and a copy of it as it stood
 type SentRewordFrom = { flight: SentMotion; rect?: undefined; copy?: undefined } |

@@ -15,9 +15,13 @@
 // a new answer takes its own pick, its symbol's turn with the word left still,
 // nothing left of the phone's old three dots, the sheet's row of its own in the
 // owner's measures for each page with every length in --u, and both pages
-// drawing the sign before an answer turns its page, so a landed answer never
-// carries it. Where it stands on screen, on the Mac board and on
-// the phone, is agent-typing-dots-browser.test.cts; the board's signal is
+// drawing the sign before an answer turns its page. It stays from the first
+// words until the answer while the lane holds the card, the answer landing
+// leaves it standing for the page turn, which carries it up with the message
+// over it, and it comes and goes gently: its row opens from nothing as it
+// fades in and closes the same way as it fades out. Where it stands on screen,
+// and how the message over it moves, on the Mac board and on the phone, is
+// agent-typing-dots-browser.test.cts; the board's signal is
 // test_agent_typing.py.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -62,6 +66,8 @@ function node(tag = "div"): any {
     return child;
   };
   self.remove = () => detach(self);
+  self.replaceChildren = (...kids: any[]) => { for (const child of [...self.children]) detach(child); for (const kid of kids) self.appendChild(kid); };
+  Object.defineProperty(self, "childNodes", { get: () => [...self.children] });
   self.setAttribute = (name: string, value: unknown) => { self.attributes[name] = String(value); };
   self.addEventListener = noop;
   Object.defineProperty(self, "lastElementChild", { get: () => self.children[self.children.length - 1] || null });
@@ -99,8 +105,10 @@ const sandbox = page();
 const { agentTypingOn, sentTyping, sentSignIn, dropSent, typingFrame } = sandbox;
 // the list, as an array of this file's own, so it compares with one written here
 const WORDS: string[] = Array.from(vm.runInContext("TYPING_WORDS", sandbox));
-// a card as the board's reading gives it, by its id and the name of its last reply
+// a card as the board's reading gives it, by its id and the name of its last reply, and
+// one its lane holds (writing)
 const box = (id: string, replyId = "") => ({ id, replyId });
+const held = (id: string, replyId = "") => ({ id, replyId, writing: true });
 
 // a card's seat with its bubbles, the newest last, as syncSent leaves it. every seat is
 // kept, so a test can take the cards of the tests before it off the page
@@ -183,14 +191,50 @@ test("a sign already under the newest bubble is not touched, so its symbol turns
   assert.equal(el.sentSign, sign);
 });
 
-test("the words stopping take the sign away, and words again bring it back", () => {
+test("a pause in the words keeps the sign while the lane holds the card; the lane letting it go takes it away, and words again bring it back", () => {
   const el = card("m1");
-  sentTyping(el, true, box("m9"));
+  sentTyping(el, true, held("m9"));
+  const sign = el.sentSign;
+  // the words stop, and the readings stop naming the card, but the lane still holds it
+  for (let i = 0; i < 3; i++) sentTyping(el, false, held("m9"));
+  assert.deepEqual(order(el), ["m1", "sentsign"]);
+  assert.equal(el.sentSign, sign, "the pause took the sign away");
+  // a lane that holds the card brings no sign before the words
+  const quiet = card("m2");
+  sentTyping(quiet, false, held("m9"));
+  assert.deepEqual(order(quiet), ["m2"]);
+  // the turn ends with no answer: the lane lets the card go
   sentTyping(el, false, box("m9"));
   assert.deepEqual(order(el), ["m1"]);
   assert.equal(el.sentSign, null);
-  sentTyping(el, true, box("m9"));
+  sentTyping(el, true, held("m9"));
   assert.deepEqual(order(el), ["m1", "sentsign"]);
+  dropSent(el);
+});
+
+test("the answer landing leaves the sign standing for the page turn, and the seat's draw after it lets it go", () => {
+  // the bubbles leave with the answer: the sign goes with them
+  const el = card("m1", "m2");
+  sentTyping(el, true, held("c1", "c1:7"));
+  const sign = el.sentSign;
+  sentTyping(el, false, box("c1", "c1:8"));   // the answer, which ends the lane's hold
+  assert.deepEqual(order(el), ["m1", "m2", "sentsign"], "the sign went before the page turn");
+  assert.equal(el.sentSign, sign);
+  sentTyping(el, false, box("c1", "c1:8"));   // a pass that drew no seat yet keeps it too
+  assert.equal(el.sentSign, sign);
+  dropSent(el);
+  assert.deepEqual(order(el), []);
+  assert.equal(el.sentSign, null);
+  // bubbles sent after the answered ones stay: the sign goes from under them
+  const left = card("m1", "m2");
+  sentTyping(left, true, held("c2", "c2:3"));
+  sentTyping(left, false, held("c2", "c2:4"));   // the answer, and the lane holds the card again
+  assert.deepEqual(order(left), ["m1", "m2", "sentsign"]);
+  left.sentwrap.children[0].remove();             // the answered bubble rises with the page
+  sandbox.sentTypingDraw(left);                   // the seat's draw (syncSent)
+  assert.deepEqual(order(left), ["m2"], "the answered sign stayed under the bubble still waiting");
+  assert.equal(left.sentSign, null);
+  dropSent(left);
 });
 
 test("a card with nothing of the reader's at its foot shows none, and its first bubble brings it", () => {
@@ -302,11 +346,14 @@ test("one word an answer: kept through a pause in the words and on the card's ot
   const first = wordOf(large);
   sentTyping(small, true, box("c1", "c1:7"));
   assert.equal(wordOf(small), first, "the card's small face shows another word");
-  // the agent pauses: the sign goes, and comes back with the same word
+  // the agent pauses, holding the card: the sign stays with its word
+  sentTyping(large, false, held("c1", "c1:7"));
+  assert.equal(wordOf(large), first, "a pause in the words took a new word");
+  // the lane lets the card go and words come again: the sign comes back with the same word
   sentTyping(large, false, box("c1", "c1:7"));
   assert.equal(large.sentSign, null);
   sentTyping(large, true, box("c1", "c1:7"));
-  assert.equal(wordOf(large), first, "a pause in the words took a new word");
+  assert.equal(wordOf(large), first, "the same answer took a new word");
   // the answer lands, under its own name, and the waiting messages leave; the next
   // answer is the one after it, and takes the pick for that
   dropSent(large);
@@ -328,18 +375,118 @@ test("one word an answer: kept through a pause in the words and on the card's ot
   assert.ok(moved >= 33, "the word moved on only " + moved + " times in 39 new answers");
 });
 
-test("a sign still standing for an answer that has landed gives way to the next answer's word", () => {
+test("a sign still standing for an answer that has landed takes the next answer's word where it stands", () => {
   // a page that missed the reading between them: the reply landed and the next
-  // answer began while its sign stood
+  // answer began while its sign stood. the sign stays in its row, so nothing moves
   const el = card("m1");
   sentTyping(el, true, box("c1", "c1:7"));
   const was = el.sentSign;
   sentTyping(el, true, box("c1", "c1:8"));
-  assert.notEqual(el.sentSign, was, "the last answer's sign stayed");
-  assert.equal(was.parentNode, null);
+  assert.equal(el.sentSign, was, "the sign left its row");
   assert.deepEqual(order(el), ["m1", "sentsign"]);
   assert.equal(wordOf(el), vm.runInContext(`typingWordFor("c1 c1:8")`, sandbox));
+  assert.equal(el.sentSign.children.length, 2, "the last answer's word stayed beside the next one's");
+  // and one the answer left standing for the page turn, when the next words come
+  const turned = card("m1");
+  sentTyping(turned, true, held("c1", "c1:7"));
+  const sign = turned.sentSign;
+  sentTyping(turned, false, box("c1", "c1:8"));
+  sentTyping(turned, true, held("c1", "c1:8"));
+  assert.equal(turned.sentSign, sign);
+  assert.equal(wordOf(turned), vm.runInContext(`typingWordFor("c1 c1:8")`, sandbox));
+  sentTyping(turned, false, held("c1", "c1:8"));   // and it is the next answer's: a pause keeps it
+  assert.equal(turned.sentSign, sign);
   dropSent(el);
+  dropSent(turned);
+});
+
+test("the sign comes and goes gently: its row opens from nothing as it fades in, and closes the same way as it fades out", () => {
+  // a page that runs motion: the sheet's row for the sign, a seat on screen, the clock
+  // and each motion asked for written down
+  const whole = { height: "15px", marginTop: "5px", marginBottom: "3.4125px", opacity: "1" };
+  const shut = { height: "0px", marginTop: "0px", marginBottom: "0px", opacity: "0" };
+  const asked: any[] = [], timers: { fn: () => void; ms: number }[] = [];
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));   // the page's objects, as this file's
+  let live: any = null;   // the values a running motion stands at, until it is called off
+  const saved = { getComputedStyle: sandbox.getComputedStyle, setTimeout: sandbox.setTimeout, createElement: sandbox.document.createElement };
+  sandbox.getComputedStyle = () => ({ ...(live || whole), visibility: "visible", display: "block" });
+  sandbox.setTimeout = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; };
+  sandbox.document.createElement = (tag: string) => {
+    const made = node(tag);
+    made.animate = (keys: any[], timing: any) => {
+      const run = { keys, timing, cancelled: false, cancel(){ run.cancelled = true; live = null; } };
+      asked.push(run);
+      return run;
+    };
+    return made;
+  };
+  try {
+    const el = card("m1");
+    el.sentwrap.getBoundingClientRect = () => ({ width: 300, height: 60 });
+    sentTyping(el, true, held("g1"));
+    assert.deepEqual(order(el), ["m1", "sentsign"]);
+    assert.equal(asked.length, 1, "the sign came with no motion");
+    const [come] = asked;
+    assert.deepEqual(plain(come.keys), [{ ...shut, clipPath: "inset(0px)" }, { ...whole, clipPath: "inset(0px)" }]);
+    assert.equal(come.timing.duration, 340, "not the glide the bubbles make room on");
+    assert.equal(come.timing.easing, "cubic-bezier(.24,.1,.15,1)");
+    assert.equal(come.timing.duration, vm.runInContext("SENT_GLIDE_MS", sandbox));
+    assert.equal(come.timing.easing, vm.runInContext("SENT_GLIDE_EASE", sandbox));
+    // the clock ends it, and the sign stands as the sheet sets it
+    assert.equal(timers.at(-1)!.ms, 400);
+    timers.at(-1)!.fn();
+    assert.equal(come.cancelled, true);
+    assert.equal(el.signRun, null);
+    // a pause in the words while the lane holds the card moves nothing
+    sentTyping(el, false, held("g1"));
+    assert.equal(asked.length, 1);
+    // the lane lets the card go: the row closes as the sign fades out, and the sign
+    // leaves the seat once the clock says it is shut
+    sentTyping(el, false, box("g1"));
+    assert.equal(asked.length, 2);
+    const go = asked[1];
+    assert.deepEqual(plain(go.keys), [{ ...whole, clipPath: "inset(0px)" }, { ...shut, clipPath: "inset(0px)" }]);
+    assert.equal(go.timing.duration, 340);
+    assert.deepEqual(order(el), ["m1", "sentsign"], "the sign left before its row had closed");
+    timers.at(-1)!.fn();
+    assert.deepEqual(order(el), ["m1"]);
+    assert.equal(el.sentSign, null);
+    // words again half way through going: it opens again from where it stands, for the
+    // part of the glide that is left
+    sentTyping(el, true, held("g1"));
+    timers.at(-1)!.fn();
+    sentTyping(el, false, box("g1"));
+    const midway = live = { height: "6px", marginTop: "2px", marginBottom: "1.365px", opacity: "0.4" };
+    sentTyping(el, true, held("g1"));
+    const back = asked.at(-1);
+    assert.equal(asked.at(-2).cancelled, true, "the going went on under the coming");
+    assert.deepEqual(plain(back.keys), [{ ...midway, clipPath: "inset(0px)" }, { ...whole, clipPath: "inset(0px)" }]);
+    assert.ok(Math.abs(back.timing.duration - 340 * (1 - 9.365 / 23.4125)) < 1e-9, "not the part of the glide left: " + back.timing.duration);
+    assert.deepEqual(order(el), ["m1", "sentsign"]);
+    // a reader who asked for no motion: it comes and goes at once
+    dropSent(el);
+    const before = asked.length;
+    calm.matches = true;
+    const still = card("m1");
+    still.sentwrap.getBoundingClientRect = () => ({ width: 300, height: 60 });
+    sentTyping(still, true, held("g2"));
+    assert.deepEqual(order(still), ["m1", "sentsign"]);
+    sentTyping(still, false, box("g2"));
+    assert.deepEqual(order(still), ["m1"]);
+    assert.equal(asked.length, before, "a motion for a reader who asked for none");
+    // nor for a seat that is not on screen
+    calm.matches = false;
+    const hidden = card("m1");
+    hidden.sentwrap.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    sentTyping(hidden, true, held("g3"));
+    sentTyping(hidden, false, box("g3"));
+    assert.deepEqual(order(hidden), ["m1"]);
+    assert.equal(asked.length, before, "a motion on a seat not on screen");
+  } finally {
+    calm.matches = false;
+    Object.assign(sandbox, { getComputedStyle: saved.getComputedStyle, setTimeout: saved.setTimeout });
+    sandbox.document.createElement = saved.createElement;
+  }
 });
 
 test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word never written again, whatever the reader's motion setting", () => {
@@ -512,6 +659,23 @@ test("no glimmer on the word, and one style for every reader: no animation, swee
   const turn = LOGIC.slice(LOGIC.indexOf("function typingTurn("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function typingTurn(")));
   assert.match(turn, /sym\.textContent = glyph/);
   assert.doesNotMatch(turn, /style|color|childNodes|lastChild/);
+});
+
+test("the page turn carries the sign up as it stands, and leaves it with bubbles that stay", () => {
+  const sheet = LOGIC.slice(LOGIC.indexOf("function turnSheet("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function turnSheet(")));
+  // pictured where it stands in its motion, and left out of the picture with the bubbles that stay
+  assert.match(sheet, /if \(signAt >= 0 && el\.signRun && seatCopy\)\s+Object\.assign\(\(seatCopy\.children\[signAt\]\)\.style, \{ \.\.\.signRow\(el\.sentSign\), clipPath:"inset\(0px\)" \}\);/);
+  assert.match(sheet, /if \(stays\.includes\(node\) \|\| i === signAt\) copies\[i\]\.remove\(\);/);
+  // on the way up it gives way before the seat's picture does (turnhand, from 45%), so the
+  // new answer comes up in its room with nothing over it
+  assert.match(SHEET, /\n@keyframes turnsign\{45%, to\{opacity:0\}\}\n\.turnpage\.gliding > \.sentwrap > \.sentsign\{animation:turnsign var\(--turn-glide\) var\(--gentle\) both\}/);
+  assert.match(SHEET, /\n@keyframes turnhand\{45%\{opacity:1\} to\{opacity:0\}\}/);
+  // and drawn again once the glide has landed, so bubbles that stay stand still through it
+  const end = LOGIC.slice(LOGIC.indexOf("function turnEnd("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function turnEnd(")));
+  assert.match(end, /if \(turn\.sheet\) turn\.sheet\.remove\(\);\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+if \(el\.sentSign\) sentTypingDraw\(el\);\s*$/);
+  // a seat drawn again with the same bubbles still lets go of a sign whose answer landed
+  const sync = LOGIC.slice(LOGIC.indexOf("function syncSent("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function syncSent(")));
+  assert.match(sync, /if \(el\.sent && el\.sentKey === key\)\{\s+if \(el\.signAnswered\) sentTypingDraw\(el\);\s+return;\s+\}/);
 });
 
 test("both pages draw the sign before an answer turns its page, and the phone again on an unchanged reading", () => {

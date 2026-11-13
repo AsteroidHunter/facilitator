@@ -804,8 +804,9 @@
    left, the reply's left edge. the room the bubble keeps under its foot for
    its word (Delivered, Read) is given back at its top, and the seat's own
    step under it (--sp-s) at its foot. so the bubbles move up by the sign's
-   row when it comes and back when it goes, and the row the reader types in
-   keeps its size and its place. every length is in --u, the page's own
+   row when it comes and back when it goes, gently, the row opening and
+   closing as the sign fades in and out (card-logic.js: signMove), and the
+   row the reader types in keeps its size and its place. every length is in --u, the page's own
    pixel, or in the sign's own type, so the desktop's stage draws it at the
    board's scale and the phone at --rest of its size. nothing can point at
    it or take the keys from it.
@@ -864,6 +865,11 @@
    their foot, and the sheet going takes nothing away */
 @keyframes turnhand{45%{opacity:1} to{opacity:0}}
 .turnpage.gliding > .sentwrap{animation:turnhand var(--turn-glide) var(--gentle) both}
+/* the agent's sign, carried up under the message it stood under, gives way
+   first: it is gone by the time the seat's picture starts to go, so the new
+   answer comes up in the room the sign held with nothing drawn over it */
+@keyframes turnsign{45%, to{opacity:0}}
+.turnpage.gliding > .sentwrap > .sentsign{animation:turnsign var(--turn-glide) var(--gentle) both}
 @keyframes cardprint{from{opacity:0; transform:translate3d(0, var(--print-rise), 0)}}
 .printing > *{animation:cardprint var(--print-move) var(--gentle) backwards}
 .printing > :nth-child(2){animation-delay:50ms}
