@@ -1073,6 +1073,17 @@ const CARD_SHORTCUT_DEFINITIONS: CardShortcutDefinition[] = [
     match: e => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing &&
       e.code === "Digit0" ? true : null,
   },
+  // command+shift+comma steps back through the cards this window has shown and
+  // command+shift+period steps forward (cardTrailBack, cardTrailForward): the
+  // arrows' < and >, read by the physical key since shift changes the character.
+  // no control or option; like the other command keys it works from a typing
+  // box too. back is -1, forward 1
+  {
+    action: "cardTrail", mini: false,
+    match: e => e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
+      (e.code === "Comma" || e.code === "Period")
+      ? (e.code === "Comma" ? -1 : 1) : null,
+  },
   // an Escape an input method takes is its own (imeKey)
   {
     action: "escape", mini: false,

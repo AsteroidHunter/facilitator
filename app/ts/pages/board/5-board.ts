@@ -9547,6 +9547,12 @@ const boardShortcutActions: ShortcutActions = {
     e.preventDefault();
     if (!homeOpen) document.getElementById("homeico")!.click();
   },
+  // command+shift+comma and period: back and forward through the cards shown.
+  // cancelled so the key types nothing; with no step to go to it does nothing
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
+  },
   // the first Escape leaves the composer, or any field; the next one unselects
   // the card, which stays on screen browsed. a key something else answered
   // first, a menu, a picture or the settings page, never gets this far, and
