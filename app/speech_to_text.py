@@ -164,7 +164,12 @@ class Stream:
 CARTESIA_URL = "https://api.cartesia.ai"    # FACILITATOR_SPEECH_CARTESIA_URL replaces it; only tests set it
 CARTESIA_VERSION = "2026-08-14"
 CARTESIA_MODEL = "ink-2"
-CARTESIA_TURN_END_MS = 640      # the least pause Cartesia allows before it ends a phrase
+# the pause, in milliseconds, after which Cartesia ends a phrase. Each phrase
+# comes back finished, with its own capital and full stop, so its least, 640,
+# cut sentences up at every short pause; about 2 seconds keeps a sentence
+# whole. Cartesia allows 640 to 11200 and defaults to 5600. A release does
+# not wait out the pause: the close command flushes the phrase being heard.
+CARTESIA_TURN_END_MS = 2000
 CARTESIA_CHECK_SECONDS = 10     # the life of the access token the key check mints
 
 
