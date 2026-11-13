@@ -10,5 +10,7 @@
   <string>The board's folder picker lists the folders in your Documents folder when you open it there.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>The board's folder picker lists the folders in your Downloads folder when you open it there, and the token chart's picture is saved there.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Hold the space bar or the paperclip to talk into a reply box.</string>
 </dict>
 </plist>

@@ -197,16 +197,46 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   assert.ok(parseCommand('{"do": "find"}').error);
 });
 
-test("the permission allowlist: two permissions, the board's origin only", () => {
+test("the permission allowlist: clipboard write, full screen and the microphone, the board's origin only", () => {
   assert.equal(allowed("clipboard-sanitized-write", O + "/", O), true);
   assert.equal(allowed("fullscreen", O + "/page", O), true);
   assert.equal(allowed("notifications", O + "/", O), false);
-  assert.equal(allowed("media", O + "/", O), false);
+  assert.equal(allowed("media", O + "/", O), false, "a media request that names no kind is refused");
   assert.equal(allowed("clipboard-read", O + "/", O), false);
   assert.equal(allowed("clipboard-sanitized-write", "https://accounts.spotify.com/", O), false);
   // a website in a magic box frame asks as itself, and is refused
   assert.equal(allowed("clipboard-sanitized-write", "https://example.com/", O), false);
   assert.equal(allowed("fullscreen", "not a url", O), false);
+});
+
+test("the microphone is allowed for the board's page, and the camera and other sites stay refused", () => {
+  assert.equal(allowed("media", O + "/", O, ["audio"]), true);
+  assert.equal(allowed("media", O + "/", O, ["video"]), false);
+  assert.equal(allowed("media", O + "/", O, ["audio", "video"]), false);
+  assert.equal(allowed("media", O + "/", O, []), false);
+  assert.equal(allowed("media", "https://example.com/", O, ["audio"]), false);
+  assert.equal(allowed("media", O + "/", null, ["audio"]), false);
+  const ses: FakeSession = { setPermissionRequestHandler: fn => { ses.request = fn; }, setPermissionCheckHandler: fn => { ses.check = fn; } };
+  installPermissions(ses as unknown as Electron.Session, () => O);
+  const answers: boolean[] = [];
+  const ask = (url: string, mediaTypes?: string[]) =>
+    ses.request!(null, "media", ok => answers.push(ok), { requestingUrl: url, mediaTypes });
+  ask(O + "/", ["audio"]);
+  ask(O + "/", ["video"]);
+  ask(O + "/", ["audio", "video"]);
+  ask(O + "/");
+  ask("https://example.com/", ["audio"]);
+  assert.deepEqual(answers, [true, false, false, false, false]);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "audio" }), true);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "video" }), false);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "unknown" }), false);
+  assert.equal(ses.check!(null, "media", O), false);
+  assert.equal(ses.check!(null, "media", "https://example.com", { mediaType: "audio" }), false);
+  // the other permissions are as before
+  assert.equal(ses.check!(null, "clipboard-sanitized-write", O), true);
+  assert.equal(ses.check!(null, "fullscreen", O), true);
+  assert.equal(ses.check!(null, "geolocation", O), false);
+  assert.equal(ses.check!(null, "clipboard-sanitized-write", "https://example.com"), false);
 });
 
 test("the permissions and the routing follow the board's address when the board moves", () => {

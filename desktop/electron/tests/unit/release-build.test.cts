@@ -61,11 +61,21 @@ test("build.mjs takes every name and app ID from the table", () => {
   assert.match(build, /from "\.\/kinds\.mjs"/);
 });
 
-test("the release is signed with allow-jit and Apple Events alone, never get-task-allow", () => {
+test("the release is signed with allow-jit, Apple Events and the microphone alone, never get-task-allow", () => {
   const plist = fs.readFileSync(path.join(SCRIPTS, "entitlements.plist"), "utf8");
   const keys = [...plist.matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map(match => match[1]).sort();
-  assert.deepEqual(keys, ["com.apple.security.automation.apple-events", "com.apple.security.cs.allow-jit"]);
+  assert.deepEqual(keys, ["com.apple.security.automation.apple-events", "com.apple.security.cs.allow-jit",
+                          "com.apple.security.device.audio-input"]);
   assert.doesNotMatch(plist.replace(/<!--[\s\S]*?-->/g, ""), /get-task-allow|disable-library-validation/);
+});
+
+test("the app's Info.plist text names the microphone, and the build checks for it", () => {
+  const info = fs.readFileSync(path.join(SCRIPTS, "Info.extra.plist"), "utf8");
+  assert.match(info, /<key>NSMicrophoneUsageDescription<\/key>\s*<string>Hold the space bar or the paperclip to talk into a reply box\.<\/string>/);
+  const build = fs.readFileSync(path.join(SCRIPTS, "build.mjs"), "utf8");
+  assert.match(build, /const USAGE_KEYS = \[[^\]]*"NSMicrophoneUsageDescription"/);
+  const release = fs.readFileSync(path.join(SCRIPTS, "release.mjs"), "utf8");
+  assert.match(release, /entitlementKeys\(fs\.readFileSync\(ENTITLEMENTS/, "the release checks read the wanted keys from the plist");
 });
 
 test("only a Developer ID signature counts as the real one; the stand-in carries the one exception", async () => {
