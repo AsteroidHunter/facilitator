@@ -6316,7 +6316,7 @@ function typingDots(){
 // the desktop's: the symbol, a space, the card's word, a space and an ellipsis, and
 // nothing after it. the word stands still; only the symbol moves
 function typingWordSign(id){
-  const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0, stillMotion()));
+  const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
   sign.appendChild(sym);
   sign.appendChild(document.createTextNode(" " + typingWordFor(id) + " …"));
   typingTurning.set(sym, performance.now());
@@ -6346,32 +6346,25 @@ function typingWordFor(id){
 }
 // the desktop's symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
 // eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
-// never as an emoji; for a reader who asked for less motion, a still ●. ms is the
-// time since the sign came
+// never as an emoji. ms is the time since the sign came
 const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
 const TYPING_ROUND_MS = 2000;
-function typingFrame(ms, still){
-  if (still) return "●";
+function typingFrame(ms){
   const m = (1 - Math.cos(2 * Math.PI * ms / TYPING_ROUND_MS)) / 2;
   return TYPING_FRAMES[Math.round(m * (TYPING_FRAMES.length - 1))] + "\uFE0E";
 }
 // the symbols on the page, each with the time its sign came, turned on every frame
 // while any stands, and written only when the frame changes; a symbol whose sign
-// has gone is let go. the reader's motion setting is read on every frame, so a
-// change of it takes at once
+// has gone is let go
 const typingTurning = new Map();
 let typingAsked = 0;
-let typingCalm;
 function typingTurn(){
   if (typingAsked || !typingTurning.size) return;
   typingAsked = requestAnimationFrame(now => {
     typingAsked = 0;
-    if (typingCalm === undefined)
-      typingCalm = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-    const still = !!typingCalm && typingCalm.matches;
     for (const [sym, from] of typingTurning){
       if (!sym.isConnected){ typingTurning.delete(sym); continue; }
-      const glyph = typingFrame(now - from, still);
+      const glyph = typingFrame(now - from);
       if (sym.textContent !== glyph) sym.textContent = glyph;
     }
     typingTurn();

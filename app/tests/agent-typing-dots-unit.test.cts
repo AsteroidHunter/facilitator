@@ -290,20 +290,19 @@ test("one word an answer: kept through a pause in the words and on the card's ot
   } finally { pageMath.random = random; kind("dots"); }
 });
 
-test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word never written again, and a still ● for less motion", () => {
+test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word never written again, whatever the reader's motion setting", () => {
   // the turn itself, eased as the mock draws it: frame k of the six at (1 - cos(2πt/2s)) / 2
   const round = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000];
   const want = (t: number) => SYMBOLS[Math.round((1 - Math.cos(2 * Math.PI * t / 2000)) / 2 * 5)] + "\uFE0E";
-  for (const t of round) assert.equal(typingFrame(t, false), want(t), "at " + t + " ms");
-  assert.equal(typingFrame(0, false), "·\uFE0E");
-  assert.equal(typingFrame(1000, false), "✽\uFE0E");
+  for (const t of round) assert.equal(typingFrame(t), want(t), "at " + t + " ms");
+  assert.equal(typingFrame(0), "·\uFE0E");
+  assert.equal(typingFrame(1000), "✽\uFE0E");
   const order: string[] = [];
   for (let t = 0; t <= 2000; t += 10){
-    const glyph = typingFrame(t, false)[0];
+    const glyph = typingFrame(t)[0];
     if (order[order.length - 1] !== glyph) order.push(glyph);
   }
   assert.deepEqual(order, ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]);
-  assert.equal(typingFrame(700, true), "●");
 
   // on the page: the frames write the symbol and leave the words alone
   kind("word");
@@ -322,12 +321,14 @@ test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word 
     }
     assert.ok(new Set(shown).size >= 6, "the symbol did not turn: " + [...new Set(shown)].join(" "));
     assert.equal(frames.length, 1, "more than one frame asked for at a time");
-    // less motion, read on the next frame: a still dot
+    // less motion changes nothing: the symbol keeps turning
     calm.matches = true;
-    frame(13000);
-    assert.equal(sym.textContent, "●");
-    frame(13500);
-    assert.equal(sym.textContent, "●");
+    const calmShown: string[] = [];
+    for (let t = 3000; t <= 5000; t += 50){
+      frame(10000 + t);
+      calmShown.push(sym.textContent);
+    }
+    assert.ok(new Set(calmShown).size >= 6 && !calmShown.includes("●"), "the symbol stopped for less motion: " + [...new Set(calmShown)].join(" "));
     calm.matches = false;
     // the sign gone, the frames stop
     sentTyping(el, false, "t1");
@@ -336,13 +337,13 @@ test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word 
   } finally { calm.matches = false; kind("dots"); }
 });
 
-test("a reader who asked for less motion sees the desktop's symbol come as a still ●", () => {
+test("a reader who asked for less motion sees the desktop's symbol come as the first of its turn", () => {
   kind("word");
   calm.matches = true;
   try {
     const el = card("m1");
     sentTyping(el, true, "s1");
-    assert.equal(el.sentSign.children[0].textContent, "●");
+    assert.equal(el.sentSign.children[0].textContent, "·\uFE0E");
   } finally { calm.matches = false; kind("dots"); }
 });
 
@@ -446,15 +447,14 @@ test("no glimmer on the word: the desktop's sign has no animation, sweep or grad
   assert.doesNotMatch(turn, /style|color|childNodes|lastChild/);
 });
 
-test("the dots are the card's own quiet ink, blink in a wave, and stand still for less motion", () => {
+test("the dots are the card's own quiet ink, and blink in a wave for every reader", () => {
   const dot = rule(".sentdots > span", AGENT);
   assert.match(dot, /background:var\(--sub\)/);
   assert.match(dot, /animation:sentdots 1\.2s infinite both/);
   assert.match(AGENT, /\.sentdots > span:nth-child\(2\)\{animation-delay:\.2s\}/);
   assert.match(AGENT, /\.sentdots > span:nth-child\(3\)\{animation-delay:\.4s\}/);
   assert.match(AGENT, /@keyframes sentdots\{/);
-  const still = AGENT.slice(AGENT.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.match(still.slice(0, still.indexOf("\n}")), /\.sentdots > span\{animation:none/);
+  assert.doesNotMatch(AGENT.slice(AGENT.indexOf(".sentdots, .sentsign{"), AGENT.indexOf(".sentsign > .sym")), /prefers-reduced-motion/);
   assert.doesNotMatch(AGENT, /#432BFF|purple|violet/i);
 });
 

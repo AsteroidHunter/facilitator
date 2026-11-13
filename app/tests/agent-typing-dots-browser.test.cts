@@ -27,8 +27,8 @@
 //             it bring none back, nor does a word under that claim coming late,
 //             once the card is claimed again
 //   gap       with no word more, it goes a short while after the last one
-//   motion    a reader who asked for less motion has the dots stand still and
-//             the symbol stand as a still ●
+//   motion    one style for every reader: with less motion asked for, the dots
+//             still blink and the symbol still turns
 //
 // The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
@@ -334,13 +334,14 @@ test("the dots on the Mac board and the phone, from the first word to the reply"
       await settle(400);
       const at = await seat(page, id);
       standing(at, name + " with less motion", page === mac.page);
-      assert.equal(at.dots.animation, "none", name + ": the sign moves for a reader who asked for less motion");
+      if (page === phone.page) assert.equal(at.dots.animation, "sentdots", name + ": the dots blink for a reader who asked for less motion");
     }
-    for (let i = 0; i < 6; i++){
-      assert.equal(await mac.page.evaluate(() => document.querySelector(".sentsign .sym")!.textContent), "●",
-                   "the symbol turns for a reader who asked for less motion");
+    const seen = new Set<string>();
+    for (let i = 0; i < 30; i++){
+      seen.add(await mac.page.evaluate(() => document.querySelector(".sentsign .sym")!.textContent!));
       await settle(120);
     }
+    assert.ok(seen.size >= 3 && !seen.has("●"), "the symbol turns for a reader who asked for less motion: " + [...seen].join(" "));
     await stop();
     stop = null;
     assert.equal((await call("agent", "POST", "/reply?box=" + id, "Done.")).status, 200);
