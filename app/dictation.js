@@ -749,7 +749,11 @@
   // before it is kept (POST /speech/key); the field is emptied whatever the
   // answer, and the key is never shown back: the item says only whether one is
   // kept (GET /speech), with a way to take it away. A key the provider refused
-  // after it was kept is said so, and a new one can be added over it.
+  // after it was kept is said so, and a new one can be added over it. The
+  // field is a password field on both pages, so the key is hidden as it is
+  // typed and the system treats its typing as a password's; the Mac's block
+  // caret takes only text and search fields (trackable, in the board page), so
+  // this field keeps the system's own caret.
   function settings(parts, options) {
     const ask = options && options.fetch ? options.fetch : (url, init) => fetch(url, init);
     const W = SETTINGS_WORDS;

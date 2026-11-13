@@ -941,6 +941,8 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
     assert.match(item, /<span>Speech to text<\/span>/);
     assert.match(item, /Hold the space bar, or hold the paperclip, to talk into a reply box\. Your voice goes through your Mac to Cartesia\./);
     assert.match(item, /placeholder="Cartesia API key"/);
+    // the key is hidden as it is typed, and kept from the password managers
+    assert.match(item, /<input type="password" id="setspeechkey" [^>]*autocomplete="off"[^>]*data-1p-ignore/);
     assert.match(item, />Add key<\/button>/);
     assert.match(page, /id="setspeechremove" class="sp-btn" hidden>Remove<\/button>/);
     // the item sits in the Editor section
