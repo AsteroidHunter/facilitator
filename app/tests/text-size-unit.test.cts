@@ -379,7 +379,7 @@ test("both pages carry the one Text size row in Appearance, call the one start, 
     const group = page.slice(page.indexOf('<div data-section="appearance"'), page.indexOf('<div data-section="editor"'));
     assert.match(group, rowOfPage, `${name}'s Appearance does not hold the row`);
   }
-  for (const [name, file] of [["the Mac board", "ts/pages/board/4-board.ts"], ["the phone", "ts/pages/phone/6-phone.ts"]] as const)
+  for (const [name, file] of [["the Mac board", "ts/pages/board/5-board.ts"], ["the phone", "ts/pages/phone/6-phone.ts"]] as const)
     assert.equal(read(file).match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\)\);/g)?.length, 1, `${name} does not start it once`);
   // the phone's drawer leaves a press that begins on the circles to them, and no longer asks for a range input
   assert.match(read("ts/pages/phone/6-phone.ts"), /if \(target\?\.closest\?\.\("\.textsize"\)\)\{ panel = null; return; \}/);

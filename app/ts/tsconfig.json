@@ -5,6 +5,7 @@
     { "path": "./shared" },
     { "path": "./workers/board" },
     { "path": "./workers/board-line" },
+    { "path": "./workers/dictation" },
     { "path": "./workers/phone" },
     { "path": "./pages/gate" },
     { "path": "./pages/page" },

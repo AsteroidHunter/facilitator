@@ -659,11 +659,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
-    // the three dots under the reader's last message while the card's agent is
-    // writing words for it, where the desktop shows its word (sentTyping in
-    // card-logic.js), drawn first, so an answer that has landed has taken them
-    // away before its page turns
-    sentTyping(el, agentTypingOn(state, b), b.id);
+    // the sign under the reader's last message while the card's agent is writing
+    // words for it, a turning symbol and a word, as on the desktop and with the
+    // same word for the same answer (sentTyping in card-logic.js), drawn first, so
+    // an answer that has landed leaves it standing for its page turn
+    sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
     // anything of the new one is drawn, and turnGo below glides it. while it
@@ -4285,6 +4285,7 @@ async function readBoard(){
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
       versionSeen(data.version);
+      speechWatch(data);
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -4369,9 +4370,9 @@ async function readBoard(){
           // agent moved. its ages move with the clock alone (LIST_TICK_MS)
           if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
           // and which card each lane's agent is writing on moves without one too:
-          // the dots on the cards that are built are drawn again when it moved
+          // the sign on the cards that are built is drawn again when it moved
           if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
-            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b.id);
+            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b);
           // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();
@@ -5431,6 +5432,11 @@ const phoneShortcutActions: ShortcutActions = {
     e.preventDefault();
     house.click();
   },
+  // command+shift+comma and period: back and forward through the cards shown
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
+  },
   tab(e, shortcut){
     if (!lastState || (homeOpen && menuOut())) return;
     const ow = barOwners(lastState)[shortcut.value];
@@ -5735,6 +5741,56 @@ function keyBytes(b64url: string){
   const pad = "=".repeat((4 - b64url.length % 4) % 4);
   const raw = atob((b64url + pad).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(raw, ch => ch.charCodeAt(0));
+}
+// ---- speech to text ---------------------------------------------------------------
+// holding the reply box's paperclip, or the space bar of a keyboard paired with the
+// phone while the on-screen keyboard is down, talks into the box (dictation.js). it is
+// armed by the board's reading alone (speechWatch): while the reading says no speech to
+// text key is kept, none of its listeners is on the page, and the paperclip and the space
+// bar do exactly what they did before. a hold switches the phone's sound to record as
+// well as play, and every end of it puts the sound back to playback, the setting the
+// box sounds play through in silent mode. a line it has for the person goes in the
+// page's one-line toast (toastNote)
+const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "phone",
+  // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
+  // with the on-screen keyboard up is that keyboard's, which moves the caret with it
+  focusedBox: () => {
+    if (document.body.classList.contains("kb")) return null;
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // the paperclip's own press rules hold: a press that comes while the last picker is
+  // still being taken down, or while the card's name is being typed, stays as it is
+  clipBox: clip => {
+    if (pickPhase === "closing") return null;
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  },
+  shown: () => shownId,
+  note: (to, text) => toastNote(text),
+  beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+}) : null;
+function speechWatch(data: PhoneState){
+  if (phoneDictation) phoneDictation.setOn(!!data.speech);
+}
+// Editor, Speech to text: the key the board keeps for the provider, which this phone
+// never sees (Dictation.settings in dictation.js). Read from the board when the page
+// starts and again when its section is opened; a key added or taken away arms or
+// disarms the holds at the board's next reading, which is asked for at once
+{
+  const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById<HTMLInputElement>("setspeechkey")!,
+    add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
+    remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    note: document.getElementById("setspeechnote")!,
+  }, { changed: () => { poll(); } }) : null;
+  if (item){
+    document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());
+    item.read();
+  }
 }
 // the composer's typed formatting, the one choice this page holds that the
 // board's own settings hold too. the mark writes straight through to it

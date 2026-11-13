@@ -2285,9 +2285,6 @@ function statusOf(b: BoardBox){
 // waited for a merge of the waiting bubbles is shown by asking the board again
 answeredRoomChanged = snapCard;
 turnAgain = () => poll();
-// while a card's agent writes, this page's sign under the newest message is a turning
-// symbol and a word, as "✻ Drafting …", where the phone keeps its three dots
-typingSign = "word";
 
 // the chevron the top-bar history buttons draw, the phone page's same path and
 // dimensions
@@ -3540,9 +3537,9 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     if (!el) continue;
     const rawReply = replyFull(b);
     // the sign under the reader's last message while the card's agent is writing
-    // words for it, a turning symbol and a word here (sentTyping in card-logic.js),
-    // drawn first, so an answer that has landed has taken it away before its page turns
-    sentTyping(el, agentTypingOn(state, b), b.id);
+    // words for it, a turning symbol and a word (sentTyping in card-logic.js), drawn
+    // first, so an answer that has landed leaves it standing for its page turn
+    sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page (card-logic.js): the sheet
     // over the page the reader was on is laid here, before anything of the new
     // one is drawn, and turnGo below glides it once the new page stands under
@@ -8255,7 +8252,7 @@ function renderMiniCards(state: BoardReading){
     // as the large card's does, and a card built just now has nothing to turn from
     const shortReply = replyShort(b);
     // the sign while the card's agent writes, drawn before a page turn, as on the large card
-    sentTyping(el, agentTypingOn(state, b), b.id);
+    sentTyping(el, agentTypingOn(state, b), b);
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;
@@ -9295,6 +9292,9 @@ async function poll(timed = false){
     try { updateWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { speechWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9311,6 +9311,10 @@ async function poll(timed = false){
   // and whether the update's pop-up, or its progress, goes up, on its own try
   // for the same reason
   try { updateWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether speech to text is armed, on its own try for the same reason
+  try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -9557,6 +9561,12 @@ const boardShortcutActions: ShortcutActions = {
   home(e){
     e.preventDefault();
     if (!homeOpen) document.getElementById("homeico")!.click();
+  },
+  // command+shift+comma and period: back and forward through the cards shown.
+  // cancelled so the key types nothing; with no step to go to it does nothing
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
   },
   // the first Escape leaves the composer, or any field; the next one unselects
   // the card, which stays on screen browsed. a key something else answered
@@ -10479,6 +10489,51 @@ function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
 }
 
+// ---- speech to text --------------------------------------------------------
+// holding the space bar in a card's reply box, or holding the card's
+// paperclip, talks into the box (dictation.js), on the large card in either
+// layout and on the small card of magic box 2, which has a reply box and no
+// paperclip. it is armed by the board's reading alone (speechWatch): while the
+// reading says no speech to text key is kept, none of its listeners is on the
+// page, and the space bar and the paperclip do exactly what they did before. a
+// line it has for the person stands for a few seconds in the large card's own
+// note line, where a tap the board refused is said (flagNote, in
+// card-logic.js); the small card has no note line, so its line goes in the
+// bar's note (projNote)
+const SPEECH_NOTE_MS = 6000;
+// the small card's reply box a hold listens into, or null for the large card's
+const miniTarget = (to: DictationTarget) => {
+  const mini = miniEls[to.box];
+  return mini && mini.ta === to.ta ? mini : null;
+};
+const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "mac",
+  focusedBox: () => {
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    for (const [id, el] of Object.entries(miniEls)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // while the card's name is being typed the paperclip is left as it is
+  clipBox: clip => {
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  },
+  // the card on show where the reply box is: the small card walks its own
+  shown: to => (miniTarget(to) ? miniId : shownId),
+  note: (to, text) => {
+    if (miniTarget(to)) { projNote(text); return; }
+    flagNote(to.box, text);
+    setTimeout(() => {
+      const note = els[to.box] && els[to.box].metaNote;
+      if (note && note.textContent === text) flagNote(to.box, "");
+    }, SPEECH_NOTE_MS);
+  },
+}) : null;
+function speechWatch(state: BoardReading){
+  if (dictation) dictation.setOn(!!state.speech);
+}
+
 // ---- settings --------------------------------------------------------------
 // the board's own choices for this browser, on one page over the whole window,
 // opened by the mark on the bar. the page itself is the shared one in
@@ -10522,6 +10577,16 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // Editor, Speech to text: the key the board keeps for the provider, which this
+  // page never sees (Dictation.settings in dictation.js), read from the board
+  // each time the page opens. a key added or taken away arms or disarms the
+  // holds at the board's next reading, which is asked for at once
+  const speechItem = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById<HTMLInputElement>("setspeechkey")!,
+    add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
+    remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    note: document.getElementById("setspeechnote")!,
+  }, { changed: () => poll() }) : null;
   // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
   // list is the board's (GET /agent-models), read when the page loads and again
@@ -10679,6 +10744,7 @@ function updateWatch(state: BoardReading){
       showHandoff();
       readProfile();
       readBin();
+      if (speechItem) speechItem.read();
     },
     onClose(){
       model.close();

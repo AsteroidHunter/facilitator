@@ -108,7 +108,8 @@ const PYTHON_IMPORTS = ["uvicorn", "starlette", "anyio", "cryptography.hazmat.pr
 // and the board's folder picker listing the person's protected folders (the server
 // the app starts asks in the app's name)
 const USAGE_KEYS = ["NSAppleEventsUsageDescription", "NSDesktopFolderUsageDescription",
-                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription"];
+                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
+                    "NSMicrophoneUsageDescription"];
 const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnvironmentVariable",
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];

@@ -46,10 +46,6 @@ let turnAgain = null;
 // first); until it does, and wherever it is not set, they are listed oldest
 // turn first
 let waitNewestFirst = () => false;
-// typingSign: the sign a card shows under the reader's newest message while its
-// agent writes (sentTyping): "dots", three dots, or "word", a turning symbol, a
-// word and an ellipsis. the desktop shows the word; the phone keeps the dots
-let typingSign = "dots";
 
 // Browser defaults shared by the Mac board and the phone document. Install in
 // the head, before fields, drawers or other handlers can stop an event.
@@ -1076,6 +1072,17 @@ const CARD_SHORTCUT_DEFINITIONS = [
     action: "home", mini: false,
     match: e => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing &&
       e.code === "Digit0" ? true : null,
+  },
+  // command+shift+comma steps back through the cards this window has shown and
+  // command+shift+period steps forward (cardTrailBack, cardTrailForward): the
+  // arrows' < and >, read by the physical key since shift changes the character.
+  // no control or option; like the other command keys it works from a typing
+  // box too. back is -1, forward 1
+  {
+    action: "cardTrail", mini: false,
+    match: e => e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
+      (e.code === "Comma" || e.code === "Period")
+      ? (e.code === "Comma" ? -1 : 1) : null,
   },
   // an Escape an input method takes is its own (imeKey)
   {
@@ -6071,9 +6078,13 @@ function syncSent(el, batch, arrive){
   if (!el || !el.sentwrap) return;
   const shown = (batch || []).concat(el.sentHeld || []).filter(m => !ANSWERED_BLANK.test(answeredText(m)));
   if (!shown.length){ dropSent(el); return; }
-  // a pass bringing the same again touches no dom
+  // a pass bringing the same again touches no dom, but for the agent's sign when the
+  // answer it stood for has landed over these same bubbles (sentTyping)
   const key = sentKeyOf(shown);
-  if (el.sent && el.sentKey === key) return;
+  if (el.sent && el.sentKey === key){
+    if (el.signAnswered) sentTypingDraw(el);
+    return;
+  }
   el.sentKey = key;
   const room = el.sentRoom || null;
   const own = arrive ? (batch || []).filter(m => !ANSWERED_BLANK.test(answeredText(m))).at(-1) || null : null;
@@ -6248,9 +6259,7 @@ function dropSent(el){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
-  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
-  // the reader's messages answered: the card's next answer takes a new word
-  if (el.typingId != null) typingWords.delete(el.typingId);
+  signGone(el);
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
@@ -6263,70 +6272,156 @@ function dropSent(el){
 // while the card's agent is writing words for it (the board's agentTyping names the
 // card: the words of the agent's message are coming in through the operator), a sign
 // stands under the reader's last message, the newest bubble at the foot, as a
-// messaging app shows the other side typing (typingSign): on the phone three dots
-// with no bubble round them, on the desktop a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
-// back, a word and an ellipsis, as "✻ Drafting …". it stands in a row of its own
-// under that bubble, a little in from the seat's left (card-tokens.css), so the
-// bubbles move up by that row when it comes and back down when it goes: no message
-// is covered, the answer does not scroll, and the row the reader types in keeps its
-// size and its place. a message sent while it shows is seated above it (syncSent
-// puts every new bubble in before it), so it stays under whatever the reader sends,
-// and it goes with the last bubble when the answer lands. it comes and goes at once,
-// with no motion but its own. a card with nothing of the reader's at its foot has no
-// message for it to stand under, and shows none. on is the page's last reading, id
-// the card's
+// messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
+// back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
+// phone. it stands in a row of its own under that bubble, a little in from the seat's
+// left (card-tokens.css, and the phone's own measures in m.html), so the bubbles move
+// up by that row when it comes: no message is covered, the answer does not scroll,
+// and the row the reader types in keeps its size and its place. a message sent while
+// it shows is seated above it (syncSent puts every new bubble in before it), so it
+// stays under whatever the reader sends. a card with nothing of the reader's at its
+// foot has no message for it to stand under, and shows none.
+// it comes with the agent's first words and stays until the answer it stands for
+// lands, for as long as the lane holds the card (the reading's writing), through any
+// pause in the words, so the message over it does not go back down between the last
+// word and the answer. the answer landing on the card on show turns the page with the
+// sign still standing (turnSheet pictures it), so the message over it only rises and
+// the new answer comes up in the room the sign held; the sign goes with the bubbles it
+// stood under. the lane letting the card go with no answer, or an answer that leaves
+// bubbles standing, takes it away from under the bubbles still there.
+// it comes and goes gently (signMove): its row opens from nothing as it fades in, so
+// the bubbles over it glide up as they do to make room for a new message, and closes
+// the same way as it fades out. on is the page's last reading, b the card as that
+// reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
   return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
 }
-function sentTyping(el, on, id){
+function sentTyping(el, on, b){
   if (!el) return;
+  const answer = typingAnswer(b);
+  // the answer the sign stood for has landed, under a name of its own. the sign stands
+  // as it is for the pass that draws the new page, so the page turn carries it up with
+  // the message over it, and the seat's draw in that pass lets it go (syncSent). words
+  // for the next answer already, on a page that missed the reading between them, give
+  // it that answer's word where it stands
+  if (el.sentSign && el.typingFor !== answer) el.signAnswered = true;
   el.agentTyping = on;
-  el.typingId = id;
-  sentTypingDraw(el);
+  el.agentHolds = !!b.writing;
+  el.typingFor = answer;
+  if (el.signAnswered && on && el.sentSign){
+    el.signAnswered = false;
+    el.sentSign.replaceChildren(...typingWordSign(answer).childNodes);
+  }
+  if (!el.signAnswered) sentTypingDraw(el);
 }
-// the sign as the card stands now: under the newest bubble while the agent writes and
-// a bubble stands, else gone. a sign already standing last in the seat is not touched,
-// so its motion runs on through a send
+// the answer a card's agent is writing: the one after the card's last reply, named by
+// the card and that reply's own name (replyId, which the board makes once for the life
+// of the board and gives the desktop and the phone alike). a card with no reply yet
+// names its first
+function typingAnswer(b){
+  return b.id + " " + (b.replyId || "");
+}
+// the sign as the card stands now: under the newest bubble from the agent's first words
+// while the lane holds the card for the same answer and a bubble stands, else gone. a
+// sign already standing last in the seat is not touched, so its motion runs on through
+// a send
 function sentTypingDraw(el){
   const seat = el.sentwrap;
   let sign = el.sentSign || null;
-  if (!seat || !el.agentTyping || !sentPanels(el).length){
-    if (sign){ sign.remove(); el.sentSign = null; }
+  // no bubble left to stand under: it goes with them
+  if (!seat || !sentPanels(el).length){
+    if (sign) signGone(el);
+    return;
+  }
+  if (!el.agentTyping && !(sign && !el.signAnswered && el.agentHolds)){
+    // under bubbles still standing it closes as it fades out, once a page turning
+    // over them has landed (turnEnd draws it again)
+    if (sign && !el.turning) signMove(el, false);
     return;
   }
   if (!sign){
-    sign = el.sentSign = typingSign === "word" ? typingWordSign(el.typingId || "") : typingDots();
+    sign = el.sentSign = typingWordSign(el.typingFor || "");
     sign.setAttribute("aria-hidden", "true");
-  }
+    seat.appendChild(sign);
+    signMove(el, true);
+  } else if (el.signRun && !el.signRun.open) signMove(el, true);   // words again as it went
   if (seat.lastElementChild !== sign) seat.appendChild(sign);
   typingTurn();
+}
+// the sign coming (open) or going. its row opens from nothing to the height the sheet
+// gives it, the room over and under it with it, as the sign fades in, on the glide the
+// bubbles standing make room for a new message on (SENT_GLIDE_MS, SENT_GLIDE_EASE), so
+// the bubbles over it rise as they do then. going, it closes the same way as it fades
+// out, and leaves the seat once it is shut. a sign turned back part way sets off from
+// where it stands, for the part of the glide that is left. the row cuts what does not
+// fit in it yet, so no part of the sign stands over a bubble's word or the typing row.
+// a reader who asked for no motion, or a seat not on screen, has it come or go at once,
+// and the clock ends it rather than the animation, so a page that draws no frames is
+// not left holding it
+const SIGN_SHUT = { height:"0px", marginTop:"0px", marginBottom:"0px", opacity:"0" };
+function signMove(el, open){
+  const sign = el.sentSign, was = el.signRun || null;
+  if (was && was.open === open) return;
+  const moves = !stillMotion() && typeof sign.animate === "function" && sentMotionVisible(el.sentwrap);
+  const from = moves && was ? signRow(sign) : open ? SIGN_SHUT : null;
+  if (was) signStop(el);
+  if (!moves){
+    if (!open) signGone(el);
+    return;
+  }
+  const whole = signRow(sign), start = from || whole, to = open ? whole : SIGN_SHUT;
+  const length = SENT_GLIDE_MS * Math.min(1, Math.abs(signDepth(to) - signDepth(start)) / (signDepth(whole) || 1));
+  const motion = sign.animate([{ ...start, clipPath:"inset(0px)" }, { ...to, clipPath:"inset(0px)" }],
+    { duration:length, easing:SENT_GLIDE_EASE, fill:"forwards" });
+  const run = el.signRun = { open, motion, timer:setTimeout(() => {
+    if (el.signRun !== run) return;
+    signStop(el);
+    if (!open) signGone(el);
+  }, length + 60) };
+}
+// the sign's row as it stands, part way through a motion or not, and how deep it is
+function signRow(sign){
+  const look = getComputedStyle(sign);
+  return { height:look.height, marginTop:look.marginTop, marginBottom:look.marginBottom, opacity:look.opacity };
+}
+function signDepth(row){
+  return (parseFloat(row.height) || 0) + (parseFloat(row.marginTop) || 0) + (parseFloat(row.marginBottom) || 0);
+}
+// the motion stopped where it is, the sign standing as the sheet sets it
+function signStop(el){
+  const run = el.signRun;
+  if (!run) return;
+  el.signRun = null;
+  clearTimeout(run.timer);
+  run.motion.cancel();
+}
+function signGone(el){
+  signStop(el);
+  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  el.signAnswered = false;
 }
 // the sign when it stands in the card's seat, which a new bubble is put in before
 function sentSignIn(el){
   const sign = el.sentSign;
   return sign && sign.parentNode === el.sentwrap ? sign : null;
 }
-// the phone's: three dots, blinking in a wave (card-tokens.css)
-function typingDots(){
-  const dots = h("div", "sentdots");
-  for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
-  return dots;
-}
-// the desktop's: the symbol, a space, the card's word, a space and an ellipsis, and
+// the sign: the symbol, a space, the answer's word, a space and an ellipsis, and
 // nothing after it. the word stands still; only the symbol moves
-function typingWordSign(id){
+function typingWordSign(answer){
   const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
   sign.appendChild(sym);
-  sign.appendChild(document.createTextNode(" " + typingWordFor(id) + " …"));
+  sign.appendChild(document.createTextNode(" " + typingWordFor(answer) + " …"));
   typingTurning.set(sym, performance.now());
   return sign;
 }
-// the desktop's words, Facilitator's own. a card's sign takes one at random when it
-// first comes for an answer and keeps it, through any pause in the agent's words,
-// until that answer lands and the reader's waiting messages leave the card
-// (dropSent), so one answer has one word and the next takes a new one. they are
-// kept by card, so a card's large face and its small one show the same word
+// the words, Facilitator's own. an answer's word is worked out from the answer's name
+// alone (typingAnswer), with no chance in it, so every page that draws its sign shows
+// the same one: the desktop's large face of the card and its small one, and the
+// phone. it holds through any pause in the agent's words, and the next answer, under a
+// name of its own, takes its own pick. the name's letters are mixed one by one
+// (FNV-1a, in 32 bits), and the mix divided by the number of words leaves the place
+// of the one it picks
 const TYPING_WORDS = [
   "Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
   "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating",
@@ -6335,16 +6430,12 @@ const TYPING_WORDS = [
   "Masterminding", "Conducting", "Grokking", "Spitballing", "Whiteboarding", "Scaffolding",
   "Scribbling", "Grasping", "Nine-braining", "Stage-managing",
 ];
-const typingWords = new Map();
-function typingWordFor(id){
-  let word = typingWords.get(id);
-  if (!word){
-    word = TYPING_WORDS[Math.floor(Math.random() * TYPING_WORDS.length)];
-    typingWords.set(id, word);
-  }
-  return word;
+function typingWordFor(answer){
+  let mix = 0x811c9dc5;
+  for (let i = 0; i < answer.length; i++) mix = Math.imul(mix ^ answer.charCodeAt(i), 0x01000193);
+  return TYPING_WORDS[(mix >>> 0) % TYPING_WORDS.length];
 }
-// the desktop's symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
+// the symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
 // eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
 // never as an emoji. ms is the time since the sign came
 const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
@@ -7684,16 +7775,24 @@ function turnSheet(el, turn, b){
   sheet.style.height = (foot - top) + "px";
   const page = h("div", "turnpage");
   const pictures = shown.map(node => [node, turnPicture(el, node, turn, 0)]);
+  // the agent's sign rises in the seat's picture with the message over it, as it
+  // stands: a picture carries no motion, so one part way through coming or going is
+  // pictured at that point of it (signMove)
+  const signAt = el.sentSign ? [...el.sentwrap.children].indexOf(el.sentSign) : -1;
+  const seatCopy = pictures.find(([node]) => node === el.sentwrap)?.[1];
+  if (signAt >= 0 && el.signRun && seatCopy)
+    Object.assign((seatCopy.children[signAt]).style, { ...signRow(el.sentSign), clipPath:"inset(0px)" });
   // the seat's picture holds only the bubbles that rise, and its white ends at
   // the sheet's foot, so none of it is carried up over the answer coming in
   // under them. that answer stops where an answer at rest stops over the seat,
   // its own clear air above the head of the first bubble left standing, which
   // is the line its own fade lands on as it lands, or as much of that air as
   // the seat keeps empty there, so the first frame is the page as it stood
-  // (the sheet's --turnair)
+  // (the sheet's --turnair). the agent's sign stands under those bubbles, and is
+  // left standing with them
   if (stays.length){
-    const seat = pictures.find(([node]) => node === el.sentwrap)[1], copies = [...seat.children];
-    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node)) copies[i].remove(); });
+    const seat = seatCopy, copies = [...seat.children];
+    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node) || i === signAt) copies[i].remove(); });
     seat.style.height = (foot - sr.top) + "px";
     seat.style.overflow = "hidden";
     const clear = parseFloat(getComputedStyle(el.replyview || el.reply).marginBottom) || 0;
@@ -7760,6 +7859,9 @@ function turnEnd(el){
   el.turning = null;
   clearTimeout(turn.timer);
   if (turn.sheet) turn.sheet.remove();
+  // the agent's sign the answer left standing under bubbles still waiting goes now,
+  // so they stand still for the whole glide (sentTypingDraw)
+  if (el.sentSign) sentTypingDraw(el);
 }
 
 // the print, for a new answer that has nothing to glide with: its blocks come in
