@@ -477,6 +477,8 @@
   --answ-fill:var(--bubble-fill); --answ-tag:calc(17 * var(--u));
   --answ-peek:calc(var(--answ-line) * 2); --answ-fade:var(--answ-line);
 }
+/* the room for the word is read by the dots under the newest bubble too (below) */
+.sentdots{--answ-tag:calc(17 * var(--u))}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -787,6 +789,38 @@
   .answered.arrive, .answmsg.arrive, .answered.markin::after{animation:none !important}
   .answered.markout::after, .answered.markgone::after{transition:none !important}
   .sentgoo > .sentgoo-mark.markin{animation:none !important}
+}
+
+/* ---- the agent writing ---------------------------------------------------- */
+/* three dots under the reader's last message while the card's agent is writing
+   words for it (card-logic.js: sentTyping), a messaging app's typing dots with no
+   bubble round them: three small rounds in the card's quiet ink, the mark's own
+   --sub, blinking in a wave from faint to whole, each a beat after the one before
+   and lifting a little at its height. they stand in the room the newest bubble
+   keeps under its foot for its word (--answ-tag), at the seat's left where the
+   word stands at the right, level with the word's line, and take no room of their
+   own: the margins give back exactly the room they stand in, so nothing moves when
+   they come or go. nothing can point at them or take the keys from them. a reader
+   who asked for less motion has them stand still, half way up the wave */
+.sentdots{
+  align-self:flex-start; display:flex; align-items:center; gap:calc(4 * var(--u));
+  height:calc(10.5 * 1.35 * var(--u));
+  margin:calc(3 * var(--u) - var(--answ-tag)) 0 calc(var(--answ-tag) - 3 * var(--u) - 10.5 * 1.35 * var(--u));
+  pointer-events:none;
+}
+.sentdots > span{
+  flex:none; width:calc(7 * var(--u)); height:calc(7 * var(--u)); border-radius:50%;
+  background:var(--sub); opacity:.3;
+  animation:sentdots 1.2s infinite both;
+}
+.sentdots > span:nth-child(2){animation-delay:.2s}
+.sentdots > span:nth-child(3){animation-delay:.4s}
+@keyframes sentdots{
+  0%, 80%, 100%{opacity:.3; transform:none}
+  40%{opacity:1; transform:translate3d(0, calc(-2 * var(--u)), 0)}
+}
+@media (prefers-reduced-motion: reduce){
+  .sentdots > span{animation:none; opacity:.6}
 }
 
 /* ---- the page turn and the print ----------------------------------------- */
@@ -1152,6 +1186,13 @@
   border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
+/* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
+   which stand from its left as the other fields' words do, with the % after it in the
+   sub ink. the field's room is in its own type size, so it holds where the phone sets
+   the type larger, and leaves the block caret room after the second digit */
+.sp-pane .setrow .setnum{flex:none; display:flex; align-items:center; gap:6px}
+.sp-pane .setrow .setnum .setfield{flex:none; width:calc(24px + 1.6em); font-variant-numeric:tabular-nums}
+.sp-pane .setnumunit{font:14px/1.35 var(--sans); color:var(--sub)}
 /* a choice from a list (settingsPick in card-logic.js) is that field as a button: its
    white, edge, corner, type and room, with the chosen entry's name and the page's own
    chevron (its next mark, turned down) in the sub ink, as wide as its longest name.
@@ -1173,6 +1214,25 @@
   border-radius:5px; cursor:pointer}
 .setpickitem:hover, .setpickitem:focus-visible, .setpickitem.on{
   background:color-mix(in srgb, var(--ink) 8%, transparent); outline:none}
+/* a list longer than the page scrolls (settingsPick's place), and each edge it can
+   still scroll past (data-up, data-down) fades its entries out into its white over
+   22px, the ticket list's own fade, so a cut entry reads as more to come. the fade
+   stays on the list's edge as it scrolls, inside its border, and takes no press */
+.setpicklist::before, .setpicklist::after{content:""; display:none; position:sticky; height:22px;
+  pointer-events:none}
+.setpicklist[data-up]::before{display:block; top:-4px; margin:-4px 0 -18px;
+  background:linear-gradient(to top, color-mix(in srgb, var(--card) 0%, transparent), var(--card))}
+.setpicklist[data-down]::after{display:block; bottom:-4px; margin:-18px 0 -4px;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card) 0%, transparent), var(--card))}
+/* wide, the picks of one box share one width, the longest name of any of them, so
+   their fields stand as one column: the box lays its
+   rows on two columns, the words and the fields, and a pick row takes both as its own,
+   its field filling the column with its chevron at the right */
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(0, 1fr) auto;
+  column-gap:20px}
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow) > *{grid-column:1 / -1}
+.sp-page:not([data-narrow]) .sp-box > .setrow.setpickrow{display:grid; grid-template-columns:subgrid; align-items:center}
+.sp-page:not([data-narrow]) .sp-box > .setpickrow .setpick{justify-self:stretch; justify-content:space-between}
 /* narrow (the phone's drawer, a small window): the field takes a line of its own
    under the words, the width of the box, as the feedback box does under its own */
 .sp-page[data-narrow] .setrow.setpickrow{flex-direction:column; align-items:stretch; gap:10px}

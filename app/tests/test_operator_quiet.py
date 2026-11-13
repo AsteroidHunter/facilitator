@@ -22,6 +22,9 @@ folder, never 8877) and a scripted agent that needs no model and no network
             open is recorded off and not started, and one with a turn cut off is
             brought back
   past      a new conversation for a lane keeps the ids of the old ones, ids only
+  handoff   an agent whose handoff is due reaches its safe moment once, and with
+            no handoff following it still goes off after 33 minutes, the mark
+            kept for its next start
   (the board's side, a lane alive while the operator is connected, is in
   test_lane_green.py)
 
@@ -381,6 +384,26 @@ class Quiet(unittest.TestCase):
         self.assertEqual(kept["session"], "fake-session-1")
         self.assertEqual(kept["past_sessions"], ["the-oldest", "an-older-session"])
         self.assertNotEqual(kept["name"], "helper")
+
+    # -- handoff
+    def test_a_due_agent_reaches_its_safe_moment_and_still_goes_off_when_no_handoff_follows(self):
+        usage = self.root / ("usage-%d.json" % Quiet.count)
+        usage.write_text(json.dumps({"used": 150000, "size": 200000}))     # 75 percent: due at the default, 67
+        lane, folder = self.lane("due-quiet")
+        mine = self.generation(FAKE_ACP_USAGE=str(usage))
+        mine.wait_seconds = 1       # short listen calls, so the top of the listen loop, where the moment is taken, comes often
+        mine.start(lane, "fake", "", "haiku", str(folder), "due-quiet")
+        card = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+        moment = "reached a safe moment for the due handoff of lane %s" % lane
+        self.assertTrue(until(lambda: any(moment in n for n in mine.notes), 15), mine.notes)
+        self.move(32)
+        self.stays(mine, lane)
+        self.move(2)
+        self.goes_off(mine, lane)
+        self.assertEqual(len([n for n in mine.notes if moment in n]), 1)
+        self.assertEqual(self.entry(lane)["handoff"]["stage"], "due")      # kept for its next start
+        self.assertEqual(self.logged("closed"), ["fake-session-1"])
 
 
 if __name__ == "__main__":

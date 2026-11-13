@@ -120,7 +120,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "22"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "28"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
@@ -556,9 +556,12 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             if found is not None:
                 answers.append(found)
         if lanes is not None:
-            # the agent model setting first, so the starts below take it (lanes.py)
+            # the agent model setting first, so the starts below take it (lanes.py), and the
+            # auto-handoff threshold with it
             if "model" in said:
                 lanes.follow(said.get("model"))
+            if "handoff" in said:
+                lanes.follow_handoff(said.get("handoff"))
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0

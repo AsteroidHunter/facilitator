@@ -1,15 +1,16 @@
 // The limits box's data: limits.py (what a window is called, when a window
 // shows 0, which tools show, how Codex is asked and how seldom, what happens
-// when it hangs or fails) and GET /limits on a fixture board of its own. Every
-// number is invented. The Codex here is a small fake on a PATH of its own, so
-// no real codex is started, and HOME points into the fixture, so no real log is
-// read.
+// when it hangs or fails, which Codex is asked, and when a Claude window is
+// dropped) and GET /limits on a fixture board of its own. Every number is
+// invented. The Codex here is a small fake set where Facilitator's own copy goes
+// in an operator folder of the test's own, so no real codex is started, and HOME
+// points into the fixture, so no real log is read.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { ROOT, installCodex, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
+const { ROOT, installCodex, installCopy, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const PAST = 1000000000;        // the year 2001
@@ -83,6 +84,8 @@ test("a window whose reset time has passed shows 0, and the rest are whole perce
     { five_hour: { used: 40.4, resets: 999 }, weekly: { used: 70, resets: 1000 } },
     { five_hour: { used: 40.4, resets: 1001 }, weekly: { used: 70.5, resets: null } },
     { five_hour: { used: 140, resets: 5000 }, weekly: { used: -3, resets: 5000 }, extra: { used: 5, resets: 1 } },
+    { weekly: { used: 20, resets: 5000 }, fable: { used: 33.3, resets: 5000 } },
+    { fable: { used: 9, resets: 1000 } },
     {},
   ];
   const got = py(`import json, limits
@@ -91,13 +94,45 @@ print(json.dumps([limits.settle(w, 1000.0) for w in ${lit(windows)}]))`);
     { five_hour: { used: 0, resets: 999 }, weekly: { used: 0, resets: 1000 } },
     { five_hour: { used: 40, resets: 1001 }, weekly: { used: 70, resets: null } },
     { five_hour: { used: 100, resets: 5000 }, weekly: { used: 0, resets: 5000 } },
+    { weekly: { used: 20, resets: 5000 }, fable: { used: 33, resets: 5000 } },
+    { fable: { used: 0, resets: 1000 } },
     {},
   ]);
 });
 
-test("the limits file the operator writes gives the two windows it holds and nothing it does not", () => {
+test("a Claude window is dropped only once its reset has passed and a later update left it out", () => {
+  // the operator marks a window left_out when an update carried the weekly window
+  // and not this one (acp.py, write_limit); only both together drop it
+  const week = { used: 40, resets: 5000 };
+  const cases = [
+    // reset passed, never left out: an idle Pro or Max plan keeps its bar, at 0
+    { five_hour: { used: 30, resets: 999 }, weekly: week },
+    // left out, its window still running: one stray update hides nothing
+    { five_hour: { used: 30, resets: 1001, left_out: true }, weekly: week },
+    // both: an Ultra plan, which has no 5-hour window
+    { five_hour: { used: 30, resets: 999, left_out: true }, weekly: week },
+    // the same for the Fable window, and the weekly window is never dropped
+    { fable: { used: 12, resets: 1000, left_out: true }, weekly: { used: 40, resets: 999, left_out: true } },
+    { fable: { used: 12, resets: 1001, left_out: true } },
+    // with no reset time the window cannot be over
+    { five_hour: { used: 30, resets: null, left_out: true } },
+  ];
+  const got = py(`import json, limits
+print(json.dumps([limits.settle(w, 1000.0) for w in ${lit(cases)}]))`);
+  assert.deepEqual(got, [
+    { five_hour: { used: 0, resets: 999 }, weekly: { used: 40, resets: 5000 } },
+    { five_hour: { used: 30, resets: 1001 }, weekly: { used: 40, resets: 5000 } },
+    { weekly: { used: 40, resets: 5000 } },
+    { weekly: { used: 0, resets: 999 } },
+    { fable: { used: 12, resets: 1001 } },
+    { five_hour: { used: 30, resets: null } },
+  ]);
+});
+
+test("the limits file the operator writes gives the windows it holds and nothing it does not", () => {
   const dir = scratch();
   const file: (name: string) => string = name => path.join(dir, name);
+  // the file an older operator writes, with two windows and no marks
   fs.writeFileSync(file("both.json"), JSON.stringify({
     five_hour: { used_percentage: 23.5, resets_at: 111 }, seven_day: { used_percentage: 41, resets_at: 222 },
     model: { id: "m" }, session_id: "abc" }));
@@ -105,13 +140,22 @@ test("the limits file the operator writes gives the two windows it holds and not
   fs.writeFileSync(file("odd.json"), JSON.stringify({ five_hour: { used_percentage: "5" }, seven_day: [] }));
   fs.writeFileSync(file("junk.json"), "{not json");
   fs.writeFileSync(file("list.json"), "[]");
-  const names = ["both", "week", "odd", "junk", "list", "missing"].map(n => file(n + ".json"));
+  // the Fable window, and the marks of windows a later update left out: the weekly
+  // window's own mark, and a mark that is not true, are not read
+  fs.writeFileSync(file("three.json"), JSON.stringify({
+    five_hour: { used_percentage: 5, resets_at: 100, left_out: true },
+    seven_day: { used_percentage: 41, resets_at: 222, left_out: true },
+    seven_day_overage_included: { used_percentage: 17.5, resets_at: 444, left_out: 1 } }));
+  fs.writeFileSync(file("fable.json"), JSON.stringify({ seven_day_overage_included: { used_percentage: 3, resets_at: 555 } }));
+  const names = ["both", "week", "odd", "junk", "list", "missing", "three", "fable"].map(n => file(n + ".json"));
   const got = py(`import json, limits
 print(json.dumps([limits.read_claude(p) for p in ${lit(names)}]))`);
   assert.deepEqual(got, [
     { five_hour: { used: 23.5, resets: 111 }, weekly: { used: 41, resets: 222 } },
     { weekly: { used: 9, resets: 333 } },
     {}, {}, {}, {},
+    { five_hour: { used: 5, resets: 100, left_out: true }, weekly: { used: 41, resets: 222 }, fable: { used: 17.5, resets: 444 } },
+    { fable: { used: 3, resets: 555 } },
   ]);
 });
 
@@ -128,7 +172,7 @@ test("the time the page says it was updated is that of the figures still in play
   const got = py(`import json, limits
 out = []
 for record in (${lit(old)}, ${lit(live)}, None):
-    box = limits.Limits(${lit(file)}, lambda r=record: r, path=${lit(bare)}, clock=lambda: 8500.0)
+    box = limits.Limits(${lit(file)}, lambda r=record: r, operator=${lit(bare)}, clock=lambda: 8500.0)
     out.append(box.answer()["fetched"])
 print(json.dumps(out))`);
   // codex's windows are all over: the Claude file's time is the page's time
@@ -164,7 +208,7 @@ def run(c):
     if c["claude"] is not None:
         f.write_text(json.dumps(c["claude"]))
     logged = boom if c["logged"] == "raises" else (lambda: c["logged"])
-    box = limits.Limits(f, logged, path=${lit(bare)}, clock=lambda: 1000.0)
+    box = limits.Limits(f, logged, operator=${lit(bare)}, clock=lambda: 1000.0)
     return {"shown": box.read(), "source": box.source}
 print(json.dumps([run(c) for c in ${lit(cases)}]))`);
   const win = (used: number, resets = FUTURE) => ({ used, resets });
@@ -196,11 +240,11 @@ print(json.dumps(limits.ask_codex(${lit(path.join(dir, "bin", "codex"))}, 10.0))
 
 test("codex is started once in five minutes, even when it fails", () => {
   const dir = scratch();
-  const bin = path.join(dir, "bin");
-  const codex = installCodex(bin);
+  const operator = path.join(dir, "operator");
+  const codex = installCopy(operator);
   const run = () => py(`import json, limits
 clock = [1000.0]
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, path=${lit(bin)}, clock=lambda: clock[0])
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, operator=${lit(operator)}, clock=lambda: clock[0])
 seen = []
 for t in (1000, 1100, 1299, 1300, 1301, 1599, 1600):
     clock[0] = float(t)
@@ -219,12 +263,12 @@ print(json.dumps(seen))`);
 
 test("a reading kept is answered at once, and a stale one is renewed behind the answer", () => {
   const dir = scratch();
-  const bin = path.join(dir, "bin");
-  const codex = installCodex(bin);
+  const operator = path.join(dir, "operator");
+  const codex = installCopy(operator), bin = codex.folder;
   const later = codexReply({ five: windowOf(50, 300, FUTURE), week: windowOf(80, 10080, FUTURE) });
   const got: { label: string; five: number | null; fetched: number; now: number; refreshing: boolean }[] = py(`import json, limits
 clock = [1000.0]
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, path=${lit(bin)}, clock=lambda: clock[0])
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, operator=${lit(operator)}, clock=lambda: clock[0])
 log = []
 def see(label):
     out = box.answer()
@@ -263,11 +307,11 @@ print(json.dumps(log))`);
 
 test("a renewal that is slow leaves every request answered at once", () => {
   const dir = scratch();
-  const bin = path.join(dir, "bin");
-  const codex = installCodex(bin);
+  const operator = path.join(dir, "operator");
+  const codex = installCopy(operator), bin = codex.folder;
   const got: { seconds: number[]; flags: boolean[]; after: boolean } = py(`import json, limits, time
 clock = [1000.0]
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, path=${lit(bin)}, clock=lambda: clock[0])
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: None, operator=${lit(operator)}, clock=lambda: clock[0])
 box.read()
 open(${lit(path.join(bin, "delay.txt"))}, "w").write("1.5")
 clock[0] = 1400.0
@@ -288,11 +332,11 @@ print(json.dumps({"seconds": seconds, "flags": flags, "after": box.answer()["ref
 
 test("a codex that hangs is stopped at the time limit and the logs answer instead", () => {
   const dir = scratch();
-  const bin = path.join(dir, "bin");
-  const codex = installCodex(bin, { mode: "hang" });
+  const operator = path.join(dir, "operator");
+  const codex = installCopy(operator, { mode: "hang" });
   const logged = { primary: { used_percent: 21, window_minutes: 10080, resets_at: FUTURE }, secondary: null };
   const got = py(`import json, limits, time
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, path=${lit(bin)}, timeout=0.6, clock=lambda: 1000.0)
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, operator=${lit(operator)}, timeout=0.6, clock=lambda: 1000.0)
 t = time.monotonic()
 shown = box.read()
 print(json.dumps({"shown": shown, "seconds": time.monotonic() - t, "source": box.source}))`);
@@ -306,16 +350,74 @@ print(json.dumps({"shown": shown, "seconds": time.monotonic() - t, "source": box
 
 test("a codex that answers with an error, or is not installed, falls back to the logs", () => {
   const dir = scratch();
-  const bin = path.join(dir, "bin");
-  fs.mkdirSync(bin);
+  const operator = path.join(dir, "operator");
+  fs.mkdirSync(operator);
   const logged = { primary: { used_percent: 21, window_minutes: 300, resets_at: FUTURE }, secondary: null };
   const read = () => py(`import json, limits
-box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, path=${lit(bin)}, clock=lambda: 1000.0)
+box = limits.Limits(${lit(path.join(dir, "none.json"))}, lambda: ${lit(logged)}, operator=${lit(operator)}, clock=lambda: 1000.0)
 print(json.dumps({"shown": box.read(), "source": box.source}))`);
   const missing = read();
   assert.deepEqual(missing, { shown: { codex: { five_hour: { used: 21, resets: FUTURE } } }, source: "log" });
-  installCodex(bin, { mode: "error" });
+  const codex = installCopy(operator, { mode: "error" });
   assert.deepEqual(read(), missing);
+  assert.equal(codex.starts(), 1, "the copy was asked");
+});
+
+test("the codex asked is Facilitator's own installed copy, only for a person who uses Codex, never one on PATH", () => {
+  const dir = scratch();
+  const find = (operator: string | null, env: Record<string, string> = {}) => py(`import json, limits
+print(json.dumps(limits.find_codex(${operator === null ? "None" : lit(operator)})))`, env);
+  // a codex on PATH, which must never be found
+  const own = path.join(dir, "own-bin");
+  const person = installCodex(own);
+  const env = { PATH: own + path.delimiter + (process.env.PATH || "") };
+  assert.equal(find(null, env), null, "no operator folder, no codex");
+  assert.equal(find(path.join(dir, "nothing"), env), null, "no copy installed: none, and nothing is installed");
+  assert.equal(fs.existsSync(path.join(dir, "nothing")), false);
+  const yes = path.join(dir, "yes");
+  const copy = installCopy(yes);
+  const program = path.join(copy.folder, "codex");
+  assert.equal(find(yes, env), program, "no answers recorded: the copy");
+  fs.writeFileSync(path.join(yes, "agents", "chosen.json"), JSON.stringify({ claude: false, codex: true }));
+  assert.equal(find(yes, env), program, "said yes to Codex");
+  fs.writeFileSync(path.join(yes, "agents", "chosen.json"), JSON.stringify({ claude: true, codex: false }));
+  assert.equal(find(yes, env), null, "said no to Codex: not asked");
+  fs.writeFileSync(path.join(yes, "agents", "chosen.json"), "{odd");
+  assert.equal(find(yes, env), program, "an odd record counts as none");
+  const stale = path.join(dir, "stale");
+  installCopy(stale, { stamp: "0".repeat(64) });
+  assert.equal(find(stale, env), null, "a copy whose stamp is not of the pinned lockfile");
+  const half = path.join(dir, "half");
+  installCopy(half);
+  const pins = path.join(half, "agents", "codex");
+  fs.rmSync(path.join(pins, fs.readdirSync(pins)[0], "node_modules", "@agentclientprotocol"), { recursive: true });
+  assert.equal(find(half, env), null, "a copy with no adapter is not installed, as the operator counts it");
+  const unrun = path.join(dir, "unrun");
+  fs.chmodSync(path.join(installCopy(unrun).folder, "codex"), 0o644);
+  assert.equal(find(unrun, env), null, "a program that cannot be run");
+  assert.equal(person.starts(), 0, "the codex on PATH was never started");
+  assert.equal(copy.starts(), 0, "finding it starts nothing");
+});
+
+test("the copy is looked for the way the operator finds it (agents.py)", () => {
+  const dir = scratch();
+  const operator = path.join(dir, "operator");
+  const copy = installCopy(operator);
+  const got = py(`import json, sys, limits
+sys.path.insert(0, "agent_operator")
+import agents
+entry = agents.KNOWN["codex"]
+where = agents.installed("codex", entry, folder=${lit(operator)})
+print(json.dumps({"operator": str(agents.codex_native(entry, where)) if where else None,
+                  "board": limits.find_codex(${lit(operator)}),
+                  "same": [limits.PIN_CHARS == agents.PIN_CHARS, limits.STAMP == agents.STAMP,
+                           limits.CODEX_NATIVE == entry["codex_native"], limits.CODEX_ADAPTER == entry["program"],
+                           limits.TRIPLES == agents.TRIPLES, limits.CHIPS == agents.CHIPS,
+                           str(limits.CODEX_LOCK.parent) == str(agents.HERE / entry["package"])]}))`);
+  assert.equal(got.operator, path.join(copy.folder, "codex"));
+  assert.equal(got.board, got.operator);
+  assert.deepEqual(got.same, [true, true, true, true, true, true, true]);
+  assert.equal(copy.starts(), 0);
 });
 
 test("limits.py opens no sign-in file and calls no web endpoint", () => {
@@ -359,7 +461,7 @@ test("a board with neither tool answers with nothing to show", async () => {
   assert.deepEqual(await rows(b), {});
 });
 
-test("Claude's rows come from the status line's file, read fresh on every request", async () => {
+test("Claude's rows come from the operator's file, read fresh on every request", async () => {
   const b = await (await board({ claude: {
     five_hour: { used_percentage: 12.4, resets_at: FUTURE }, seven_day: { used_percentage: 40, resets_at: FUTURE } } })).start();
   assert.deepEqual(await rows(b), { claude: { five_hour: { used: 12, resets: FUTURE }, weekly: { used: 40, resets: FUTURE } } });
@@ -392,6 +494,33 @@ test("both tools show together, and a window already over shows 0", async () => 
     claude: { five_hour: { used: 90, resets: FUTURE }, weekly: { used: 0, resets: PAST } },
     codex: { five_hour: { used: 0, resets: PAST }, weekly: { used: 61, resets: FUTURE } },
   });
+});
+
+test("an Ultra plan's 5-hour bar goes once its reset has passed and an update left it out, and the Fable window shows", async () => {
+  const b = await (await board({ claude: {
+    five_hour: { used_percentage: 64, resets_at: PAST, left_out: true },
+    seven_day: { used_percentage: 22, resets_at: FUTURE },
+    seven_day_overage_included: { used_percentage: 8.6, resets_at: FUTURE } } })).start();
+  assert.deepEqual(await rows(b), { claude: { weekly: { used: 22, resets: FUTURE }, fable: { used: 9, resets: FUTURE } } });
+  // an idle Pro or Max plan: the reset passed, no update left the window out
+  fs.writeFileSync(b.claudeFile, JSON.stringify({
+    five_hour: { used_percentage: 64, resets_at: PAST }, seven_day: { used_percentage: 22, resets_at: FUTURE } }));
+  assert.deepEqual(await rows(b), { claude: { five_hour: { used: 0, resets: PAST }, weekly: { used: 22, resets: FUTURE } } });
+});
+
+test("the board asks its own copy of Codex and never a codex on its PATH", async () => {
+  const b = await board({ codex: { reply: codexReply({ five: null, week: windowOf(27, 10080, FUTURE) }) } });
+  const person = installCodex(b.bin);
+  await b.start();
+  assert.deepEqual(await rows(b), { codex: { weekly: { used: 27, resets: FUTURE } } }, "a weekly window alone: no 5-hour bar");
+  assert.equal(b.codex!.starts(), 1);
+  assert.equal(person.starts(), 0, "the codex on PATH was never started");
+});
+
+test("a person who said no to Codex at setup gets no ask of the copy", async () => {
+  const b = await (await board({ codex: { chosen: { claude: true, codex: false } } })).start();
+  assert.deepEqual(await rows(b), {});
+  assert.equal(b.codex!.starts(), 0);
 });
 
 test("the answer says when Codex was read, by the server's clock, and whether it is being renewed", async () => {
@@ -437,7 +566,7 @@ test("a stale reading is answered at once by the board, and renewed behind the a
   assert.equal(b.codex!.starts(), 2);
 });
 
-test("with no codex command, the newest limits in its session logs answer, never a model's", async () => {
+test("with no copy of Codex, the newest limits in its session logs answer, never a model's", async () => {
   const b = await board();
   const sessions = path.join(b.home, ".codex", "sessions", "2026", "09", "20");
   fs.mkdirSync(sessions, { recursive: true });
@@ -451,7 +580,7 @@ test("with no codex command, the newest limits in its session logs answer, never
   await b.start();
   const answer = await rows(b);
   assert.deepEqual(answer, { codex: { five_hour: { used: 31, resets: FUTURE }, weekly: { used: 62, resets: FUTURE } } });
-  assert.equal(b.codex, null, "no codex was started: there is none");
+  assert.equal(b.codex, null, "no codex was started: there is no copy");
   // what the board keeps of them is numbers and nothing else
   const kept = JSON.parse(fs.readFileSync(b.cacheFile, "utf8")).limits;
   numbers(kept, "kept");

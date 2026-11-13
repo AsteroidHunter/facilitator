@@ -2,9 +2,11 @@
 // facilitator-app.json and facilitator restart compares with the checkout's files:
 // source, one sha256 over every file that goes into the bundle or decides how it is
 // built (the archive's package.json and src/, the build scripts, the guard, the
-// terminal's page, the usable probe, the icon scripts and the board's two images the
-// icon and the menu bar item are made from); and packages, the lockfile's own, which
-// says whether npm ci must run before a build. the board's version label is left
+// terminal's page, the usable probe, the icon scripts, the board's two images the
+// icon and the menu bar item are made from, and the requirements the bundled Python's
+// libraries are installed from, for the builds that carry it); and packages, the
+// lockfile's own, which says whether npm ci must run before a build. a change to the
+// requirements rebuilds an owner build too, once. the board's version label is left
 // out, and so is the version in package.json and in the lockfile: the build stamps
 // the label into the archive's package.json by itself, so a board that only changed
 // brings no rebuild. run directly, it prints {"source": ..., "packages": ...} for
@@ -31,6 +33,7 @@ export const SOURCE = [
   "desktop/electron/scripts/pty.mjs",
   "desktop/electron/scripts/python.mjs",
   "desktop/electron/scripts/release.mjs",
+  "desktop/electron/scripts/requirements-x64.txt",
   "desktop/electron/scripts/source.mjs",
   "desktop/shared/board_guard.py",
   "desktop/shared/probes/usable.js",
@@ -38,6 +41,8 @@ export const SOURCE = [
   "desktop/shared/icon",
   "app/assets/m-icon-phone-512.png",
   "app/assets/m-splash-squid.png",
+  "app/requirements.txt",
+  "app/build-constraints.txt",
 ];
 const PACKAGE = "desktop/electron/package.json";
 const PACKAGES = "desktop/electron/package-lock.json";

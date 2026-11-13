@@ -276,4 +276,5 @@ async function moveOldBoard({ folder, log, env = process.env }) {
   }
 }
 
-module.exports = { prepareBoardFolder, checkMoveFrom, moveOldBoard, SETUP_MARKER, MOVE_RECORD, WORDS };
+// installProgram is also Facilitator Uno's copy from a cloned folder (scripts/uno-program.mjs)
+module.exports = { prepareBoardFolder, checkMoveFrom, installProgram, moveOldBoard, SETUP_MARKER, MOVE_RECORD, WORDS };

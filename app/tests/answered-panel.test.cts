@@ -164,6 +164,13 @@ function element(tag: string) {
         node.parentNode = el;
       }
     },
+    insertBefore(node, ref) {
+      if (!ref) return el.appendChild(node);
+      node.remove();
+      nodes.splice(nodes.indexOf(ref), 0, node);
+      node.parentNode = el;
+      return node;
+    },
     remove() {
       const parent = el.parentNode;
       if (!parent) return;
@@ -558,6 +565,72 @@ test("a pass carrying the same reply again touches nothing, and an open panel st
   // and the old run's end, arriving late, changes nothing
   landRun(panel);
   assert.equal(panel.classList.contains("open"), false, "the replaced batch's run landed on the new one");
+});
+
+// a message that names a card by [[its title]], and the card it named
+const NAMING = { text: "Invented message naming [[Invented garden plan]].", ts: 1760000005,
+                 refs: { "Invented garden plan": "c9" } };
+const drawnWith = (title: string) => markdown.render(NAMING.text, NAMING.refs, () => title);
+
+test("a card the messages name is renamed: only those messages are drawn again, in place, and an open panel stays open", () => {
+  const { context } = sandbox();
+  const el = card("c1");
+  const live = liveBox([LIVE[0], NAMING, LIVE[2]]);
+  const garden = { id: "c9", title: "Invented garden plan" };
+  context.lastState = { boxes: [live, garden] };
+  context.syncAnswered(el, context.liveAnswered(live));
+  const panel = el.answ!;
+  layOutLong(panel, FakeResizeObserver.made[0]);
+  panel.fire("click", { target: panel });
+  const kids = panel.querySelector(".answstack")!.children.slice();
+  assert.equal(blocks(panel)[1].html, drawnWith("Invented garden plan"));
+  context.syncAnswered(el, context.liveAnswered(live));
+  assert.equal(blocks(panel)[1].html, drawnWith("Invented garden plan"), "a pass with nothing renamed drew it again");
+  garden.title = "Invented garden plan, renamed";
+  context.syncAnswered(el, context.liveAnswered(live));
+  assert.equal(el.answ, panel, "a rename rebuilt the panel");
+  const now = panel.querySelector(".answstack")!.children;
+  assert.ok(now.length === kids.length && now.every((node, i) => node === kids[i]), "a rename rebuilt the messages");
+  assert.equal(blocks(panel)[1].html, drawnWith("Invented garden plan, renamed"), "the message does not read the new title");
+  assert.deepEqual([blocks(panel)[0].html, blocks(panel)[2].html], [markdown.render(LIVE[0].text), markdown.render(LIVE[2].text)]);
+  assert.equal(panel.classList.contains("open"), true, "a rename cut the panel back");
+  // the card goes to the Bin: the page holds it no longer, and the title is the one typed
+  context.lastState = { boxes: [live] };
+  context.syncAnswered(el, context.liveAnswered(live));
+  assert.equal(blocks(panel)[1].html, drawnWith("Invented garden plan"));
+});
+
+test("an older page on show reads a rename of a card it names, in its reply and its messages, and stays on its page", async () => {
+  const { context, run } = sandbox();
+  const el = card("c1");
+  el.reply.dataset.raw = "The invented live answer.";
+  const live = liveBox();
+  const garden = { id: "c9", title: "Invented garden plan" };
+  context.els = { c1: el };
+  context.selectedId = "c1";
+  context.lastState = { boxes: [live, garden] };
+  const older = [{ id: "reply-first", ts: 1750000000, refs: NAMING.refs, answered: [NAMING] }];
+  const page = "The invented first answer names [[Invented garden plan]].";
+  run(`histCache.c1 = Promise.resolve(Object.assign([${JSON.stringify(page)}], { meta: ${JSON.stringify(older)} }))`);
+  context.syncAnswered(el, context.liveAnswered(live));
+  await context.histStep("c1", 1);
+  assert.equal(el.reply.innerHTML, markdown.render(page, NAMING.refs, () => "Invented garden plan"));
+  garden.title = "Invented garden plan, renamed";
+  context.replyRefsFollow(el, live);
+  assert.equal(el.reply.innerHTML, markdown.render(page, NAMING.refs, () => "Invented garden plan, renamed"),
+    "the older page does not read the new title");
+  assert.equal(blocks(el.answ!)[0].html, drawnWith("Invented garden plan, renamed"), "its message does not read the new title");
+  assert.equal(run("hist && hist.step"), 1, "the older page was left");
+  assert.equal(el.answId, "reply-first");
+  // a small card of the same card is never drawn with the older page
+  const small = card("c1");
+  small.reply.dataset.raw = "The invented live answer.";
+  small.reply.innerHTML = "kept";
+  context.replyRefsFollow(small, live);
+  assert.equal(small.reply.innerHTML, "kept");
+  await context.histStep("c1", -1);
+  assert.equal(run("hist"), null);
+  assert.equal(el.reply.innerHTML, markdown.render("The invented live answer."));
 });
 
 test("a long batch opens on the old fold's run, from its cut to its whole height, and lands once", () => {

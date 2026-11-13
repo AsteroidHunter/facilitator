@@ -38,7 +38,11 @@ which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
 held open for a worker it started, ends that turn first. The agent works its
 prompts in the order they were sent, so what it streams belongs to the oldest
-turn that has not ended.
+turn that has not ended. Each piece of the agent's message that comes for that
+turn (an agent_message_chunk with text; never its thinking, a tool call, or its
+own line about the mode) is told to on_words with the turn's tag as it comes,
+on the reader thread, which is how the operator tells the board the agent is
+writing (lanes.py).
 
 It tells the agent it offers no file reading, file writing or terminals, so
 the agent does its own file work and runs its own commands. A request from
@@ -152,14 +156,21 @@ COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
 AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
 # "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
-# unifiedWindows.five_hour and unifiedWindows.seven_day, each there only when the API's answer
-# carried that window's headers (one can come alone), each {utilization (a fraction,
-# 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
-# (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
-# about one window, so it is not read. The home page's box reads them as
-# used_percentage from 0 to 100 and resets_at in seconds (app/limits.py).
+# unifiedWindows: five_hour, seven_day and seven_day_overage_included (the one Claude Code
+# calls the Fable limit), each there only when the API's answer carried that window's
+# headers (one can come alone, and a window the plan does not have never comes: Ultra has
+# no five_hour), each {utilization (a fraction, 0 or more, above 1 once usage runs past the
+# window's cap, written capped at 100), resetsAt (seconds since 1970)}; the top-level
+# utilization is there only while Claude Code warns about one window, so it is not read.
+# The home page's box reads them as used_percentage from 0 to 100 and resets_at in seconds
+# (app/limits.py).
 RATE_LIMIT_META = "_claude/rateLimit"
-LIMIT_WINDOWS = ("five_hour", "seven_day")
+LIMIT_WINDOWS = ("five_hour", "seven_day", "seven_day_overage_included")
+WEEKLY_WINDOW = "seven_day"
+# kept with a window, other than the weekly one, when an update that came after the
+# window's reset time had passed carried the weekly window and not this one (left out,
+# or null): the home page drops such a window (app/limits.py, settle)
+LEFT_OUT = "left_out"
 _limits_lock = threading.Lock()
 HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
 HOST_START_SECONDS = 30     # how long the host may take to answer a start
@@ -477,16 +488,22 @@ def _finite(value):
     return ok and value == value and abs(value) != float("inf")
 
 
-def limit_window(update):
-    """{window name: {"used_percentage", "resets_at"}} for each of the five hour and
-    seven day limits a usage_update carries in unifiedWindows, empty when it carries
-    none. A window whose utilization is not a number of 0 or more or whose resetsAt
-    is not a number is left out."""
+def _unified(update):
+    """The unifiedWindows a usage_update carries, or None."""
     meta = update.get("_meta") if isinstance(update, dict) else None
     info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
     windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    return windows if isinstance(windows, dict) else None
+
+
+def limit_window(update):
+    """{window name: {"used_percentage", "resets_at"}} for each of the limits of
+    LIMIT_WINDOWS a usage_update carries in unifiedWindows, empty when it carries
+    none. A window whose utilization is not a number of 0 or more or whose resetsAt
+    is not a number is left out."""
+    windows = _unified(update)
     found = {}
-    if not isinstance(windows, dict):
+    if windows is None:
         return found
     for name in LIMIT_WINDOWS:
         window = windows.get(name)
@@ -501,12 +518,19 @@ def limit_window(update):
 def write_limit(path, update):
     """Keep the limit windows a usage_update carries in the limits file (the board's
     data/claude-limits.json, which app/limits.py reads): only those windows are
-    replaced, the other stays, and the file is written whole, mode 600, and moved
-    into place. Anything else the update holds is left alone, and so is a file
-    that cannot be written."""
+    replaced, the others stay, and the file is written whole, mode 600, and moved
+    into place. When the update carries the weekly window, each other window kept
+    whose reset time has passed and that the update does not carry (left out, or
+    null) is marked LEFT_OUT; a window an update carries is written afresh, with no
+    mark. Anything else the update holds is left alone, and so is a file that
+    cannot be written."""
     found = limit_window(update)
     if not found or not path:
         return False
+    carried = _unified(update) or {}
+    left_out = [name for name in LIMIT_WINDOWS if name != WEEKLY_WINDOW and carried.get(name) is None] \
+        if WEEKLY_WINDOW in found else []
+    now = time.time()
     path = str(path)
     with _limits_lock:
         try:
@@ -517,6 +541,10 @@ def write_limit(path, update):
         windows = {key: kept[key] for key in LIMIT_WINDOWS
                    if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
         windows.update(found)
+        for name in left_out:
+            resets = windows.get(name, {}).get("resets_at")
+            if _finite(resets) and resets <= now:
+                windows[name] = dict(windows[name], **{LEFT_OUT: True})
         temp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
         try:
             fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -561,21 +589,25 @@ class Turn:
         return self
 
     def add(self, update):
+        """Takes one update of the session in; True when it brought words of
+        the agent's message (text of an agent_message_chunk), and False for
+        anything else: its thinking, a tool call, a usage report, or the
+        agent's own line about the mode."""
         kind = update.get("sessionUpdate")
         if kind == "usage_update":
             self.usage = update
         if kind != "agent_message_chunk":
             self._last_chunk = False
-            return
+            return False
         content = update.get("content")
         text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
         if not isinstance(text, str):
-            return
+            return False
         if text.lstrip().startswith(AUTO_UNAVAILABLE):
             # the agent's own line about the mode, not words of its reply: the
             # operator says so on the card in its own words
             self._last_chunk = False
-            return
+            return False
         mid = update.get("messageId")
         mid = mid if isinstance(mid, str) and mid else None
         target = None
@@ -588,6 +620,7 @@ class Turn:
             self.messages.append(target)
         target["text"] += text
         self._last_chunk = True
+        return bool(text)
 
     def last_message(self):
         """The text of the last message that says anything, or ''."""
@@ -836,7 +869,7 @@ class HostProcess:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None):
+                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None):
         self.argv = list(argv)
         # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
@@ -848,6 +881,8 @@ class Client:
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
         self.on_ended = on_ended            # called with this client once the program's output has ended
+        self.on_words = on_words            # called with the turn's tag each time words of the agent's message
+                                            # come for the oldest open turn, on the reader thread
         self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
         self.session_id = None
         self.config_options = []
@@ -1014,7 +1049,11 @@ class Client:
                 step = self._step(update)
                 late = self._late(update, turn)
             if turn is not None and params.get("sessionId") == self.session_id:
-                turn.add(update)
+                if turn.add(update) and self.on_words is not None:
+                    try:
+                        self.on_words(turn.tag)
+                    except Exception:
+                        pass
                 if step is not None:
                     turn.blocked.append(step)
             elif step is not None and self.on_blocked is not None:

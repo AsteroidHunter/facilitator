@@ -30,11 +30,12 @@ function appFolder(prefix: string) {
 // m-splash.js is the launch picture's painter, which the gate page loads before
 // sign-in and the phone page loads after it, so a copied server carries it too.
 // The pages also fetch the home widgets once idle and ask /limits, which imports
-// limits.py. That copy cannot find codex, or the first ask would start the
-// machine's real codex; the tests that read the limits copy the real file over
-// it. tokens.py is left out on purpose: with it the server reads the real token
-// logs, so only the tests that open home copy it. The desktop pages load their
-// settings store, board-settings.js, before anything else. "Open a new folder"
+// limits.py. It asks only Facilitator's own copy of Codex, in the copy's own
+// data/operator beside a pinned lockfile the copy is not given, so it never
+// starts the machine's real codex. tokens.py is left out on purpose: with it
+// the server reads the real token logs, so only the tests that open home copy
+// it. The desktop pages load their settings store, board-settings.js, before
+// anything else. "Open a new folder"
 // fetches the folder picker and its sheet, on every page. The board and the
 // /page view hear the board's live line through board-line.js and its worker.
 // A board with no profile lays the onboarding over everything until it is
@@ -48,12 +49,8 @@ function copyBridgeFiles(dir: string) {
   for (const name of ['bridge_auth.py', 'bridge_gate.py', 'm-gate.html', 'm-splash.js',
                       'home-widgets.css', 'home-widgets.js', 'board-settings.js', 'mac-phone-view.js',
                       'magic-box.js', 'folder-picker.js', 'folder-picker.css', 'board-line.js',
-                      'board-line-worker.js', 'data_folder.py', 'mac_tools.py'])
+                      'board-line-worker.js', 'data_folder.py', 'mac_tools.py', 'limits.py'])
     fs.copyFileSync(path.join(ROOT, name), path.join(dir, name));
-  const anchor = 'return shutil.which("codex", path=path)';
-  const limits = fs.readFileSync(path.join(ROOT, 'limits.py'), 'utf8');
-  if (!limits.includes(anchor)) throw new Error("the limits codex lookup's anchor moved");
-  fs.writeFileSync(path.join(dir, 'limits.py'), limits.replace(anchor, 'return None'));
   fs.mkdirSync(dataOf(dir), { recursive: true, mode: 0o700 });
   const profile = path.join(dataOf(dir), 'profile.json');
   if (!fs.existsSync(profile)) fs.writeFileSync(profile, JSON.stringify(PROFILE) + '\n', { mode: 0o600 });

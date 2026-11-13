@@ -9,7 +9,7 @@ const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { after, afterEach, before, test }: typeof import("node:test") = require("node:test");
 const rules: import("../../ts/pure/board-folder").Api = require("../../src/pure/board-folder");
-const { prepareBoardFolder, SETUP_MARKER }: import("../../ts/board-folder").Api = require("../../src/board-folder");
+const { prepareBoardFolder, installProgram, SETUP_MARKER }: import("../../ts/board-folder").Api = require("../../src/board-folder");
 
 const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvHome, venvMadeFrom } = rules;
 const HASH = "a".repeat(64);
@@ -359,4 +359,22 @@ test("a look that fails is shown like a refused move, never taken as no board, w
   assert.match(quiet.result.did === "refused" ? quiet.result.text : "", /my old clone/);
   const silent = await mover({ FAKE_LOOK_STATUS: "2" });
   assert.deepEqual(silent.result, { did: "refused", text: "facilitator _old-board ended with 2." });
+});
+
+test("the checked install is exported for Facilitator Uno's copy, and on its own writes only the program into the folder", () => {
+  const s = stand(PROGRAM);
+  const source = path.join(s.resources, "board");
+  const text = read(path.join(source, "program.json"));
+  const listed = parseManifest(text)!;
+  fs.mkdirSync(path.join(s.folder, "data"), { recursive: true });
+  fs.writeFileSync(path.join(s.folder, "data", "state.json"), "cards");
+  fs.writeFileSync(path.join(s.folder, "uno.json"), "record");
+  installProgram(s.folder, source, listed, text, null);
+  for (const [rel, body] of Object.entries(PROGRAM)) assert.equal(read(path.join(s.folder, rel)), body, rel);
+  assert.equal(read(path.join(s.folder, "program.json")), text);
+  assert.equal(read(path.join(s.folder, "data", "state.json")), "cards");
+  assert.equal(read(path.join(s.folder, "uno.json")), "record");
+  assert.deepEqual(fs.readdirSync(s.folder).sort(), [".agents", "app", "data", "facilitator", "facilitator-command", "install.sh", "program.json", "uno.json"]);
+  assert.deepEqual(fs.readdirSync(s.resources).sort(), ["board", "python"]);
+  assert.deepEqual(called(s), []);
 });

@@ -84,6 +84,8 @@ interface AnsweredPanel extends HTMLDivElement {
   // ends of the run on its way (openAnswered)
   answRun?: number;
   answView?: AnswerView | null;
+  // the refs its messages were drawn with, and the titles they named then (syncAnswered)
+  answRefs?: string;
   answSpan?: { from: number; to: number; band: number | null } | null;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
@@ -823,10 +825,11 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, and the flags as it holds them now
+// what it had, whether it kept a green card in Doing, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
+  green?: boolean;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
@@ -906,6 +909,11 @@ interface PickEntry {
 interface SettingsPickApi {
   show(entries: PickEntry[] | null, value: string | null | undefined): void;
   close(): void;
+}
+// the auto-handoff field's move for its page (handoffField): the board's autohandoff value
+// shown again (none for the default)
+interface HandoffFieldApi {
+  show(value: string | null | undefined): void;
 }
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
@@ -1133,6 +1141,13 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+}
+
+// the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
+// each a card's id, and the one the window stands on, -1 while there are none
+interface CardTrail {
+  steps: string[];
+  at: number;
 }
 
 // what a page tells handMadeMoved about itself (handMadeView): the cards on screen, and its

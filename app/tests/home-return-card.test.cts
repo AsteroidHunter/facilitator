@@ -51,7 +51,7 @@ function fixture(kind: string, { selected, lastSel = {}, home = true, owner = "a
       macHost: null, validOwners: new Set(["alpha", "beta"]), tracePhone() {}, endPhoneTrace() {},
       paneFadeGiven: undefined, paneFadeTake() { return null; }, paneFadeLand() {},
     });
-    vm.runInContext(between(phone, "function setTab(owner){", "// the board's tabs, in the board's order"), context);
+    vm.runInContext(between(phone, "function setTab(owner){", "// the board's tabs, without the ones the board has"), context);
     // the phone leaves home before choosing the project (chooseRow)
     const raw = context.setTab;
     context.setTab = owner => { context.homeOpen = false; raw(owner); };

@@ -83,6 +83,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
+    handoffField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
     controlShiftEnter: () => false, bareControlEnter: () => false,
     // card-logic.js's side of the page's own swap at the press (sentCurseFree)
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() { reads.count++; },

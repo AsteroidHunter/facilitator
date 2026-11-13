@@ -404,7 +404,7 @@ function body(source: string, head: string) {
   return source.slice(at, source.indexOf("\n}\n", at) + 2);
 }
 
-test("both pages let the card go as the card on screen changes, and the phone as its list comes out", async () => {
+test("both pages let the card go as the card on screen changes, and the phone's list coming out keeps it", async () => {
   const board = await readFile(path.join(ROOT, "index.html"), "utf8");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
   for (const [name, source] of [["index.html", board], ["m.html", phone]]) {
@@ -414,9 +414,14 @@ test("both pages let the card go as the card on screen changes, and the phone as
   }
   assert.match(body(board, "function miniStep(dir, opts){"), /const from = miniId;[^]*if \(miniId !== from\) releaseHeldOrder\(\);/,
     "index.html: the small card's step lets the list go");
-  assert.match(body(phone, "function paintMenu(panel, v){"),
-    /if \(v > 0 && !panel\.classList\.contains\("live"\)\)\{\s*releaseHeldOrder\(\);\s*if \(lastState\) renderTickets\(lastState, "drawer", true\);/,
-    "m.html: the list coming out lets it go before it is drawn");
+  // the phone's list coming out is no move away from the card on show: it is drawn
+  // with the card where it stood, as the Mac's list stands beside the card
+  const paint = body(phone, "function paintMenu(panel, v){");
+  assert.match(paint, /if \(v > 0 && !panel\.classList\.contains\("live"\)\)\{\s*if \(lastState\) renderTickets\(lastState, "drawer", true\);/,
+    "m.html: the list coming out is drawn as it stands");
+  assert.doesNotMatch(paint, /releaseHeldOrder/, "m.html: the list coming out lets the held card go");
+  assert.doesNotMatch(body(phone, "function runMenu(panel, v, release, speed = 0){"), /releaseHeldOrder/,
+    "m.html: opening a menu lets the held card go");
   // the step reads its card off the list before select shows it
   assert.match(body(board, "function nav(dx, dy, opts){"), /const pool = viewPool\(st\);[^]*select\(pick\.id, opts\)[^]*browse\(pick\.id\)/);
   assert.match(body(phone, "function cardStepTarget(dir){"), /navigationPool\(lastState\)/);

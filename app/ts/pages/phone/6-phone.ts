@@ -659,6 +659,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
+    // the three dots under the reader's last message while the card's agent is
+    // writing words for it, as on the desktop (sentTyping in card-logic.js),
+    // drawn first, so an answer that has landed has taken them away before its
+    // page turns
+    sentTyping(el, agentTypingOn(state, b));
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
     // anything of the new one is drawn, and turnGo below glides it. while it
@@ -1155,7 +1160,13 @@ function wakeOps(){
 }
 function runOps(lane: string){
   if (opWorkers[lane]) return;
-  opWorkers[lane] = (async () => {
+  // a loop that never waits (every operation it finds stopped on the spot, as
+  // after a reload) has run its finally before the line under it, so it is
+  // kept only while it is still running: kept once ended, it would hold its
+  // card for the life of the page, with the arrow and every later send on it
+  // making no request
+  let ended = false;
+  const worker = (async () => {
     try {
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
@@ -1171,8 +1182,9 @@ function runOps(lane: string){
           await retrySleep(backoffMs(op.tries));
         }
       }
-    } finally { delete opWorkers[lane]; }
+    } finally { ended = true; delete opWorkers[lane]; }
   })();
+  if (!ended) opWorkers[lane] = worker;
 }
 // one try. done means the operation is settled either way; retry means the
 // board could not be reached or was busy, which says nothing about whether
@@ -1737,6 +1749,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   }
   if (lastState) renderTabs(lastState);
   reachLater();
+  cardTrailSaw();   // a step for back and forward (card-logic.js)
   endPhoneTrace(trace, { box: id }, null, true);
 }
 // a swipe, the keys and a tab: the card is shown and nothing is selected or
@@ -1858,16 +1871,18 @@ function setTab(owner: string){
   }
   paneFadeLand(fade);
 }
-// the board's tabs, in the board's order and without the ones the board has
-// closed. this page is a bridge, so its list shows exactly those; a board that
-// has closed every lane leaves the list whole rather than empty. the keys that
-// jump to a tab count along this same list, so a number is the project in that
-// place in the list
+// the board's tabs, without the ones the board has closed, in the projects'
+// one order (projectOrder in card-logic.js): the project the capsule names
+// first, then the rest by their newest message. while home is up the capsule
+// names Home, so every project stands by its newest message. this page is a
+// bridge, so its list shows exactly those; a board that has closed every lane
+// leaves the list whole rather than empty. the keys that jump to a tab count
+// along this same list, so a number is the project in that place in the list
 function barOwners(st: PhoneBoard){
   const all = allRowsOf(st);
   if (macHost && parent.macPhoneProject) return all.filter(ow => ow === parent.macPhoneProject);
   const open = all.filter(ow => !tabShut(st, ow));
-  return open.length ? open : all;
+  return projectOrder(st, open.length ? open : all, homeOpen ? null : activeOwner);
 }
 
 // ---- the project's capsule and its list ------------------------------------------
@@ -1883,7 +1898,6 @@ const projList = document.getElementById("projlist")!;
 const PROJ_CHECK = '<svg class="pcheck" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>';
 function renderTabs(st: PhoneBoard){
-  if (projCarry && projCarry.rects) return;   // a project being carried owns the list
   const owners = barOwners(st);
   // the current tab closed on the other device: step to the first one left,
   // the way the board does. setTab repaints, and the paint below is the same
@@ -1949,7 +1963,6 @@ function openProjects(){
   projMenu.querySelector(".projrow.on")?.scrollIntoView({ block: "nearest" });
 }
 function closeProjects(){
-  endProjCarry();
   if (!projOpen()) return;
   document.body.classList.remove("projopen");
   projBtn.setAttribute("aria-expanded", "false");
@@ -1976,7 +1989,7 @@ function chooseRow(row: { dataset: DOMStringMap }){
 // every row shuts the list
 projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   const row = e.target.closest?.(".projrow");
-  if (!row || projCarried) return;
+  if (!row) return;
   if (row === house) closeProjects();
   else if (row.id === "projnew"){ closeProjects(); pickFolder(); }
   else chooseRow(row);
@@ -2101,98 +2114,6 @@ document.addEventListener("visibilitychange", () => {
 // and opens nothing. a key's press on the capsule, Enter or Space, is a click too
 projBtn.addEventListener("click", () => { if (projOpen()) closeProjects(); else openProjects(); });
 
-// ---- carrying a project along the list ----------------------------------------------
-// the board reorders its tabs by pressing a tab and sliding it along; here a
-// press is held on a project's row in the open list and the finger carries it
-// up or down. with no mouse the press has to be held first, or every scroll of
-// the list would pick a row up, and nothing at all shows until it is held. the
-// order it lands on goes to the board, so the desktop bar follows on its next
-// poll
-const TAB_PRESS = 420;   // ms a finger rests on a row before the row lifts
-const TAB_SLIP = 10;     // px of travel that makes the touch a scroll of the list
-let projCarry: ProjCarry | null = null;    // the finger on the list, before and during the carry
-let projCarried = false; // a carry just ended: the release is not a choice
-function endProjCarry(){
-  const t = projCarry;
-  if (!t) return;
-  projCarry = null;
-  clearTimeout(t.timer);
-  for (const el of (t.rows || [])) el.style.transform = "";
-  t.el.classList.remove("lifted");
-}
-// the press has been held: the resting spots are measured once, the held row
-// lifts, and every swap reads against those fixed midpoints, as on the board
-function liftRow(){
-  const t = projCarry;
-  if (!t) return;
-  t.rows = [...projList.querySelectorAll(".projrow")];
-  t.idx = t.rows.indexOf(t.el);
-  if (t.idx < 0){ projCarry = null; return; }   // the list rebuilt under the finger
-  t.rects = t.rows.map(el => el.getBoundingClientRect());
-  t.slot = t.idx;
-  t.el.classList.add("lifted");
-}
-function moveRow(y: number){
-  const t = projCarry as ProjCarryLifted, r = t.rects, i = t.idx;
-  const raw = y - t.y;
-  // the held row pins at the ends of the list and never leaves it
-  const dy = Math.max(r[0].top - r[i].top, Math.min(r[r.length - 1].bottom - r[i].bottom, raw));
-  t.el.style.transform = "translateY(" + dy + "px)";
-  const center = r[i].top + r[i].height / 2 + raw;
-  let slot = 0;
-  for (let j = 0; j < r.length; j++)
-    if (j !== i && center > r[j].top + r[j].height / 2) slot++;
-  if (slot === t.slot) return;
-  t.slot = slot;
-  const shift = r[i].height;   // the rows stand edge to edge
-  for (let j = 0; j < t.rows.length; j++){
-    if (j === i) continue;
-    const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
-    t.rows[j].style.transform = move ? "translateY(" + move + "px)" : "";
-  }
-}
-function dropRow(){
-  const t = projCarry;
-  if (!t || !t.rects){ endProjCarry(); return; }
-  projCarried = true;
-  setTimeout(() => { projCarried = false; }, 0);   // the release that ends the carry
-  if (t.slot === t.idx){ endProjCarry(); return; }   // put back where it was
-  const strip = t.rows.map(el => el.dataset.owner!);
-  strip.splice(t.slot, 0, strip.splice(t.idx, 1)[0]);
-  // closed tabs sat out of the carry, so the strip is not the whole order: the
-  // held lane is lifted out of the full order and set down behind the visible
-  // lane it now follows, which leaves every closed lane exactly where it was
-  const rec = tabRecord(lastState);
-  const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
-  const prev = strip[strip.indexOf(t.ow) - 1];
-  order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
-  endProjCarry();
-  writeTabs({ order, closed: rec.closed });
-  projList.dataset.sig = "";
-  if (lastState) renderTabs(lastState);
-}
-projList.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
-  endProjCarry();
-  const el = e.target.closest && e.target.closest(".projrow");
-  if (!el || e.touches.length !== 1) return;
-  const p = e.touches[0];
-  projCarry = { el, ow: el.dataset.owner!, x: p.clientX, y: p.clientY, rects: null };
-  projCarry.timer = setTimeout(liftRow, TAB_PRESS);
-}, { passive: true });
-projList.addEventListener("touchmove", e => {
-  const t = projCarry;
-  if (!t) return;
-  const p = e.touches[0];
-  if (!t.rects){
-    // still only a finger resting: this much travel is a scroll of the list
-    if (Math.abs(p.clientX - t.x) > TAB_SLIP || Math.abs(p.clientY - t.y) > TAB_SLIP) endProjCarry();
-    return;
-  }
-  e.preventDefault();   // the list may not scroll under a row being carried
-  moveRow(p.clientY);
-}, { passive: false });
-projList.addEventListener("touchend", () => { if (projCarry && projCarry.rects) dropRow(); else endProjCarry(); });
-projList.addEventListener("touchcancel", endProjCarry);
 function applySelection(state: PhoneBoard){
   const pool = state.boxes.filter(b => b.owner === activeOwner && b.id !== "q");
   if (!pool.length){ deselect(); return; }
@@ -2218,7 +2139,7 @@ function applySelection(state: PhoneBoard){
   openAtHead(shown);
   seatScroll(shown);
   document.getElementById("pane")!.classList.remove("blank");
-  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); }
+  if (shownId !== selectedId){ shownId = selectedId; setBrowsing(true); cardTrailSaw(); }
   reachLater();
 }
 
@@ -2397,6 +2318,7 @@ function setHome(on: boolean){
   }
   if (lastState) renderTabs(lastState);
   handMadeMoved();
+  if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
 // nothing, unless the panel could not be loaded, when it asks again
@@ -2983,11 +2905,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need. going back to the list is
-    // moving away from the card, so a card sent on is drawn in its real place
-    // (releaseHeldOrder, card-logic.js)
+    // onto current rows, and as far as they need. the card on show is still the
+    // one on screen, so a card just sent on stays where it stood in the list, as
+    // it does in the Mac's list, until another card is shown or a row is tapped
+    // (holdListOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
-      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }
@@ -3955,6 +3877,8 @@ function openCardLink(id: string){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// back and forward step through the cards this page has shown, and open each as a link does
+cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
   validOwners.has(b.owner!) && !(macHost && parent.macPhoneProject && b.owner !== parent.macPhoneProject));
 // what the log is told of a notification tap, from the card reaching this page
@@ -4432,6 +4356,7 @@ async function readBoard(){
         } else if (lastState){
           const rendering = tracePhone("begin", "render", { rev: lastRev });
           const agentsWere = JSON.stringify(lastState.agents || null);
+          const typingWas = JSON.stringify(lastState.agentTyping || null);
           Object.assign(lastState, data.live || {});
           lastState.fetchedAt = asked;
           sentCatchUp(asked);
@@ -4443,6 +4368,10 @@ async function readBoard(){
           // without one: with the same cards it is drawn again only when an
           // agent moved. its ages move with the clock alone (LIST_TICK_MS)
           if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
+          // and which card each lane's agent is writing on moves without one too:
+          // the dots on the cards that are built are drawn again when it moved
+          if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
+            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b));
           // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();
@@ -5941,6 +5870,34 @@ ComposeFormat.preload();
         if (answer && answer.values) kept = answer.values.agentmodel || "";
         model.show(models, kept);
       });
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
+// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
+// phone show the same number. Read from the board when the page starts and again when
+// its section is opened, and a number saved goes straight back to the board; one the
+// board does not take goes back
+{
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) handoff.show(kept); });
+    },
+  });
+  let kept: string | null = null, asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.autohandoff || null;
+    handoff.show(kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();

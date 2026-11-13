@@ -286,7 +286,8 @@ function installCardPageGuard(win = window){
 
 // ---- cards named in a message, and the list of cards under [[ ------------------------
 // A message or a reply that holds [[the exact title of a card]] draws the title as a link to
-// that card when the board found the card as the words were written (CardRefs, fmt): a
+// that card when the board found the card as the words were written (CardRefs, fmt), with the
+// title the card has now, so a rename shows wherever the card is named (cardTitleNow): a
 // click or tap on it opens the card (cardLinkOpen), a title no card has yet is drawn fainter and
 // opens nothing until a card has it (the board hands it out with the id ""), and a title in code or
 // behind a backslash stays as typed. Typing [[ in a card's row opens a short list of the cards
@@ -482,6 +483,116 @@ function installCardLinks(win: Window){
   }, true);
   win.addEventListener("resize", cardLinkClose);
 }
+
+// ---- the cards a window has shown, for back and forward -----------------------------
+// Each window keeps the cards that came into view in it, in order, the way a browser keeps the
+// pages a tab has shown. Every card shown is one step, whichever way it came: a link in a
+// message, a row in the list or the drawer, the keys or a swipe, a new card, a search, a
+// project switch, the card a close or a send moves on to. Showing the card already in view is
+// none. cardTrailBack shows the card of the step before the one the window stands on, and
+// cardTrailForward the one after; another card shown after going back drops the steps ahead,
+// and neither adds a step. A step's card opens the way a link to it does (cardLinkOpen): its
+// project, its section and the card, selected. A card the window cannot open now, deleted, in
+// the Bin or in a project this window does not show, is passed over and kept in its place, so
+// it is a step again once it is back. The home page, the graph, Settings and a card's magic box
+// are not steps, and a box stands as its card left it, as it does whenever a card is shown.
+// The steps are this window's own: they are kept in the window's sessionStorage, which a
+// reload keeps and another window does not share (the Mac's narrow view, the phone page inside
+// the board's window, is the same window and shares them), and in memory alone where that
+// storage refuses. They hold the last CARD_TRAIL_MOST cards, the oldest dropped first, and
+// nothing of them goes to the board.
+// A button, a key or a menu item calls cardTrailBack() or cardTrailForward(), each answering
+// whether a card was opened, and reads cardTrailCanBack() and cardTrailCanForward().
+const CARD_TRAIL_MOST = 100;
+const CARD_TRAIL_KEY = "facilitator-card-trail";
+// cardTrailNow: the card a page has in view, or null while it has none (a lane with no card,
+// the home page). each page sets it; a page that does not keeps no steps
+let cardTrailNow: (() => string | null) | null = null;
+let cardTrailHeld: CardTrail = { steps: [], at: -1 };   // the steps as last read or written
+let cardTrailStored = true;      // false once the window's storage has refused
+let cardTrailLooking = false;    // a look at the card in view is waiting
+
+// the steps with id added after the one they stand on, the steps ahead of it dropped and the
+// oldest past most; the same steps when id is the card they stand on
+function cardTrailAdd(trail: CardTrail, id: string, most = CARD_TRAIL_MOST): CardTrail{
+  if (trail.steps[trail.at] === id) return trail;
+  const steps = trail.steps.slice(0, trail.at + 1).concat(id);
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: steps.length - 1 - over };
+}
+// the nearest step back (dir -1) or forward (1) whose card can be opened and is not the card
+// the steps stand on, or -1
+function cardTrailFind(trail: CardTrail, dir: number, can: (id: string) => boolean){
+  const here = trail.steps[trail.at];
+  for (let i = trail.at + dir; i >= 0 && i < trail.steps.length; i += dir)
+    if (trail.steps[i] !== here && can(trail.steps[i])) return i;
+  return -1;
+}
+// the steps written in text, or null for text that holds none
+function cardTrailParse(text: string | null, most = CARD_TRAIL_MOST): CardTrail | null{
+  let kept: Partial<CardTrail> | null = null;
+  try { kept = JSON.parse(text || "null"); } catch (_) { return null; }
+  const steps = kept && kept.steps, at = kept && kept.at;
+  if (!Array.isArray(steps) || !steps.every(id => typeof id === "string" && id !== "")) return null;
+  if (typeof at !== "number" || !Number.isInteger(at) || at < -1 || at >= steps.length || (at < 0) !== !steps.length) return null;
+  const over = Math.max(0, steps.length - most);
+  return { steps: steps.slice(over), at: at < 0 ? -1 : Math.max(at - over, 0) };
+}
+// the steps as the window's storage holds them, or as held here while it holds none
+function cardTrailRead(){
+  if (cardTrailStored){
+    try {
+      const kept = cardTrailParse(sessionStorage.getItem(CARD_TRAIL_KEY));
+      if (kept) cardTrailHeld = kept;
+    } catch (_) { cardTrailStored = false; }
+  }
+  return cardTrailHeld;
+}
+function cardTrailWrite(trail: CardTrail){
+  cardTrailHeld = trail;
+  if (!cardTrailStored) return;
+  try { sessionStorage.setItem(CARD_TRAIL_KEY, JSON.stringify(trail)); }
+  catch (_) { cardTrailStored = false; }
+}
+// a page calls this wherever the card on screen may have changed. the look waits for the work
+// of the moment to end, so a step into another project, which shows that project's own card on
+// the way to the one asked for, is one step, to the card it ends on
+function cardTrailSaw(){
+  if (cardTrailLooking || !cardTrailNow) return;
+  cardTrailLooking = true;
+  queueMicrotask(cardTrailLook);
+}
+function cardTrailLook(){
+  cardTrailLooking = false;
+  // the page not on show, the Mac board behind its narrow view or that view behind the board,
+  // adds nothing
+  const id = cardTrailNow && !globalThis.macPhoneInactive ? cardTrailNow() : null;
+  if (!id) return;
+  const trail = cardTrailRead(), next = cardTrailAdd(trail, id);
+  if (next !== trail) cardTrailWrite(next);
+}
+// whether this window can open the card now: it is on the board, so not deleted or in the Bin,
+// and in a project this window shows, as the list under [[ offers it
+function cardTrailOpenable(id: string){
+  return cardLinkCardsNow().some(b => b.id === id);
+}
+// the step back or forward, opened. the steps stand on it before its card opens, so the look
+// that follows finds that card where they stand and adds none; a card that does not open leaves
+// them where they were
+function cardTrailGo(dir: number){
+  if (!cardLinkOpen || globalThis.macPhoneInactive) return false;
+  const trail = cardTrailRead(), to = cardTrailFind(trail, dir, cardTrailOpenable);
+  if (to < 0) return false;
+  cardTrailWrite({ steps: trail.steps, at: to });
+  let opened = false;
+  try { opened = !!cardLinkOpen(trail.steps[to]); }
+  finally { if (!opened) cardTrailWrite(trail); }
+  return opened;
+}
+function cardTrailBack(){ return cardTrailGo(-1); }
+function cardTrailForward(){ return cardTrailGo(1); }
+function cardTrailCanBack(){ return cardTrailFind(cardTrailRead(), -1, cardTrailOpenable) >= 0; }
+function cardTrailCanForward(){ return cardTrailFind(cardTrailRead(), 1, cardTrailOpenable) >= 0; }
 
 // ---- a card's picture, opened full screen ---------------------------------------
 // a picture in a card, in its reply or in the messages sent and answered, opens
@@ -1631,12 +1742,21 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, t
 // One renderer and one URL policy serve every card surface. The server exposes
 // short and full reply variants separately, so authored Markdown is never
 // inspected here for transport punctuation.
-function fmt(t: string | null | undefined, refs?: CardRefs | null){ return CardMarkdown.render(t || "", refs); }
+function fmt(t: string | null | undefined, refs?: CardRefs | null){ return CardMarkdown.render(t || "", refs, refs ? cardTitleNow : null); }
 function replyFull(b: HostBox){ return b.replyFull == null ? (b.reply || "") : b.replyFull; }
+// the title a link to a card is drawn with: the title the card has now, read off the cards the
+// page holds, so a card renamed since the words were written reads by its new name and follows the
+// next rename with the board's next reading. null, which draws the title as typed, for a card the
+// page does not hold (in the Bin or deleted) and for one not named yet
+function cardTitleNow(id: string): string | null{
+  const title = typeof lastState === "undefined" ? null : stateBoxOf(id)?.title;
+  return typeof title === "string" && title.trim() && title !== "…" ? title : null;
+}
 // the cards a reply names by [[title]], as the board found them when it was written
 // (server.py, cards named in messages): the card's own for the reply on it, and the
 // history entry's for a page of the history. fmt draws a title with an entry here as a
-// link, and every other [[ ]] as typed; an older board sends none
+// link, with the title the card has now (cardTitleNow), and every other [[ ]] as typed; an
+// older board sends none
 function replyRefs(b: HostBox | null | undefined): CardRefs | null{ return (b && b.replyRefs) || null; }
 function histRefs(list: HistoryList | null | undefined, step: number, lane?: string | null): CardRefs | null{
   const one = list && list.meta && list.meta[list.length - step];
@@ -1649,8 +1769,11 @@ function histRefs(list: HistoryList | null | undefined, step: number, lane?: str
   return now;
 }
 // what a drawn message was last drawn with, so a message whose words are the same and whose
-// refs have come in since (the board's copy of a send, after the page's own) is drawn again
-function refsKey(refs: CardRefs | null | undefined){ return refs ? JSON.stringify(refs) : ""; }
+// refs have come in since (the board's copy of a send, after the page's own), or which names a
+// card renamed since, is drawn again: the refs and the title each card named has now
+function refsKey(refs: CardRefs | null | undefined){
+  return refs ? JSON.stringify([refs, Object.values(refs).map(id => id ? cardTitleNow(id) : null)]) : "";
+}
 // a card's reply drawn into its place with the cards it names, and the refs it was drawn with kept
 // on it (dataset.refs), so a change in them alone can be seen
 function replyDraw(el: { reply: HTMLElement }, b: HostBox | null | undefined, text: string | null | undefined){
@@ -1659,10 +1782,14 @@ function replyDraw(el: { reply: HTMLElement }, b: HostBox | null | undefined, te
   el.reply.dataset.refs = refsKey(refs);
 }
 // the reply on show, drawn again in place when only the cards it names have changed: a card now has
-// a title the reply waited on, or has lost one. an older page of the history showing over it is
-// left alone (histExit draws the live reply again with the refs it has then)
+// a title the reply waited on, or has lost one, or a card it names has been renamed. an older page
+// of the history showing over it is drawn again in place the same way (histFollow), and the live
+// reply is left alone under it (histExit draws it again with the refs it has then)
 function replyRefsFollow(el: { reply: HTMLElement }, b: HostBox){
-  if (hist && hist.id === b.id) return;
+  if (hist && hist.id === b.id){
+    if (el === els[b.id]) histFollow(b.id);
+    return;
+  }
   if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b))) replyDraw(el, b, el.reply.dataset.raw);
 }
 
@@ -2707,9 +2834,11 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
 // pages, and the small card's step on the board, each after the step or the jump
-// has picked its card off the list), when the phone's list comes out over it, and
-// on a click or tap in the list. a card that leaves Doing (closed, docked,
-// deferred) or is deleted is out of the list at once. it is held for the project
+// has picked its card off the list), and on a click or tap in the list. the phone's
+// list coming out over the card is no move away: it shows the card where it
+// stood, as the Mac's list does, and its keys walk that order. a card that
+// leaves Doing (closed, docked, deferred) or is deleted is out of the list at
+// once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder: { owner: string; newest: boolean; cards: Map<string, HostBox> } | null = null;
@@ -2755,7 +2884,8 @@ function installHeldOrder(list: Element | null, redraw: () => void){
 function sampleLane(state: HostState | null, owner: string | null){
   return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
 }
-// project rows in fixed order: tool meta on top, the rest as the board lists them
+// project rows in fixed order: tool meta on top, the rest as the board lists them.
+// the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state: HostState){
   let owners: string[] = [];
   for (const b of state.boxes)
@@ -2765,21 +2895,37 @@ function allRowsOf(state: HostState){
     if (!owners.includes(p.id)) owners.push(p.id);
   owners = owners.filter(ow => !sampleLane(state, ow));
   owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  // a dragged tab order outlives reloads, server restarts and the device it
-  // was dragged on: saved lanes lead in their saved sequence, lanes the record
-  // does not know keep the natural order after them, and stale saved ids must
-  // never throw
-  const saved = tabRecord(state).order;
-  const lead = saved.filter(ow => owners.includes(ow));
-  return [...lead, ...owners.filter(ow => !lead.includes(ow))];
+  return owners;
+}
+// the one order of every list of projects: the Mac's pill list, its home
+// page's list and its faint names, and the phone's list, whose numbers are
+// the Command + number keys. the project the pill names stands first, and the
+// rest follow by their newest message, the newest first, the reader's and the
+// agents' alike. a card's ts moves when the reader sends and when an agent
+// replies, and once when the card is made, so a card that has never held a
+// message counts for nothing rather than for its making. projects with no
+// message keep the order they were handed in, after the rest
+function laneMessageTimes(state: HostState){
+  const at = new Map<string, number>();
+  for (const b of state.boxes){
+    if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
+    at.set(b.owner!, Math.max(at.get(b.owner!) || 0, b.ts || 0, b.agentTs || 0));
+  }
+  return at;
+}
+function projectOrder(state: HostState, owners: string[], lead: string | null){
+  const at = laneMessageTimes(state);
+  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
-// which lanes the bar shows and in what order is the board's own record, kept
-// on the server and handed out with the state, so the desktop and the phone
-// draw one bar and either of them may reorder it. an empty order is a board
-// that has never had an arrangement written, and both pages then fall back to
-// the natural lane order they always used.
+// which lanes the bar shows is the board's own record, kept on the server and
+// handed out with the state, so the desktop and the phone close the same
+// projects. the record still holds the order rows were once dragged into, which
+// the server asks for with every write, but no list reads it: they stand in
+// projectOrder's order. an empty order is a board that has never had a record
+// written, which the board's one-time carry-over (seedTabsOnce) looks for.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld: { rec: BoardTabs; until: number } | null = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state: HostState | null){
@@ -2795,7 +2941,7 @@ function tabRecord(state: HostState | null){
   return now;
 }
 function tabShut(state: HostState | null, ow: string){ return tabRecord(state).closed.includes(ow); }
-// one write, the whole record at once, so a reorder can never half land. what
+// one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec: Partial<BoardTabs>){
   const clean = { order: (rec.order || []).slice(), closed: (rec.closed || []).slice() };
@@ -4308,12 +4454,22 @@ function dropAnswered(el: Partial<CardParts>, room: (() => void) | null){
 // room is who to tell once the panel's height has changed: the page's own
 // answeredRoomChanged unless the caller names another, and the small card
 // names nobody. a batch whose every message is blank has nothing to show and
-// shows no panel, the way an empty batch does
+// shows no panel, the way an empty batch does. the one change the same reply
+// brings is a card its messages name being renamed, or given a title one waited
+// on: only those messages are drawn again, in place (stackAnswered), and the
+// panel stands as it is
 function syncAnswered(el: Partial<CardParts>, meta: AnsweredMeta | null, room = answeredRoomChanged){
   if (!el || !el.answwrap) return;
   const batch = answeredBatch(meta);
   if (!batch || !batch.some(m => !ANSWERED_BLANK.test(answeredText(m)))){ dropAnswered(el, room); return; }
-  if (el.answ && el.answId === meta!.id) return;
+  const refs = batch.map(m => refsKey(m.refs)).join("\n");
+  if (el.answ && el.answId === meta!.id){
+    if (el.answ.answRefs !== refs){
+      el.answ.answRefs = refs;
+      stackAnswered(el.answ, batch);
+    }
+    return;
+  }
   if (!el.answ){
     el.answ = answeredPanel(room);
     // every message here has been answered by the reply under it, so the panel
@@ -4327,6 +4483,7 @@ function syncAnswered(el: Partial<CardParts>, meta: AnsweredMeta | null, room = 
     el.answwrap.appendChild(el.answ);
   }
   el.answId = meta!.id;
+  el.answ.answRefs = refs;
   fillAnswered(el.answ, batch);
   if (room) room();
 }
@@ -5935,7 +6092,7 @@ function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?:
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap!.insertBefore(panel, standing[later.id]);
-      else el.sentwrap!.appendChild(panel);
+      else el.sentwrap!.insertBefore(panel, sentDotsIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -5969,6 +6126,7 @@ function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?:
   if (own) for (const { panel } of drawn) if (panel !== fresh && panel.classList.contains("open")) openAnswered(panel, false);
   if (room) room();
   sentCoalesce(el);
+  sentTypingDraw(el);
 }
 
 // the saved words, when they are not the words a bubble shows: the board saves
@@ -6086,12 +6244,59 @@ function dropSent(el: Partial<CardParts> | null){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
+  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
   el.sent = null;
   el.sentKey = "";
   if (el.sentRoom) el.sentRoom();
+}
+
+// ---- the agent writing ---------------------------------------------------------------------
+// while the card's agent is writing words for it (the board's agentTyping names the
+// card: the words of the agent's message are coming in through the operator), three
+// dots stand under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing, with no bubble round them. they stand in
+// the room that bubble already keeps under its foot for its word (Delivered, Read),
+// at the seat's left where the word stands at the right, and take no room of their own
+// (card-tokens.css), so nothing moves when they come or go: no message is covered or
+// pushed, the answer does not scroll, and the row the reader types in keeps its size
+// and its place. a message sent while they show is seated above them (syncSent puts
+// every new bubble in before them), so they stay under whatever the reader sends, and
+// they go with the last bubble when the answer lands. they come and go at once, with
+// no motion but their own blink. a card with nothing of the reader's at its foot has
+// no message for them to stand under, and shows none. on is the page's last reading
+function agentTypingOn(state: { agentTyping?: Record<string, string> } | null, b: { id: string; owner?: string }){
+  const named = state ? state.agentTyping : null;
+  return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
+}
+function sentTyping(el: Partial<CardParts> | null, on: boolean){
+  if (!el) return;
+  el.agentTyping = on;
+  sentTypingDraw(el);
+}
+// the dots as the card stands now: under the newest bubble while the agent writes and
+// a bubble stands, else gone. dots already standing last in the seat are not touched,
+// so their blink runs on through a send
+function sentTypingDraw(el: Partial<CardParts>){
+  const seat = el.sentwrap;
+  let dots = el.sentDots || null;
+  if (!seat || !el.agentTyping || !sentPanels(el).length){
+    if (dots){ dots.remove(); el.sentDots = null; }
+    return;
+  }
+  if (!dots){
+    dots = el.sentDots = h("div", "sentdots");
+    dots.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  }
+  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+}
+// the dots when they stand in the card's seat, which a new bubble is put in before
+function sentDotsIn(el: Partial<CardParts>){
+  const dots = el.sentDots;
+  return dots && dots.parentNode === el.sentwrap ? dots : null;
 }
 
 // ---- the merge ---------------------------------------------------------------------------
@@ -7606,6 +7811,16 @@ function flagShown(id: string, kind: string){
 
 function toggleFlag(id: string, kind: string){ return setFlag(id, kind, !flagShown(id, kind)); }
 
+// a green card stays in Doing, which the board holds to (server.py
+// _green_move): work is under way on it, so a move to Docked, Deferred or
+// Done is neither drawn nor asked for, and the card stays where it stands. A
+// move back to Doing always goes. Green is the green the ticket wears
+// (ticketGreen), the card's working flag or its lane's claim on it
+function greenStays(id: string){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && ticketGreen(b);
+}
+
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
 // already shows, then use the same ordered flag requests as a tap.
@@ -7754,6 +7969,7 @@ const SECTION_KEY_CHIPS: Record<string, "sun" | "dock" | "arc" | "x"> = { doing:
 function sectionKeyMove(id: string, section: string, el: Partial<CardParts>, close: (id: string) => unknown){
   const chip = el && el[SECTION_KEY_CHIPS[section]];
   if (!chip || chipOff(chip)) return false;
+  if (section !== "doing" && greenStays(id)) return false;   // a green card stays in Doing
   if (section === "doing") wakeCard(id);
   else if (section === "docked" || section === "deferred") setCardDestination(id, section);
   else close(id);
@@ -7770,6 +7986,7 @@ function sectionKeyMove(id: string, section: string, el: Partial<CardParts>, clo
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id: string, kind: string, want: boolean){
+  if (want && greenStays(id)) return;   // a green card stays in Doing
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
@@ -7849,6 +8066,14 @@ function flagAnswered(key: string, tap: number, sent: boolean, status: number, b
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
+  if (answer && answer.green === true){
+    // the card turned green before the board had the tap, and a green card
+    // stays in Doing (greenStays): it goes back to where the board holds it
+    // with no note, as a tap this page would not have sent had it known
+    flagTell(hold.id, spec, said, "");
+    poll();
+    return;
+  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8076,6 +8301,7 @@ function closeCardUrl(id: string){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id: string, send: (id: string) => Promise<Response>){
+  if (greenStays(id)) return;   // a green card stays in Doing
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -8757,7 +8983,7 @@ function jumpNextYellow(fromId: string | null, opts: { browse?: boolean; hop?: b
 // actual new reply changes the raw, which drops the cached history and snaps
 // the card back to live.
 const histCache: Record<string, Promise<HistoryList>> = {};   // box id -> promise of past agent replies, oldest first, live excluded
-let hist: { id: string; step: number } | null = null;        // {id, step} while an older reply shows; step 1 = one back from live
+let hist: { id: string; step: number; list?: HistoryList } | null = null;        // {id, step, list} while an older reply shows; step 1 = one back from live
 // what a history request that failed answers with. Every caller that only
 // walks the list sees the empty list it always saw, and a caller that has to
 // tell "nothing older" apart from "could not find out" compares against this
@@ -8832,9 +9058,11 @@ async function histStep(id: string | null, dir: number){   // +1 steps older, -1
   const step = Math.min(Math.max(cur + dir, 0), list.length);
   if (step === cur) return;
   if (!step){ histExit(id); return; }
-  hist = { id, step };
+  hist = { id, step, list };
   const el = els[id];
-  el.reply.innerHTML = fmt(list[list.length - step], histRefs(list, step, stateBoxOf(id)?.owner));
+  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  el.reply.innerHTML = fmt(list[list.length - step], refs);
+  el.reply.dataset.refs = refsKey(refs);
   scrollCardTop(el);   // the answer's own scroller back to its top
   // this page's own batch, so an older answer is read with the messages it was
   // actually given and never with the live card's
@@ -8843,6 +9071,21 @@ async function histStep(id: string | null, dir: number){   // +1 steps older, -1
   el.histPos.textContent = (list.length - step + 1) + " of " + (list.length + 1);
   el.histUp.disabled = step >= list.length;
   el.histDown.disabled = false;
+}
+
+// the older page on show, drawn again in place when only the cards it names have changed since it
+// was drawn: a card it names renamed, or given a title it waited on. the messages over it follow
+// the same way (syncAnswered). the page is not stepped, scrolled or marked again
+function histFollow(id: string){
+  const el = els[id];
+  if (!hist || hist.id !== id || !hist.list || !el) return;
+  const { list, step } = hist;
+  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  if ((el.reply.dataset.refs || "") !== refsKey(refs)){
+    el.reply.innerHTML = fmt(list[list.length - step], refs);
+    el.reply.dataset.refs = refsKey(refs);
+  }
+  syncAnswered(el, histAnswered(list, step));
 }
 
 // ---- the list's spinner ----------------------------------------------------------------
@@ -9477,6 +9720,12 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
   root.replaceChildren(head, body);
 
   let current = sections[0], view = "list";
+  // whether the page was last worked with keys or with a pointer: a section opened by a
+  // key shows the focus ring where the focus lands, one opened by a press, a tap or the
+  // page's own script does not
+  let keyed = false;
+  root.addEventListener("keydown", () => { keyed = true; }, true);
+  root.addEventListener("pointerdown", () => { keyed = false; }, true);
   function paint(){
     const detail = narrow.matches && view === "pane";
     root.dataset.view = view;
@@ -9491,6 +9740,8 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
       else s.item.removeAttribute("aria-current");
     }
   }
+  // narrow, the focus goes to the back mark over the section; wide, a focus in the list
+  // goes to the section chosen, so the ring is never on one section while another shows
   function show(id: string){
     const next = sections.find(s => s.id === id);
     if (!next) return;
@@ -9498,7 +9749,9 @@ function settingsPage(root: HTMLElement, source: HTMLElement, opts: SettingsPage
     view = "pane";
     panes.scrollTop = 0;
     paint();
-    if (narrow.matches) back.focus({ preventScroll: true });
+    const held = root.ownerDocument.activeElement;
+    if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
+    else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
   }
   function toList(){
     view = "list";
@@ -9717,7 +9970,9 @@ function textSizeStart(control: HTMLElement | null, win: Window = window){
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
 // page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
-// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// its longest name, so it does not move as the choice changes, and where the page is
+// wide every field of one section is as wide as the longest name of any of them, so
+// they stand as one column. An entry is chosen by a
 // press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
 // Tab, a press anywhere else, a scroll of the page and a resize put the list away with
 // nothing chosen, and an Escape it spends does not reach the page. A choice goes to
@@ -9758,8 +10013,11 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.replaceChildren(...items);
   }
   // under the field, its left edge on the field's, and at least as wide; over it when
-  // there is more room above, and never past the page's edge: a list longer than the
-  // room scrolls
+  // only the room above holds it whole, and never past the page's edge. a list that
+  // neither side holds whole but the page does stands on the page's edge on the side
+  // with more room, over the field only as far as it must, so it shows whole; only a
+  // list longer than the page is cut, to the side with more room, and scrolls, the edge
+  // it can still scroll past fading out (edges)
   const EDGE = 8, GAP = 4;
   function place(host: HTMLElement){
     const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
@@ -9768,15 +10026,36 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     list.style.minWidth = b.width + "px";
     list.style.maxHeight = "";
     const tall = list.offsetHeight, wide = list.offsetWidth;
-    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
-    const down = tall <= below || below >= above;
-    const fits = Math.min(tall, down ? below : above);
+    const first = room.top + EDGE, last = room.bottom - EDGE;
+    const below = last - (b.bottom + GAP), above = b.top - GAP - first;
+    let top = b.bottom + GAP, fits = tall;
+    if (tall > below){
+      if (tall <= above) top = b.top - GAP - tall;
+      else if (tall <= last - first) top = below >= above ? last - tall : first;
+      else if (below >= above) fits = below;
+      else { fits = above; top = b.top - GAP - above; }
+    }
     if (fits < tall) list.style.maxHeight = fits + "px";
-    const top = down ? b.bottom + GAP : b.top - GAP - fits;
     const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
     // from the parent's padding edge, inside its border
     list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
     list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  // a list that scrolls is marked at each edge it can still scroll past (data-up,
+  // data-down), where its entries fade out into its white (.setpicklist in
+  // card-tokens.css), so the cut reads as more to come
+  function edges(){
+    list.toggleAttribute("data-up", list.scrollTop > 0);
+    list.toggleAttribute("data-down", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  }
+  list.addEventListener("scroll", edges);
+  // the entry the focus is on is kept in view, clear of the fades
+  const FADE = 22;
+  function reveal(item: HTMLElement){
+    const over = list.clientHeight < list.scrollHeight ? FADE : 0;
+    if (item.offsetTop - over < list.scrollTop) list.scrollTop = item.offsetTop - over;
+    else if (item.offsetTop + item.offsetHeight + over > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight + over - list.clientHeight;
   }
   function openList(){
     if (open || !entries.length) return;
@@ -9785,6 +10064,9 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
     host.appendChild(list);
     button.setAttribute("aria-expanded", "true");
     place(host);
+    list.scrollTop = 0;
+    reveal(items[at()]);
+    edges();
     items[at()].focus({ preventScroll: true });
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("scroll", scrolled, true);
@@ -9826,6 +10108,7 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
       e.stopPropagation();
       const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
       items[next].focus({ preventScroll: true });
+      reveal(items[next]);
     } else if (e.key === "Escape" && !imeKey(e)){
       e.preventDefault();
       e.stopPropagation();
@@ -9845,6 +10128,85 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
       if (was) openList();
     },
     close: () => close(),
+  };
+}
+
+// ---- the auto-handoff threshold ---------------------------------------------
+// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// the phone: how full a conversation's context window is, in percent, when the operator
+// hands the project's conversation off to a new one. It is a field for a whole number
+// from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
+// the range handoff_percent in agent_names.py takes, kept as the board's autohandoff
+// setting: the number's digits, and none for the default, HANDOFF_DEFAULT, which the
+// board and the operator also take for any other value, so the field shows the default
+// for such a value too. Only digits go in: a key that types anything else does nothing,
+// and a paste holding anything else, or more digits than the field's two, is refused.
+// Up and Down add or take one within the range, again at the key's own repeat while it
+// is held, and change only the number shown. The number is saved on Enter and when the
+// field loses focus (Tab, a press anywhere else), as the profile's fields are: one in
+// the range goes to opts.save as its digits, or null for the default, and anything else,
+// an empty field included, puts the saved number back with nothing saved. show takes the
+// value as the board keeps it; one that comes while the number is being changed waits
+// for the change to be saved or put back
+const HANDOFF_DEFAULT = "67";
+const HANDOFF_LOWEST = 10;
+const HANDOFF_HIGHEST = 80;
+const HANDOFF_DIGITS = 2;
+// the percent a field's text or a saved value names, or null for one out of the range
+function handoffNumber(text: string | null | undefined): number | null{
+  if (typeof text !== "string" || !/^[0-9]{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= HANDOFF_LOWEST && n <= HANDOFF_HIGHEST ? n : null;
+}
+function handoffField(input: HTMLInputElement, opts: { save: (value: string | null) => void }): HandoffFieldApi{
+  let kept = HANDOFF_DEFAULT, changing = false, good = "";
+  const onlyDigits = (text: string) => /^[0-9]*$/.test(text);
+  const put = (text: string) => { input.value = good = text; };
+  function commit(){
+    const n = handoffNumber(input.value);
+    changing = false;
+    if (n === null){ put(kept); return; }
+    put(String(n));
+    if (String(n) === kept) return;
+    kept = String(n);
+    opts.save(kept === HANDOFF_DEFAULT ? null : kept);
+  }
+  input.addEventListener("beforeinput", e => {
+    if (e.data != null && !onlyDigits(e.data) && e.cancelable) e.preventDefault();
+  });
+  input.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? from;
+    if (!/^[0-9]+$/.test(text) || input.value.length - (to - from) + text.length > HANDOFF_DIGITS) e.preventDefault();
+  });
+  // what got past the keys (a drop, a word the keyboard finished) goes back out
+  input.addEventListener("input", () => {
+    changing = true;
+    if (onlyDigits(input.value) && input.value.length <= HANDOFF_DIGITS) good = input.value;
+    else input.value = good;
+  });
+  input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown"){
+      e.preventDefault();
+      e.stopPropagation();
+      const now = /^[0-9]+$/.test(input.value) ? Number(input.value) : Number(kept);
+      put(String(Math.min(HANDOFF_HIGHEST, Math.max(HANDOFF_LOWEST, now + (e.key === "ArrowUp" ? 1 : -1)))));
+      input.setSelectionRange(input.value.length, input.value.length);
+      changing = true;
+    } else if (e.key === "Enter"){
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    }
+  });
+  input.addEventListener("blur", commit);
+  return {
+    show(value){
+      const n = handoffNumber(value);
+      kept = n === null ? HANDOFF_DEFAULT : String(n);
+      if (!changing) put(kept);
+    },
   };
 }
 

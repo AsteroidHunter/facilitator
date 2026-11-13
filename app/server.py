@@ -278,7 +278,16 @@ Endpoints:
                                per-page sid/seq order; an older command cannot
                                replace a newer one from that page. Dock and park
                                refuse a move decided before an owner message
-                               newer than after, when that basis is supplied
+                               newer than after, when that basis is supplied.
+                               A move to Done, Docked or Deferred (done, dock
+                               and park with v=1, close, delete) is refused
+                               while the card is green (409, green true, with
+                               its sections as they stand): while its working
+                               flag is live, and for the board's own pages
+                               while its lane holds the claim on it too. The
+                               agent's own move under its claim alone is kept
+                               ({ok, pending, note}) and made when its answer
+                               is posted or the claim ends (_green_move)
   POST /context?box=ID      -> body = the box's two-line context strip (agent-kept)
   POST /title?box=ID        -> body = replacement title (agent keeps titles brief;
                                auto-names are just the chopped first message)
@@ -683,7 +692,10 @@ Endpoints:
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the home chart,
+                               Default; see /agent-models), the auto-handoff
+                               threshold (autohandoff, the digits of a whole
+                               percent from 10 to 80, agent_names.handoff_percent,
+                               none for the default), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
                                text values the browsers kept them under. They
@@ -710,9 +722,10 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel is a 403 with nothing stored: only
-                               the board's own pages and the signed-in phone
-                               choose the agent model. seed=1 is a browser's one-time
+                               agentmodel or autohandoff is a 403 with nothing
+                               stored: only the board's own pages and the
+                               signed-in phone choose the agent model and the
+                               auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
@@ -725,7 +738,7 @@ Endpoints:
                                never asked) that their pinned versions know
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
-                               at once
+                               at once, and so does one of autohandoff (handoff)
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -1140,9 +1153,10 @@ Endpoints:
                                what the home page's limits box draws: {"claude":
                                {...}, "codex": {...}} holding only the tools with
                                a window to show, each window ("five_hour",
-                               "weekly") {used, resets}: a whole percent from 0
-                               to 100, 0 once the reset time has passed, and the
-                               reset as epoch seconds or null, plus "fetched"
+                               "weekly", and Claude's "fable") only when there
+                               is one, {used, resets}: a whole percent from 0
+                               to 100, 0 once the reset time has passed, and
+                               the reset as epoch seconds or null, plus "fetched"
                                (epoch seconds when the Codex reading was taken,
                                a session log's own time for one from the logs,
                                or null), "now" (this server's clock) and
@@ -1203,11 +1217,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version} in, {asks, wanted, model,
-                               challenge} out, wanted being the lanes whose
+                               handoff, challenge} out, wanted being the lanes whose
                                agent the operator starts by itself (see agents
                                started by themselves): [{lane, folder, project,
-                               since}], and model the agent model setting
-                               (agentmodel, "" for Default).
+                               since}], model the agent model setting
+                               (agentmodel, "" for Default), and handoff the
+                               auto-handoff threshold, a whole percent
+                               (autohandoff, agent_names.handoff_percent).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -1432,6 +1448,17 @@ Endpoints:
                                false) when the lane holds no claim on the card,
                                or not that one. Agents only; the agent door
                                does not let it through. {"ok": true}
+  POST /agent-typing?box=ID&claim=ACK -> the lane's agent is writing words
+                               on the card it holds: the operator says so
+                               while the words of the agent's message come
+                               in, at most once a second, and the readings
+                               name the card (agentTyping) until
+                               AGENT_TYPING_HOLD passes with no word more,
+                               which the pages draw as three dots under the
+                               person's last message. claim is the claim's
+                               receipt, as on /release. Nothing is saved. 409
+                               (held false) when the lane holds no claim on the
+                               card, or not that one. Agents only. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -3048,6 +3075,15 @@ _keepers: dict = {}
 _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
+# the card each lane's agent is writing words on, the receipt of the claim it was
+# said under, and when the operator last said so (POST /agent-typing): {lane: (card,
+# receipt, epoch seconds)}, runtime only. The readings name the card for
+# AGENT_TYPING_HOLD after that, while that claim is still the lane's
+# (_agent_typing_reading). The operator says it at most once a second while the
+# words come (lanes.py, TYPING_EVERY), so the hold rides over the gaps between its
+# calls and runs out soon after the last word
+_agent_typing: dict = {}
+AGENT_TYPING_HOLD = 2.0
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -3071,8 +3107,8 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "owner", "/fresh": "owner", "/unread": "owner", "/create": "owner",
-    "/reply": "box", "/release": "box", "/working": "box", "/ping": "box", "/title": "box", "/testing": "box",
-    "/park": "box", "/props": "box", "/context": "box", "/link": "from",
+    "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/testing": "box", "/park": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
@@ -4473,6 +4509,12 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
+    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
+    # sat green in Done, Docked or Deferred, as one could before the rule,
+    # starts with that card in Doing, each move written down like a move by
+    # hand. Nothing else on the card changes, and the Bin is not looked at
+    for b in _state["boxes"]:
+        _lit(b, False)
     _save()
 
 
@@ -4848,6 +4890,9 @@ def _bin_box(box: dict) -> None:
         _state["busy"][ow] = None
         _state["claimed"][ow] = []
         _state["ack"][ow] = None
+    # a move its agent asked for while it answered goes with the claim: the
+    # Bin is a move of its own, and a restored card is back in its own section
+    box.pop("move_after", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -4865,6 +4910,9 @@ def _restore_binned(entry: dict) -> dict:
     if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
+    # a card in the Bin is green nowhere; one that comes back under a live
+    # flag turns green here, and a green card is in Doing (_lit)
+    _lit(card, False)
     _connect_waiting(card)
     return card
 
@@ -4977,8 +5025,10 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # is kept with the words as refs, {title: id}: a message, a reply and a
 # transcript row each carry their own, so a card renamed afterwards, or a title
 # given to another card, changes nothing about what was written. The pages draw
-# a title that has an entry in refs as a link to that card and every other
-# [[...]] as the characters it was typed as. Each named card is also linked to,
+# a title that has an entry in refs as a link to that card, reading the title the
+# card has now off their own reading of the board, so a rename shows wherever the
+# card is named (card-logic.js, cardTitleNow), and every other [[...]] as the
+# characters it was typed as. Each named card is also linked to,
 # from the card the words are on, by the link store above, with the agent that
 # wrote them (empty for the reader's own words). What counts as a title written
 # out is card-markdown.js's reading, line by line: not in a fenced or indented
@@ -5700,6 +5750,11 @@ def _pages(owner: str) -> list:
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
 # itself and when a quiet lane is heard again (_heard).
+# A card that turns green, by its raised flag or its lane's claim, leaves
+# Done, Docked or Deferred for Doing in that same move (_lit), and stays in
+# Doing when its green ends. While it is green no move takes it out of Doing:
+# one is refused, or, asked by its agent under its claim, made once the claim
+# ends (_green_move, _move_after).
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -5720,6 +5775,108 @@ def _green(b: dict) -> None:
     and deferred stay exactly what they were."""
     if b["state"] not in GREEN:
         b["state"] = "working"
+
+
+def _green_now(b: dict) -> bool:
+    """Whether the card is green this moment, as both pages paint it: its
+    working flag is live (_flag_live) or its lane holds the claim on it.
+    Callers hold _lock."""
+    return _flag_live(b) or _state["busy"].get(b.get("owner", "facilitator")) == b["id"]
+
+
+def _lit(b: dict, was: bool) -> None:
+    """The one rule for a card that turns green: a green card is in Doing. was
+    is whether the card was green (_green_now) before the move that may have
+    lit it; a card that was not and is now leaves Done, Docked or Deferred
+    the way those sections' own routes take it out (_to_doing).
+
+    A card turns green in four places, and each calls this: its flag raised
+    (/working v=1, which counts as lighting it every time, since an agent
+    may have moved the card it held by its claim alone), its lane's claim on
+    it (/wait, a reminder or a follow-up handed over with it included), its
+    return from the Bin with a live flag, and a board starting on a saved
+    state that held one green (_migrate). A reply or a message under a live
+    flag keeps a green the card already had, so neither lights it. A green
+    card is not moved out of Doing while it stays green (_green_move), and a
+    card whose green ends stays in Doing. Callers hold _lock and save."""
+    if not was and _green_now(b):
+        _to_doing(b)
+
+
+# what a move of a green card out of Doing is answered, by the reason the card
+# is green: its working flag, or its lane's claim on it, which the agent's
+# reply or release ends
+GREEN_FLAG_STAYS = "the card is green, so it stays in Doing: it moves only after its working flag is off"
+GREEN_CLAIM_STAYS = "the card is green, so it stays in Doing: it moves only after its agent's claim on it ends"
+# the sections a move out of Doing can ask for, and the name an agent is told
+# its kept move goes to (_green_move)
+MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
+
+
+def _green_move(q: Query, b: dict, to: str | None):
+    """The other half of the rule _lit keeps, a green card is in Doing: what a
+    move of a card is answered when the card is green, or None when the route
+    makes the move now and saves. to is the section the move asks for
+    (deferred, docked or done, from /park, /dock and /done with v=1; close,
+    from /close and /delete), None for a move back to Doing, which always goes.
+    The Bin is no move: it holds a card in no section.
+
+    Every move call lets go of a move pending on the card (_move_after), since
+    it is newer: a move the person makes, the agent's next one, a move back
+    to Doing. Under a live working flag (_flag_live) a move out of Doing is
+    refused, to every caller alike, until the flag is off or its green
+    expires. Under the lane's claim alone a page's is refused, since the
+    pages paint a claimed card green (_green_now), and the agent's is kept:
+    the card stays in Doing, the move is held on the card as move_after,
+    saved with it, and made the moment the card stops being green, when its
+    reply is posted or its claim ends without one (_move_after). A refusal
+    is a 409 with green true and the card's sections as they stand
+    (_section_fields), so a page puts the card back where the board holds it.
+    Callers hold _lock."""
+    dropped = b.pop("move_after", None) is not None
+    answer = None
+    if to is not None and _green_now(b):
+        if _flag_live(b):
+            answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
+        elif not q.agent:
+            answer = 409, {"error": GREEN_CLAIM_STAYS, "green": True, **_section_fields(b)}
+        else:
+            b["move_after"] = {"to": to, "ts": time.time()}
+            dropped = True   # the card changed: saved below
+            answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
+                           "note": f"the card stays in Doing while you answer it: it moves to "
+                                   f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
+    # a pending move let go is saved here, whatever the route does next
+    if dropped:
+        _save()
+    return answer
+
+
+def _move_after(b: dict) -> bool:
+    """Make the move an agent asked for while it answered the card (move_after,
+    _green_move), once the card is no longer green: the same move its route
+    makes, with the same transcript row, and the pending move let go in the
+    same change, so it is made once. One still green waits; one naming no
+    section this board knows is let go. Called where the claim ends with the
+    answer (/reply, /release) and by _sweep for every other end, so a board
+    that starts with one waiting makes it at its first sweep. True when the
+    card changed. Callers hold _lock and save."""
+    if "move_after" not in b or _green_now(b):
+        return False
+    move = b.pop("move_after")
+    to = move.get("to") if isinstance(move, dict) else None
+    if to in ("deferred", "docked"):
+        flag = "parked" if to == "deferred" else "docked"
+        b[flag] = True
+        b["done"] = False
+        b["parked" if flag == "docked" else "docked"] = False
+        _stamp_rest(b, time.time())
+        _log("park" if to == "deferred" else "dock", b["id"], "")
+    elif to == "done":
+        _mark_box_done(b)
+    elif to == "close":
+        _close_box(b)
+    return True
 
 
 def _rest(b: dict) -> str:
@@ -6101,6 +6258,11 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    # a move an agent asked for under its claim, made once the claim has
+    # ended by any way this sweep is behind (_move_after). A close can take
+    # an empty card off the board, so the cards are walked from a copy
+    for b in [b for b in _state["boxes"] if "move_after" in b]:
+        moved = _move_after(b) or moved
     if moved and persist:
         _save()
     return moved
@@ -6642,7 +6804,33 @@ def _live_section() -> dict:
         } for ow in OWNERS},
         # each server's link, on every reading: it moves without the revision
         "remote": _remote_reading(),
+        # and the card each lane's agent is writing words on, which moves without it too
+        "agentTyping": _agent_typing_reading(),
     }
+
+
+def _agent_typing_reading() -> dict:
+    """{lane: card} for each lane whose agent is writing words on the card it
+    holds: the operator said so (POST /agent-typing) less than AGENT_TYPING_HOLD
+    ago, under the claim the lane holds now. The reply landing ends that claim,
+    so the dots go with the reply, and a claim made on the card after it has a
+    receipt of its own, so what was said under the last one shows nothing.
+    Callers hold _lock."""
+    now = time.time()
+    out = {}
+    for ow, (bid, claim, at) in list(_agent_typing.items()):
+        if now - at >= AGENT_TYPING_HOLD:
+            del _agent_typing[ow]
+        elif _held_under(ow, bid, claim):
+            out[ow] = bid
+    return out
+
+
+def _held_under(ow: str, bid: str, claim: str | None) -> bool:
+    """Whether the lane holds the card under the claim with this receipt.
+    Callers hold _lock."""
+    rec = (_state.get("ack") or {}).get(ow) or {}
+    return bool(claim) and _state["busy"].get(ow) == bid and rec.get("box") == bid and rec.get("token") == claim
 
 
 def _remote_reading() -> dict:
@@ -6929,6 +7117,9 @@ def _ui_state() -> dict:
         # the board's own line; absent once the check has found no old rule
         **({"phoneOff": _serve_hold} if _serve_hold is not None else {}),
         "busy": st["busy"],
+        # the card each lane's agent is writing words on now, {lane: card}: the
+        # pages draw three dots under the person's last message there
+        "agentTyping": _agent_typing_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7245,13 +7436,15 @@ _quiet = ""          # the mark as the board clock last worked it out
 def _quiet_fields() -> dict:
     """What the readings carry that moves with no save, as they carry it:
     who is listening, each lane's agent (its name, alive and off the
-    record), each server's link, what is off while Serve is held, the update,
-    the onboarding, the settings' own revision and the version a phone
-    reloads onto. Callers hold _lock."""
+    record), each server's link, the card each lane's agent is writing words
+    on, what is off while Serve is held, the update, the onboarding, the
+    settings' own revision and the version a phone reloads onto. Callers hold
+    _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
         "remote": _remote_reading(),
+        "agentTyping": _agent_typing_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "onboarding": _profile_needed(),
@@ -7270,8 +7463,16 @@ def _quiet_mark() -> str:
 def _board_tick() -> None:
     """One pass of the board clock: the three clocks, then the mark, rung
     when it moved. Callers hold _lock."""
-    global _quiet
     _sweep_clocks()
+    _ring_quiet()
+
+
+def _ring_quiet() -> None:
+    """The mark worked out again, and rung when it moved: the board clock's
+    own last step, and a route's that moves a field the mark covers, so the
+    pages hear of it now rather than at the clock's next pass. Callers hold
+    _lock."""
+    global _quiet
     mark = _quiet_mark()
     if mark != _quiet:
         _quiet = mark
@@ -7706,8 +7907,10 @@ _token_ledger_lock = threading.Lock()
 
 def _operator_session_ids() -> list:
     """The ids of every conversation this Mac's operator started for a project's
-    agent, its present one and its past ones, from the operator's record (ids
-    only): the usage counts take those sessions for board use."""
+    agent, its present one, its past ones and one it is switching to (fresh's
+    session: a new conversation from a handoff that has not answered yet, while
+    the present one is still the previous), from the operator's record (ids
+    only), each once: the usage counts take those sessions for board use."""
     try:
         data = json.loads((DATA / "operator" / "agents.json").read_text())
     except (OSError, ValueError):
@@ -7717,7 +7920,10 @@ def _operator_session_ids() -> list:
         if isinstance(entry, dict):
             out.append(entry.get("session"))
             out.extend(entry.get("past_sessions") or [])
-    return [i for i in out if isinstance(i, str)]
+            fresh = entry.get("fresh")
+            if isinstance(fresh, dict):
+                out.append(fresh.get("session"))
+    return list(dict.fromkeys(i for i in out if isinstance(i, str)))
 
 
 def _ledger():
@@ -7789,11 +7995,12 @@ def _installed_day():
 
 
 # the limits box on the home page: the 5-hour and weekly windows of Claude Code
-# and of Codex as a percent used, for the tools that have a number to show.
-# Claude's come from the file the operator writes into data/ from what the
-# agents it starts report (gitignored); Codex's from its own app server, at most once in five minutes,
-# or, until it has answered once in this run, from its session logs, dated by
-# their own time. limits.py is loaded when the page first asks. The first ask
+# and of Codex, and Claude's weekly Fable window, as a percent used, for the
+# tools that have a number to show. Claude's come from the file the operator
+# writes into data/ from what the agents it starts report (gitignored); Codex's
+# from the app server of Facilitator's own copy of Codex in data/operator, for a
+# person who uses Codex, at most once in five minutes, or, until it has answered
+# once in this run, from its session logs, dated by their own time. limits.py is loaded when the page first asks. The first ask
 # waits for Codex; every later one is answered at once from the last reading,
 # with the time it was taken, while a stale reading is renewed in the
 # background (`refreshing` says so). Each change of source writes one
@@ -7809,7 +8016,7 @@ def _get_limits(q: Query, _):
     with _limits_lock:
         if _limits is None:
             _limits = limits.Limits(
-                CLAUDE_LIMITS, lambda: _ledger().latest_limits(),
+                CLAUDE_LIMITS, lambda: _ledger().latest_limits(), operator=DATA / "operator",
                 note=lambda old, new, why: _info("limitsource", old=old, new=new, reason=why))
         reader = _limits
     shown = reader.answer()
@@ -8641,7 +8848,10 @@ def _wait_poll(owner: str):
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
+                was = _green_now(box)
                 _state["busy"][owner] = bid
+                # the claim turns the card green, which brings it to Doing
+                _lit(box, was)
                 _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -9921,6 +10131,10 @@ def _post_send(q: Query, text: str):
         box["pending"].append(msg)
         box["docked"] = False
         box["parked"] = False
+        # a message takes the card back to Doing, so a move its agent asked
+        # for while it answered (_green_move) is let go: the card stays in
+        # Doing with the message waiting, as it did when the move was made at once
+        box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
@@ -9982,10 +10196,11 @@ def _post_send(q: Query, text: str):
 # card's messages, replies, answered batches, /thread and the pages' readings
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
-# while a post waits, and a claim on it shows green as any claim does; the
-# agent's reply to a claim that handed one over brings a card resting in Done,
-# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
-# words alone does not. A board from before kept a reminder's post among the
+# while a post waits; the claim that hands it over turns the card green as any
+# claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
+# The agent's reply to that claim brings it to Doing again if it left Doing
+# meanwhile (_to_doing), and then makes any move the agent asked for under the
+# claim (_move_after). A board from before kept a reminder's post among the
 # card's messages, from the agent "reminder"; _migrate moves one still waiting
 # into the queue.
 #
@@ -12563,8 +12778,12 @@ def _post_reply(q: Query, text: str):
             box["context"] = ctx
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
-        # comes back to Doing for the person to see it (_to_doing). A reply to
-        # the person's own words alone leaves the card where it is
+        # comes back to Doing for the person to see it (_to_doing). The claim
+        # already brought it there when it turned the card green (_lit), and no
+        # move takes a green card out (_green_move); a move the agent asked for
+        # under the claim is made after the reply (_move_after). Any other
+        # reply leaves the card where it is: one under a live flag keeps a
+        # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
@@ -12615,6 +12834,9 @@ def _post_reply(q: Query, text: str):
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"reply_refs": refs} if refs else {}))
+        # the reply ended the claim: a move the agent asked for under it is
+        # made now, when no working flag keeps the card green
+        _move_after(box)
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
@@ -12667,7 +12889,36 @@ def _post_release(q: Query, text: str):
             box["state"] = _rest(box)
         _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
+        _move_after(box)   # the turn ended with no answer: a move it asked for is made
         _save()
+        return 200, {"ok": True}
+
+
+def _post_agent_typing(q: Query, text: str):
+    """The lane's agent is writing words on the card it holds: the operator
+    says so while the words of the agent's message come in, at most once a
+    second (lanes.py), and the readings name the card (agentTyping) until
+    AGENT_TYPING_HOLD passes with no word more (_agent_typing_reading), which
+    the Mac board and the phone draw as three dots under the person's last
+    message. The pages hear of it at once (_ring_quiet). Nothing is saved, and
+    the card's own state, its spinner and its green are not touched. claim is
+    the receipt of the claim the words are for, as on /release. 409 (held
+    false) when the lane holds no claim on the card, or not that one: what an
+    agent still writing after its reply landed is told, and what a call that
+    comes late, after the reply and a new claim on the card, is told."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    claim = q.one("claim")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        ow = box.get("owner", "facilitator")
+        if not _held_under(ow, bid, claim):
+            return 409, {"error": "the lane holds no such claim on this card", "held": False}
+        _agent_typing[ow] = (bid, claim, time.time())
+        _ring_quiet()
         return 200, {"ok": True}
 
 
@@ -12692,7 +12943,11 @@ def _post_done(q: Query, text: str):
             return 400, {"error": "bad box"}
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
-        box["done"] = q.one("v", "1") == "1"
+        want = q.one("v", "1") == "1"
+        held = _green_move(q, box, "done" if want else None)
+        if held:
+            return held
+        box["done"] = want
         if box["done"]:
             box["docked"] = False
             box["parked"] = False
@@ -12715,6 +12970,13 @@ def _post_working(q: Query, text: str):
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
+            # raised, even again or over its lane's claim, the flag brings the
+            # card to Doing, and a move its agent asked for while it held the
+            # card by its claim alone is let go (_green_move): the flag keeps
+            # the card green from here, and a move out of Doing is refused
+            # until it is off
+            box.pop("move_after", None)
+            _lit(box, False)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
@@ -12899,6 +13161,9 @@ def _post_shelf(q: Query, flag: str, event: str):
         kept = _section_fields(box)
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **kept}
+        held = _green_move(q, box, ("deferred" if flag == "parked" else "docked") if want else None)
+        if held:
+            return held
         if want and basis:
             newest = max((m.get("ts", 0) for m in box["pending"]), default=0)
             if newest > basis:
@@ -13677,6 +13942,10 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def handoff_percent():
+        return _handoff_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -13728,9 +13997,14 @@ class OperatorPollRoute:
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes), and the
-    agent model setting (_agent_model_now)."""
-    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    questions: the lanes it is to start an agent for (_wanted_lanes), the agent
+    model setting (_agent_model_now) and the auto-handoff threshold
+    (_handoff_now, left out by a copy of the board without agent_names.py)."""
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    handoff = _handoff_now()
+    if handoff is not None:
+        answer["handoff"] = handoff
+    return answer
 
 
 # ---- the agent model setting ------------------------------------------------------
@@ -13772,8 +14046,32 @@ def _get_agent_models(q: Query, _):
     return 200, {"models": agent_names.model_choices(agents)}
 
 
+# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# window at or above which the operators hand a project's conversation off to
+# a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
+# its digits, none saved for the default). Kept as a board setting
+# (HANDOFF_SETTING) and sent with every answer to an operator's poll, this
+# Mac's and each paired server's, as handoff, a whole number; a change wakes
+# their held polls as the agent model's does (lanes.py takes it from there)
+HANDOFF_SETTING = "autohandoff"
+
+
+def _handoff_now() -> int | None:
+    """The auto-handoff threshold as the operators are sent it, in percent: the
+    saved number, or the default for none or any other value; None for a copy
+    of the board without agent_names.py, whose operators keep their own default."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(HANDOFF_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return None
+    return agent_names.handoff_percent(value)
+
+
 def _agent_model_changed() -> None:
-    """The setting changed: the operators' held polls go home with it at once."""
+    """The agent model setting or the auto-handoff threshold changed: the
+    operators' held polls go home with it at once."""
     remote = _remote
     if remote is None:
         return
@@ -13858,6 +14156,9 @@ def _post_close(q: Query, text: str):
             return 400, {"error": "bad box"}
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         action = _close_box(box)
         _save()
         return 200, {"ok": True, "action": action}
@@ -13869,6 +14170,9 @@ def _post_delete(q: Query, text: str):
         box = _box(bid)
         if box is None or box["bucket"] != "meta":
             return 400, {"error": "only meta boxes can be deleted"}
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         # Compatibility for already-open pages and other old clients:
         # the current persisted record decides, never their stale copy.
         action = _close_box(box)
@@ -14247,7 +14551,8 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -14354,10 +14659,12 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model is chosen on the board's own pages and the signed-in
-    # phone, never by an agent's call
+    # the agent model and the auto-handoff threshold are chosen on the board's
+    # own pages and the signed-in phone, never by an agent's call
     if q.agent and AGENT_MODEL_SETTING in changes:
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
+    if q.agent and HANDOFF_SETTING in changes:
+        return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):
@@ -14387,9 +14694,11 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        model_changed = store["values"].get(AGENT_MODEL_SETTING) != values.get(AGENT_MODEL_SETTING)
+        # the two settings the operators follow: a change goes to them at once
+        operators_follow = any(store["values"].get(key) != values.get(key)
+                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
-    if model_changed:
+    if operators_follow:
         _agent_model_changed()
     return 200, answer
 
@@ -16478,6 +16787,7 @@ ROUTES = [
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
     Route("/release", _state_endpoint(_post_release, "text"), methods=["POST"]),
+    Route("/agent-typing", _state_endpoint(_post_agent_typing, "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
     Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),

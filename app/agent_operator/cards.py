@@ -33,6 +33,11 @@ card is read from the board's state (GET /state), since /fresh would hand over
 words that came meanwhile and the reply would answer them unseen. Words that
 came wait on the card, and the board hands the card out again for them.
 
+While the words of the agent's message come in, the lane says so on the card
+it is writing for (typing, POST /agent-typing), and the board shows three dots
+under the person's last message there until the words stop or the reply lands.
+The board's no, or no answer, changes nothing else.
+
 A claim is never left held. Nothing is posted for a turn that wrote nothing,
 nor for a reply the board kept refusing: the lane's claim on the card is let go
 with nothing posted (release, POST /release, naming the claim's receipt), so
@@ -81,6 +86,11 @@ one message with no card attached (late_text): it names the card and the work,
 and the operator posts nothing for it, so the agent posts on the card itself
 when the person needs to know.
 
+A conversation due for a handoff is asked, in one message with no card
+attached (handoff_text), to write its handoff doc with the person's handoff
+skill into the one file the operator names (lanes.py); nothing it writes is
+posted.
+
 When the agent the operator starts by itself for a project cannot start, the
 operator answers the project's next card itself (start_failed_texts): the
 reason, as the refusal words it (agents.py's sentences for Node, the install
@@ -115,6 +125,7 @@ import urllib.parse
 from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
+TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
 # a reminder's fields that are not among its details: the mark, its words and its
@@ -138,6 +149,22 @@ LATE_NOTE = ("Work you started while answering card %s ended after that turn clo
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+
+# what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
+# turn): the person's handoff skill writes the doc, into the one file the operator names
+HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
+                "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
+                "to a new conversation, which starts from the handoff doc you write now. The new conversation "
+                "receives the doc in its first message, beside the project's cards, and knows nothing else of "
+                "this conversation.\n\n"
+                "Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+                "to exactly this file, in the project's internal folder:\n\n%s\n\n"
+                "- Write that one file. It does not exist yet; do not choose another name or folder.\n"
+                "- In this turn, post nothing on any card, start no worker or background command, and ask the "
+                "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+                "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
+                "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
+                "- Once the doc is written and checked, end your turn with its path as your last message.")
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -181,6 +208,16 @@ class Refused(BoardError):
 
 class Cut(BoardError):
     """The call was cut on purpose (Board.cut): the next one may go ahead."""
+
+
+class Unsealed(BoardError):
+    """The board's answer could not be checked as the board's (no seal, or a
+    wrong one); status is the status it came with, which nothing is done on
+    but a call that is only for show (typing)."""
+
+    def __init__(self, words, status):
+        super().__init__(words)
+        self.status = status
 
 
 class Board:
@@ -251,7 +288,7 @@ class Board:
                 self._cut.discard(conn)
             conn.close()
         if secret is not None and not sealed(secret, nonce, method, path, status, raw, seal):
-            raise BoardError("an answer to %s could not be checked as your board's" % route)
+            raise Unsealed("an answer to %s could not be checked as your board's" % route, status)
         try:
             return status, json.loads(raw)
         except ValueError:
@@ -562,6 +599,15 @@ def late_text(card, works):
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
+def handoff_text(filled, threshold, skill, path):
+    """The message, with no card attached, asking a conversation due for a
+    handoff to write its handoff doc with the person's handoff skill (whose
+    instructions are in the file skill) into the file path: filled is how full
+    its context window is and threshold the auto-handoff threshold, in whole
+    percent. Nothing the turn writes is posted."""
+    return HANDOFF_NOTE % (filled, threshold, skill, path)
+
+
 class Notice:
     """One line the next reply posted carries at its end, once (MANUAL_LINE, say)."""
 
@@ -698,6 +744,27 @@ def release(board, card, claim=None):
         problem = said.get("error") if isinstance(said, dict) else None
         raise Refused("the board did not let the claim go: %s" % (problem or status))
     return True
+
+
+def typing(board, card, claim, timeout=TYPING_TIMEOUT):
+    """Tell the board the agent's words are coming in for the card now, under
+    the claim with the receipt claim (POST /agent-typing), which shows three
+    dots under the person's last message there for a moment. True when the
+    board took it; False when the lane holds no such claim on the card (the
+    reply landed, and the card may be claimed again since); None when the
+    board does not know the call (a 404: a board older than this operator,
+    whose answer to a call it does not know carries no seal). Raises
+    BoardError when the board cannot be reached, or another answer cannot be
+    checked as the board's."""
+    try:
+        status, said = board.call("POST", "/agent-typing", {"box": card, "claim": claim}, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status == 404:
+            return None
+        raise
+    if status == 404:
+        return None
+    return status == 200 and _ok(said)
 
 
 def _line(board, card, text):

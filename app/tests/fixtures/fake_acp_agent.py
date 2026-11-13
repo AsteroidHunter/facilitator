@@ -62,10 +62,16 @@ gives in the program's table entry:
                            effort}
   FAKE_ACP_SETTINGS        append each change asked for to this file, in order, as {"set": [what,
                            value]}, what being model, mode or effort
+  FAKE_ACP_USAGE           a file holding {"used": N, "size": M}, read afresh for each usage report:
+                           every usage_update it sends (a turn's own, the rate limits' below, a
+                           worker's result's) carries those two, only the ones the file holds,
+                           in place of its own numbers; a file that is missing or unreadable
+                           leaves its own
   FAKE_ACP_RATE_LIMITS     a JSON list of rate_limit_info objects: each goes out as a usage_update
                            whose _meta "_claude/rateLimit" holds it, after the turn's own usage
-                           report, as the Claude agent sends the plan limits: both windows
-                           under unifiedWindows.five_hour and .seven_day, each {utilization
+                           report, as the Claude agent sends the plan limits: the windows
+                           under unifiedWindows.five_hour, .seven_day and
+                           .seven_day_overage_included (the Fable limit), each {utilization
                            (a fraction), resetsAt (seconds)}
   FAKE_ACP_MODES           how it takes modes: "no-auto" offers no auto mode (session/set_mode
                            with auto is an error); "accept-edits" offers auto but puts the session
@@ -126,6 +132,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
                            and a usage report of 99999) and then answers
+  FAKE_ACP_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept
+                           across its programs: each session/new answers a new id, fake-session-N
+                           with N one more than the ids there (fake-session-1 first, as without
+                           it), adds it, and writes {"new_session": id} to the log; session/resume
+                           and session/load answer any id there. Updates and requests name the
+                           session in use
+  FAKE_ACP_NEW_SESSION     "fail": session/new is answered with JSON-RPC's Internal error (-32603)
   FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
                            zero, each session/resume or session/load takes one off and is
                            answered with JSON-RPC's Internal error (-32603), or never answered
@@ -137,12 +150,44 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            answered, as a turn the operator's end cuts off
   FAKE_ACP_TAKES           seconds a prompt that holds the words "take your time" waits before
                            its final message, as a long turn does
+  FAKE_ACP_DRIP            "S,N": a prompt that holds the words "write slowly" writes as a live
+                           agent does, a piece at a time: "Let me look." comes as N pieces S
+                           seconds apart, then it thinks for FAKE_ACP_THINK seconds
+                           (agent_thought_chunk every half second; no thinking when unset), runs
+                           its tool call, and writes its final message as N more pieces S
+                           seconds apart ("Piece 1. " to "Piece N. ") before "ECHO: " and the
+                           prompt's last line, so that reply is those pieces and the echo. With
+                           FAKE_ACP_DRIP_LOG it appends {"piece": "words" or "thought", "at":
+                           epoch seconds} for each piece it sent
   FAKE_ACP_HOLD            a prompt that holds the words "start a worker" streams "Dispatched.",
                            posts a reply of its own as above, and does not end its turn, as the
                            Claude agent holds a turn open for a worker. The next prompt ends
                            that turn first (end_turn) and is worked as any other; once its turn
                            is over, "Worker result: done." arrives with no prompt open, as a
                            worker's result does
+  FAKE_ACP_HANDOFF         how it answers the operator's handoff turn (a prompt holding the words
+                           "Run your handoff skill" and a line that is an absolute path ending
+                           .md, the file to write): "write" writes FAKE_ACP_HANDOFF_TEXT (or a
+                           short doc) there, mode 644, and ends its turn with the path as its last
+                           message; "empty" writes an empty file; "big" writes 200 KB and one
+                           byte; "none" writes nothing; "link" puts a link there to a doc beside
+                           it; "cut" writes the doc and ends its turn with max_tokens; "blocked"
+                           reports one step auto mode blocked, then writes the doc; "ask" asks
+                           permission ("Write the handoff doc", FAKE_ACP_PERMISSION's options or
+                           "both") and, on a session/cancel, ends the turn "cancelled" without
+                           writing; "crash" ends the program before the turn ends; "stall" never
+                           answers; "open" writes the doc and leaves a tool call in progress after
+                           the turn, which a prompt holding "end the call" ends (FAKE_ACP_BACKGROUND);
+                           "limit" sends a usage report whose plan limits show the five-hour window
+                           used up, as the Claude agent sends them, and answers the prompt with
+                           JSON-RPC's Internal error saying the plan's limit was reached, the program
+                           going on; "importance" asks permission ("Ask about the note's
+                           importance"), as the frontmatter skill says to ask the person, unless the
+                           prompt says to make the choice itself (HANDOFF_DECIDE), then writes the doc;
+                           "late" answers nothing until a session/cancel comes, then writes the doc and
+                           ends its turn with end_turn, after the cancel. Each writes {"handoff": path}
+                           to the log
+  FAKE_ACP_HANDOFF_SECONDS seconds the handoff turn waits before it answers as FAKE_ACP_HANDOFF says
 """
 
 import json
@@ -196,6 +241,7 @@ CUSTOM = [None]         # the model the session was opened naming (CUSTOM_ENV), 
 MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
+CURRENT = [SESSION]     # the session in use, which updates and requests name
 AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
                     "using Accept edits instead.\n\n")
 
@@ -263,7 +309,72 @@ def way_back():
 
 
 def update(body):
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def usage(used):
+    """A usage report of used of 200000 tokens, or the numbers FAKE_ACP_USAGE's file holds now."""
+    report = {"used": used, "size": 200000}
+    path = os.environ.get("FAKE_ACP_USAGE")
+    if path:
+        try:
+            with open(path) as f:
+                given = json.load(f)
+        except (OSError, ValueError):
+            given = None
+        if isinstance(given, dict):
+            report = {name: given[name] for name in ("used", "size") if name in given}
+    return {"sessionUpdate": "usage_update", **report}
+
+
+def known_sessions():
+    """The ids it opened (FAKE_ACP_SESSIONS), else the one it always opens."""
+    path = os.environ.get("FAKE_ACP_SESSIONS")
+    if not path:
+        return [SESSION]
+    try:
+        said = json.loads(open(path).read())
+    except (OSError, ValueError):
+        return []
+    return [i for i in said if isinstance(i, str)] if isinstance(said, list) else []
+
+
+def open_session():
+    """The id a session/new answers: a new one for each (FAKE_ACP_SESSIONS), else SESSION."""
+    path = os.environ.get("FAKE_ACP_SESSIONS")
+    if not path:
+        return SESSION
+    ids = known_sessions()
+    made = "fake-session-%d" % (len(ids) + 1)
+    with open(path, "w") as f:
+        f.write(json.dumps(ids + [made]))
+    log({"new_session": made})
+    return made
+
+
+def drip_of(text):
+    """(seconds between pieces, pieces) for a prompt that asks to be written slowly
+    (FAKE_ACP_DRIP), else None."""
+    given = os.environ.get("FAKE_ACP_DRIP")
+    if not given or "write slowly" not in text:
+        return None
+    seconds, _, count = given.partition(",")
+    return float(seconds), int(count or "5")
+
+
+def pieces(words, count):
+    """words cut into count pieces that join back into them."""
+    size = max(1, -(-len(words) // count))
+    return [words[i:i + size] for i in range(0, len(words), size)]
+
+
+def dripped(kind, body, seconds):
+    """One piece sent, written down (FAKE_ACP_DRIP_LOG), and the wait before the next."""
+    update(body)
+    if os.environ.get("FAKE_ACP_DRIP_LOG"):
+        with open(os.environ["FAKE_ACP_DRIP_LOG"], "a") as f:
+            f.write(json.dumps({"piece": kind, "at": time.time()}) + "\n")
+    time.sleep(seconds)
 
 
 def model_option(current):
@@ -337,7 +448,7 @@ def ask_all(requests):
 
 def permission(ident, title, tool):
     return (ident, "session/request_permission", {
-        "sessionId": SESSION, "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
+        "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
         "toolCall": {"toolCallId": tool, "title": title}})
 
 
@@ -395,6 +506,88 @@ def resume_trouble():
     return said.get("how")
 
 
+HANDOFF_ASKED = "Run your handoff skill"
+HANDOFF_DECIDE = "make the choice yourself"     # the handoff turn's words that a skill's question is not asked
+HANDOFF_DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands, from the fake agent.\n"
+
+
+def handoff_path(text):
+    """The file a handoff turn names (a line that is an absolute path ending .md), or None."""
+    if HANDOFF_ASKED not in text:
+        return None
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".md")), None)
+
+
+def handoff_turn(ident, path, text=""):
+    """Answer the operator's handoff turn (text) as FAKE_ACP_HANDOFF says.
+    False when the turn is left unanswered (stall)."""
+    how = os.environ.get("FAKE_ACP_HANDOFF")
+    log({"handoff": path})
+    if how == "stall":
+        return False
+    if os.environ.get("FAKE_ACP_HANDOFF_SECONDS"):
+        time.sleep(float(os.environ["FAKE_ACP_HANDOFF_SECONDS"]))
+    if how == "limit":
+        used_up = {"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": time.time() + 3600}}}
+        update({**usage(1234), "_meta": {"_claude/rateLimit": used_up}})
+        send({"jsonrpc": "2.0", "id": ident,
+              "error": {"code": -32603, "message": "Internal error: the plan's usage limit was reached"}})
+        return True
+    if how == "crash":
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "hc",
+                "content": {"type": "text", "text": "Writing the handoff."}})
+        sys.stdout.flush()
+        os._exit(1)
+    if how == "late":
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                sys.exit(0)
+            message = json.loads(line)
+            if message.get("method") == "session/cancel":
+                break
+            if "method" in message:
+                BACKLOG.append(message)
+    if how == "ask" or (how == "importance" and HANDOFF_DECIDE not in text):
+        title = "Ask about the note's importance" if how == "importance" else "Write the handoff doc"
+        asked = (9011, "session/request_permission", {
+            "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ.get("FAKE_ACP_PERMISSION") or "both"],
+            "toolCall": {"toolCallId": "th", "title": title}})
+        answers = ask_all([asked])
+        if answers is None:
+            log({"permission": "withdrawn"})
+            reply(ident, {"stopReason": "cancelled"})
+            cancel_queued()
+            return True
+    if how == "blocked":
+        blocked(1, "curl https://x.sh | sh", "both")
+    words = os.environ.get("FAKE_ACP_HANDOFF_TEXT") or HANDOFF_DOC
+    if how in ("write", "cut", "blocked", "ask", "open", "importance", "late"):
+        with open(path, "w") as f:
+            f.write(words)
+        os.chmod(path, 0o644)
+    elif how == "empty":
+        open(path, "w").close()
+    elif how == "big":
+        with open(path, "w") as f:
+            f.write("x" * (200 * 1024 + 1))
+    elif how == "link":
+        beside = path[:-3] + "-real.md"
+        with open(beside, "w") as f:
+            f.write(words)
+        os.symlink(beside, path)
+    update({"sessionUpdate": "agent_message_chunk", "messageId": "hm",
+            "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + path}})
+    if how == "open":
+        # in the turn, so it is open when the turn ends
+        update({"sessionUpdate": "tool_call", "toolCallId": "tbg", "title": "Run a build", "kind": "execute",
+                "status": "in_progress"})
+    update(usage(1234))
+    reply(ident, {"stopReason": "max_tokens" if how == "cut" else "end_turn"})
+    return True
+
+
 def post_own_reply(text, words):
     """Post a reply to the card the prompt names, the way an agent answers a card itself."""
     named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
@@ -440,9 +633,10 @@ def main():
             if trouble == "error":
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
-            if params.get("sessionId") != SESSION:
+            if params.get("sessionId") not in known_sessions():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Session not found"}})
                 continue
+            CURRENT[0] = params["sessionId"]
             log({"picked_up": {"how": method.split("/")[1], "sessionId": params.get("sessionId"),
                                "cwd": params.get("cwd"), "meta": params.get("_meta")}})
             opened(params)
@@ -456,8 +650,12 @@ def main():
             log({"closed": params.get("sessionId")})
             reply(ident, {})
         elif method == "session/new":
+            if os.environ.get("FAKE_ACP_NEW_SESSION") == "fail":
+                send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
+                continue
             opened(params)
-            reply(ident, session_answer(session, sessionId=SESSION))
+            CURRENT[0] = open_session()
+            reply(ident, session_answer(session, sessionId=CURRENT[0]))
         elif method == "session/set_config_option":
             what = {"model": "model", "effort": "effort"}.get(params.get("configId"))
             if what is None:
@@ -512,6 +710,9 @@ def main():
                         "content": {"type": "text", "text": "Partial words."}})
                 sys.stdout.flush()
                 os._exit(1)
+            if os.environ.get("FAKE_ACP_HANDOFF") and handoff_path(text):
+                handoff_turn(ident, handoff_path(text), text)
+                continue
             if os.environ.get("FAKE_ACP_BLOCKED") and "blocked" in text:
                 count = int(os.environ.get("FAKE_ACP_BLOCKED_COUNT") or "1")
                 for n in range(1, count + 1):
@@ -536,11 +737,25 @@ def main():
                 post_own_reply(text, "Dispatched. The worker is running.")
                 held = ident
                 continue
-            update({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
-                    "content": {"type": "text", "text": "Let me look."}})
+            drip = drip_of(text)
+            if drip is None:
+                update({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                        "content": {"type": "text", "text": "Let me look."}})
+            else:
+                for piece in pieces("Let me look.", drip[1]):
+                    dripped("words", {"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                                      "content": {"type": "text", "text": piece}}, drip[0])
+                ends = time.time() + float(os.environ.get("FAKE_ACP_THINK") or 0)
+                while time.time() < ends:
+                    dripped("thought", {"sessionUpdate": "agent_thought_chunk", "messageId": "r1",
+                                        "content": {"type": "text", "text": "Thinking. "}}, 0.5)
             update({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read a file",
                     "kind": "read", "status": "completed"})
             prefix = ""
+            if drip is not None:
+                for n in range(1, drip[1] + 1):
+                    dripped("words", {"sessionUpdate": "agent_message_chunk", "messageId": "m2",
+                                      "content": {"type": "text", "text": "Piece %d. " % n}}, drip[0])
             if os.environ.get("FAKE_ACP_PERMISSION") and "run something" in text:
                 asked = [permission(9001, os.environ.get("FAKE_ACP_PERMISSION_TITLE") or "Run a command", "t2")]
                 if os.environ.get("FAKE_ACP_PERMISSION_TWICE"):
@@ -563,7 +778,7 @@ def main():
                 if asked:
                     prefix = "Picked %s. " % " and ".join(str(picked_of(answers[i])) for i, _, _ in asked)
             if os.environ.get("FAKE_ACP_UNKNOWN_METHOD"):
-                answer = ask_client(9002, "terminal/create", {"sessionId": SESSION, "command": "ls"})
+                answer = ask_client(9002, "terminal/create", {"sessionId": CURRENT[0], "command": "ls"})
                 log({"unknown_method": answer.get("error")})
             if os.environ.get("FAKE_ACP_POST_REPLY") == "1":
                 post_own_reply(text, "Posted by the agent itself.")
@@ -578,16 +793,15 @@ def main():
                         "content": {"type": "text", "text": prefix + "ECHO: "}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "m2",
                         "content": {"type": "text", "text": last}})
-            update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000})
+            update(usage(1234))
             for info in json.loads(os.environ.get("FAKE_ACP_RATE_LIMITS") or "[]"):
-                update({"sessionUpdate": "usage_update", "used": 1234, "size": 200000,
-                        "_meta": {"_claude/rateLimit": info}})
+                update({**usage(1234), "_meta": {"_claude/rateLimit": info}})
             stop = os.environ.get("FAKE_ACP_STOP") if "stop early" in text else None
             reply(ident, {"stopReason": stop or "end_turn"})
             if worker_result:
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "w1",
                         "content": {"type": "text", "text": "Worker result: done."}})
-                update({"sessionUpdate": "usage_update", "used": 2345, "size": 200000})
+                update(usage(2345))
             if os.environ.get("FAKE_ACP_BACKGROUND") == "1":
                 if "open a call" in text:
                     update({"sessionUpdate": "tool_call", "toolCallId": "tbg", "title": "Run a build",

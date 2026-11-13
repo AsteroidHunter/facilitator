@@ -1,8 +1,8 @@
 // The board's tab bar and its read marks, driven headless against a real
 // fixture server, on the desktop board and on the phone page: the bar draws
 // the order the board holds, a drag and a close are written back to it, an
-// outside change lands on the next poll, a tab carried on the phone reaches
-// the desktop, opening a card marks it read for every device, and the
+// outside change lands on the next poll, the phone's list stands in the
+// projects' one order, opening a card marks it read for every device, and the
 // one-time carry-over out of one browser's own storage happens once only.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
@@ -107,31 +107,6 @@ async function openPage(route: string, viewport: import("puppeteer-core").Viewpo
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 8000 });
   await settle(400);
   return { page, problems, context };
-}
-
-// the phone's own reorder: the project list opened from the capsule in the row
-// of buttons, a press held on a project's row, then the finger carries it past
-// the row beside it, then the finger lifts
-async function carryTab(page: import("puppeteer-core").Page, owner: string, pastOwner: string) {
-  await page.tap("#projbtn");
-  await settle(400);
-  const spots = await page.$$eval("#projlist .projrow", rows => rows.map(t => {
-    const r = t.getBoundingClientRect();
-    return { owner: t.dataset.owner, x: r.x, y: r.y, w: r.width, h: r.height };
-  }));
-  const held = spots.find(s => s.owner === owner)!;
-  const past = spots.find(s => s.owner === pastOwner)!;
-  const from = held.y + held.h / 2;
-  const to = past.y < held.y ? past.y + 2 : past.y + past.h - 2;
-  const x = held.x + held.w / 2;
-  await page.touchscreen.touchStart(x, from);
-  await settle(700);   // the press is held: the row lifts
-  for (let step = 1; step <= 10; step++) {
-    await page.touchscreen.touchMove(x, from + (to - from) * step / 10);
-    await settle(30);
-  }
-  await page.touchscreen.touchEnd();
-  await settle(400);
 }
 
 const barOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.owner));
@@ -369,11 +344,11 @@ test("the browser's own arrangement and read marks carry over once, then never a
   }
 });
 
-test("the phone's project list draws the board's tabs, in the board's order", async () => {
+test("the phone's project list draws the board's tabs, the open project first and the saved order setting nothing", async () => {
   await setTabs(["pastureland", "facilitator"], []);
   const { page, problems, context } = await openPhone();
   try {
-    assert.deepEqual(await listOrder(page), ["pastureland", "facilitator"]);
+    assert.deepEqual(await listOrder(page), ["facilitator", "pastureland"]);
     // and a tab the board closes leaves the phone's list on the next poll
     await setTabs(["pastureland", "facilitator"], ["pastureland"]);
     await until(async () => (await listOrder(page)).join(",") === "facilitator");
@@ -383,25 +358,7 @@ test("the phone's project list draws the board's tabs, in the board's order", as
   }
 });
 
-test("a project carried along the phone's list reaches the desktop board", async () => {
-  await setTabs(["facilitator", "pastureland"], []);
-  const board = await openBoard();
-  const phone = await openPhone();
-  try {
-    assert.deepEqual(await barOrder(board.page), ["facilitator", "pastureland"]);
-    await carryTab(phone.page, "facilitator", "pastureland");
-    assert.deepEqual((await tabs()).order, ["pastureland", "facilitator"]);
-    assert.deepEqual(await listOrder(phone.page), ["pastureland", "facilitator"]);
-    await until(async () => (await barOrder(board.page)).join(",") === "pastureland,facilitator");
-    assert.deepEqual(phone.problems, []);
-    assert.deepEqual(board.problems, []);
-  } finally {
-    await phone.context.close();
-    await board.context.close();
-  }
-});
-
-test("the phone's project list looks like nothing until a press is held on it", async () => {
+test("the phone's project list looks like nothing at rest, and a tap switches project and moves nothing", async () => {
   await setTabs(["facilitator", "pastureland"], []);
   const { page, problems, context } = await openPhone();
   try {

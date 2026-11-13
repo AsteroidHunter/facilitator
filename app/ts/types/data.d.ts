@@ -216,6 +216,9 @@ interface BoardState {
   quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
+  // the card each lane's agent is writing words on now (_agent_typing_reading); a board
+  // from before it sends none
+  agentTyping?: Record<string, string>;
   onboarding?: boolean;
   update?: UpdateReading;
   // the run a lean reading came from (_desk_reading)
@@ -306,6 +309,7 @@ interface PhoneLive {
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
+  agentTyping?: Record<string, string>;
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
@@ -459,11 +463,18 @@ interface LimitWindow {
   used: number;
   resets: number | null;
 }
+// the windows of one tool that /limits has: fable, the weekly Fable limit, is only
+// ever Claude's
+interface LimitWindows {
+  five_hour?: LimitWindow;
+  weekly?: LimitWindow;
+  fable?: LimitWindow;
+}
 // /limits (limits.py, answer): each tool that has a window to show, when codex was
 // last read, the clock's own time and whether a renewal is running
 interface LimitsAnswer {
-  claude?: { five_hour?: LimitWindow; weekly?: LimitWindow };
-  codex?: { five_hour?: LimitWindow; weekly?: LimitWindow };
+  claude?: LimitWindows;
+  codex?: LimitWindows;
   fetched: number | null;
   now: number;
   refreshing: boolean;
