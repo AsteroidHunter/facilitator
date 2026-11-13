@@ -10,8 +10,8 @@ type ClickedItem = Omit<MenuItem, "click"> & { click?: (...args: any[]) => void;
 interface FakeSession {
   setPermissionRequestHandler(fn: FakeSession["request"]): void;
   setPermissionCheckHandler(fn: FakeSession["check"]): void;
-  request?: (contents: null, permission: string, callback: (granted: boolean) => void, details: { requestingUrl: string }) => void;
-  check?: (contents: null, permission: string, origin: string) => boolean;
+  request?: (contents: null, permission: string, callback: (granted: boolean) => void, details: { requestingUrl: string; mediaTypes?: string[] }) => void;
+  check?: (contents: null, permission: string, origin: string, details?: { mediaType?: string }) => boolean;
 }
 
 // the modifier keys a terminal key test holds (terminal.test.cts)
