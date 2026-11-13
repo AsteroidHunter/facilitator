@@ -478,7 +478,7 @@
   --answ-peek:calc(var(--answ-line) * 2); --answ-fade:var(--answ-line);
 }
 /* the room for the word is read by the sign under the newest bubble too (below) */
-.sentdots, .sentsign{--answ-tag:calc(17 * var(--u))}
+.sentsign{--answ-tag:calc(17 * var(--u))}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -793,14 +793,12 @@
 
 /* ---- the agent writing ---------------------------------------------------- */
 /* the sign under the reader's last message while the card's agent is writing
-   words for it (card-logic.js: sentTyping). the phone shows three dots, a
-   messaging app's typing dots with no bubble round them (.sentdots). the
-   desktop shows a symbol, a word and an ellipsis, as "✻ Drafting …"
-   (.sentsign), after Claude Code's own: the symbol turns through · ✢ ✳ ✶ ✻ ✽
-   and back (card-logic.js writes it on each frame) and the word stands still,
-   with no shimmer over it. the measures are the ones set in the typing
-   sign mock.
-   either stands in a row of its own under the newest bubble: its top
+   words for it (card-logic.js: sentTyping): a symbol, a word and an
+   ellipsis, as "✻ Drafting …", after Claude Code's own, on the desktop and
+   the phone alike. the symbol turns through · ✢ ✳ ✶ ✻ ✽ and back
+   (card-logic.js writes it on each frame) and the word stands still, with no
+   shimmer over it. the measures are those set in the typing sign mock.
+   it stands in a row of its own under the newest bubble: its top
    --sign-under below the bubble's foot, its foot --sign-over above the line
    of the row the reader types in, and its left --sign-in in from the seat's
    left, the reply's left edge. the room the bubble keeps under its foot for
@@ -810,39 +808,18 @@
    keeps its size and its place. every length is in --u, the page's own
    pixel, or in the sign's own type, so the desktop's stage draws it at the
    board's scale and the phone at --rest of its size. nothing can point at
-   either or take the keys from it */
-.sentdots, .sentsign{
+   it or take the keys from it.
+   here the desktop's: 22 under the bubble, 11.9625 over the line and 7 in;
+   the phone gives its own, 22, 17 and 5 (m.html). 12 type on a 1.25 line in
+   the monospace face of the mock, the symbol, the word and the ellipsis all
+   in #660000. its height is its line's, held, so no frame of the symbol,
+   whose glyphs come from other faces, moves the bubbles over it, and the
+   symbol stands in one letter's width, so the word never moves as it turns */
+.sentsign{
+  --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
   align-self:flex-start;
   margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--sp-s, 0px)) var(--sign-in);
   pointer-events:none;
-}
-/* the phone's: 22 under the bubble, 17 over the line and 5 in; three small
-   rounds in the card's quiet ink, the mark's own --sub, blinking in a wave
-   from faint to whole, each a beat after the one before and lifting a little
-   at its height */
-.sentdots{
-  --sign-under:calc(22 * var(--u)); --sign-over:calc(17 * var(--u)); --sign-in:calc(5 * var(--u));
-  display:flex; align-items:center; gap:calc(4 * var(--u));
-}
-.sentdots > span{
-  flex:none; width:calc(7 * var(--u)); height:calc(7 * var(--u)); border-radius:50%;
-  background:var(--sub); opacity:.3;
-  animation:sentdots 1.2s infinite both;
-}
-.sentdots > span:nth-child(2){animation-delay:.2s}
-.sentdots > span:nth-child(3){animation-delay:.4s}
-@keyframes sentdots{
-  0%, 80%, 100%{opacity:.3; transform:none}
-  40%{opacity:1; transform:translate3d(0, calc(-2 * var(--u)), 0)}
-}
-/* the desktop's: 22 under the bubble, 11.9625 over the line (where the
-   dots' foot stood before) and 7 in; 12 type on a 1.25 line in the
-   monospace face of the mock, the symbol, the word and the ellipsis all in
-   #660000. its height is its line's, held, so no frame of the symbol, whose
-   glyphs come from other faces, moves the bubbles over it, and the symbol
-   stands in one letter's width, so the word never moves as it turns */
-.sentsign{
-  --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
   display:block; height:calc(12 * 1.25 * var(--u));
   font:400 calc(12 * var(--u))/1.25 "SF Mono", ui-monospace, Menlo, monospace; color:#660000;
   white-space:nowrap;

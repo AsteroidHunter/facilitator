@@ -148,11 +148,11 @@ interface CardParts {
   // opened to show (drawSent)
   sentWarned?: string;
   // card-logic.js's: whether the card's agent is writing words for it, as the page's
-  // last reading said, the card it is (its sign's word is kept by card), and the sign
-  // that stands under the newest sent bubble then, three dots or a symbol and a word
-  // (sentTyping)
+  // last reading said, the answer it is writing (typingAnswer, which its sign's word is
+  // worked out from), and the sign that stands under the newest sent bubble then, a
+  // turning symbol and a word (sentTyping)
   agentTyping?: boolean;
-  typingId?: string;
+  typingFor?: string;
   sentSign?: HTMLElement | null;
 }
 

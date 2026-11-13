@@ -659,11 +659,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
-    // the three dots under the reader's last message while the card's agent is
-    // writing words for it, where the desktop shows its word (sentTyping in
-    // card-logic.js), drawn first, so an answer that has landed has taken them
-    // away before its page turns
-    sentTyping(el, agentTypingOn(state, b), b.id);
+    // the sign under the reader's last message while the card's agent is writing
+    // words for it, a turning symbol and a word, as on the desktop and with the
+    // same word for the same answer (sentTyping in card-logic.js), drawn first, so
+    // an answer that has landed has taken it away before its page turns
+    sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
     // anything of the new one is drawn, and turnGo below glides it. while it
@@ -4369,9 +4369,9 @@ async function readBoard(){
           // agent moved. its ages move with the clock alone (LIST_TICK_MS)
           if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
           // and which card each lane's agent is writing on moves without one too:
-          // the dots on the cards that are built are drawn again when it moved
+          // the sign on the cards that are built is drawn again when it moved
           if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
-            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b.id);
+            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b);
           // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();

@@ -46,10 +46,6 @@ let turnAgain = null;
 // first); until it does, and wherever it is not set, they are listed oldest
 // turn first
 let waitNewestFirst = () => false;
-// typingSign: the sign a card shows under the reader's newest message while its
-// agent writes (sentTyping): "dots", three dots, or "word", a turning symbol, a
-// word and an ellipsis. the desktop shows the word; the phone keeps the dots
-let typingSign = "dots";
 
 // Browser defaults shared by the Mac board and the phone document. Install in
 // the head, before fields, drawers or other handlers can stop an event.
@@ -6249,8 +6245,6 @@ function dropSent(el){
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
   if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
-  // the reader's messages answered: the card's next answer takes a new word
-  if (el.typingId != null) typingWords.delete(el.typingId);
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
@@ -6263,27 +6257,38 @@ function dropSent(el){
 // while the card's agent is writing words for it (the board's agentTyping names the
 // card: the words of the agent's message are coming in through the operator), a sign
 // stands under the reader's last message, the newest bubble at the foot, as a
-// messaging app shows the other side typing (typingSign): on the phone three dots
-// with no bubble round them, on the desktop a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
-// back, a word and an ellipsis, as "✻ Drafting …". it stands in a row of its own
-// under that bubble, a little in from the seat's left (card-tokens.css), so the
-// bubbles move up by that row when it comes and back down when it goes: no message
-// is covered, the answer does not scroll, and the row the reader types in keeps its
-// size and its place. a message sent while it shows is seated above it (syncSent
-// puts every new bubble in before it), so it stays under whatever the reader sends,
-// and it goes with the last bubble when the answer lands. it comes and goes at once,
-// with no motion but its own. a card with nothing of the reader's at its foot has no
-// message for it to stand under, and shows none. on is the page's last reading, id
-// the card's
+// messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
+// back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
+// phone. it stands in a row of its own under that bubble, a little in from the seat's
+// left (card-tokens.css, and the phone's own measures in m.html), so the bubbles move
+// up by that row when it comes and back down when it goes: no message is covered, the
+// answer does not scroll, and the row the reader types in keeps its size and its
+// place. a message sent while it shows is seated above it (syncSent puts every new
+// bubble in before it), so it stays under whatever the reader sends, and it goes with
+// the last bubble when the answer lands. it comes and goes at once, with no motion but
+// its own. a card with nothing of the reader's at its foot has no message for it to
+// stand under, and shows none. on is the page's last reading, b the card as that
+// reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
   return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
 }
-function sentTyping(el, on, id){
+function sentTyping(el, on, b){
   if (!el) return;
+  const answer = typingAnswer(b);
+  // a sign still standing for an answer that has landed since, on a page that missed
+  // the reading between them, gives way to the next answer's, with its own word
+  if (el.sentSign && el.typingFor !== answer){ el.sentSign.remove(); el.sentSign = null; }
   el.agentTyping = on;
-  el.typingId = id;
+  el.typingFor = answer;
   sentTypingDraw(el);
+}
+// the answer a card's agent is writing: the one after the card's last reply, named by
+// the card and that reply's own name (replyId, which the board makes once for the life
+// of the board and gives the desktop and the phone alike). a card with no reply yet
+// names its first
+function typingAnswer(b){
+  return b.id + " " + (b.replyId || "");
 }
 // the sign as the card stands now: under the newest bubble while the agent writes and
 // a bubble stands, else gone. a sign already standing last in the seat is not touched,
@@ -6296,7 +6301,7 @@ function sentTypingDraw(el){
     return;
   }
   if (!sign){
-    sign = el.sentSign = typingSign === "word" ? typingWordSign(el.typingId || "") : typingDots();
+    sign = el.sentSign = typingWordSign(el.typingFor || "");
     sign.setAttribute("aria-hidden", "true");
   }
   if (seat.lastElementChild !== sign) seat.appendChild(sign);
@@ -6307,26 +6312,22 @@ function sentSignIn(el){
   const sign = el.sentSign;
   return sign && sign.parentNode === el.sentwrap ? sign : null;
 }
-// the phone's: three dots, blinking in a wave (card-tokens.css)
-function typingDots(){
-  const dots = h("div", "sentdots");
-  for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
-  return dots;
-}
-// the desktop's: the symbol, a space, the card's word, a space and an ellipsis, and
+// the sign: the symbol, a space, the answer's word, a space and an ellipsis, and
 // nothing after it. the word stands still; only the symbol moves
-function typingWordSign(id){
+function typingWordSign(answer){
   const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
   sign.appendChild(sym);
-  sign.appendChild(document.createTextNode(" " + typingWordFor(id) + " …"));
+  sign.appendChild(document.createTextNode(" " + typingWordFor(answer) + " …"));
   typingTurning.set(sym, performance.now());
   return sign;
 }
-// the desktop's words, Facilitator's own. a card's sign takes one at random when it
-// first comes for an answer and keeps it, through any pause in the agent's words,
-// until that answer lands and the reader's waiting messages leave the card
-// (dropSent), so one answer has one word and the next takes a new one. they are
-// kept by card, so a card's large face and its small one show the same word
+// the words, Facilitator's own. an answer's word is worked out from the answer's name
+// alone (typingAnswer), with no chance in it, so every page that draws its sign shows
+// the same one: the desktop's large face of the card and its small one, and the
+// phone. it holds through any pause in the agent's words, and the next answer, under a
+// name of its own, takes its own pick. the name's letters are mixed one by one
+// (FNV-1a, in 32 bits), and the mix divided by the number of words leaves the place
+// of the one it picks
 const TYPING_WORDS = [
   "Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
   "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating",
@@ -6335,16 +6336,12 @@ const TYPING_WORDS = [
   "Masterminding", "Conducting", "Grokking", "Spitballing", "Whiteboarding", "Scaffolding",
   "Scribbling", "Grasping", "Nine-braining", "Stage-managing",
 ];
-const typingWords = new Map();
-function typingWordFor(id){
-  let word = typingWords.get(id);
-  if (!word){
-    word = TYPING_WORDS[Math.floor(Math.random() * TYPING_WORDS.length)];
-    typingWords.set(id, word);
-  }
-  return word;
+function typingWordFor(answer){
+  let mix = 0x811c9dc5;
+  for (let i = 0; i < answer.length; i++) mix = Math.imul(mix ^ answer.charCodeAt(i), 0x01000193);
+  return TYPING_WORDS[(mix >>> 0) % TYPING_WORDS.length];
 }
-// the desktop's symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
+// the symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
 // eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
 // never as an emoji. ms is the time since the sign came
 const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];

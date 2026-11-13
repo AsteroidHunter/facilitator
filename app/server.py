@@ -1454,9 +1454,10 @@ Endpoints:
                                in, at most once a second, and the readings
                                name the card (agentTyping) until
                                AGENT_TYPING_HOLD passes with no word more,
-                               which the pages draw as three dots under the
-                               person's last message. claim is the claim's
-                               receipt, as on /release. Nothing is saved. 409
+                               which the pages draw as a turning symbol and
+                               a word under the person's last message. claim
+                               is the claim's receipt, as on /release.
+                               Nothing is saved. 409
                                (held false) when the lane holds no claim on the
                                card, or not that one. Agents only. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
@@ -6813,7 +6814,7 @@ def _agent_typing_reading() -> dict:
     """{lane: card} for each lane whose agent is writing words on the card it
     holds: the operator said so (POST /agent-typing) less than AGENT_TYPING_HOLD
     ago, under the claim the lane holds now. The reply landing ends that claim,
-    so the dots go with the reply, and a claim made on the card after it has a
+    so the sign goes with the reply, and a claim made on the card after it has a
     receipt of its own, so what was said under the last one shows nothing.
     Callers hold _lock."""
     now = time.time()
@@ -7118,7 +7119,8 @@ def _ui_state() -> dict:
         **({"phoneOff": _serve_hold} if _serve_hold is not None else {}),
         "busy": st["busy"],
         # the card each lane's agent is writing words on now, {lane: card}: the
-        # pages draw three dots under the person's last message there
+        # pages draw a turning symbol and a word under the person's last message
+        # there
         "agentTyping": _agent_typing_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
@@ -12899,13 +12901,14 @@ def _post_agent_typing(q: Query, text: str):
     says so while the words of the agent's message come in, at most once a
     second (lanes.py), and the readings name the card (agentTyping) until
     AGENT_TYPING_HOLD passes with no word more (_agent_typing_reading), which
-    the Mac board and the phone draw as three dots under the person's last
-    message. The pages hear of it at once (_ring_quiet). Nothing is saved, and
-    the card's own state, its spinner and its green are not touched. claim is
-    the receipt of the claim the words are for, as on /release. 409 (held
-    false) when the lane holds no claim on the card, or not that one: what an
-    agent still writing after its reply landed is told, and what a call that
-    comes late, after the reply and a new claim on the card, is told."""
+    the Mac board and the phone draw as a turning symbol and a word under the
+    person's last message. The pages hear of it at once (_ring_quiet). Nothing
+    is saved, and the card's own state, its spinner and its green are not
+    touched. claim is the receipt of the claim the words are for, as on
+    /release. 409 (held false) when the lane holds no claim on the card, or not
+    that one: what an agent still writing after its reply landed is told, and
+    what a call that comes late, after the reply and a new claim on the card,
+    is told."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
