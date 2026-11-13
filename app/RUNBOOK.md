@@ -89,6 +89,7 @@ A project can live on one of the person's own servers, paired with the board by 
 - Every card sits in one server-side state and the colour is a pure read of it. A normal reply under a live working flag lands the card in deferred, still green; the turn is handed over when the flag drops (`/working?box=ID&v=0`) or its green expires (see Delegation).
 - `POST /testing?box=ID&v=1` raises the ready-to-test marker: use it only once a delivered change is actually available for the reader to try, not because a merge is planned or a reply reads as finished. It is refused unless the card is awaiting the reader (a completed reply waits and no job runs), so it never marks active, queued or done work. `v=0` lowers it by hand; the reader answering the card, and close/done, lower it on their own. It only sets the flag: no reply, no claim, no move.
 - A reply that closes a box carries zero new information, and one that parks a box (`POST /park?box=ID&v=1`) only restates what the card is, what is known and why it waits. Keep-in-mind notes go to an open box or the project docs.
+- With your working flag up, `/park`, `/dock`, `/done` and `/close` on the card are refused: turn the flag off first. Without it, the card stays in Doing and moves when your answer is posted.
 - Never ask for a password or key on a card, since `transcript.jsonl` keeps every message; say where to put it instead.
 
 ## The magic box
