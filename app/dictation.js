@@ -37,9 +37,16 @@
   // a listening ends by itself after five minutes, so a key whose release never
   // arrives cannot keep the provider's meter running
   const CAP_MS = 5 * 60 * 1000;
-  // once a hold ends, the words of the phrase still being heard are waited for
-  // this long; words arriving after it are dropped
-  const TAIL_MS = 3000;
+  // once a hold ends, the board's answer to the end, which carries the last
+  // words, is waited for this long. The board itself waits up to 3 seconds for
+  // the provider's last words and then answers, so this runs out only on an
+  // answer that never comes; words arriving after it are dropped
+  const END_MS = 6000;
+  // a hold that ended while the microphone and the board's session were still
+  // opening waits this long for them: one still opening after it is waiting on
+  // the person's answer to the browser's question, or on a board that does not
+  // answer
+  const OPEN_MS = 3000;
   // how often the audio gathered is posted to the board, the most one post
   // carries (the board's own limit), and how many posts may be on their way
   const PIECE_MS = 200;
@@ -57,14 +64,21 @@
   // ---- the lines the person sees ---------------------------------------------
   // One line per kind, shown for a few seconds where each page already shows a
   // short note. A kind with the page's name after it is that page's own line.
+  // The page's own kinds beside the board's: offline (the board could not be
+  // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
+  // listening the board ended with no kind of its own), prompt, blocked and
+  // cap.
   const LINES = {
     prompt: "Allow the microphone, then hold again.",
     "blocked-phone": "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
     "blocked-mac": "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
     "offline-phone": "Can't reach your Mac.",
+    "offline-mac": "Can't reach the board.",
     unreachable: "Can't reach Cartesia.",
     refused: "Cartesia refused the key. Check it in Settings.",
     "no-credit": "Your Cartesia credits have run out.",
+    "no-key": "Add a Cartesia key in Settings first.",
+    failed: "Cartesia couldn't transcribe that. Hold again.",
     busy: "Already listening on another screen.",
     dropped: "Stopped listening: the connection dropped.",
     cap: "Listening stops after 5 minutes.",
@@ -75,17 +89,18 @@
   const SETTINGS_WORDS = {
     checking: "Checking the key...",
     added: "Key added",
+    noCredit: "Key added, but your Cartesia credits have run out.",
     refused: "Cartesia did not accept this key.",
     unreachable: "Could not reach Cartesia to check the key. Try again.",
     refusedLater: "Cartesia no longer accepts this key. Add a new one.",
   };
 
-  // The line for a kind. no-key (the key was taken away after the reading that
-  // armed the page) and quiet (a microphone that failed for any reason but a
-  // refusal) show nothing; a kind with no line of its own is a listening that
-  // ended for a reason the person cannot act on, and says so.
+  // The line for a kind. quiet (a microphone that failed for any reason but a
+  // refusal) shows nothing; a kind with no line of its own (ended, for a
+  // session the board no longer has, or one the board may add later) is a
+  // listening that ended for a reason the person cannot act on, and says so.
   function line(kind, platform) {
-    if (!kind || kind === "no-key" || kind === "quiet") return null;
+    if (!kind || kind === "quiet") return null;
     return LINES[kind + "-" + platform] || LINES[kind] || LINES.dropped;
   }
 
@@ -315,11 +330,14 @@
   // open and the hold is still on. A hold that brought the browser's question
   // about the microphone records nothing: the person answers it, then holds
   // again. While listening, the audio is posted in order, at most IN_FLIGHT at
-  // a time, and the answers are applied in the order of their posts: an update
-  // replaces the faint words, a final goes into the box. At the end the
-  // microphone is closed at once, the rest of the audio goes with the end, and
-  // the last words are waited for TAIL_MS. Every way out goes through close,
-  // once.
+  // a time. The board numbers the words it hands out (n) in the order it heard
+  // them, and two posts on their way may be answered in either order, so the
+  // words are applied by their numbers, never by the order their answers came
+  // in: an update replaces the faint words, a final goes into the box. At the
+  // end the microphone is closed at once, the rest of the audio goes with the
+  // end, and the listening lasts until the board has answered the end and
+  // every post before it, or END_MS has passed. Every way out goes through
+  // close, once, which puts in every final that has come.
   function session(o) {
     let cur = null;
 
@@ -331,8 +349,10 @@
       try { data = await response.json(); } catch (error) { data = null; }
       return { ok: response.ok, status: response.status, data };
     }
+    // the kind a refusal names; one that names none is a listening the board
+    // ended for a reason it did not give
     const kindOf = (answer) =>
-      answer.data && typeof answer.data.kind === "string" ? answer.data.kind : "failed";
+      answer.data && typeof answer.data.kind === "string" ? answer.data.kind : "dropped";
     const route = (r, name, seq) =>
       "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
 
@@ -350,10 +370,29 @@
       for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
       r.pump = r.cap = r.tail = 0;
     }
-    // the one way out: the box is left with the words that landed, and the
-    // board is told the session is over unless it has said so itself
+    // one of the words the board heard, applied: an update stands faint, a
+    // final goes into the box
+    function put(r, event) {
+      if (event.kind === "update") {
+        r.words = String(event.text || "");
+        show(r);
+      } else if (event.kind === "final") {
+        o.compose.insertWords(r.target.ta, String(event.text || ""));
+        r.words = "";
+        show(r);
+      }
+    }
+    // the one way out: every final that has come goes in, in the board's order
+    // and past a number that never came, the box is left with the words that
+    // landed, and the board is told the session is over unless it has said so
+    // itself
     function close(r, kind) {
       if (cur !== r) return;
+      for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
+        const event = r.ahead.get(n);
+        if (event.kind === "final") o.compose.insertWords(r.target.ta, String(event.text || ""));
+      }
+      r.ahead.clear();
       cur = null;
       clear(r);
       closeMic(r);
@@ -363,16 +402,16 @@
       }
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
-      if (said) o.note(r.target.box, said);
+      if (said) o.note(r.target, said);
     }
 
     function start(to) {
       if (cur) return;
       const r = {
         state: "opening", why: "", target: to, id: "", mic: null, micReady: false,
-        began: o.clock.now(), shownAt: o.shown ? o.shown() : null,
-        queue: [], queued: 0, seq: 0, applied: 0, inFlight: 0, answers: new Map(),
-        words: "", level: 0, latest: -1, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
+        began: o.clock.now(), shownAt: o.shown ? o.shown(to) : null,
+        queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
+        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
       };
       cur = r;
       if (o.beforeMic) o.beforeMic();
@@ -420,7 +459,7 @@
       r.pump = 0;
       if (cur !== r || r.state !== "listening") return;
       // another card opened: the hold was for the card that was on screen
-      if (o.shown && o.shown() !== r.shownAt) { finish(r, "card"); return; }
+      if (o.shown && o.shown(r.target) !== r.shownAt) { finish(r, "card"); return; }
       send(r);
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
     }
@@ -440,8 +479,10 @@
     }
 
     // posts what there is room for: audio while listening, and once the hold
-    // has ended the rest of the audio with the end itself
+    // has ended the rest of the audio with the end itself; nothing once the
+    // board has said the listening is over
     function send(r) {
+      if (r.over !== null) return;
       while (cur === r && r.inFlight < IN_FLIGHT && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
       if (cur === r && r.state === "ending" && !r.endSent && r.inFlight < IN_FLIGHT && r.queued <= PIECE_MAX)
@@ -454,69 +495,78 @@
       ask(route(r, name, seq), body).then(answer => {
         if (cur !== r) return;
         r.inFlight--;
-        r.answers.set(seq, answer);
-        apply(r);
+        take(r, answer);
         send(r);
       });
     }
 
-    // The answers in the order of their posts, each waiting for the one before.
-    // The board numbers the words it hands out (n), since two posts on their way
-    // can be answered in either order: an update older than words already
-    // applied is dropped, as the newer words hold the whole phrase, and a final
-    // always lands.
-    function apply(r) {
-      while (cur === r && r.answers.has(r.applied)) {
-        const answer = r.answers.get(r.applied);
-        r.answers.delete(r.applied);
-        r.applied++;
-        if (!answer) { close(r, "offline"); return; }
-        if (answer.status === 410) { close(r, "ended"); return; }
-        if (!answer.ok) { close(r, kindOf(answer)); return; }
-        const data = answer.data || {};
-        for (const event of data.events || []) {
-          if (cur !== r) return;
-          const n = typeof event.n === "number" ? event.n : null;
-          if (n != null && n <= r.latest && event.kind === "update") continue;
-          if (n != null) r.latest = Math.max(r.latest, n);
-          if (event.kind === "update") {
-            r.words = String(event.text || "");
-            show(r);
-          } else if (event.kind === "final") {
-            o.compose.insertWords(r.target.ta, String(event.text || ""));
-            r.words = "";
-            show(r);
-          }
-        }
-        if (data.error) { close(r, data.error); return; }
-        if (data.done) { close(r, ""); return; }
+    // When the answers say different things about how the listening ended, the
+    // strongest stands: an error's kind over a finished end, and a finished end
+    // over a session the board no longer had (a piece that came after the end
+    // had closed it).
+    const OVER_RANK = { ended: 1, "": 2 };
+    const overRank = (kind) => (kind === null ? 0 : OVER_RANK[kind] || 3);
+
+    // One answer, whichever post it is for. A post that got no answer means
+    // the board is out of reach, and the listening ends there. Otherwise its
+    // words wait for their turn by number, and an answer saying the listening
+    // is over (the end's, an error's kind, a session gone) stops the
+    // microphone at once, and the listening ends once no post is on its way,
+    // since one may still carry words heard before it.
+    function take(r, answer) {
+      if (!answer) { close(r, "offline"); return; }
+      const data = answer.ok ? answer.data || {} : {};
+      for (const event of data.events || []) {
+        if (typeof event.n === "number") { if (event.n >= r.next) r.ahead.set(event.n, event); }
+        else put(r, event);
       }
+      const over = answer.status === 410 ? "ended" : !answer.ok ? kindOf(answer)
+        : data.error ? data.error : data.done ? "" : null;
+      if (over !== null && overRank(over) > overRank(r.over)) r.over = over;
+      if (r.over !== null && r.state === "listening") {
+        r.state = "ending";
+        clear(r);
+        closeMic(r);
+        r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      }
+      // the words in the board's order, as far as they run unbroken
+      while (cur === r && r.ahead.has(r.next)) {
+        const event = r.ahead.get(r.next);
+        r.ahead.delete(r.next);
+        r.next++;
+        put(r, event);
+      }
+      if (cur === r && r.over !== null && r.inFlight === 0) close(r, r.over);
     }
 
     // the hold is over, or a stop that keeps what has landed: the microphone
-    // closes now, the last words are waited for, and the five minute cap says so
+    // closes now, the board's answer to the end is waited for, and the five
+    // minute cap says so
     function finish(r, why) {
       if (cur !== r || r.state !== "listening") return;
       r.state = "ending";
       r.why = why;
       clear(r);
       closeMic(r);
-      r.tail = o.clock.wait(TAIL_MS, () => { r.tail = 0; close(r, ""); });
-      if (why === "cap") o.note(r.target.box, line("cap", o.platform));
+      r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      if (why === "cap") o.note(r.target, line("cap", o.platform));
       send(r);
     }
 
     function end(why) {
       const r = cur;
       if (!r) return;
-      if (why === "offline") { close(r, "offline"); return; }
+      // the device lost its network: from the phone, the Mac is out of reach;
+      // on the Mac the board itself still answers, so the line is the
+      // connection's, not the board's
+      if (why === "offline") { close(r, o.platform === "mac" ? "dropped" : "offline"); return; }
       if (r.state === "opening") {
         // open() finishes it once the microphone and the board have answered;
-        // one still waiting after TAIL_MS is waiting on the person's answer to
+        // one still waiting after OPEN_MS is waiting on the person's answer to
         // the browser's question, or on a board that does not answer
         r.state = "ending";
         r.why = why;
-        r.tail = o.clock.wait(TAIL_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : "prompt"); });
+        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : "prompt"); });
         return;
       }
       finish(r, why);
@@ -624,8 +674,9 @@
   // turns them on (setOn). On, the page's document carries the listeners in its
   // capture pass, ahead of every listener of the page's own: the keys for the
   // space hold, the presses for a paperclip (.clipbtn) and the click after a
-  // hold, and the window losing the focus, the page hidden or going offline,
-  // which each stop a listening. Off, none of them is on the page at all.
+  // hold, and the window losing the focus, the page hidden or the device losing
+  // its network, which each stop a listening. Off, none of them is on the page
+  // at all.
   function wire(page, env) {
     const doc = env ? env.doc : document, win = env ? env.win : window;
     const clock = {
@@ -645,8 +696,8 @@
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
       },
-      note: (box, text) => page.note(box, text),
-      shown: () => page.shown(),
+      note: (to, text) => page.note(to, text),
+      shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
     });
@@ -748,12 +799,13 @@
   // The key is typed into the field and checked by the board with the provider
   // before it is kept (POST /speech/key); the field is emptied whatever the
   // answer, and the key is never shown back: the item says only whether one is
-  // kept (GET /speech), with a way to take it away. A key the provider refused
-  // after it was kept is said so, and a new one can be added over it. The
-  // field is a password field on both pages, so the key is hidden as it is
-  // typed and the system treats its typing as a password's; the Mac's block
-  // caret takes only text and search fields (trackable, in the board page), so
-  // this field keeps the system's own caret.
+  // kept (GET /speech), with a way to take it away. A key the provider took
+  // on an account with no credit left is kept, and said so as it is added. A
+  // key the provider refused after it was kept is said so, and a new one can
+  // be added over it. The field is a password field on both pages, so the key
+  // is hidden as it is typed and the system treats its typing as a password's;
+  // the Mac's block caret takes only text and search fields (trackable, in the
+  // board page), so this field keeps the system's own caret.
   function settings(parts, options) {
     const ask = options && options.fetch ? options.fetch : (url, init) => fetch(url, init);
     const W = SETTINGS_WORDS;
@@ -763,7 +815,8 @@
       parts.remove.hidden = !kept;
       parts.note.textContent = said || (kept ? (refused ? W.refusedLater : W.added) : "");
     };
-    const read = () => {
+    // what the board keeps, shown, with what to say in place of the usual line
+    const readSaying = (said) => {
       const mine = ++asked;
       return ask("/speech", { cache: "no-store" })
         .then(r => (r.ok ? r.json() : null))
@@ -771,9 +824,10 @@
           if (mine !== asked || !answer || !Array.isArray(answer.providers)) return;
           if (typeof answer.provider === "string" && answer.provider) provider = answer.provider;
           const entry = answer.providers.find(p => p.value === provider);
-          show(!!(entry && entry.key), !!(entry && entry.refused), "");
+          show(!!(entry && entry.key), !!(entry && entry.refused), said);
         }, () => {});
     };
+    const read = () => readSaying("");
     const keep = (key) => {
       const mine = ++asked;
       return ask("/speech/key", { method: "POST", body: JSON.stringify({ provider, key }) })
@@ -791,7 +845,7 @@
         if (mine !== asked) return;
         if (answer && answer.ok) {
           if (options && options.changed) options.changed();
-          read();
+          readSaying(answer.data && answer.data.kind === "no-credit" ? W.noCredit : "");
           return;
         }
         parts.note.textContent = answer && answer.data && answer.data.kind === "refused" ? W.refused : W.unreachable;
@@ -816,7 +870,7 @@
   }
 
   return {
-    HOLD_MS, CAP_MS, TAIL_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, PROMPT_MS, LINES, SETTINGS_WORDS,
+    HOLD_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, PROMPT_MS, LINES, SETTINGS_WORDS,
     line, resampler, toPcm16, level, spaceHold, clipHold, session, wire, settings,
   };
 });

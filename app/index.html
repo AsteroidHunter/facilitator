@@ -15119,17 +15119,26 @@ function updateWatch(state){
 
 // ---- speech to text --------------------------------------------------------
 // holding the space bar in a card's reply box, or holding the card's
-// paperclip, talks into the box (dictation.js). it is armed by the board's
-// reading alone (speechWatch): while the reading says no speech to text key is
-// kept, none of its listeners is on the page, and the space bar and the
-// paperclip do exactly what they did before. a line it has for the person
-// stands for a few seconds in the card's own note line, where a tap the board
-// refused is said (flagNote, in card-logic.js)
+// paperclip, talks into the box (dictation.js), on the large card in either
+// layout and on the small card of magic box 2, which has a reply box and no
+// paperclip. it is armed by the board's reading alone (speechWatch): while the
+// reading says no speech to text key is kept, none of its listeners is on the
+// page, and the space bar and the paperclip do exactly what they did before. a
+// line it has for the person stands for a few seconds in the large card's own
+// note line, where a tap the board refused is said (flagNote, in
+// card-logic.js); the small card has no note line, so its line goes in the
+// bar's note (projNote)
 const SPEECH_NOTE_MS = 6000;
+// the small card's reply box a hold listens into, or null for the large card's
+const miniTarget = (to) => {
+  const mini = miniEls[to.box];
+  return mini && mini.ta === to.ta ? mini : null;
+};
 const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "mac",
   focusedBox: () => {
     for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    for (const [id, el] of Object.entries(miniEls)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
     return null;
   },
   // while the card's name is being typed the paperclip is left as it is
@@ -15138,12 +15147,14 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
       if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
     return null;
   },
-  shown: () => shownId,
-  note: (box, text) => {
-    flagNote(box, text);
+  // the card on show where the reply box is: the small card walks its own
+  shown: to => (miniTarget(to) ? miniId : shownId),
+  note: (to, text) => {
+    if (miniTarget(to)) { projNote(text); return; }
+    flagNote(to.box, text);
     setTimeout(() => {
-      const note = els[box] && els[box].metaNote;
-      if (note && note.textContent === text) flagNote(box, "");
+      const note = els[to.box] && els[to.box].metaNote;
+      if (note && note.textContent === text) flagNote(to.box, "");
     }, SPEECH_NOTE_MS);
   },
 }) : null;

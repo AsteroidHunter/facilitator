@@ -5764,7 +5764,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     return null;
   },
   shown: () => shownId,
-  note: (box, text) => toastNote(text),
+  note: (to, text) => toastNote(text),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
 }) : null;

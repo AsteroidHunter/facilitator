@@ -597,19 +597,27 @@ interface SpeechAnswer {
   status: number;
   data: SpeechReply | null;
 }
-// the body of a speech route's answer: a session, the words heard, each with its number
-// in the session's run of words, an error's kind, and whether the session is over
+// one of the words a session heard, as the board hands it out: an update (the phrase so
+// far) or a final (a finished phrase), and its number in the session's run of words,
+// from 1 in the order the board heard them
+interface SpeechEvent {
+  kind: string;
+  text: string;
+  n?: number;
+}
+// the body of a speech route's answer: a session, the words heard, an error's kind, and
+// whether the session is over
 interface SpeechReply {
   session?: string;
-  events?: { kind: string; text: string; n?: number }[];
+  events?: SpeechEvent[];
   error?: string;
   kind?: string;
   done?: boolean;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone and ask whether opening it will bring a prompt, the reply
-// box's two calls, where a line goes, which card is on screen, and the page's own steps
-// around the microphone
+// box's two calls, where a line for a reply box goes, which card is on screen where
+// that reply box is, and the page's own steps around the microphone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
@@ -617,8 +625,8 @@ interface DictationSessionOptions {
   mic(): Promise<DictationMic>;
   permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
-  note(box: string, text: string): void;
-  shown?(): string | null;
+  note(target: DictationTarget, text: string): void;
+  shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
 }
@@ -633,10 +641,10 @@ interface DictationSession {
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
 // opened, when it began and the card on screen then, the audio gathered and not yet
-// posted, the posts numbered, answered in order and on their way, the answers waiting
-// for an earlier one, the words heard so far, the level and the number of the latest
-// words applied, its timers, whether the end has been posted, and whether the page's
-// step after the microphone has run
+// posted, the posts numbered and on their way, the number of the next words to apply,
+// the words come ahead of one still on its way, how the board said the listening is
+// over (null until it has), the words heard so far, the level, its timers, whether the
+// end has been posted, and whether the page's step after the microphone has run
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -649,12 +657,12 @@ interface DictationRun {
   queue: Int16Array[];
   queued: number;
   seq: number;
-  applied: number;
   inFlight: number;
-  answers: Map<number, SpeechAnswer | null>;
+  next: number;
+  ahead: Map<number, SpeechEvent>;
+  over: string | null;
   words: string;
   level: number;
-  latest: number;
   pump: number;
   cap: number;
   tail: number;
@@ -672,14 +680,14 @@ interface DictationAudio {
 }
 // what a page hands Dictation.wire: where it runs, the card whose reply box has the
 // caret when a held space may listen into it now, the card a paperclip belongs to when
-// a press on it may listen now, the card on screen, where a line goes, and the page's
-// own steps around the microphone
+// a press on it may listen now, the card on screen where a reply box is, where a line
+// for a reply box goes, and the page's own steps around the microphone
 interface DictationPage {
   platform: DictationPlatform;
   focusedBox(): DictationTarget | null;
   clipBox(clip: Element): DictationTarget | null;
-  shown(): string | null;
-  note(box: string, text: string): void;
+  shown(target: DictationTarget): string | null;
+  note(target: DictationTarget, text: string): void;
   beforeMic?(): void;
   afterMic?(): void;
 }
@@ -716,7 +724,8 @@ interface SpeechSettingsOptions {
 interface DictationApi {
   HOLD_MS: number;
   CAP_MS: number;
-  TAIL_MS: number;
+  END_MS: number;
+  OPEN_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
   IN_FLIGHT: number;
