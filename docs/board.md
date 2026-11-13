@@ -28,6 +28,8 @@ The faint names beside the pill come from one order of all your open projects: t
 
 Command + 1 to 9 opens the projects in the list's order.
 
+Command + Shift + comma goes back to the card you had open before, and Command + Shift + period goes forward again.
+
 ## Searching the cards
 
 The magnifier at the right end of the Mac board's top bar opens the search, a panel near the top of the window in the style of Spotlight on the Mac. Type and the cards that match show under the words as you type, after a short pause: every card's title and everything in it, what you sent, the agents' replies and their notes, in every project (in a project's own window, that project only). They come in a group for each project, each card with its section and the words that matched, and the first card is picked. The up and down arrows move the pick, and Enter or a click opens that card, switching to its project and section as a click on its ticket would. Escape closes the search and puts the keys back where they were, in the typing box you were typing in, say; a click outside, or the magnifier again, closes it too. The words stay, so opening the search again searches them again. While the search is open its keys are its own, and the board's wait. There is no key that opens it. The search runs on the board's own search route (see [Searching cards and messages](search.md)); the phone has no search yet.
