@@ -576,7 +576,8 @@ class Claimed:
     put the card back with the lane under a newer claim (t2), and the reply's
     answer is lost. seen is called at each call."""
 
-    def __init__(self, down=0, drop=False, seen=None):
+    def __init__(self, down=0, drop=False, seen=None, fresh=()):
+        self.fresh = list(fresh)
         self.held, self.receipt = "m1", "t1"
         self.down, self.drop, self.seen = down, drop, seen
         self.asked, self.posted = [], []
@@ -587,7 +588,7 @@ class Claimed:
         if self.seen is not None:
             self.seen()
         if route == "/fresh":
-            return 200, {"box": self.held, "messages": []}
+            return 200, {"box": self.held, "messages": self.fresh.pop(0) if self.fresh else []}
         if route == "/state":
             return 200, {"busy": {"lane": self.held}, "boxes": []}
         if route not in ("/reply", "/release"):
@@ -675,6 +676,15 @@ class Lines(unittest.TestCase):
         board = Scripted()
         done = self.finish(board, [Turn("an answer"), Turn("", "cancelled")], newest=lambda: False)
         self.assertEqual((board.asked, done["reply"]), ([], None))
+
+    def test_new_words_open_with_the_held_back_line_and_count_the_reply_not_posted(self):
+        board = Scripted(fresh=[["more"]])
+        done = self.finish(board, [Turn("first answer"), Turn("second answer")])
+        self.assertEqual(board.posted, ["second answer"])
+        self.assertEqual(done["held"], 1)
+        # no reply written, nothing held back
+        board = Scripted(fresh=[["more"]])
+        self.assertEqual(self.finish(board, [Turn(""), Turn("answer")])["held"], 0)
 
     def test_after_five_rounds_of_new_words_the_reply_is_posted_with_no_check_for_more(self):
         board = Scripted(fresh=[["more"]] * 10)
@@ -800,6 +810,21 @@ class Lines(unittest.TestCase):
         self.assertEqual(lanes.mid_turn(folder), [])
         self.assertIsNone(mine._kept)
         self.assertIn("posted on a card once the board answered again", mine.owner.notes)
+
+    def test_a_reply_held_back_for_new_words_is_logged_without_its_text(self):
+        mine = self.orchestrator()
+        board = Claimed(fresh=[["Words seem great"]])
+        self.hand(mine, board)
+        held = [n for n in mine.owner.notes if "held back" in n]
+        self.assertEqual(held, ["an agent's reply on m1 was held back: new words came on the card, so they "
+                                "were sent to the agent instead"])
+        self.assertNotIn("the answer", held[0])
+        self.assertNotIn("Words seem great", held[0])
+
+    def test_a_reply_posted_as_it_is_logs_no_hold(self):
+        mine = self.orchestrator()
+        self.hand(mine, Claimed())
+        self.assertEqual([n for n in mine.owner.notes if "held back" in n], [])
 
     def test_a_reply_whose_answer_was_lost_is_not_posted_again_on_a_newer_claim(self):
         mine = self.orchestrator()

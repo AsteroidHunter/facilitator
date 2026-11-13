@@ -850,8 +850,17 @@ class Prompt(unittest.TestCase):
                                                    '"tasks", about item "task-7":\nsame bug as task 3?')
         # words that come later on the card read the same way
         self.assertEqual(cards.more_text("m12", {"widget_messages": claim["widget_messages"]}),
-                         'More came on card m12:\n\nMessage typed in the card\'s widget "tasks", '
+                         cards.HELD_BACK + '\n\nMore came on card m12:\n\nMessage typed in the card\'s widget "tasks", '
                          'about item "task-7":\nsame bug as task 3?')
+
+    def test_new_words_open_with_the_persons_exact_line(self):
+        text = cards.more_text("m1", {"messages": ["Words seem great"], "message_via": [None],
+                                      "message_by": [None], "message_agent": [None]})
+        self.assertTrue(text.startswith(
+            "The user sent additional messages after you read and replied, so your last reply was not posted. "
+            "Review the new message alongside the previous ones and modify the previous response or draft a new, "
+            "better response.\n\nMore came on card m1:\n\n"))
+        self.assertTrue(text.endswith("Words seem great"))
 
     def test_a_claim_without_reminders_reads_as_it_always_did(self):
         claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],
