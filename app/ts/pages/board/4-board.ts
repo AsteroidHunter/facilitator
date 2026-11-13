@@ -1602,6 +1602,14 @@ function setHome(on: boolean){
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
+// the Mac app's first load of a board its setup box has just moved in from an
+// older cloned Facilitator asks for home (?home, desktop/electron main.js): what
+// was open before stays in that board's browser. it is kept as any visit to home
+// is, so later loads reopen what was open last, and the address loses it at once
+if (!LOCKED && new URLSearchParams(location.search).has("home")){
+  try { localStorage.setItem(HOME_KEY, "1"); } catch (err){}
+  history.replaceState(history.state, "", location.pathname + location.hash);
+}
 // put back once the whole script has run, since leaving the board touches
 // state declared further down
 document.addEventListener("DOMContentLoaded", () => {

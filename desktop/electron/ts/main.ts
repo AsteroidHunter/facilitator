@@ -144,6 +144,7 @@ function run() {
   let quitState = "running";        // running, quitting, done
   let boardRequested = false;       // the board has been asked for once
   let boardCommitted = false;       // the board's / has committed once
+  let homeOnce = false;             // the board's next page opens on home: a board set up earlier was just moved in
   let loadRetried = false;
   let lastRefusal: string | null = null;           // the text of the refusal the error page shows, until a ready
   const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
@@ -229,7 +230,14 @@ function run() {
     const seq = ++loadSeq;
     if (windowPass && origin) await windowPass.enter(origin, from).catch(() => false);
     if (seq !== loadSeq || quitState !== "running" || !origin || !boardWindow || !boardWindow.alive()) return;
-    load(origin + "/");
+    load(boardPage());
+  }
+
+  // the board's page. until it has committed once after the setup box moved a board set
+  // up earlier in, it is asked to open on home (?home, which the page reads once and
+  // takes off its address): what that board's browser had open stays in that browser
+  function boardPage() {
+    return origin + (homeOnce ? "/?home" : "/");
   }
 
   // the board's lock turned the window away: a 401 for the board's page (main: caught
@@ -258,7 +266,7 @@ function run() {
       await delay(MISS_WINDOW_MS);
     })().then(() => {
       lockEntering = false;
-      if (quitState === "running" && origin && boardWindow && boardWindow.alive()) load(origin + "/");
+      if (quitState === "running" && origin && boardWindow && boardWindow.alive()) load(boardPage());
     }, () => { lockEntering = false; });
   }
 
@@ -385,7 +393,7 @@ function run() {
   }
 
   // a move of a board set up earlier wrote the marker itself, naming the folder the board
-  // came from, and it is kept
+  // came from, and it is kept; the moved board then opens on home (boardPage)
   function setupDone() {
     const marker = path.join(config.folder!, "data", ".facilitator-app-setup.json");
     const moved = fs.existsSync(marker);
@@ -397,6 +405,7 @@ function run() {
       }
     }
     log({ kind: "setup", event: "done", moved });
+    if (moved) homeOnce = true;
     startBoard();
   }
 
@@ -449,7 +458,10 @@ function run() {
     leave!.wire(wc);
     wc.on("did-navigate", (event, url) => {
       leaving = false;
-      if (origin && url.startsWith(origin + "/")) lockRetries = 0;
+      if (origin && url.startsWith(origin + "/")) {
+        lockRetries = 0;
+        homeOnce = false;
+      }
       const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
       if (trigger) {
         boardCommitted = true;
@@ -467,11 +479,11 @@ function run() {
       log({ kind: "window", event: "load-failed", code, level: "error" });
       if (!loadRetried) {
         loadRetried = true;
-        setTimeout(() => { if (boardWindow!.alive()) w.loadURL(origin + "/").catch(() => {}); }, 1000);
+        setTimeout(() => { if (boardWindow!.alive()) w.loadURL(boardPage()).catch(() => {}); }, 1000);
       } else {
         status!.show("error", "The board page did not load.", () => {
           loadRetried = false;
-          w.loadURL(origin + "/").catch(() => {});
+          w.loadURL(boardPage()).catch(() => {});
         });
       }
     });
