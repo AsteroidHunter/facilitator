@@ -19,6 +19,7 @@
     "../../types/card-logic.d.ts",
     "../../types/caret.d.ts",
     "../../types/vendored.d.ts",
+    "../../types/globe.d.ts",
     "page.d.ts",
     "../../types/modules/card-markdown.d.ts",
     "../../types/modules/mac-phone-view.d.ts",
@@ -35,6 +36,7 @@
     "1-page-guard.ts",
     "2-watch-pictures.ts",
     "3-spotify-return.ts",
+    "4-curtain.ts",
     "../../shared/board-settings.ts",
     "../../shared/mac-phone-view.ts",
     "../../shared/board-line.ts",
@@ -43,7 +45,7 @@
     "../../shared/card-report.ts",
     "../../shared/compose-format.ts",
     "../../shared/home-widgets.ts",
-    "4-board.ts",
+    "5-board.ts",
     "../../shared/folder-picker.ts",
     "../../shared/graph.ts"
   ]

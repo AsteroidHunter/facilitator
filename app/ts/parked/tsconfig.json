@@ -45,7 +45,7 @@
     "../shared/card-report.ts",
     "../shared/compose-format.ts",
     "../shared/home-widgets.ts",
-    "../pages/board/4-board.ts",
+    "../pages/board/5-board.ts",
     "../shared/folder-picker.ts",
     "../shared/graph.ts",
     "parked.d.ts",

@@ -21,7 +21,7 @@ test("the filter keeps the launchers, app/ and .agents/, and leaves out tests, T
                      "app/tests_helper.py", ".agents/skills/facilitator/SKILL.md",
                      ".agents/skills/facilitator/scripts/onboard"])
     assert.equal(isProgramFile(yes), true, yes);
-  for (const no of ["app/tests/shell-install.test.cts", "app/ts/pages/board/4-board.ts", "data/state.json", "data/.venv/bin/python3",
+  for (const no of ["app/tests/shell-install.test.cts", "app/ts/pages/board/5-board.ts", "data/state.json", "data/.venv/bin/python3",
                     "README.md", "CHANGELOG.md", "docs/app.md", "desktop/electron/package.json", ".github/workflows/tests.yml",
                     "facilitator-internal/x.md", "facilitator-wiki/y.md", "tools/typescript/build.mts"])
     assert.equal(isProgramFile(no), false, no);
