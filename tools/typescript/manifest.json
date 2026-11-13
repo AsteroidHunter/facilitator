@@ -37,6 +37,10 @@
       "output": "app/compose-format.js"
     },
     {
+      "source": "app/ts/shared/dictation.ts",
+      "output": "app/dictation.js"
+    },
+    {
       "source": "app/ts/shared/folder-picker.ts",
       "output": "app/folder-picker.js"
     },
@@ -71,6 +75,10 @@
     {
       "source": "app/ts/workers/board-line-worker.ts",
       "output": "app/board-line-worker.js"
+    },
+    {
+      "source": "app/ts/workers/dictation-worklet.ts",
+      "output": "app/dictation-worklet.js"
     },
     {
       "source": "app/ts/workers/m-sw.ts",

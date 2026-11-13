@@ -500,6 +500,11 @@ Endpoints:
                                run.config.json's compose_format_default (off
                                when the key is missing), is written in front
                                of the file as it goes out
+  GET  /dictation.js, /dictation-worklet.js -> speech to text in a card's
+                               reply box: the holds, the microphone and the
+                               words, armed only while the reading's speech
+                               flag is on, and the audio thread's half that
+                               gathers the microphone for it
   GET  /fonts/<name>.css, /fonts/<name>.woff2 -> the pages' web fonts (IBM Plex,
                                Newsreader, Inter), plain files under fonts/ that
                                the pages' own sheets name, so no page asks
@@ -17073,6 +17078,11 @@ ROUTES = [
     Route("/graph.css", _static("graph.css", "text/css; charset=utf-8"), methods=["GET"]),
     Route("/graph-force.js", _static("graph-force.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/compose-format.js", _endpoint(_get_compose_format), methods=["GET"]),
+    # speech to text in a card's reply box: the pages' side, and the audio
+    # thread's half that side loads into the page's audio processing
+    Route("/dictation.js", _static("dictation.js", "application/javascript; charset=utf-8"), methods=["GET"]),
+    Route("/dictation-worklet.js", _static("dictation-worklet.js", "application/javascript; charset=utf-8"),
+          methods=["GET"]),
     Route("/card-report.js", _static("card-report.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/home-widgets.js", _static("home-widgets.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/home-widgets.css", _static("home-widgets.css", "text/css; charset=utf-8"), methods=["GET"]),

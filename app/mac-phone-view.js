@@ -48,7 +48,8 @@
       frame = doc.createElement("iframe"); frame.id = "phoneview";
       frame.title = "Facilitator phone view";
       frame.hidden = true;
-      frame.setAttribute("allow", "clipboard-read; clipboard-write");
+      // the microphone for the phone page's speech to text, as on the phone
+      frame.setAttribute("allow", "clipboard-read; clipboard-write; microphone");
       frame.src = "/m?mac=1";
       frame.addEventListener("load", () => {
         if (!child) { failed = true; note("Phone view could not load. Restart the updated server, then reload."); }

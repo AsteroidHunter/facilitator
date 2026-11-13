@@ -221,8 +221,15 @@ interface BoardState {
   agentTyping?: Record<string, string>;
   onboarding?: boolean;
   update?: UpdateReading;
+  // speech to text in the reply box: the provider whose key the board keeps, on
+  // every reading while one is kept, and absent otherwise
+  speech?: SpeechFlag;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
+}
+// the reading's speech to text flag (speech)
+interface SpeechFlag {
+  provider: string;
 }
 
 // a lean /state answer built on the reading a page holds (_desk_reading, _phone_delta)
@@ -333,6 +340,8 @@ interface PhoneState {
   ids?: string[];
   ops?: Record<string, OpStatus>;
   boxes?: PhoneBox[];
+  // speech to text, as the desk's reading carries it (BoardState's speech)
+  speech?: SpeechFlag;
 }
 
 // what an agent holding a card is handed mid-work (_get_fresh)

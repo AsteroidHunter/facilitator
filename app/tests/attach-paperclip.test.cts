@@ -51,3 +51,67 @@ test("Feather is credited with its MIT licence line", () => {
   assert.match(notices, /Feather is distributed under the MIT License/);
   assert.match(notices, /Copyright \(c\) 2013-2017 Cole Bemis/);
 });
+
+// ---- speech to text and the paperclip -------------------------------------------
+// A held paperclip talks into the reply box (dictation.js), but only while the board's
+// reading says a speech to text key is kept. With no key, a tap and a held press both
+// reach the paperclip's own click, which opens the file picker as it always has.
+
+test("both pages keep the paperclip's own press and click, and arm the hold from the reading alone", () => {
+  assert.match(MAC, /clip\.addEventListener\("pointerdown", e => \{ if \(ComposeFormat\.focused\(ta\)\) e\.preventDefault\(\); \}\);\n\s*clip\.addEventListener\("click", \(\) => clipfile\.click\(\)\);/);
+  assert.match(PHONE, /clip\.addEventListener\("click", \(\) => \{\n\s*const held = plusHeld \|\| nameHeld \|\| titleEl\.isContentEditable;\n\s*plusHeld = nameHeld = false;\n\s*if \(!held && pickPhase !== "closing"\) pickOpen\(clipfile\);/);
+  assert.match(MAC, /dictation\.setOn\(!!state\.speech\)/);
+  assert.match(PHONE, /phoneDictation\.setOn\(!!data\.speech\)/);
+  // the hold's listeners go on the page in one place, and only when it is turned on
+  const code = read("dictation.js");
+  const wire = code.slice(code.indexOf("function wire("), code.indexOf("function settings("));
+  assert.deepEqual(wire.match(/addEventListener\([^)]*\)/g), ["addEventListener(type, fn, capture)"]);
+  assert.match(wire, /if \(want\) target\.addEventListener\(type, fn, capture\);/);
+});
+
+// a page's document with one paperclip on it: a press, a pointer up and a click go
+// through the document's capture listeners first, then to the paperclip's own click,
+// which opens the picker, unless a listener stopped it
+function paperclipPage(on: boolean) {
+  const Dictation: DictationApi = require(path.join(__dirname, "..", "dictation.js"));
+  let now = 0, opened = 0;
+  const timers: { at: number; fn: () => void }[] = [];
+  const kept: { type: string; fn: (event: any) => void }[] = [];
+  const clip: any = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 20, bottom: 20 }) };
+  clip.closest = (sel: string) => (sel === ".clipbtn" ? clip : null);
+  const doc: any = { hidden: false, body: { classList: { toggle() {} } },
+    addEventListener: (type: string, fn: any) => kept.push({ type, fn }), removeEventListener() {} };
+  const win: any = { addEventListener() {}, removeEventListener() {}, performance: { now: () => now },
+    setTimeout: (fn: () => void, ms: number) => timers.push({ at: now + ms, fn }), clearTimeout() {},
+    fetch: async () => ({ ok: false, status: 409, json: async () => ({ kind: "no-key" }) }),
+    navigator: {}, ComposeFormat: { listening() {}, insertWords() {}, unType() {} } };
+  const wiring = Dictation.wire({ platform: "phone", focusedBox: () => null, clipBox: () => ({ box: "b1", ta: {} as any }),
+    shown: () => "b1", note() {} }, { doc, win });
+  if (on) wiring.setOn(true);
+  const fire = (type: string, extra: any = {}) => {
+    const event: any = { pointerId: 1, button: 0, isPrimary: true, clientX: 5, clientY: 5, target: clip, stopped: false,
+      preventDefault() {}, stopImmediatePropagation() { event.stopped = true; }, ...extra };
+    for (const k of kept) if (k.type === type) k.fn(event);
+    if (type === "click" && !event.stopped) opened++;
+  };
+  const wait = (ms: number) => {
+    now += ms;
+    for (const t of timers.splice(0)) if (t.at <= now) t.fn(); else timers.push(t);
+  };
+  const press = (ms: number) => { fire("pointerdown"); wait(ms); fire("pointerup"); fire("click"); };
+  return { press, opened: () => opened, listeners: () => kept.length };
+}
+
+test("with no key, a tap and a held press on the paperclip both open the picker", () => {
+  const page = paperclipPage(false);
+  assert.equal(page.listeners(), 0, "nothing of speech to text is on the page");
+  page.press(80);
+  assert.equal(page.opened(), 1, "a tap opens the picker");
+  page.press(1500);
+  assert.equal(page.opened(), 2, "and so does a press held past the hold's time");
+  // with a key, the held press listens instead and only the tap opens the picker
+  const armed = paperclipPage(true);
+  armed.press(80);
+  armed.press(1500);
+  assert.equal(armed.opened(), 1);
+});

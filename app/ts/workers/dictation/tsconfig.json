@@ -1,0 +1,16 @@
+{
+  "extends": "../../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
+    "lib": ["es2025", "webworker"],
+    "module": "preserve",
+    "types": [],
+    // its declaration files are checked too: the base skips them
+    "skipLibCheck": false,
+    "noImplicitAny": true,
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-worker-dictation.tsbuildinfo"
+  },
+  "files": ["../../types/workers/audio-worklet.d.ts", "../dictation-worklet.ts"]
+}

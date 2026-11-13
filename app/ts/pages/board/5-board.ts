@@ -9284,6 +9284,9 @@ async function poll(timed = false){
     try { updateWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { speechWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9300,6 +9303,10 @@ async function poll(timed = false){
   // and whether the update's pop-up, or its progress, goes up, on its own try
   // for the same reason
   try { updateWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether speech to text is armed, on its own try for the same reason
+  try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -10474,6 +10481,51 @@ function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
 }
 
+// ---- speech to text --------------------------------------------------------
+// holding the space bar in a card's reply box, or holding the card's
+// paperclip, talks into the box (dictation.js), on the large card in either
+// layout and on the small card of magic box 2, which has a reply box and no
+// paperclip. it is armed by the board's reading alone (speechWatch): while the
+// reading says no speech to text key is kept, none of its listeners is on the
+// page, and the space bar and the paperclip do exactly what they did before. a
+// line it has for the person stands for a few seconds in the large card's own
+// note line, where a tap the board refused is said (flagNote, in
+// card-logic.js); the small card has no note line, so its line goes in the
+// bar's note (projNote)
+const SPEECH_NOTE_MS = 6000;
+// the small card's reply box a hold listens into, or null for the large card's
+const miniTarget = (to: DictationTarget) => {
+  const mini = miniEls[to.box];
+  return mini && mini.ta === to.ta ? mini : null;
+};
+const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "mac",
+  focusedBox: () => {
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    for (const [id, el] of Object.entries(miniEls)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // while the card's name is being typed the paperclip is left as it is
+  clipBox: clip => {
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  },
+  // the card on show where the reply box is: the small card walks its own
+  shown: to => (miniTarget(to) ? miniId : shownId),
+  note: (to, text) => {
+    if (miniTarget(to)) { projNote(text); return; }
+    flagNote(to.box, text);
+    setTimeout(() => {
+      const note = els[to.box] && els[to.box].metaNote;
+      if (note && note.textContent === text) flagNote(to.box, "");
+    }, SPEECH_NOTE_MS);
+  },
+}) : null;
+function speechWatch(state: BoardReading){
+  if (dictation) dictation.setOn(!!state.speech);
+}
+
 // ---- settings --------------------------------------------------------------
 // the board's own choices for this browser, on one page over the whole window,
 // opened by the mark on the bar. the page itself is the shared one in
@@ -10517,6 +10569,16 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // Editor, Speech to text: the key the board keeps for the provider, which this
+  // page never sees (Dictation.settings in dictation.js), read from the board
+  // each time the page opens. a key added or taken away arms or disarms the
+  // holds at the board's next reading, which is asked for at once
+  const speechItem = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById<HTMLInputElement>("setspeechkey")!,
+    add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
+    remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    note: document.getElementById("setspeechnote")!,
+  }, { changed: () => poll() }) : null;
   // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
   // list is the board's (GET /agent-models), read when the page loads and again
@@ -10674,6 +10736,7 @@ function updateWatch(state: BoardReading){
       showHandoff();
       readProfile();
       readBin();
+      if (speechItem) speechItem.read();
     },
     onClose(){
       model.close();

@@ -1315,6 +1315,17 @@
 .sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
 .sp-btn:disabled{opacity:.6; cursor:default}
 .sp-btn:disabled:hover{background:var(--card)}
+/* the Speech to text item (Dictation.settings in dictation.js), the same on both
+   pages: its words over a line holding the key's field and its button, as the
+   feedback box stands under its own. the buttons wear the field's edge, so they
+   read as buttons on the box's white. once a key is kept the field and Add key are
+   hidden and Remove stands alone; a key refused since shows all three */
+.sp-pane .setrow.setspeech{flex-direction:column; align-items:stretch; gap:10px}
+.setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
+.sp-pane .setspeechkey .setfield{flex:1 1 auto}
+.setspeechkey .sp-btn{flex:none; border:var(--edge) solid var(--line)}
+.sp-mac .setspeechkey .sp-btn{border-color:rgba(0,0,0,.12)}
+.setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}
 .sp-page[data-narrow] .sp-item{padding:15px 20px; border-radius:0; font-size:15px;
