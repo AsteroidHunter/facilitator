@@ -286,11 +286,38 @@ if [ "$(uname -s)" != Darwin ]; then
     'Nothing was changed.'
 fi
 
+# app mode: data/.venv is missing, so it is made again from the Python the app
+# carries (FACILITATOR_APP_PYTHON, set by the app), as the app makes it at every
+# start, and checked to use that Python. Nothing is printed unless it fails.
+remake_app_venv() {
+  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var
+  local why="The app did not say where its Python is."
+  if [ -n "$app_py" ]; then why="$app_py is not there."; fi
+  if [ -n "$app_py" ] && [ -x "$app_py" ]; then
+    rm -rf "$venv"
+    why=''
+    # the app's own Python alone: none of the person's Python settings
+    if ! out="$(cd "$CLONE" && env -u PYTHONHOME -u PYTHONPATH -u PYTHONSTARTUP -u VIRTUAL_ENV -u __PYVENV_LAUNCHER__ \
+        PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+        "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)"; then
+      why="$(printf '%s\n' "$out" | sed -e '/^[[:space:]]*$/d' | tail -n 1)"
+      if [ -z "$why" ]; then why="python3 -m venv failed."; fi
+    else
+      home="$(sed -n 's/^home[[:space:]]*=[[:space:]]*//p' "$venv/pyvenv.cfg" 2>/dev/null | head -n 1)"
+      if [ -z "$home" ] || [ ! "$(cd -P "$home" 2>/dev/null && pwd -P)" = "$(cd -P "$(dirname "$app_py")" && pwd -P)" ] \
+         || [ ! "$venv/bin/python3" -ef "$app_py" ]; then
+        why="The environment it made does not use the app's Python."
+      fi
+    fi
+  fi
+  if [ -n "$why" ]; then stop "Facilitator could not set up the board's Python." "$why"; fi
+}
+
 PY=''
 if [ "$APP_MODE" -eq 1 ]; then
   # the Python the app carries, which the app made data/.venv from
   PY="$CLONE/data/.venv/bin/python3"
-  [ -x "$PY" ] || stop 'The Python inside the app was not found.' 'Quit Facilitator and open it again.'
+  if [ ! -x "$PY" ]; then remake_app_venv; fi
   # a board set up earlier, in an older cloned Facilitator this Mac's command
   # and skill links lead to (a developer install and a folder with no cards are
   # passed over), is moved in with its own steps; with none, the setup goes on

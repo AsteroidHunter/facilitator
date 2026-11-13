@@ -792,6 +792,51 @@ test("in the app, a download of our copies that cannot finish exits 1, which the
   });
 });
 
+// the Python the app carries, as a real one (not a venv's link), for the remake
+function appPython(): string {
+  const real = process.env.FACILITATOR_TEST_PYTHON || "python3";
+  return execFileSync(real, ["-c", "import sys; print(sys._base_executable)"], { encoding: "utf8" }).trim();
+}
+
+test("in the app, a missing data/.venv is made again from the app's Python and the install goes on with no line about it", async () => {
+  await using({ uv: "absent", python: "missing" }, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = appPython();
+    const { code, text, unsent } = await inBox(f);
+    assert.equal(code, 0, text);
+    assert.deepEqual(unsent, []);
+    assert.equal(await f.has(path.join(f.data, ".venv", "pyvenv.cfg")), true, "the environment was not made again");
+    assert.ok(text.includes("✓ Python 3.14 is inside the app.\n"), text);
+    assert.doesNotMatch(text, /could not set up|not found|venv|environment|Quit Facilitator/i);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+  });
+});
+
+test("in the app, a remake that fails stops with the Python line and its reason, status 1 for Try again", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const broken = path.join(f.home, "broken-python");
+    await fs.writeFile(broken, "#!/bin/sh\necho 'Error: no ensurepip (fake)' >&2\nexit 1\n", { mode: 0o755 });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = broken;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n  Error: no ensurepip (fake)\n"), text);
+    assert.doesNotMatch(text, /2\. Python|3\. Mobile app|Quit Facilitator|inside the app was not found/);
+  });
+});
+
+test("in the app, a missing venv and no Python from the app stops with the same line and a reason", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n  The app did not say where its Python is.\n"), text);
+  });
+});
+
 test("the app-mode switch is not in the help text", async () => {
   await using({}, async f => {
     const { text } = await f.piped(["--help"]);

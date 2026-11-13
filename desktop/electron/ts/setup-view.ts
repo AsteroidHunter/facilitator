@@ -102,7 +102,8 @@ class SetupView {
     this.stopped = null;
     this.send({ type: "clear" });
     try {
-      this.running = this.shells.startSetup({ folder: this.folder, cols: size && size.cols, rows: size && size.rows }).id;
+      this.running = this.shells.startSetup({ folder: this.folder, cols: size && size.cols, rows: size && size.rows,
+                                               appPython: path.join(process.resourcesPath, "python", "bin", "python3") }).id;
       this.log({ kind: "setup", event: "started" });
     } catch (error) {
       this.running = null;

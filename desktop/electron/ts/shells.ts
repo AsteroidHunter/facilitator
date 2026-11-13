@@ -76,13 +76,15 @@ class Shells {
   // folder's install.sh, so that claude and codex are found through the person's
   // .zprofile and .zshrc as they are in Terminal. the environment is a shell's, plus
   // the switch that puts the installer in app mode (shellEnv drops FACILITATOR_ names,
-  // so the switch is added after)
-  startSetup({ folder, cols, rows }: { folder: string; cols?: number; rows?: number }) {
+  // so the switch and the app's Python are added after)
+  startSetup({ folder, cols, rows, appPython = "" }: { folder: string; cols?: number; rows?: number; appPython?: string }) {
     const account = os.userInfo();
     const shell = loginShell(account.shell, this.env.SHELL);
     const env = shellEnv(this.env, { shell, home: this.home(), user: account.username, locale: this.locale,
                                      version: this.version });
     env.FACILITATOR_INSTALL_FROM_APP = "1";
+    // the Python the app carries, to make data/.venv again from if it is missing
+    if (appPython) env.FACILITATOR_APP_PYTHON = appPython;
     return this.startCommand({
       argv: [shell, "-l", "-i", "-c", 'exec /bin/bash "$1"', "facilitator-setup", path.join(folder, "install.sh")],
       cwd: folder, env, cols, rows, lane: "setup",

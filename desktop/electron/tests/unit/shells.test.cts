@@ -134,8 +134,8 @@ test("the setup runs the folder's install.sh through an interactive login shell,
     fs.writeFileSync(path.join(setupHome, ".bashrc"), 'export PATH="$HOME/bin:$PATH"\n');
     fs.writeFileSync(path.join(setupHome, "bin", "claude"), "#!/bin/sh\n", { mode: 0o755 });
     fs.writeFileSync(path.join(board, "install.sh"),
-      '#!/usr/bin/env bash\nprintf "[mode=%s][claude=%s][cwd=%s][profile=%s]\\n" "$FACILITATOR_INSTALL_FROM_APP" ' +
-      '"$(command -v claude)" "$PWD" "$FACILITATOR_APP_PROFILE"\nread -rsn1 key\nprintf "[key=%s]\\n" "$key"\nexit 3\n');
+      '#!/usr/bin/env bash\nprintf "[mode=%s][claude=%s][cwd=%s][profile=%s][py=%s]\\n" "$FACILITATOR_INSTALL_FROM_APP" ' +
+      '"$(command -v claude)" "$PWD" "$FACILITATOR_APP_PROFILE" "$FACILITATOR_APP_PYTHON"\nread -rsn1 key\nprintf "[key=%s]\\n" "$key"\nexit 3\n');
     const got = new Map<number, string>();
     const ended = new Map<number, number>();
     const setup = new Shells({
@@ -144,14 +144,14 @@ test("the setup runs the folder's install.sh through an interactive login shell,
       onData: (id, data) => got.set(id, (got.get(id) || "") + data),
       onExit: (id, code) => ended.set(id, code),
     });
-    const s = setup.startSetup({ folder: board, cols: 90, rows: 30 });
+    const s = setup.startSetup({ folder: board, cols: 90, rows: 30, appPython: "/app/python/bin/python3" });
     assert.equal(s.lane, "setup");
     assert.equal(s.folder, board);
     await until(() => (got.get(s.id) || "").includes("[mode="));
     setup.write(s.id, "y");
     await until(() => ended.has(s.id));
     const text = got.get(s.id)!;
-    assert.ok(text.includes(`[mode=1][claude=${setupHome}/bin/claude][cwd=${board}][profile=]`), text);
+    assert.ok(text.includes(`[mode=1][claude=${setupHome}/bin/claude][cwd=${board}][profile=][py=/app/python/bin/python3]`), text);
     assert.ok(text.includes("[key=y]"), "a key reaches the installer");
     assert.equal(ended.get(s.id), 3, "the installer's own exit status is the shell's");
   });
