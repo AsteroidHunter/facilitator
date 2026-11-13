@@ -615,15 +615,14 @@ interface SpeechReply {
   done?: boolean;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
-// to open the microphone and ask whether opening it will bring a prompt, the reply
-// box's two calls, where a line for a reply box goes, which card is on screen where
-// that reply box is, and the page's own steps around the microphone
+// to open the microphone, the reply box's two calls, where a line for a reply box
+// goes, which card is on screen where that reply box is, and the page's own steps
+// around the microphone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
-  permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
   note(target: DictationTarget, text: string): void;
   shown?(target: DictationTarget): string | null;
@@ -640,8 +639,8 @@ interface DictationSession {
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
-// opened, when it began and the card on screen then, the audio gathered and not yet
-// posted, the posts numbered and on their way, the number of the next words to apply,
+// opened, the card on screen when it began, the audio gathered and not yet posted,
+// the posts numbered and on their way, the number of the next words to apply,
 // the words come ahead of one still on its way, how the board said the listening is
 // over (null until it has), the words heard so far, the level, its timers, whether the
 // end has been posted, and whether the page's step after the microphone has run
@@ -652,7 +651,6 @@ interface DictationRun {
   id: string;
   mic: DictationMic | null;
   micReady: boolean;
-  began: number;
   shownAt: string | null;
   queue: Int16Array[];
   queued: number;
@@ -730,7 +728,6 @@ interface DictationApi {
   PIECE_MAX: number;
   IN_FLIGHT: number;
   RATE: number;
-  PROMPT_MS: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   line(kind: string, platform: DictationPlatform): string | null;
