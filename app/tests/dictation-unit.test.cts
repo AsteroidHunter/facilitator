@@ -11,10 +11,12 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const D: DictationApi = require(path.join(ROOT, "dictation.js"));
 const CF: ComposeFormatApi = require(path.join(ROOT, "compose-format.js"));
+const WORKLET = fs.readFileSync(path.join(ROOT, "dictation-worklet.js"), "utf8");
 
 // the words as drafted for the person, each kind's own
 const DRAFTS = {
@@ -1086,6 +1088,53 @@ test("samples clip at 16 bits, and the level is the root mean square", () => {
     [0, 32767, -32768, 32767, -32768, 16384, -16384, 0]);
   assert.equal(D.level(new Float32Array(0)), 0);
   assert.ok(Math.abs(D.level(Float32Array.from([0.5, -0.5, 0.5, -0.5])) - 0.5) < 1e-9);
+});
+
+// The audio thread's half (dictation-worklet.js) on a stand-in of the audio thread, at
+// the rate the microphone runs at. Its port hands each piece to the page as the
+// browser does, by moving the piece's memory to the page, which leaves the worklet's
+// own copy of it empty.
+function worklet(rate: number) {
+  const pieces: Float32Array[] = [];
+  class Processor {
+    port = {
+      onmessage: null,
+      postMessage(piece: Float32Array, transfer: Transferable[]) {
+        pieces.push(structuredClone(piece, { transfer }));
+        if (pieces.length > 1000) throw new Error(rate + " Hz: the worklet posts piece after piece without end, " + pieces.length + " so far");
+      },
+    };
+  }
+  let Capture: any = null;
+  vm.runInNewContext(WORKLET, {
+    AudioWorkletProcessor: Processor, sampleRate: rate, Float32Array, Math,
+    registerProcessor: (name: string, made: any) => { Capture = made; },
+  });
+  return { capture: new Capture(), pieces };
+}
+
+test("the audio thread hands the page every 100 ms of the microphone, not only the first", () => {
+  for (const rate of [48000, 44100, 24000, 16000]) {
+    const { capture, pieces } = worklet(rate);
+    // one second of audio, in the audio thread's quanta of 128 samples
+    const input = tone(440, rate, 1);
+    for (let at = 0; at < input.length; at += 128) assert.equal(capture.process([[input.slice(at, at + 128)]]), true);
+    const size = Math.round(rate / 10);
+    assert.equal(pieces.length, Math.floor(input.length / size), rate + " Hz: a piece every 100 ms");
+    for (const piece of pieces) assert.equal(piece.length, size, rate + " Hz: every piece is 100 ms long");
+    // the pieces join with nothing lost or doubled
+    const joined = Float32Array.from(pieces.flatMap(p => Array.from(p)));
+    assert.deepEqual(joined, input.subarray(0, joined.length), rate + " Hz: the pieces are the microphone's audio in order");
+    // and through the page's half, a second of the microphone is a second for the board,
+    // 32000 bytes, not the 3200 of the first piece alone
+    const shrink = D.resampler(rate);
+    const bytes = pieces.reduce((sum, piece) => sum + D.toPcm16(shrink(piece)).byteLength, 0);
+    assert.ok(bytes >= 2 * (D.RATE - Math.ceil(D.RATE / rate)) && bytes <= 2 * D.RATE, rate + " Hz: " + bytes + " bytes for the board");
+  }
+  // a stop from the page ends it
+  const { capture } = worklet(48000);
+  capture.port.onmessage();
+  assert.equal(capture.process([[new Float32Array(128)]]), false);
 });
 
 // ---- Settings, Editor: the Speech to text item -------------------------------------------

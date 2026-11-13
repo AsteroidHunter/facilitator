@@ -25,9 +25,13 @@ class DictationCapture extends AudioWorkletProcessor {
       this.filled += take;
       at += take;
       if (this.filled === this.piece.length){
-        this.port.postMessage(this.piece, [this.piece.buffer]);
-        this.piece = new Float32Array(this.piece.length);
+        // the next piece is made before this one goes: handing a piece's memory to
+        // the page empties it here, so its length would read 0 after, and empty
+        // pieces would be posted without end
+        const full = this.piece;
+        this.piece = new Float32Array(full.length);
         this.filled = 0;
+        this.port.postMessage(full, [full.buffer]);
       }
     }
     return true;
