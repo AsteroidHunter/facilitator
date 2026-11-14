@@ -106,10 +106,9 @@ function installIdOf(text) {
 // take it now); and the reason the page shows after "Report not sent:"
 function sendOutcome(status, why) {
   if (status !== null && status >= 200 && status < 300) return { outcome: "sent", error: "" };
-  // DRAFT-WORDS: the reasons the page shows after "Report not sent:"
   if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429)
-    return { outcome: "refused", error: `PostHog turned it down (status ${status})` };
-  return { outcome: "failed", error: `PostHog could not be reached (${status !== null ? String(status) : why})` };
+    return { outcome: "refused", error: `the report service turned it down (status ${status})` };
+  return { outcome: "failed", error: `the report service could not be reached (${status !== null ? String(status) : why})` };
 }
 
 module.exports = { SHAPE, POSTHOG_ENDPOINT, ENDPOINT_ENV, TOKEN, reportText, reportLines, reportProperties, reportPayload, reportEndpoint, installIdOf, sendOutcome };

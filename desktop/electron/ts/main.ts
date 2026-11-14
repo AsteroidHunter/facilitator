@@ -110,8 +110,7 @@ function run() {
         background: background || undefined });
 
   // "Report to developer" on the setup box and the start screens: the app's own route to
-  // PostHog, the only one these places use (failure-report.js). DRAFT-WORDS: the step
-  // names and raw errors below, which the report's preview shows
+  // PostHog, the only one these places use (failure-report.js).
   const reports = new AppReports({ folder: config.folder || "", version: app.getVersion(),
                                    macos: macosVersion(process.getSystemVersion()), log });
 

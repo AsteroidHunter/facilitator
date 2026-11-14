@@ -1335,7 +1335,7 @@ function failOp(op: PhoneOp, why: string, by?: string){
     ops = ops.filter(o => o !== op);
     letGoTitleCatch();
     drawCreatePending();
-    // one the board turned down carries "Report to developer". DRAFT-WORDS: its report's step
+    // one the board turned down carries "Report to developer".
     if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why,
       op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
@@ -5918,7 +5918,6 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   shown: () => shownId,
   // a line that goes with "Report to developer" carries the button after it.
-  // DRAFT-WORDS: the step and error its report's preview shows
   note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
                                                          error: "speech problem kind: " + report } : null),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },

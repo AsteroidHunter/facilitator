@@ -4378,10 +4378,10 @@ test("a report asks the board alone, with the four fields and nothing else, and 
   const asked = await context.reportAsk({ step: "speech to text: failed", reason: "r", error: "e", extra: "x" }, true);
   assert.deepEqual({ ...asked }, { ok: true, report: { step: "s" } });
   assert.deepEqual(seen, [["/report?preview=1", "POST", { step: "speech to text: failed", reason: "r", error: "e" }]]);
-  context.fetch = async () => reply(502, { error: "PostHog could not be reached (URLError)", report: { step: "s" } });
+  context.fetch = async () => reply(502, { error: "the report service could not be reached (URLError)", report: { step: "s" } });
   const failed = await context.reportAsk({ step: "s" }, false);
   assert.equal(failed.ok, false);
-  assert.equal(failed.error, "PostHog could not be reached (URLError)");
+  assert.equal(failed.error, "the report service could not be reached (URLError)");
   context.fetch = async () => { throw new Error("offline"); };
   assert.deepEqual({ ...(await context.reportAsk({ step: "s" }, false)) }, { ok: false, error: "the board could not be reached" });
 });

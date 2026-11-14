@@ -546,7 +546,6 @@ WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
 # where a start failed, by its refusal's kind, as the reply's report says it ("Report to developer").
-# DRAFT-WORDS: these step names, which the report's preview shows
 START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder"}
 # why an agent whose program stopped could not be started again, by the refusal's kind, as the
 # board words it for its pop-up (server.py, CRASH_WHY)

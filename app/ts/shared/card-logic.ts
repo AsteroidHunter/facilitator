@@ -4328,7 +4328,6 @@ function sentBadge(kind: string){
 // what "Report to developer" on a message the board turned down sends: where, and the
 // board's reason; never the message's words
 function sentRefusedReport(why: string | undefined): ReportFieldsIn{
-  // DRAFT-WORDS: what the report says the person saw
   return { step: "message: the board turned it down", reason: "The board turned the message down; it wears the red mark.",
            error: why || "" };
 }
@@ -10649,7 +10648,6 @@ function feedbackOverlay(host: HTMLElement, row: Element, opts: OverlayHooks){
 // version and the macOS version to
 const REPORT_WAIT_S = 3;
 const REPORT_BUTTON = "Report to developer";
-// DRAFT-WORDS: the report's preview, its countdown and its outcome lines
 const REPORT_WORDS = {
   title: "This report goes to the developer",
   counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
@@ -10660,7 +10658,6 @@ const REPORT_WORDS = {
   failed: (why: string) => `Report not sent: ${why}.`,
   unreachable: "the board could not be reached",
 };
-// DRAFT-WORDS: the labels of the report's lines in the preview
 const REPORT_LABELS: Record<string, string> = {
   step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
   facilitator_version: "Facilitator version", macos_version: "macOS version",

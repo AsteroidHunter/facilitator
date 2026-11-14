@@ -195,10 +195,10 @@ class Refusals(Report):
         S._usage_sender.opener = refused
         status, answer = self.post()
         self.assertEqual(status, 502)
-        self.assertEqual(answer["error"], "PostHog turned it down (status 400)")
+        self.assertEqual(answer["error"], "the report service turned it down (status 400)")
         S._usage_sender.opener = offline
         status, answer = self.post()
-        self.assertEqual((status, answer["error"]), (502, "PostHog could not be reached (URLError)"))
+        self.assertEqual((status, answer["error"]), (502, "the report service could not be reached (URLError)"))
         self.assertEqual(answer["report"]["step"], "setup: 2. Python")
         self.assertIn(("report", {"outcome": "failed"}), self.lines)
 

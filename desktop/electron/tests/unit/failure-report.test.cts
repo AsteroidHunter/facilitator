@@ -84,13 +84,13 @@ test("a send that does not get through says why, once, and nothing is tried agai
   status = 400;
   const refused = await reports().send(FIELDS, "start");
   assert.equal(refused.ok, false);
-  assert.equal(!refused.ok && refused.error, "PostHog turned it down (status 400)");
+  assert.equal(!refused.ok && refused.error, "the report service turned it down (status 400)");
   status = 503;
   const busy = await reports().send(FIELDS, "start");
-  assert.equal(!busy.ok && busy.error, "PostHog could not be reached (503)");
+  assert.equal(!busy.ok && busy.error, "the report service could not be reached (503)");
   assert.equal(bodies.length, 2);
   const nowhere = await reports({ FACILITATOR_POSTHOG_ENDPOINT: "http://127.0.0.1:9/" }).send(FIELDS, "start");
-  assert.match(!nowhere.ok ? nowhere.error : "", /^PostHog could not be reached \(\w+\)$/);
+  assert.match(!nowhere.ok ? nowhere.error : "", /^the report service could not be reached \(\w+\)$/);
   // the log says the place and the outcome, never a word of the report
   const said = JSON.stringify(lines);
   for (const words of ["Python", "timed out"]) assert.ok(!said.includes(words), words);

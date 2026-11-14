@@ -13105,7 +13105,6 @@ CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex"}
 # kind and the agent. "sign-in" for Claude Code is the approved example
 CRASH_WHY = {
     ("sign-in", "claude"): ("Claude Code isn't signed in", "Sign in to Claude Code, and Facilitator will start it again."),
-    # DRAFT-WORDS: every other reason and fix below
     ("sign-in", "codex"): ("Codex isn't signed in with ChatGPT",
                            "Sign in to Codex with ChatGPT, and Facilitator will start it again."),
     ("program", ""): ("{agent}'s program won't start",
@@ -13166,7 +13165,6 @@ def _post_crash(q: Query, text: str):
         words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
         _crash_count += 1
         _crashes[:] = [c for c in _crashes if c["owner"] != ow]    # a later notice for the same agent replaces the earlier
-        # DRAFT-WORDS: the step its report's preview shows
         step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
         _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "owner": ow,
                          "restartable": rec["restartable"], "text": words,
@@ -15490,10 +15488,9 @@ def _post_report(q: Query, text: str):
         return 200, {"ok": True, "report": report}
     if outcome == "unshaped":
         return 500, {"error": "the report's shape could not be read"}
-    # DRAFT-WORDS: the reasons the page shows after "Report not sent:"
     if outcome == "refused":
-        return 502, {"error": f"PostHog turned it down (status {why})", "report": report}
-    return 502, {"error": f"PostHog could not be reached ({why})", "report": report}
+        return 502, {"error": f"the report service turned it down (status {why})", "report": report}
+    return 502, {"error": f"the report service could not be reached ({why})", "report": report}
 
 
 # ---- the profile -------------------------------------------------------------------

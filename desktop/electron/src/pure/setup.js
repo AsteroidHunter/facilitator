@@ -50,7 +50,6 @@ function setupReport(output, code, signal = 0) {
   const shown = lines.filter(line => line.trim());
   const reason = at >= 0 ? lines[at].slice(2).trim() : (shown.length ? shown[shown.length - 1].trim() : "");
   const under = at >= 0 ? lines.slice(at + 1).filter(line => line.trim()).join("\n") : "";
-  // DRAFT-WORDS: the raw error when the installer printed none
   return { step, reason, error: under || `The setup ended with exit status ${code}.`, lines: shown };
 }
 

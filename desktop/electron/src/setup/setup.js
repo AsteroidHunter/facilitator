@@ -108,7 +108,6 @@
   // for a run that stopped with a report, and takes it and what it said away for one without
   function reportButton() {
     const REPORT_WAIT = 3;
-    // DRAFT-WORDS: the report's preview, its countdown and its outcome lines
     const WORDS = {
       title: "This report goes to the developer",
       counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
@@ -119,7 +118,6 @@
       failed: (why) => `Report not sent: ${why}.`,
       none: "the app could not put the report together",
     };
-    // DRAFT-WORDS: the labels of the report's lines in the preview
     const LABELS = {
       step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
       facilitator_version: "Facilitator version", macos_version: "macOS version",
