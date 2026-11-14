@@ -498,12 +498,13 @@ function run() {
     agentHost.start().catch(() => {});
   }
 
-  // a release build's own update (app-update.js), once its board is first ready: it asks
-  // the board what its look found and has electron's updater download a newer version,
-  // applied the next time the app opens; it never quits the app. a test run starts it
-  // only when FACILITATOR_APP_UPDATE_FEED names a loopback address for the updater
+  // a release build's own update (app-update.js; the start steps' updates), once its board
+  // is first ready: it asks the board what its look found and has electron's updater
+  // download a newer version, applied the next time the app opens; it never quits the app.
+  // a test run starts it only when FACILITATOR_APP_UPDATE_FEED names a loopback address
+  // for the updater
   function startAppUpdate() {
-    if (appUpdate || layout !== "app" || !config.folder) return;
+    if (appUpdate || !steps.updates || !config.folder) return;
     const { AppUpdate } = require("./app-update");
     const { feedAddress, loopback } = require("./pure/app-update");
     const named = testRun ? process.env.FACILITATOR_APP_UPDATE_FEED || "" : "";
