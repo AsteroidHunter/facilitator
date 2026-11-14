@@ -1,4 +1,4 @@
-// Browser-free pin for the layout the owner set in the 2026-10-20 layout mock
+// Browser-free pin for the layout set in the 2026-10-20 layout mock
 // as the board's starting layout: the clock, the ticket list and the
 // card at these places and sizes (stage points, the stage being 1440 by 900),
 // every other box put away at its own starting place, and the card's magic box
@@ -8,7 +8,7 @@
 // fresh install would draw.
 //
 // What it guards:
-//   - the stylesheet's starting places and sizes are the owner's, for all nine
+//   - the stylesheet's starting places and sizes are the set ones, for all nine
 //     boxes; the three on screen are whole edit steps with every edge on a star
 //     line, and onboarding.html's copy of them matches index.html.
 //   - the card's magic box, beside the starting card in the laptop's 1512 wide
@@ -33,7 +33,7 @@ const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const ONBOARDING = fs.readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
 
 const STAGE_W = 1440, STAGE_H = 900;
-// the owner's layout, as saved by the layout mock (stage points)
+// the layout as saved by the layout mock (stage points)
 const LAYOUT: Record<string, DefaultLayoutBox> = {
   main: { x: 460.8, y: 51.84, w: 518.4, h: 766.08, hidden: false },
   tickets: { x: 40.32, y: 172.8, w: 362.88, h: 512.64, hidden: false },
@@ -121,7 +121,7 @@ function startOf(id: string) {
   throw new Error("no starting place for " + id);
 }
 
-test("the stylesheet's starting places and sizes are the owner's layout, all nine boxes", () => {
+test("the stylesheet's starting places and sizes are the set layout, all nine boxes", () => {
   for (const id of IDS) sameRect(startOf(id), LAYOUT[id], id);
 });
 
@@ -151,7 +151,7 @@ function magicBox(): MagicBoxApi {
 // tests' own model): the frame's inner right edge 6.5 in from the window's side
 const fitAt: (w: number) => MagicFit = w => ({ scale: 1, tx: Math.max(0, (w - 1440) / 2), right: w - 6.5, clear: 16 });
 
-test("the card's magic box is the owner's size and stands where it was set, in the laptop's window and wider", () => {
+test("the card's magic box is the set size and stands where it was set, in the laptop's window and wider", () => {
   const { place } = magicBox();
   const card = { left: startOf("main").x, top: startOf("main").y, width: startOf("main").w, height: startOf("main").h };
   const right = card.left + card.width, middle = card.top + card.height / 2;

@@ -7,7 +7,7 @@
 // reads the words the row will actually send, and looks at what is drawn.
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
-// real board, the owner's browser or port 8877.
+// real board, the person's browser or port 8877.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");

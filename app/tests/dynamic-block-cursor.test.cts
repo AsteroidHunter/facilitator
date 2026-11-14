@@ -433,7 +433,7 @@ async function codeMirrorFixture(source: string) {
     // the startup curtain lifts on the first reading of a board, which this
     // page never gets, and while it stands it takes every click on the page
     document.getElementById("loading")?.remove();
-    // the panel is owner-mounted now: the slots have to be filled for a lane
+    // the panel is lane-mounted now: the slots have to be filled for a lane
     // before that lane can own one, the same order the board's own poll uses.
     // without this FILENAV_MOUNTS.pastureland is undefined and fileNavBuild has no box.
     fileNavMounts(["website", "pastureland"]);
@@ -524,7 +524,7 @@ test("a new card's empty title matches the placeholder's first letter", async ()
   try {
     const empty = await page.evaluate(async ({ first, both }) => {
       await document.fonts.ready;
-      // seed the owner and read/tab marks the way the poll does before its
+      // seed the active lane and read/tab marks the way the poll does before its
       // first build, or the created card never becomes the selected one
       validateActiveOwner(first); seedTabsOnce(first); seedSeenOnce(first);
       build(first); apply(first); lastState = first;
@@ -618,7 +618,7 @@ test("focus composer keeps fractional wrap geometry", async () => {
   try {
     await page.evaluate(async state => {
       await document.fonts.ready;
-      // the board's poll seeds the owner and the read/tab marks before it
+      // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
       validateActiveOwner(state); seedTabsOnce(state); seedSeenOnce(state);
@@ -722,7 +722,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
   try {
     await page.evaluate(async state => {
       await document.fonts.ready;
-      // the board's poll seeds the owner and the read/tab marks before it
+      // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
       validateActiveOwner(state); seedTabsOnce(state); seedSeenOnce(state);

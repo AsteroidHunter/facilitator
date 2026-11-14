@@ -47,7 +47,7 @@ function matches(node: CardPictureElement, selector: string) {
   });
 }
 
-// the owner's Mac window by default
+// the person's Mac window by default
 function fixture({ reduced = false, width = 1512, height = 982, phone = false } = {}) {
   const win = new Node(null, 'window') as CardPictureWindow;
   const doc = new Node(win, 'document') as unknown as CardPictureDocument;
@@ -216,7 +216,7 @@ function settle(f: { layer(): CardPictureElement | null }) {
 }
 
 test('the room is the settings window on the desktop and the whole screen inside its safe areas on the phone', () => {
-  // the owner's Mac window: fifteen percent in from every edge
+  // the person's Mac window: fifteen percent in from every edge
   const mac = room(1512, 982, false);
   close(mac.left, 226.8, 'left'); close(mac.top, 147.3, 'top'); close(mac.width, 1058.4, 'width'); close(mac.height, 687.4, 'height');
   const css = read('card-tokens.css'), phone = read('m.html');
@@ -246,7 +246,7 @@ test('fitting: at its own shape, centred, as large as the room holds, never past
     if (cw < w * 2 - 1e-9) assert.ok(Math.abs(cw - box.width) < 1e-6 || Math.abs(ch - box.height) < 1e-6, msg + ': fills the room');
     if (!phone) assert.ok(x > 0 && y > 0 && x + cw < W && y + ch < H, msg + ': clear of every edge of the Mac window');
   }
-  // the numbers the report gives, on the owner's Mac window and an iPhone 13 mini
+  // the numbers the report gives, on the person's Mac window and an iPhone 13 mini
   const cases: [number, number, boolean, number, number, number[]][] = [
     [1512, 982, false, 2400, 600, [226.8, 358.7, 1058.4, 264.6]],
     [1512, 982, false, 600, 2000, [652.89, 147.3, 206.22, 687.4]],

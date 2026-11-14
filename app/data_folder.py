@@ -176,7 +176,7 @@ _clonefile_fn = []
 
 def _clonefile(src, dst):
     """clonefile(2): a copy that shares the original's blocks until either is
-    written, with its own mode, owner and times. Raises OSError where the disk
+    written, with its own mode, ownership and times. Raises OSError where the disk
     or the system does not offer it."""
     if not _clonefile_fn:
         fn = None

@@ -36,7 +36,7 @@ const WAYS: Record<string, string> = {
 
 let site: MagicBoxNavigationBrowserServer, listener: MagicBoxNavigationBrowserServer, heard: (string | null)[], browser: import("puppeteer-core").Browser, profile: string, origin: string, outside: string;
 
-const pageOf: (way: string) => string = way => `<p>The owner's note: 4242</p><script>
+const pageOf: (way: string) => string = way => `<p>The person's note: 4242</p><script>
 const U = "${outside}/hit?way=${way}&shown=" + encodeURIComponent(document.body.innerText);
 addEventListener("load", () => setTimeout(() => { ${WAYS[way]} }, 300));</script>`;
 

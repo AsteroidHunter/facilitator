@@ -143,7 +143,7 @@ test('resize back before frame readiness cancels the pending switch', () => {
   assert.equal(f.desktop.restores, 0);
 });
 
-test('an upload or send retains its owner until settled and can cancel the resize', () => {
+test('an upload or send retains its draft until settled and can cancel the resize', () => {
   const f = fixture(); f.desktop.held = true;
   f.host.request(true); f.connect(); f.advance();
   assert.equal(f.host.active(), false);

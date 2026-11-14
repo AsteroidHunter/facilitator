@@ -96,9 +96,9 @@ test("a release build's board folder: the app's own folder, another one only in 
   // a port named by a test run wins, as for every build; a relative folder is refused
   assert.equal(resolveConfig({ FACILITATOR_APP_PORT: "38170" }, baked, same, read, home).port, 38170);
   assert.equal(resolveConfig({ FACILITATOR_APP_BOARD: "rel", FACILITATOR_APP_PROFILE: "/tmp/p" }, baked, same, read, home).error, NO_FOLDER);
-  // the bundle's own environment names pass as they do for an owner build
+  // the bundle's own environment names pass as they do for a personal build
   assert.deepEqual(resolveConfig({}, { layout: "app", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read, home).env, { CODEX_HOME: "/x" });
-  // an owner build is as it was
+  // a personal build is as it was
   assert.equal(resolveConfig({}, { checkout: "/Users/o/f" }, same, read, home).source, "file");
 });
 

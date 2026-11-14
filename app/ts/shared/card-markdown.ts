@@ -114,7 +114,7 @@
     if (info?.kind === "image" || (!info && imageSyntax)) return '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
     const label = escapeHTML(name.replace(/^\d{13,19}-/, ""));
     if (!info) return '<a href="' + href + '" target="_blank" rel="noopener">' + label + '</a>';
-    // No Open and Download links under the name: the owner found them not
+    // No Open and Download links under the name: the person found them not
     // needed. A player is the way into audio and video; a document's own name
     // is its link, as any other uploaded file's is.
     if (info.kind !== "audio" && info.kind !== "video")

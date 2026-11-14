@@ -101,12 +101,12 @@
   facilitator remote pair --name NAME
   facilitator remote list
   facilitator remote remove NAME
-      connect one of the owner's own servers to this board, so an agent
+      connect one of your own servers to this board, so an agent
       running there works a project's cards like one on this Mac. Nothing
       here logs in to a server: the server connects out to the running
       board's agent door, a listener on this Mac's tailnet addresses alone.
       pair asks the board for a pairing code (good once, for 10 minutes) and
-      prints the one line the owner runs on the server, logged in there by
+      prints the one line you run on the server, logged in there by
       hand, and the code it asks for: that puts the skill, the runbook and
       the docs in ~/.facilitator on the server, trades the code for the
       server's own key and starts a small program there, the operator, which
@@ -115,7 +115,7 @@
       already paired pairs that server again. The server's folders are then
       on the board's folder picker. list shows each server and whether its
       server is connected; remove forgets a server on this Mac, with its
-      projects' keys, and leaves the server's own files for the owner to
+      projects' keys, and leaves the server's own files for you to
       delete. add is retired: the board no longer logs in to servers.
   facilitator bridge [on|off] [--dry-run]
       switch the persistent phone bridge on or off. With no on/off word it
@@ -450,7 +450,7 @@ def json_kind(value):
 
 
 def check_lanes(cfg):
-    """Lanes must be objects with an owner. The server reads a lane's dir;
+    """Lanes must be objects with an `owner`. The server reads a lane's dir;
     the tmux, instruction and prompt older lanes carry are not read."""
     if "lanes" not in cfg:
         sys.exit(f'{CONFIG.name} has no "lanes"; copy run.config.example.json and fill in real lanes')
@@ -1076,7 +1076,7 @@ def desktop_app():
 
 def write_desktop_app(bundle, tools=None):
     """The record's half that outlives the app, {engine, bundle} and the tools
-    the build was made with (node, npm and, when set, sign_identity), owner-only
+    the build was made with (node, npm and, when set, sign_identity), readable only by this account
     and replaced whole, so run finds the app before its first launch and an
     update the board starts, which has no node on its PATH, can build it again."""
     tmp = DESKTOP_APP.with_name(DESKTOP_APP.name + ".tmp")
@@ -2533,7 +2533,7 @@ words when it refuses."""
 
 
 def cmd_magic(args):
-    """One call to the board's /magic routes, for an agent showing the owner
+    """One call to the board's /magic routes, for an agent showing the person
     something beside a card. The content is read here, on the agent's side,
     so the board is handed bytes and never a path to open."""
     words = args[1:]
@@ -2660,7 +2660,7 @@ def board_call(method, route, timeout=5):
 
 
 def remote_pair(words):
-    # the name is always the owner's, given here: a server that named itself
+    # the name is always the person's, given here: a server that named itself
     # could take the name of one already paired, and that server's record
     if not words:
         sys.exit(problem("Pairing needs the server's name: run facilitator remote pair --name NAME, "
@@ -2901,7 +2901,7 @@ def bridge_config(config, name, port):
     The one configuration this command owns is the background root handler on
     this node's HTTPS port 443, pointed at the board's IPv4 loopback port. Other
     paths and named Services are compatible and are left alone. A board proxy
-    elsewhere, a foreground session, Funnel, or another root owner makes an
+    elsewhere, a foreground session, Funnel, or another holder of the root handler makes an
     enable unsafe; malformed data stops every mutation."""
     if not isinstance(config, dict):
         raise ValueError("config is not an object")

@@ -12,7 +12,7 @@ const { startSteps, releaseBlocked, unoFolder, appDataFor, unoCheckoutOf, UNO_NA
 const MAIN = path.join(__dirname, "..", "..", "src", "main.js");
 
 test("each kind of build's start steps, as the architecture's table has them", () => {
-  // the test build (no layout) and the owner build (a cloned folder baked in) run the
+  // the test build (no layout) and the personal build (a cloned folder baked in) run the
   // board from that folder as it is, with the agent host
   const fromFolder = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
                        moveCheck: false, selfMove: false, updates: false, agentHost: true };

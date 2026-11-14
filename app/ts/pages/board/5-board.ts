@@ -17,7 +17,7 @@ textSizeStart(document.getElementById<HTMLElement>("settextsize"));
 const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
                   ["now", "Now"], ["done", "Done"], ["later", "Later"]];
 // the two meta sections: the tool's own lane on top, the active project lane
-// below. the project section's owner is whichever tab is open, so no project id
+// below. the project section's lane is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
 function metaOwnerOf(key: string){
@@ -44,7 +44,7 @@ const secEls: Record<string, BoardSectionEls> = {}, tocGroups: Record<string, HT
 let lastState: BoardReading | null = null;
 
 // focus mode: one discussion fills the page. Cards form a grid: each project
-// (owner) is a row, its conversations the columns; arrows walk it, the left
+// (lane) is a row, its conversations the columns; arrows walk it, the left
 // bar jumps anywhere directly.
 const FOCUS = document.body.classList.contains("focus");
 // developer mode belongs to this browser, not the board's shared settings, the
@@ -68,9 +68,9 @@ let selectedId: BoardCardId | null = localStorage.getItem("selbox") || null;
 let shownId: string | null = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
 let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
-const lastSel: Record<string, string> = keptLastCards();   // owner -> the card you were on when you left its row, kept across loads
+const lastSel: Record<string, string> = keptLastCards();   // lane -> the card you were on when you left its row, kept across loads
 
-// project tabs: one owner shown at a time; ?project=owner locks a pulled-out
+// project tabs: one lane shown at a time; ?project=LANE locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
 let activeOwner: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
@@ -439,8 +439,8 @@ window.addEventListener("pageshow", e => { if (e.persisted) pageNoteStart(); });
 // a git process on the server several times a second. the cached map is read
 // synchronously by the redraw and filled by the promise behind it, so a lane
 // whose answer has not landed yet simply shows no name for a poll or two
-const wtLanes: Record<string, LaneWorktrees> = {};      // owner -> {current, names}, once it has landed
-const wtPending: Record<string, Promise<LaneWorktrees>> = {};    // owner -> the promise in flight, so one fetch serves all askers
+const wtLanes: Record<string, LaneWorktrees> = {};      // lane -> {current, names}, once it has landed
+const wtPending: Record<string, Promise<LaneWorktrees>> = {};    // lane -> the promise in flight, so one fetch serves all askers
 function laneWorktrees(owner: string): Promise<LaneWorktrees>{
   if (!ownerReady || !knownOwnerIds.has(owner))
     return Promise.resolve({ current: "", names: [] });
@@ -1148,7 +1148,7 @@ async function pickFolder(slot: { picking: boolean } | null){
     if (!r?.path) return;  // closed without a choice: nothing to say
     // the server names the folder and writes its path, so nothing here takes
     // a path apart, whatever system the board runs on; r.machine is this Mac
-    // or one of the owner's servers. a folder already behind a tab, the same
+    // or one of the person's servers. a folder already behind a tab, the same
     // path on the same machine (folderProject, card-logic.js): name that tab
     // instead of refusing. a folder whose tab was closed is the reopening
     // itself, not a refusal: the lane is still the server's, and picking its
@@ -2541,7 +2541,7 @@ function snapCard(){
   fitTitle(el.titleEl);
   // the sent bubbles at the foot are not counted at all: the answer is snapped
   // against the bar under them as though their seat stood empty, so a send, a
-  // merge or a bubble opened never moves it (the owner's word:
+  // merge or a bubble opened never moves it (the person's word:
   // the answer is a thing of its own, and nothing the
   // bubbles do is a reason for it to move). the fade at its foot still ends
   // over the bubbles (--boxband, with waitAir's white), which is a mask and
@@ -4567,12 +4567,12 @@ panelPoll(); setInterval(panelPoll, 4000);
 // and drawing nothing, for a few cards (MAGIC_KEEP, below). the
 // card's magic field says whether it has one, whether it is open, which
 // revision and which line joins it to its card; what it holds is read from
-// /magic/body when that revision moves, ahead of the owner coming to the card
+// /magic/body when that revision moves, ahead of the person coming to the card
 // (magicFetch), so flipping to a card shows its box in the same frame as the
 // card. MagicBox.place (magic-box.js) works out where it stands. the box shows what it
 // holds under its own top bar and nothing else: its title is kept by the board
 // and not drawn here. it never takes the keys or moves the board when it comes:
-// it waits on its card, and only a click or a Tab puts the owner in it. the
+// it waits on its card, and only a click or a Tab puts the person in it. the
 // green button at its bar's left expands it over the dimmed board (magicBig).
 // bodies: card id -> {rev, box, wait}, what each open box holds; pictures and
 // heights: "id:rev" -> a picture fetched and read, {src, natural}, and a page's
@@ -4607,7 +4607,7 @@ if (MB.el){
     // pages kept once their cards are left, and made ahead for the project on
     // screen, the next as each one loads (magicPrepare)
     keep: MAGIC_KEEP, made: () => magicPrepare(),
-    // the owner is at the box, for a widget's message: the keys are in it (its
+    // the person is at the box, for a widget's message: the keys are in it (its
     // page's frame has the focus), or the pointer is over it (magicPointer)
     // and nothing else on the board has the keys, so keys typed on the card
     // with the pointer resting on the box never count
@@ -4650,7 +4650,7 @@ function magicSync(){
   if (!MB.el) return;
   // which cards' boxes are open, at this reading of the board and the one
   // before it. a box that opened between the two on the card on screen is
-  // new, and rises in; one that was open already (the owner coming back to
+  // new, and rises in; one that was open already (the person coming back to
   // its card, or to the board) is simply there. what every open box holds is
   // fetched now, whichever card is on screen
   const was = MB.known;
@@ -4849,7 +4849,7 @@ function magicDraw(box: MagicBody){
   MB.el.classList.add("on");
   magicPlace();
 }
-// a site that will not be framed, in the owner's own browser, where the owner
+// a site that will not be framed, in the person's own browser, where the person
 // is signed in: Chrome on the Mac, as the card's link menu opens it, and a new
 // tab anywhere else
 function magicOpenSite(url: string){
@@ -4915,7 +4915,7 @@ function magicRiseStop(box: RiseBox = MB){
   cancelAnimationFrame(r.raf);
   r.raf = 0; r.dir = 0; r.then = null;
 }
-// the owner at the box while it rises: the rest plays out faster
+// the person at the box while it rises: the rest plays out faster
 function magicHurry(e: Targeted<PointerEvent | KeyboardEvent | WheelEvent, Node>){
   if (MB.el && MB.rise.dir > 0 && MB.el.contains(e.target)) MB.rise.fast = RISE_FAST;
 }
@@ -5081,7 +5081,7 @@ function magicLineStop(){
   return now;
 }
 // the green button: the box expanded, nine tenths of the window, as the
-// owner works in it. it grows out of its place beside the card (magicMove)
+// person works in it. it grows out of its place beside the card (magicMove)
 // as the shade fades in, risen and in its held look, and the stage stands
 // over the bar until the shade has faded out again (body.mbup). from: what
 // held the focus as it was asked for, which has it again as the box goes back,
@@ -5119,10 +5119,10 @@ function magicSmall(){
   if (!MB.move) MB.view!.solo(null);
 }
 // the keys back to where they were as the box was expanded. a box that held
-// them then keeps them, wherever in it they are, unless the owner has given
+// them then keeps them, wherever in it they are, unless the person has given
 // them back to the card meanwhile. one that did not gives them back: the focus
 // to what held it, the typing box with its caret and selection as they were,
-// unless the owner has put it somewhere else on the board meanwhile, and the
+// unless the person has put it somewhere else on the board meanwhile, and the
 // box lets go of them if a click in it or the keys handed them over since
 function magicFocusBack(){
   const back = MB.bigFrom, held = MB.bigHeld, now = document.activeElement;
@@ -5165,7 +5165,7 @@ function magicRoom(){
   if (side) fit.left = lim.left - FRAME_CLEAR;
   return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
 }
-// the line from the card to its box, the one every box draws, as the owner
+// the line from the card to its box, the one every box draws, as the person
 // chose it in views.html (view 5: one middle line). one level solid
 // line across the gap at exactly the middle of the box's height, from the
 // card's right edge to the box's left edge and no further, so nothing of it is
@@ -5238,7 +5238,7 @@ function magicHold(inside: boolean){
   MB.el.classList.toggle("held", held);
   if (!inside) MB.came = null;
 }
-// where the owner is on the card as the box takes the keys, kept while the box
+// where the person is on the card as the box takes the keys, kept while the box
 // holds them: the typing box with its selection, or none for the card itself.
 // a click in the box and the key both come here, before the focus has moved
 function magicRemember(){
@@ -5246,7 +5246,7 @@ function magicRemember(){
   MB.came = keysCame(MB.id);
 }
 // the card's typing box as the keys leave it for the box or for the response
-// piped out beside it (pipeRemember): its selection, or null when the owner
+// piped out beside it (pipeRemember): its selection, or null when the person
 // was not typing in it
 function keysCame(id: string | null){
   const el = id != null && els[id];
@@ -5268,7 +5268,7 @@ function keysBack(came: KeysCame | null | undefined){
 // the box takes the keys as a click in it takes them: the card's typing box or
 // button lets go of the focus and the box is the held one. a page or a site in
 // the box is not handed the focus (the board does not let a page take it, see
-// magicFocusCame); the owner's click or Tab puts the keys in it
+// magicFocusCame); the person's click or Tab puts the keys in it
 function magicEnter(){
   magicRemember();
   const live = document.activeElement;
@@ -5302,17 +5302,17 @@ addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdo
 addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
   if (MB.el?.contains(e.target)) magicHold(true);
   else {
-    MB.back = e.target;   // where the owner was, for a page that takes the keys
+    MB.back = e.target;   // where the person was, for a page that takes the keys
     if (e.target.closest?.("main")) magicHold(false);
   }
 }, true);
 // a page or a site in the box never takes the keys by itself: one that focuses
-// its own field as it loads, or at any time after, would pull the owner out of
+// its own field as it loads, or at any time after, would pull the person out of
 // whatever they are typing. a click inside the frame never reaches the board
 // and no focusin comes either: the board's window only loses the focus, to the
-// frame. the owner's own way in is a click with the pointer over the box, or a
+// frame. the person's own way in is a click with the pointer over the box, or a
 // Tab; the focus arriving any other way is the page's doing, and it goes
-// straight back to where the owner was. that is read once the board's window
+// straight back to where the person was. that is read once the board's window
 // has let go, a moment after it hears of it: a focus put back while the frame
 // is still taking it is taken by the board's page alone, and every key typed
 // after it still goes to the frame. an agent's own page is also stopped from
@@ -5817,7 +5817,7 @@ function pipeShown(){
   return !!PIPE.el && PIPE.id !== null && PIPE.id === shownId && PIPE.el.classList.contains("on") &&
     PIPE.el.style.visibility !== "hidden" && !PIPE.rise.then;
 }
-// where the owner is on the card as it takes the keys (magicRemember)
+// where the person is on the card as it takes the keys (magicRemember)
 function pipeRemember(){
   if (PIPE.el && !pipeHeld()) PIPE.came = keysCame(shownId);
 }
@@ -5868,7 +5868,7 @@ if (PIPE.el){
     if (PIPE.el.contains(e.target)) pipeHold(true);
     else if (e.target.closest?.("main")) pipeHold(false);
   }, true);
-  // the owner at it while it rises: the rest plays out faster (magicHurry)
+  // the person at it while it rises: the rest plays out faster (magicHurry)
   for (const type of ["pointerdown", "keydown", "wheel"] as const) addEventListener<typeof type, Targeted<WindowEventMap[typeof type], MaybeElement>>(type, e => {
     if (PIPE.rise.dir > 0 && PIPE.el.contains(e.target)) PIPE.rise.fast = RISE_FAST;
   }, { capture: true, passive: true });
@@ -9479,7 +9479,7 @@ function boardResponseCard(){
       el.wtmenu?.classList.contains("open")) return null;
   return { id: selectedId!, owner: activeOwner!, el };
 }
-// the magic box in place of the card's response, while the owner has clicked
+// the magic box in place of the card's response, while the person has clicked
 // into it (#magicbox.held; a click on the card gives the keys back): its words
 // scroll by the same motion. The same guards as the response's apply, and the
 // motion stops the moment the box is not held or not showing. An agent's page
@@ -10008,7 +10008,7 @@ function fitStage(){
 }
 
 // ---- the new layout ----------------------------------------------------------
-// the three boxes as the owner sized them, each as percent of the window, its
+// the three boxes as the person sized them, each as percent of the window, its
 // outer edges: the card, the ticket list's holder and the typing box. their
 // places are rough. the fit keeps their sizes and the gaps between them, puts
 // the list's centre line on the typing box's, and then moves the three as one

@@ -1,7 +1,7 @@
 // which folder holds the browser profile (root S15, S16), decided before anything
 // reads a path: a test profile when a run asks for one, a refusal for a development
 // launch without one, a throwaway profile for a test build started without its
-// variables, and the person's own for the owner build, for a release build (baked
+// variables, and the person's own for the personal build, for a release build (baked
 // layout "app", which names no checkout because it keeps its own board folder) and for
 // Facilitator Uno (layout "uno", likewise; its own is the folder its start steps name,
 // pure/uno.js)
@@ -15,7 +15,7 @@ function chooseProfile({ envProfile, isPackaged, bakedCheckout, layout }) {
 
 // how the bundle keeps its board, from the text of facilitator-app.json: "app" for a
 // release build (the board lives in the app's own folder), "uno" for Facilitator Uno
-// (likewise, in Uno's own folder), "checkout" for an owner build (a cloned folder is
+// (likewise, in Uno's own folder), "checkout" for a personal build (a cloned folder is
 // baked in), null for a test build, a missing or unreadable file
 function layoutOf(text) {
   if (typeof text !== "string") return null;

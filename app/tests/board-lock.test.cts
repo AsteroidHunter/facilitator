@@ -1,6 +1,6 @@
 // The board's own port answers its own window and agents with its key, and
 // nobody else: another account on the Mac, or a sandboxed program allowed to
-// connect out, reaches 127.0.0.1 as easily as the owner. A call with neither
+// connect out, reaches 127.0.0.1 as easily as the person. A call with neither
 // the agent key nor the window's cookie is refused with a 401 before any route
 // sees it (a page open of / or /m gets the page saying to open the board in
 // the Facilitator app), whatever browser headers it makes up; /unread alone

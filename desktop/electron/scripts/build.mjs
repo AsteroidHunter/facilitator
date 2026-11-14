@@ -1,6 +1,6 @@
-// the test build, the owner build (E1, E18) and the release build. the test build: packaged with
+// the test build, the personal build (E1, E18) and the release build. the test build: packaged with
 // @electron/packager, its fuses flipped with @electron/fuses, moved to out/test/,
-// then one signature over the whole bundle and the checks of step 4.13. the owner
+// then one signature over the whole bundle and the checks of step 4.13. the personal
 // build: a copy of the checked test build with the board's checkout baked in
 // (--checkout, else the folder beside this worktree) and the node inspect fuse off,
 // signed again, checked and compared file by file with the test build, and with
@@ -10,7 +10,7 @@
 // fingerprints of what it was built from (source.mjs), which facilitator restart
 // compares with the checkout to tell whether the app changed. an install is two
 // steps, which facilitator restart runs apart, with the running copy closed between
-// them: stage <folder> copies the checked owner copy in beside the installed one,
+// them: stage <folder> copies the checked personal copy in beside the installed one,
 // and switch <folder> puts it in its place. the release build (--arch arm64|x64, one
 // chip per build, arm64 unless asked) is packaged like the test build with the inspect
 // fuse off, carries the board's Python (python.mjs) and the board's program
@@ -23,9 +23,9 @@
 // name and app ID with the inspect fuse off, carries the board's Python but no program,
 // with the Python's fingerprint list beside it as a release's (written before its one
 // signature, which seals it), bakes {"layout": "uno"} and no checkout, is signed and
-// checked as the owner build is with the release build's Python checks added, is moved
+// checked as the personal build is with the release build's Python checks added, is moved
 // to out/uno/, and with
-// --install <folder> is staged and switched in there as the owner copy is. each kind's
+// --install <folder> is staged and switched in there as the personal copy is. each kind's
 // name, app ID, signing and the folders it carries come from kinds.mjs. nothing here
 // ever opens any app it builds
 import { spawnSync } from "node:child_process";
@@ -148,7 +148,7 @@ function plist(app, key, file = path.join(app, "Contents", "Info.plist")) {
   return got.status === 0 ? got.out.trim() : null;
 }
 
-// test, owner and uno: one signature over the whole bundle, as always; release: inside
+// test, `owner` and uno: one signature over the whole bundle, as always; release: inside
 // out with the hardened runtime (release.mjs)
 async function sign(app, kind) {
   if (kind.signing === "hardened") {
@@ -165,7 +165,7 @@ async function sign(app, kind) {
 }
 
 // staged is what a build carrying the board's Python staged (a release's holds its
-// program folder too); null for the test and owner builds
+// program folder too); null for the test and personal builds
 async function check(app, kind, staged = null) {
   const arch = staged ? staged.arch : "arm64";
   const results = {};
@@ -541,8 +541,8 @@ function ownerOptions(argv) {
   return { checkout: fs.realpathSync(checkout), install };
 }
 
-// the checked copy of a kind (the owner's, or Uno's) into a folder of the person's
-// (~/Applications for the owner build), in two steps so the copy that runs is closed
+// the checked copy of a kind (the personal build's, or Uno's) into a folder of the person's
+// (~/Applications for the personal build), in two steps so the copy that runs is closed
 // only for the moment of the second: stage copies it whole with ditto beside the
 // installed one (.Facilitator.app.new or .Facilitator Uno.app.new, which is no bundle)
 // and compares it file by file; switch, once nothing runs from the installed copy,
@@ -612,7 +612,7 @@ async function buildOwner(argv) {
   fs.mkdirSync(path.join(OUT, "owner"), { recursive: true });
   const copied = run("/usr/bin/ditto", [TEST_APP, OWNER_APP]);
   if (copied.status !== 0) throw new Error("ditto failed: " + copied.out);
-  // the test build's fingerprints stay: the owner copy is built from the same files
+  // the test build's fingerprints stay: the personal copy is built from the same files
   const fromTest = JSON.parse(fs.readFileSync(path.join(TEST_APP, "Contents", "Resources", "facilitator-app.json"), "utf8"));
   const baked = bakedFor(OWNER, fromTest, options.checkout);
   // the person's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
@@ -627,7 +627,7 @@ async function buildOwner(argv) {
   say("compare with the test build", { differing: differ });
   const lines = [...b.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([k, v]) => `${v}  ${k}`);
   say("owner build", { app: OWNER_APP, sha256: sha256(Buffer.from(lines.join("\n") + "\n")), files: lines.length });
-  if (!checked.ok) throw new Error("the owner build's checks did not all pass");
+  if (!checked.ok) throw new Error("the personal build's checks did not all pass");
   fs.writeFileSync(OWNER_CHECKED, JSON.stringify({ checked: new Date().toISOString(), results: checked.results }) + "\n");
   const installed = options.install ? await install(options.install, OWNER) : null;
   say("done", { app: OWNER_APP, installed });
@@ -646,8 +646,8 @@ function unoOptions(argv) {
 // the Uno build for this Mac's chip: the release build's packaging under the uno kind's
 // name and app ID, the board's Python copied in beside the archive as a release's is,
 // and no program (a Uno board gets its program from the checkout, never from the
-// bundle); the inspect fuse off, one signature over the whole bundle as the owner build
-// has, the owner's checks with the release's Python checks, then out/uno/ and its
+// bundle); the inspect fuse off, one signature over the whole bundle as the personal build
+// has, the personal build's checks with the release's Python checks, then out/uno/ and its
 // checked.json. which folders go in is kinds.mjs's carried(), which the check holds the
 // bundle to. never opened
 async function buildUno(argv) {

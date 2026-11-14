@@ -17,7 +17,7 @@ const BACKGROUND = process.env.FACILITATOR_APP_FOREGROUND !== "1";
 const FULL_SCREEN_SKIP = BACKGROUND &&
   "native full screen moves the Mac to a space of its own, so a background run never enters it";
 const TEST_APP = path.join(PROJECT, "out", "test", "Facilitator.app");
-// the release build (out/release-<chip>): its node inspect fuse is off, as the owner build's is,
+// the release build (out/release-<chip>): its node inspect fuse is off, as the personal build's is,
 // so playwright cannot drive it; a test starts it through the engine hook (measure/hook.mjs) and
 // speaks to it through the test channel
 const RELEASE_APP = path.join(PROJECT, "out", `release-${process.arch === "x64" ? "x64" : "arm64"}`, "Facilitator.app");
@@ -249,13 +249,13 @@ function copyEvidence(info?, name?) {
   return dir;
 }
 
-// agents never create the owner build's profile folder: checked around each file
+// agents never create the personal build's profile folder: checked around each file
 function ownerProfileWatch() {
   const before = ownerProfileExists();
   return {
     check() {
       const now = ownerProfileExists();
-      if (now !== before) throw new Error(`the owner build's profile folder changed: ${OWNER_PROFILE}`);
+      if (now !== before) throw new Error(`the personal build's profile folder changed: ${OWNER_PROFILE}`);
     },
   };
 }

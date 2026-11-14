@@ -1,5 +1,5 @@
-// A project lane stays isolated when facilitator is the only built-in owner.
-// The lane joins from run.config.json and a saved card, an owner no data names
+// A project lane stays isolated when facilitator is the only built-in lane.
+// The lane joins from run.config.json and a saved card, a lane no data names
 // is refused everywhere, and the file navigator mounts only the configured
 // lanes and fences one lane out of another's folders. Invented lane names only.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -39,7 +39,7 @@ async function api(route: string, options: RequestInit = {}): Promise<{ status: 
 }
 
 before(async () => {
-  fixtureDir = await mkdtemp(path.join(tmpdir(), "facilitator-owner-hard-cut-"));
+  fixtureDir = await mkdtemp(path.join(tmpdir(), "facilitator-lane-hard-cut-"));
   serverDir = path.join(fixtureDir, "facilitator");
   const projectDir = path.join(fixtureDir, PROJECT);
   const internalDir = path.join(projectDir, PROJECT + "-internal");
@@ -68,7 +68,7 @@ before(async () => {
     navigator_lanes: [PROJECT],
   }));
   await writeFile(path.join(dataOf(serverDir), "seed.json"), JSON.stringify({
-    title: "owner hard cut",
+    title: "lane hard cut",
     items: [
       { id: "0", bucket: "meta", owner: "facilitator", title: "Tool standing" },
       { id: "p1", bucket: "now", title: "Ownerless card" },
@@ -108,7 +108,7 @@ after(async () => {
   if (fixtureDir) await rm(fixtureDir, { recursive: true, force: true });
 });
 
-test("a configured lane is a full owner and an unnamed lane is refused", async () => {
+test("a configured lane is accepted and an unnamed lane is refused", async () => {
   let result = await api("/state");
   assert.equal(result.status, 200);
   assert.equal(result.body.boxes!.find(box => box.id === "p1")!.owner, "facilitator",
@@ -183,7 +183,7 @@ test("navigator routes mount the configured lane and fence others out", async ()
   assert.equal(result.body.exists, true);
   assert.deepEqual(result.body.entries!.map(entry => [entry.name, entry.type]), [["fixture.md", "file"]]);
 
-  // facilitator is a real owner but is not a navigator lane, so it has no folders
+  // facilitator is a known lane but is not a navigator lane, so it has no folders
   const bare: (body: PasturelandOwnerAnswer) => unknown[] = body => [body.roots, body.entries, body.exists];
   result = await api("/navfiles?lane=facilitator");
   assert.deepEqual(bare(result.body), [[], [], false], "a lane off the navigator list still has folders");
@@ -211,7 +211,7 @@ test("navigator routes mount the configured lane and fence others out", async ()
     "a fenced-out save changed the file");
 });
 
-test("shipped source and examples carry no built-in project owner", async () => {
+test("shipped source and examples carry no built-in project lane", async () => {
   const server = await readFile(path.join(ROOT, "server.py"), "utf8");
   assert.match(server, /BUILTIN_OWNERS = \("facilitator",\)/);
   assert.match(server, /NAV_LANES = _navigator_lanes\(\)/);

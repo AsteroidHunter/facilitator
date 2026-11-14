@@ -363,7 +363,7 @@ function world(sheet: TitleFitSheet) {
     cards, fitsBoth, observers, posts, execs, put, Text, Elem, body: () => body };
 }
 
-const WORDS = ("the reply about the board keeps its title on two lines while the owner types more words into it " +
+const WORDS = ("the reply about the board keeps its title on two lines while the person types more words into it " +
   "and every word after that waits for a shorter name so nothing runs on to a third line").split(" ");
 const words: (n: number) => string = n => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(" ");
 // the shortest run of WORDS that takes `want` lines at `px` on this sheet

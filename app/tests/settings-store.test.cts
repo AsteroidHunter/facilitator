@@ -126,7 +126,7 @@ test("the usage counts switch is kept with the board's settings: off is 0, and o
   await write({ usagecounts: "0" });   // left off, so the restart below keeps it
 });
 
-test("the settings outlive a restart, owner-only, and a file that cannot be read is put aside", async () => {
+test("the settings outlive a restart, readable only by this account, and a file that cannot be read is put aside", async () => {
   const kept = await read();
   const file = path.join(place.data, "settings.json");
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);

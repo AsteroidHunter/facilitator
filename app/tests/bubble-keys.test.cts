@@ -1,5 +1,5 @@
 // Control + Shift + W and Control + Shift + S open and cut back the card's top
-// and bottom message bubbles, the grey panels of the owner's own messages: on
+// and bottom message bubbles, the grey panels of the person's own messages: on
 // top the ones the reply on the card answered (el.answ), at the foot the ones
 // still waiting (el.sent, the lowest bubble there). Each key does what a press
 // on that bubble's arrow does (toggleAnswered), on the Mac board and on the

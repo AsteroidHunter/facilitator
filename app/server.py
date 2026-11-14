@@ -291,7 +291,7 @@ Endpoints:
                                Dock, park, done and close share an optional
                                per-page sid/seq order; an older command cannot
                                replace a newer one from that page. Dock and park
-                               refuse a move decided before an owner message
+                               refuse a move decided before a message from the person
                                newer than after, when that basis is supplied.
                                A move to Done, Docked or Deferred (done, dock
                                and park with v=1, close, delete) is refused
@@ -307,7 +307,7 @@ Endpoints:
                                auto-names are just the chopped first message)
   POST /create?owner=O[&op=OP] -> body's first line titles a new meta box (empty =
                                "…", named later by its first message); ids m1, m2...;
-                               owner defaults to facilitator. Answers {ok, id,
+                               `owner` defaults to facilitator. Answers {ok, id,
                                rev, card}, the card in the phone's shape. op
                                is an operation id, as on /send: the same id
                                again answers the first try's id and makes no
@@ -316,7 +316,7 @@ Endpoints:
                                an agent's request logs as "agent"
   POST /project?name=N      -> body = the chosen folder's absolute path (under
                                the home directory): creates a new project lane
-                               whose owner id is a slug of N, stores {id, name,
+                               whose lane id is a slug of N, stores {id, name,
                                dir} in state.json so restarts keep it, and
                                returns the id; the lane starts with Omni Ticket #1,
                                holding a starting reply (a greeting and a pro-tip)
@@ -370,7 +370,7 @@ Endpoints:
                                the top of the checkout (ignored by git, never
                                pushed), returns {"url": "/uploads/..."}
                                unchanged; GET /uploads/<file> serves it back. The
-                               bytes stream to a hidden part file, owner-only, and
+                               bytes stream to a hidden part file, readable only by this account, and
                                are put in place only once complete and only if
                                their first bytes are the kind the name says (415
                                otherwise; an SVG carrying script is refused too).
@@ -430,7 +430,7 @@ Endpoints:
                                an empty body, 415 for a body that is not the
                                picture it should be, 502 for a site that could
                                not be reached. The content is kept in
-                               magic-boxes/ beside state.json, owner-only; the
+                               magic-boxes/ beside state.json, readable only by this account; the
                                card carries only magic: {open, kind, rev, ts},
                                which /state sends for cards that have one; the
                                transcript gets the kind and size, never the
@@ -604,7 +604,7 @@ Endpoints:
   POST /push/subscribe      -> body = the browser's push subscription as JSON
                                ({endpoint, keys, ...}); kept in state.json under
                                push_subs, one per endpoint. Each time a card
-                               turns to the owner's turn (a plain reply with no
+                               turns to the person's turn (a plain reply with no
                                live working flag, or a working flag dropped or
                                expired while a reply waited in deferred) one
                                push with that event's encrypted card id and
@@ -676,16 +676,16 @@ Endpoints:
                                state.json, keeping the file's permission bits, and
                                answers the new stamp
   POST /tabs                -> body = the project tab bar's whole record as
-                               JSON, {"order": [owner ids], "closed": [owner
+                               JSON, {"order": [lane ids], "closed": [lane
                                ids]}: which tabs the bar shows and in what
                                order. Kept here rather than in one browser, so
                                the board and the phone show the same tabs in
                                the same order and either can reorder them.
-                               Every id has to be a known owner (400
+                               Every id has to be a known lane (400
                                otherwise, nothing stored) and a repeated id is
                                dropped. Answers the stored record
   POST /seen                -> body = {"<box id>": <replies read>, ...}: how
-                               many of each card's replies the owner has read,
+                               many of each card's replies the person has read,
                                so a card read on the phone counts as read on
                                the board too. Counts are whole numbers, never
                                below zero; an unknown box or a bad count is a
@@ -768,7 +768,7 @@ Endpoints:
                                words are the ones kept
   GET  /spotify/session     -> the Spotify sign-in magic box 1 plays with,
                                {access, refresh, expires, scopes}, or {} when
-                               none is kept: in settings.json, owner-only, so a
+                               none is kept: in settings.json, readable only by this account, so a
                                board that moved needs no new sign-in. Answered
                                only to a local page: on the board's own port,
                                never the phone's, with no Tailscale forwarding
@@ -858,7 +858,7 @@ Endpoints:
   POST /speech/key          -> body = {"provider": "<name>", "key": "<key>"}:
                                the key checked with the provider by a call
                                that makes no audio and costs nothing, and kept
-                               in settings.json (owner-only, under speech)
+                               in settings.json (readable only by this account, under speech)
                                when the provider takes it: {ok}, or {ok, kind:
                                no-credit} for a key whose account has run
                                out. A 422 {kind: refused} or a 502 {kind:
@@ -891,7 +891,7 @@ Endpoints:
                                how many bytes and how the session ended
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
-                               profile.json beside state.json, owner-only, and
+                               profile.json beside state.json, readable only by this account, and
                                sent nowhere unless the person said yes to
                                feedback mail (see POST). A missing or
                                unreadable file answers every field null
@@ -979,7 +979,7 @@ Endpoints:
   are left as they are. The entries say what the routes do with the switch on.
   GET  /quicknotes          -> {notes, rev}: every quick note, oldest first, each
                                {id, text, created, updated, card}. A quick note
-                               is plain text the owner jots down from the
+                               is plain text the person jots down from the
                                board's corner; card is the id of the card it is
                                attached to, or null while it stands alone. With
                                the switch on, /state carries the same list
@@ -1158,7 +1158,7 @@ Endpoints:
                                the Desktop, Documents and Downloads it has
                                (the XDG names where Linux keeps them), found
                                without reading inside them. Then each of the
-                               owner's servers (operator_link.py), kind "server",
+                               person's servers (operator_link.py), kind "server",
                                its top and home the account's home there with
                                its links followed, and online while its link
                                is connected. /dirs and /mkdir with a server's
@@ -1269,7 +1269,7 @@ Endpoints:
                                Nothing on the card, its claim, its messages or
                                the steal timer changes. Progress notes saved
                                before then keep loading and showing
-  The owner's servers (operator_link.py; a board without that file has none).
+  The person's servers (operator_link.py; a board without that file has none).
   The board never logs in to a server: each one connects out to the agent
   door, a listener on this Mac's tailnet addresses alone (DOOR_PORT), open
   while a server is paired or a pairing code waits:
@@ -1566,9 +1566,9 @@ Endpoints:
                                each card's history, and a card saved in the
                                note state leaves it as it always did.
 
-Owner routing (2026-08-05): every box carries an owner tag, facilitator (tool
+Lane routing (2026-08-05): every box carries an `owner` tag, facilitator (tool
 discussion, this repo's agent) or a project lane (the project under discussion,
-its own agent). Each owner has its own busy/claim slot and listener-presence
+its own agent). Each lane has its own busy/claim slot and listener-presence
 tracking, so the lanes drain the same board without blocking each other. The
 board also notes when each lane's agent last asked it anything, which is what
 keeps that lane's working cards green.
@@ -1615,7 +1615,7 @@ before it can be used. The profile stays on this Mac unless the person says
 yes to feedback mail: then its email, name, work answer and time zone go to
 PostHog once, as that person's properties, and again only when one of them
 changes, never on a daily message. The one exception is the first word of the
-name, which an agent on one of the owner's servers is given when it joins.
+name, which an agent on one of the person's servers is given when it joins.
 """
 
 from __future__ import annotations
@@ -1659,7 +1659,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse, quote
 
-# the owner's servers and their links. A copy of the board without the file,
+# the person's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
 try:
     import operator_link
@@ -2923,7 +2923,7 @@ class SaveFailed(RuntimeError):
 
 
 def _lane_dirs() -> dict:
-    """Per-owner project directory from run.config.json (machine-local, gitignored);
+    """Per-lane project directory from run.config.json (machine-local, gitignored);
     served to the page for the pwd line, never part of tracked content."""
     try:
         cfg = json.loads((DATA / "run.config.json").read_text())
@@ -2985,7 +2985,7 @@ BRIDGE_PORT = PORT + 1  # a distinct socket; never infer trust from Host or prox
 
 
 def _door_port() -> tuple:
-    """(port, loopback) for the agent door the owner's servers connect out to
+    """(port, loopback) for the agent door the person's servers connect out to
     (operator_link.py): run.config.json's agent_port when it is a whole number
     from 1 to 65535, else operator_link.DOOR_PORT, on this Mac's tailnet
     addresses. A test's copy (FACILITATOR_TEST_PORT set) has a door only when
@@ -3117,7 +3117,7 @@ HISTORY_COUNTS_VERSION = 1
 # This is a cap on final replies only, unlike /thread's n, which counts every
 # row of the conversation.
 HISTORY_MAX = 200
-# Answered batches (2026-09-11): which of the owner's messages one completed
+# Answered batches (2026-09-11): which of the person's messages one completed
 # reply was actually given. Only the board can state that, so it is recorded
 # where a delivery happens (a claim, or a mid-work hand-over) and written down
 # beside the reply that answers it. Version 1 is the boundary: a reply recorded
@@ -3135,7 +3135,7 @@ ANSWERED_BATCH_VERSION = 1
 # reply history one card offers, never what any one of those pages answered.
 BUILTIN_OWNERS = ("facilitator",)  # the tool's own lane, always present
 OWNERS = BUILTIN_OWNERS
-# facilitator is the only built-in owner; every other lane is registered from
+# facilitator is the only built-in lane; every other lane is registered from
 # data (run.config.json, saved cards, stored projects) at load and at creation
 
 
@@ -3172,7 +3172,7 @@ SEED_PATH = DATA / "seed.json"
 
 _lock = threading.Condition()
 _state: dict = {}
-# runtime-only listener presence (not persisted), per owner: how the UI knows
+# runtime-only listener presence (not persisted), per lane: how the UI knows
 # whether each agent's long-poll is actually connected right now
 _waiters = {ow: 0 for ow in OWNERS}
 # zero, not boot time: a lane counts as alive only once its agent actually asks
@@ -3296,7 +3296,7 @@ OPERATOR_ONLY = "only Facilitator's operator listens on a lane; it starts each p
 # Each names the lane's folder, its project's name and since, the time the
 # newest of what waits came: when a start fails, the operator answers a card
 # itself with the reason and starts nothing more there until something newer
-# comes. A lane of a project on one of the owner's servers is wanted by the
+# comes. A lane of a project on one of the person's servers is wanted by the
 # same rule, and named to that server's operator alone, in the answer to its
 # poll at the agent door, once its operator is of a version that starts agents
 # (operator_link.runs_agents); this Mac's operator is never named one. The
@@ -3593,7 +3593,7 @@ AGENT_ONLY = "only the lane's agent asks this"
 
 def _lane_of_request(q: Query) -> str | None:
     """The lane an agent's request on LANE_ROUTES is for, or None off those
-    routes, for an unknown owner or for a card not on the board. Callers hold
+    routes, for an unknown lane or for a card not on the board. Callers hold
     _lock."""
     field = LANE_ROUTES.get(q.path)
     if field == "owner":
@@ -3686,7 +3686,7 @@ def _notify() -> None:
 
 
 def _register_owner(ow: str) -> None:
-    """A stored or just-created project lane joins the runtime owner set and
+    """A stored or just-created project lane joins the runtime lane set and
     the listener-presence structures; idempotent, so _migrate can re-run it."""
     global OWNERS
     if ow not in OWNERS:
@@ -3697,9 +3697,9 @@ def _register_owner(ow: str) -> None:
 
 
 def _sync_owner_registries() -> None:
-    """Bring the runtime owner set and its presence maps back in step with the
+    """Bring the runtime lane set and its presence maps back in step with the
     state: the built-in facilitator, the run.config.json lanes, the projects the
-    state holds and any owner a saved card carries, in that order, and nothing
+    state holds and any lane a saved card carries, in that order, and nothing
     else. Run after the state is put back by a failed save, so a lane a route
     registered before that save is forgotten with it, while the live counts of
     every lane that stays are kept. Callers hold _lock."""
@@ -3726,7 +3726,7 @@ def _sync_owner_registries() -> None:
 
 
 def _lane_pwds() -> dict:
-    """Every lane's folder in one map: the built-in owners sit in the checkout,
+    """Every lane's folder in one map: the built-in lanes sit in the checkout,
     run.config.json overrides them, project lanes carry their own stored dir.
     The page reads this as /state's pwds and /laneimg resolves against it, so
     the two can never disagree about where a lane lives."""
@@ -3755,7 +3755,7 @@ def _lane_internal(lane: str) -> Path | None:
 
 # the lanes the file navigator is mounted on, and the two folders each of them
 # may read and write: that lane's own internal folder and its wiki beside it.
-# The folder names come off the lane's own directory and not its owner id,
+# The folder names come off the lane's own directory and not its lane id,
 # because a lane can be named for its work while its folder is named for its
 # project directory. Worked out per lane rather than written down as paths,
 # the way _lane_internal already does it, so no one machine's home directory
@@ -4038,11 +4038,11 @@ def _seed_state() -> dict:
             }
             for it in seed.get("items", [])
         ],
-        "inbox": [],          # box ids, FIFO (shared; owner-filtered at claim time)
+        "inbox": [],          # box ids, FIFO (shared; filtered by lane at claim time)
         "busy": {ow: None for ow in OWNERS},   # box id each agent is composing for
         "claimed": {ow: [] for ow in OWNERS},  # message ids in each current claim
         "busy_ts": {ow: 0.0 for ow in OWNERS},
-        # confirmed delivery bookkeeping, one slot per owner beside the claim
+        # confirmed delivery bookkeeping, one slot per lane beside the claim
         # itself: {box, token, ts, confirmed} for the claim in play, None when
         # the lane holds nothing
         "ack": {ow: None for ow in OWNERS},
@@ -4138,7 +4138,7 @@ def _answered_out(value, owner: str | None = None) -> list | None:
     None is the honest answer for a reply the board recorded nothing for, and an
     empty list is a reply that was handed nothing. Those are different facts and
     a caller may act on either, so they are never folded together. A stored
-    entry that is not a message record is dropped rather than guessed at. owner
+    entry that is not a message record is dropped rather than guessed at. `owner`
     is the lane of the card, for a waiting title that two cards now share."""
     if not isinstance(value, list):
         return None
@@ -4349,9 +4349,9 @@ def _migrate() -> None:
                      and isinstance(e["card"].get("id"), str)]
     binned = {id(e["card"]) for e in _state["bin"]}
     _state["boxes"].extend(e["card"] for e in _state["bin"])
-    # owners come from data, not code: the built-in facilitator, the lanes named
-    # in run.config.json, the stored project lanes, and any owner a saved card
-    # already carries. Registered here, before the per-owner loops below lay out
+    # lanes come from data, not code: the built-in facilitator, the lanes named
+    # in run.config.json, the stored project lanes, and any lane a saved card
+    # already carries. Registered here, before the per-lane loops below lay out
     # each lane's slots, workspaces and pages
     for ow in _LANE_DIRS:
         _register_owner(ow)
@@ -4375,14 +4375,14 @@ def _migrate() -> None:
         # Docked is a separate section flag; older cards begin in Doing and
         # old pages still read their usual working/queued/reply machine state.
         b.setdefault("docked", False)
-    if not isinstance(_state.get("busy"), dict):  # scalar claim slots -> per-owner maps
+    if not isinstance(_state.get("busy"), dict):  # scalar claim slots -> per-lane maps
         _state["busy"] = {ow: None for ow in OWNERS}
         _state["claimed"] = {ow: [] for ow in OWNERS}
         _state["busy_ts"] = {ow: 0.0 for ow in OWNERS}
     # confirmed delivery (2026-08-25): state written before it existed has no
     # ack map at all, and an empty one reads exactly like no claim in play
     _state.setdefault("ack", {})
-    # a third owner appearing in OWNERS gets its claim slots on upgrade
+    # a third lane appearing in OWNERS gets its claim slots on upgrade
     for slot in ("busy", "claimed", "busy_ts", "ack"):
         if isinstance(_state.get(slot), dict):
             for ow in OWNERS:
@@ -4420,7 +4420,7 @@ def _migrate() -> None:
     _state.setdefault("rev", 0)
     if not isinstance(_state.get("ops"), dict):
         _state["ops"] = {}
-    # workspaces (2026-08-09): each owner gets at least one, a named collection
+    # workspaces (2026-08-09): each lane gets at least one, a named collection
     # of chats aimed at a goal, with a task list the human and agent both edit
     ws = _state.setdefault("workspaces", {})
     for ow in OWNERS:
@@ -4602,7 +4602,7 @@ def _migrate() -> None:
             b.setdefault("reply_id", "")
             b.setdefault("reply_ts", 0)
     _state.setdefault("next_reply_id", 1)
-    # quick notes (2026-09-26): the owner's jotted notes, each standing alone or
+    # quick notes (2026-09-26): the person's jotted notes, each standing alone or
     # attached to one card. a board from before them simply has none, and the
     # id counter is never reused, like the box and page counters, so a stale
     # page holding a deleted note's id can never land on a newer note
@@ -4646,7 +4646,7 @@ _committed_rev = 0
 # save. Two kinds of thing must not happen before the save has installed the
 # new file, because a save can fail and the state then goes back: the
 # transcript row, log line and reminder history row of each event, and the
-# push that tells a phone a card turned to its owner. Both are queued here by
+# push that tells a phone a card turned to the person. Both are queued here by
 # the routes and helpers and written or started by _save once the rename has
 # succeeded; a failed save drops them. So the transcript and the reminder
 # history never present a rolled-back change as history, the log never says a
@@ -5298,7 +5298,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
 
 def _card_id_for_title(title: str, owner: str | None = None) -> str:
     """The id of the card on the board whose title is exactly title: the one in
-    lane owner when two share it, else the first on the board; "" when no card
+    lane `owner` when two share it, else the first on the board; "" when no card
     on the board has it."""
     with _lock:
         found = [b for b in _state["boxes"] if b.get("title") == title]
@@ -5394,7 +5394,7 @@ def _refs_of(record: dict | None, field: str = "refs") -> dict:
 
 def _refs_live(refs: dict, owner: str | None = None) -> dict:
     """refs as a reader gets them: each waiting title (its id is "") reads the
-    id of the card on the board that has the title now, in lane owner first, and
+    id of the card on the board that has the title now, in lane `owner` first, and
     stays waiting when none does. The ids already kept are as they were."""
     if all(refs.values()):
         return refs
@@ -5675,7 +5675,7 @@ def _get_titles(q: Query, _):
 # What an agent, and later a properties panel, reads about one card at a glance
 # from GET /props. Most of it the board already keeps, and it is read from
 # there each time and copied nowhere: the id, which never changes and is the
-# number the pages show after the m; the lane (owner) and the section. When the
+# number the pages show after the m; the lane (`owner`) and the section. When the
 # card was made and when it last changed are kept on the card, box["made"] and
 # box["changed"], so neither depends on the transcript being whole. Every
 # change the board makes to a card writes one transcript row, and _log, which
@@ -5768,7 +5768,7 @@ ROW_BOX = re.compile(r'"box"\s*:\s*("(?:[^"\\]|\\.)*")')
 def _logged_times(cards: list) -> dict:
     """When each of several cards was made and when it last changed, read from
     the transcript in one pass, for the cards saved before the board kept these
-    times itself (_backfill_card_times). cards holds (id, owner, ts) for each;
+    times itself (_backfill_card_times). cards holds (id, lane, ts) for each;
     the answer maps each id to (made, changed). Made is the card's create row.
     A card made without one, as a new project's first
     card is (the row is the project's) and the seed's cards are, takes the
@@ -5845,7 +5845,7 @@ def _pages(owner: str) -> list:
 # ---- the card's state machine ---------------------------------------------
 # One explicit state per box, box["state"], moved only by events; the color is
 # a pure read of it (_shown). Three things sit outside the machine and only
-# mask that read, each already state of its own: the owner's done and parked
+# mask that read, each already state of its own: the person's done and parked
 # shelf bits, and the lane's claim slot (busy), all of which show their color
 # while the flow keeps moving beneath, so lifting any of them shows exactly
 # the card that went in. ball survives as the machine's turn register ("me" =
@@ -6017,7 +6017,7 @@ def _rest(b: dict) -> str:
 
 def _shown(b: dict) -> str:
     """The one value a card's color and sort come from: the masks first (the
-    owner's shelf, then the lane's held claim), then the machine state. deferred
+    the person's shelf, then the lane's held claim), then the machine state. deferred
     wears working's green, rest wears queued grey, and note stays explicit for
     the page to paint with working's green. Docked adds no mask: it keeps these
     colors, and an older page that ignores the flag still puts it in Doing."""
@@ -6046,7 +6046,7 @@ def _await_reader_test(b: dict) -> bool:
 
 
 def _turn_to_you(b: dict) -> None:
-    """The one move that makes a card the owner's turn. The turn register
+    """The one move that makes a card the person's turn. The turn register
     flips, the moment is kept so the phone can tell which card turned last,
     and a push is queued for every phone subscribed. Callers hold _lock and
     save right after: the push starts only once that save has installed the
@@ -7218,7 +7218,7 @@ def _packed(q: Query, body: bytes, ctype: str):
 def _ui_state() -> dict:
     """The whole board, for the desktop pages and any older caller. Callers hold _lock."""
     st = _state
-    qpos, seen = {}, {ow: 0 for ow in OWNERS}  # queue position within each owner's lane
+    qpos, seen = {}, {ow: 0 for ow in OWNERS}  # queue position within each lane
     for i in st["inbox"]:
         ow = (_box(i) or {}).get("owner", "facilitator")
         seen[ow] += 1
@@ -8283,7 +8283,7 @@ def _get_limits(q: Query, _):
 # on the Mac board, the typed page and the phone page alike. It reads three
 # routes: /machines names the machines it may list and their places, /dirs
 # lists one folder of one machine, and /mkdir makes a folder in one. This
-# machine is "this"; each of the owner's servers (operator_link.py) is one more
+# machine is "this"; each of the person's servers (operator_link.py) is one more
 # machine, asked through the link it keeps to the board, by the same rules and
 # with the same answers. Everything is fenced to the home folder and hidden folders
 # stay hidden. Paths go out the way each system writes them, and the page shows
@@ -8354,7 +8354,7 @@ def _machine(q: Query):
 
 
 def _server_machine(q: Query) -> str | None:
-    """The id of one of the owner's servers a request names, or None."""
+    """The id of one of the person's servers a request names, or None."""
     named = q.one("machine")
     return named if named and _remote is not None and _remote.server(named) else None
 
@@ -8429,7 +8429,7 @@ def _machines() -> list:
                 places.append({"id": place, "name": p.name, "path": str(p)})
         except OSError:
             continue
-    # then each of the owner's servers, online while its link is up
+    # then each of the person's servers, online while its link is up
     servers = _remote.machines() if _remote is not None else []
     # this Mac's own operator, connected while it holds a poll on the board's own port
     operator = _remote.mac_operator() if _remote is not None else {"connected": False, "version": None}
@@ -8663,7 +8663,7 @@ def _folder_name_problem(name: str):
 
 
 def _server_mkdir(q: Query, server: str):
-    """/mkdir on one of the owner's servers, held to this Mac's own rules
+    """/mkdir on one of the person's servers, held to this Mac's own rules
     first: the same names, the same longest path and the same count of new
     folders a minute, shared with this Mac's. The server then makes it inside
     its own home by the same fence (app/agent_operator/folders.py)."""
@@ -8812,7 +8812,7 @@ def _app_name(title: str) -> str:
     # a board that was never given a title carries the tool's lowercase lane
     # name, which the board and its lane keep. as the name under a home screen
     # icon it is the app's own name and is capitalised like one; a title the
-    # owner chose is used exactly as written. the phone page's appNameFor
+    # person chose is used exactly as written. the phone page's appNameFor
     # makes the same one exception for its home screen tag
     return "Facilitator" if title == "facilitator" else title
 
@@ -9018,7 +9018,7 @@ def _post_typing(q: Query, _):
 # needs the lock is short: entering, one attempt to claim, and leaving.
 
 def _wait_enter(owner: str, agent: str | None, keep: str | None = None, operator: bool = False) -> None:
-    """Count one more listener on this lane. The first ever listen for an owner
+    """Count one more listener on this lane. The first ever listen for a lane
     records ever_listened and saves it, and the count is bumped only once that
     save has gone through: a save that fails raises before the bump and rolls
     _state back, so a lane can never be left showing a listener that a failed
@@ -9218,7 +9218,7 @@ def _rollback_claim(owner: str, bid: str, token: str) -> bool:
 # Word binary for .doc), because a real file turned away is the worse mistake:
 # what keeps an odd file harmless is how /uploads serves it, with nosniff and a
 # sandbox, and this is the layer in front of that. The words are the phone's:
-# it shows them to the owner as they are.
+# it shows them to the person as they are.
 UPLOAD_HEAD = 4096              # bytes of the start of a file its kind is read from
 _ISO_BOXES = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot")
 UPLOAD_KINDS = {
@@ -9380,7 +9380,7 @@ def _magic_picture_ext(data: bytes) -> str | None:
 # address that is not global is refused, at every hop of every redirect. The
 # connection goes to the address that was checked, never to a second lookup of
 # the name, which could answer differently. Nothing is sent with the request
-# but the request: no cookies, no sign-in, nothing of the owner's.
+# but the request: no cookies, no sign-in, nothing of the person's.
 
 class _MagicRefused(Exception):
     def __init__(self, status: int, words: str) -> None:
@@ -9392,7 +9392,7 @@ MAGIC_LOCAL_NAMES = (".local", ".localhost", ".internal", ".home.arpa", ".lan", 
 _MAGIC_SHARED_SPACE = ipaddress.ip_network("100.64.0.0/10")   # the tailnet's addresses
 MAGIC_NOT_PUBLIC = "addresses on this computer or the home network cannot be shown"
 # the page is asked for as a browser asks for it, so the site answers with the
-# framing headers it would send the owner's Chrome
+# framing headers it would send the person's Chrome
 MAGIC_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 facilitator-board")
 
@@ -9611,7 +9611,7 @@ def _magic_website(text: str, **fetching) -> tuple[dict, str]:
 
 def _magic_web_picture(text: str, **fetching) -> tuple[bytes, str]:
     """A picture on the web, downloaded once, so its site never sees the
-    owner's browser; and its host."""
+    person's browser; and its host."""
     _url, host, status, _headers, data, whole = _magic_fetch(text, MAGIC_IMAGE_MAX, **fetching)
     if not 200 <= status < 300:
         raise _MagicRefused(502, f"the picture's site answered {status}")
@@ -10113,7 +10113,7 @@ def _sweep_upload_parts() -> None:
         pass
 
 
-# The files the board keeps about its owner's work, by name, for the sweep
+# The files the board keeps about the person's work, by name, for the sweep
 # below. server.py, the pages and run.config.json are not among them.
 PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.jsonl", "settings.json",
                  "settings.json.tmp", "settings.json.bad-*", "vapid-key.pem", "bridge-auth.json",
@@ -12976,7 +12976,7 @@ def _post_reply(q: Query, text: str):
             return 400, {"error": "bad box"}
         if "quiet" in q:
             return 400, {"error": "quiet replies were removed; send progress as a normal /reply under /working"}
-        # the summary strip is optional as of 20260821: the owner had
+        # the summary strip is optional as of 20260821: the person had
         # the summary box taken off the card, so nothing displays it and
         # the agent no longer writes one. a ctx that is passed is still
         # stored and still size checked, so older callers keep working
@@ -13844,7 +13844,7 @@ def _create_box_record(owner: str, title: str, reply: str = "") -> dict:
     # note chip)
     bid_new = f"m{_state['next_bid']}"  # never reused, even after deletes
     _state["next_bid"] += 1
-    # keep each meta section grouped: insert after its last same-owner meta box
+    # keep each meta section grouped: insert after its last same-lane meta box
     idx = max([i for i, b in enumerate(_state["boxes"])
                if b["bucket"] == "meta" and b.get("owner") == owner] or [-1]) + 1
     ws0 = (_state.get("workspaces", {}).get(owner) or [{}])[0].get("id")
@@ -13957,7 +13957,7 @@ def _post_create(q: Query, text: str):
 # (_wanted_lanes, and lanes.py).
 #
 # The board's record is _state["trusted_folders"], beside its projects: one
-# entry per folder, {dir, server (only for a folder on one of the owner's
+# entry per folder, {dir, server (only for a folder on one of the person's
 # servers), source, at}. source is "existing" for a lane's folder the board
 # already had when it first ran with this (so nothing from before is asked
 # again), "accepted" for a folder the person trusted in the picker, and
@@ -14111,7 +14111,7 @@ def _folder_here(text: str) -> Path | None:
 
 def _trust_folder_of(q: Query, text: str):
     """(status, server id, real path) for the folder a trust request names: one
-    of this Mac's, or with machine= one on the owner's server, read there by its
+    of this Mac's, or with machine= one on the person's server, read there by its
     link as /project reads it. A refusal is (status, None, answer)."""
     machine = q.one("machine")
     if not machine or machine == "this":
@@ -14161,7 +14161,7 @@ def _post_trust(q: Query, text: str):
 
 def _post_project_route(q: Query, text: str):
     """/project for a folder on this Mac, or with machine= for a folder on
-    one of the owner's servers. The server is asked about its folder before
+    one of the person's servers. The server is asked about its folder before
     the board's lock is taken, since that is a round trip to its link."""
     machine = q.one("machine")
     if not machine or machine == "this":
@@ -14208,7 +14208,7 @@ def _first_omni_reply(name: str, pick=random.choice, pick_tip=random.choice) -> 
 def _post_project(q: Query, text: str, found: dict | None = None, sample: bool = False):
     # a new project lane from the page's plus tab: slug the name,
     # store {id, name, dir} so restarts keep it, give the lane its
-    # per-owner slots; the tab appears with its one general-purpose Omni card.
+    # per-lane slots; the tab appears with its one general-purpose Omni card.
     # found is a server's folder as _post_project_route read it, kept with
     # the server's id and its repository. sample marks the onboarding's
     # sample project (_sample_lane), which gets no tab
@@ -14235,7 +14235,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
     if found is None and (d is None or not d.is_dir() or not _inside(d, home)):
         return 400, {"error": "body must be a folder under home"}
     with _lock:
-        # a taken id walks numbered suffixes until free; built-in owner
+        # a taken id walks numbered suffixes until free; built-in lane
         # ids (hidden internal lanes included) and stored project ids
         # both count as taken, so no folder name is ever refused for
         # colliding with a lane the page never shows
@@ -14276,7 +14276,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         _log("project", slug, f"{name} -> {d}", log_box="",
              log_fields={"projects": len(_state["projects"])})
         _save()
-        # the lane joins the runtime owner set only once its save has landed:
+        # the lane joins the runtime lane set only once its save has landed:
         # everything the lane needs in the state was saved above, and a save
         # that failed has put the state back without it, so registering it
         # earlier would have left a lane the reads and waits index that the
@@ -14286,7 +14286,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
                      **({"machine": found["server"]} if found is not None else {})}
 
 
-# ---- the owner's servers -----------------------------------------------------------
+# ---- the person's servers -----------------------------------------------------------
 # operator_link.py keeps the servers that connect out to the board's agent door,
 # their keys and the questions the board asks their links; here are the routes
 # the Mac's own pages and command ask it through, and what its gate asks of the
@@ -14507,8 +14507,8 @@ async def _wanted_watch() -> None:
 
 def _post_remote_pair_new(q: Query, _text: str):
     """A pairing code for `facilitator remote pair --name NAME`, with where
-    the door listens, which the command prints for the owner to run on the
-    server. No name, no code: the server's name is the owner's, never the
+    the door listens, which the command prints for the person to run on the
+    server. No name, no code: the server's name is the person's, never the
     server's own.
     The door opens with the first code, as a board that keeps no servers
     listens on no tailnet address, so this waits a moment for it. The answer
@@ -14632,7 +14632,7 @@ def _section_name(card: dict) -> str:
 
 
 def _get_bin(q: Query, _):
-    """The Bin, newest first: each card's id, title, owner, the section it
+    """The Bin, newest first: each card's id, title, `owner`, the section it
     left and when it went in, with when it is deleted for good."""
     with _lock:
         cards = []
@@ -14999,7 +14999,7 @@ def _settings_rev() -> int:
 
 def _save_settings(store: dict) -> None:
     """settings.json the way state.json is written: a temp file beside it,
-    flushed to the disk, then one rename. Owner-only, since it holds the
+    flushed to the disk, then one rename. Readable only by this account, since it holds the
     Spotify sign-in and the speech to text keys. The caller installs the new
     store in memory only after this returns, so a save that fails leaves
     memory as the file still is."""
@@ -15142,7 +15142,7 @@ def _post_spotify_session(q: Query, text: str):
 # in the answers (speech_to_text.py, which also says what is kept: no audio
 # and no words). The key is kept in settings.json beside the Spotify sign-in,
 # under "speech": {provider, keys: {provider: key}, refused: {provider: when
-# the provider refused that key mid-session}}, owner-only, and leaves this Mac
+# the provider refused that key mid-session}}, readable only by this account, and leaves this Mac
 # only for the provider it is for: no answer, log line, error or reading
 # carries it, and nothing is started with it on a command line. The pages
 # learn that speech to text is on from the speech field of /state and
@@ -15418,7 +15418,7 @@ async def _post_speech_end(q: Query, body: bytes):
 # only the five-minute stretches the phone app was opened in, noted when POST
 # /clientlog takes its notifycheck report, at every log level;
 # usage-baseline.json says the one token_baseline message has gone. All are
-# owner-only and ignored by git. The token numbers come from the token counter
+# readable only by this account and ignored by git. The token numbers come from the token counter
 # (_ledger, tokens.py), read on the thread only when a day is due or the
 # baseline has not gone, and only while sharing is on; the board's first day
 # is _installed_day's.
@@ -15586,7 +15586,7 @@ def _post_report(q: Query, text: str):
 # Who uses this board, in their own words: the name, the email with its yes to
 # feedback mail, what they will mostly use Facilitator for and the time zone
 # the page reads off the Mac. Kept in profile.json beside state.json,
-# owner-only and ignored by git, and written only by a page on this Mac.
+# readable only by this account and ignored by git, and written only by a page on this Mac.
 # Without the yes none of it leaves the Mac. With it, the email and the
 # answers go to PostHog as that person's properties, once and then only when
 # one changes, through the usage sender (link_person in usage_counts.py), and
@@ -15665,7 +15665,7 @@ def _profile_complete(rec: dict) -> bool:
 
 def _profile_first_name() -> str | None:
     """The first word of the profile's name as typed, or None for no name:
-    what an agent on one of the owner's servers is given when it joins
+    what an agent on one of the person's servers is given when it joins
     (POST /remote/join), and nothing else of the profile. The skill's helper
     gives an agent on this Mac the same word, read from this file itself."""
     with _profile_lock:
@@ -15695,7 +15695,7 @@ def _profile_needed() -> bool:
 
 def _profile_write(rec: dict) -> None:
     """profile.json the way settings.json is written: a temp file beside it,
-    owner-only, flushed to the disk, then one rename."""
+    readable only by this account, flushed to the disk, then one rename."""
     tmp = PROFILE_PATH.with_name("profile.json.tmp")
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -15884,7 +15884,7 @@ def _make_sample(home: Path) -> tuple[Path, bool]:
         for rel, text in SAMPLE_FILES.items():
             (build / rel).parent.mkdir(parents=True, exist_ok=True)
             (build / rel).write_text(text)
-        os.chmod(build, 0o755)   # mkdtemp makes it owner-only; it is an ordinary folder
+        os.chmod(build, 0o755)   # mkdtemp makes it readable only by this account; it is an ordinary folder
         if root.is_symlink() or root.exists():
             return _make_sample(home)
         os.rename(build, root)
@@ -16179,7 +16179,7 @@ def _update_read() -> dict:
 
 def _update_write(**changes) -> None:
     """Those fields into update-check.json, the rest kept: a temp file beside
-    it, then one rename, owner-only. A file that cannot be written is said once
+    it, then one rename, readable only by this account. A file that cannot be written is said once
     and the board carries on with what it holds. Callers hold _update_lock."""
     global _update_kept
     kept = {**_update_read(), **changes}
@@ -16447,7 +16447,7 @@ def _post_update_later(q: Query, _):
 QUICK_NOTES_ON = False
 
 # ---- quick notes ------------------------------------------------------------------
-# a few lines the owner jots down without leaving what they are doing: plain
+# a few lines the person jots down without leaving what they are doing: plain
 # text, standing alone unless it names a card, and then attached to that card.
 # one record per note in state.json under quicknotes, oldest first:
 #   id       qn1, qn2...: never reused, like the box and page counters
@@ -16459,7 +16459,7 @@ QUICK_NOTES_ON = False
 # a note attached to a card is the record that card's scratchpad is meant to
 # grow from: the scratchpad is the card's newest attached note, found through
 # the card field and drawn beside the card, and whoever keeps it current, the
-# owner or later an agent, writes it through the same save route.
+# person or later an agent, writes it through the same save route.
 # the text is never written anywhere but state.json: no transcript row and no
 # log line carries it, only the note's id, its card and its length. a note's
 # save rings as every save does (_save), which wakes each agent's long poll for
@@ -16547,7 +16547,7 @@ def _post_quicknote_del(q: Query, text: str):
 
 
 # ---- the transport --------------------------------------------------------------
-# One process, one worker, one owner of the board's state: uvicorn accepts the
+# One process, one worker, one holder of the board's state: uvicorn accepts the
 # connections and speaks HTTP, a small Starlette application routes them, and
 # every answer is made in a worker thread and sent from the event loop after
 # the lock is let go. The pieces below are the whole of the transport: how a
@@ -16797,7 +16797,7 @@ def _state_endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
 
 # -- the attachment upload ---------------------------------------------------------
 # The one body that is not read whole into memory: up to MAX_UPLOAD_BODY of it
-# goes straight to a hidden part file beside the uploads, created for the owner
+# goes straight to a hidden part file beside the uploads, created for this account
 # alone, and is linked into place under its kept name only once all of it has
 # come and its first bytes are the kind its name says. Every way out before
 # that removes the part, so a cut, a refusal or a stop leaves nothing that could
@@ -17045,7 +17045,7 @@ class WaitRoute:
             try:
                 await run_in_threadpool(_run_state_request, _wait_enter, owner, agent, keep, operator)
             except SaveFailed:
-                # the first-ever listen for this owner could not record itself.
+                # the first-ever listen for this lane could not record itself.
                 # _wait_enter raised before it counted the listener, so nothing
                 # leaks; this answers the same 500 the other routes give rather
                 # than letting SaveFailed become a crash line, and _wait_leave
@@ -18326,7 +18326,7 @@ def main() -> None:
         raise SystemExit(1) from None
     server = _make_server(bridge_gate)
 
-    # the owner's servers, which connect out to the agent door. Its sockets
+    # the person's servers, which connect out to the agent door. Its sockets
     # are opened once the board runs (BoardServer.startup), on this Mac's
     # tailnet addresses as Tailscale says them, and on nothing else
     if operator_link is not None:

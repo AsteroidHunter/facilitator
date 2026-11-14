@@ -2,7 +2,7 @@
 door may listen, the fade's timing, pairing codes, and the questions the
 board asks a server's link and the answers it takes back.
 
-  records   servers.json and keys.json are the owner's alone, hold hashes and
+  records   servers.json and keys.json are the person's alone, hold hashes and
             never a key, and a record without a server key (as the ssh link
             kept them) is not read
   addresses the door takes this Mac's tailnet addresses from Tailscale's

@@ -1,6 +1,6 @@
-// A project lane's isolation on the desktop pages: an active owner the board
+// A project lane's isolation on the desktop pages: an active lane the board
 // does not have falls back to facilitator, a ?project lock naming a lane the
-// board does not have is refused, and neither ever issues an owner-scoped
+// board does not have is refused, and neither ever issues a lane-scoped
 // request for the lane it could not use. Invented lane names only.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
@@ -40,7 +40,7 @@ const STATE = {
   projects: [],
   busy: { facilitator: null, [PROJECT]: null },
   queued: 0,
-  title: "owner browser hard cut",
+  title: "lane browser hard cut",
   listening: { facilitator: false, [PROJECT]: false },
   everListened: {},
   workspaces: { facilitator: [workspace("facilitator")], [PROJECT]: [workspace(PROJECT)] },
@@ -173,7 +173,7 @@ function ownerRequests(requests: string[], owner: string) {
 }
 
 for (const pageName of ["index.html", "page.html"]) {
-  test(`${pageName} falls a stale active owner back to facilitator`, async () => {
+  test(`${pageName} falls a stale active lane back to facilitator`, async () => {
     const fixture = await preparedPage({ activeproj: "missing-lane" }, { holdState: true });
     const { page, requests } = fixture;
     try {
@@ -184,7 +184,7 @@ for (const pageName of ["index.html", "page.html"]) {
       await page.keyboard.up("Meta");
       await new Promise(resolve => setTimeout(resolve, 50));
       assert.equal(ownerRequests(requests, "missing-lane").length, 0,
-        "an unvalidated active owner was used before state arrived");
+        "an unvalidated active lane was used before state arrived");
       await fixture.releaseState();
       await page.waitForFunction(() => activeOwner === "facilitator", { timeout: 5000 });
       const result = await page.evaluate(() => ({
@@ -194,7 +194,7 @@ for (const pageName of ["index.html", "page.html"]) {
       }));
       assert.deepEqual(result, { runtimeOwner: "facilitator", storedOwner: null, staleTabs: 0 });
       assert.equal(ownerRequests(requests, "missing-lane").length, 0,
-        "the page used an active owner absent from state");
+        "the page used an active lane absent from state");
     } finally {
       await fixture.releaseState().catch(() => {});
       await page.close();
@@ -215,10 +215,10 @@ for (const pageName of ["index.html", "page.html"]) {
         laneTabs: document.querySelectorAll('#tabbar [data-owner="nowhere"]').length,
       }));
       assert.match(result.message, /Project "nowhere" is not available/);
-      assert.equal(result.lane, "", "the refused owner was rendered as an active lane");
+      assert.equal(result.lane, "", "the refused lane was rendered as an active lane");
       assert.equal(result.laneTabs, 0);
       assert.equal(ownerRequests(requests, "nowhere").length, 0,
-        "the refused project issued an owner-scoped request");
+        "the refused project issued a lane-scoped request");
     } finally {
       await page.close();
     }
