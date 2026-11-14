@@ -35,7 +35,8 @@ written.
              tools, with no .venv asked for; app restart builds, stages,
              switches and opens; never build:test or build:owner
   uninstall  the cloned folder is byte for byte as it was; the Uno app built
-             for the board goes; the data stays
+             for the board goes; the data stays; its lines name Facilitator
+             Uno, and on a release board the Facilitator app as before
   cleanup    refused on a Uno board, and nothing changed
   names      on a Uno board the app's project, folder, bundle, Library folder
              and help are Uno's; on a release board and in a cloned folder
@@ -468,12 +469,48 @@ class UnoCommand(unittest.TestCase):
         for name in ("node_modules", ".cache", "out"):
             self.assertTrue((f.checkout / "desktop" / "electron" / name / "inside" / "kept.txt").is_file(), name)
         self.assertNotIn("desktop/electron", done.stdout)
-        # the Uno app built for this board goes, as an app built for a checkout does; the data stays
-        self.assertIn(f"Removed the Facilitator app at {f.bundle}.", done.stdout)
+        # the Uno app built for this board goes, as an app built for a checkout does, named
+        # as Facilitator Uno; the data stays
+        self.assertIn("✓ Removed the Facilitator Uno app's record.\n", done.stdout)
+        self.assertIn(f"✓ Removed the Facilitator Uno app at {f.bundle}.\n"
+                      "If Facilitator Uno is still listed in System Settings > General > Login Items, "
+                      "remove it there.\n", done.stdout)
+        self.assertNotIn("Facilitator app", done.stdout)
         self.assertFalse(f.bundle.exists())
         self.assertFalse((f.board / "data" / "desktop-app.json").exists())
         self.assertTrue((f.board / "data" / "state.json").is_file())
         self.assertTrue(done.stdout.rstrip().endswith("This folder was left in place."), done.stdout)
+
+    def test_uninstall_names_facilitator_uno_on_a_uno_board_and_the_facilitator_app_elsewhere(self):
+        f = self.f
+        release = f.home / "Library" / "Application Support" / "Facilitator" / "board"
+        f.make_board(release, record=False)
+        for folder, name, baked in ((f.board, "Facilitator Uno", {"layout": "uno"}),
+                                    (release, "Facilitator", {"checkout": str(release)})):
+            cli = load_command(folder, f.home)
+            bundle = f.root / "Built" / (name + ".app")
+            for built_here in (True, False):
+                f.make_bundle(bundle)
+                (bundle / "Contents" / "Resources" / "facilitator-app.json").write_text(
+                    json.dumps(baked if built_here else {"layout": "app"}))
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    cli.remove_desktop_app({"bundle": str(bundle)})
+                if built_here:
+                    # the record and the app built for this board go, the Login Items line after them
+                    self.assertEqual(said.getvalue().splitlines(), [
+                        f"✓ Removed the {name} app's record.",
+                        f"✓ Removed the {name} app at {bundle}.",
+                        f"If {name} is still listed in System Settings > General > Login Items, remove it there.",
+                    ], folder)
+                    self.assertFalse(bundle.exists())
+                else:
+                    # an app built for another board is kept, and said so
+                    self.assertEqual(said.getvalue().splitlines(), [
+                        f"⊘ Kept the {name} app at {bundle}: it was built for another checkout.",
+                    ], folder)
+                    self.assertTrue(bundle.is_dir())
+                    shutil.rmtree(bundle)
 
     def test_cleanup_is_refused_on_a_uno_board(self):
         f = self.f
