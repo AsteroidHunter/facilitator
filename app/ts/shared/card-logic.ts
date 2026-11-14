@@ -12149,7 +12149,7 @@ const UPDATE_LOOK_MS = 1000;     // a ready box that is due but not at a quiet m
 const UPDATE_SETTLE_MS = 5000;   // after Later, readings made before the board took it in are not read as it coming back
 // the terminal-only route's line, which names the command
 const UPDATE_LOST = "The board did not come back after the update. Start it with: facilitator run";
-// DRAFT-WORDS: the same line where the Facilitator app shows it, which names no terminal command
+// the same line where the Facilitator app shows it, which names no terminal command
 const UPDATE_LOST_APP = "The board did not come back after the update. Quit and reopen Facilitator.";
 // the downloaded app's ready box and its error box, in their approved words
 const UPDATE_READY = { title: "Update ready", button: "Restart now",
