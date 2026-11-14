@@ -37,11 +37,13 @@ fi
 # The Facilitator app runs this script in its own window with
 # FACILITATOR_INSTALL_FROM_APP=1 (internal, not in --help). The app carries the
 # board's Python, so there is no banner, no uv and no Python to fetch, and the
-# last lines are the app's. Exit status 3 means no to both agent questions, or a
-# yes whose agent is not signed in, which the window answers with its Check again
-# button. A person who already has a board, in an older cloned Facilitator, gets
-# the steps that move that board into the app in place of the setup's own steps
-# (move_steps below).
+# last lines are the app's. Exit status 3 means no to both agent questions, which
+# the window answers with its Check again button. Exit status 4 means every other
+# step is done and a yes whose agent is not signed in is left: the window signs the
+# person in itself, in a second box beside this one, and then starts the board. A
+# person who already has a board, in an older cloned Facilitator, gets the steps
+# that move that board into the app in place of the setup's own steps (move_steps
+# below).
 APP_MODE=0
 [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
 if [ "$APP_MODE" -eq 1 ]; then banner() { :; }; fi
@@ -402,14 +404,15 @@ else
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 fi
 # Facilitator's own copy of each agent answered y, downloaded now, not at the
-# agent's first start; it says why and stops when one cannot be. A yes whose
-# agent is not signed in is status 3 there, which in the app is passed on, so the
-# window offers Check again
+# agent's first start, and then each one's sign-in checked; it says why and stops
+# when a copy cannot be downloaded. A yes whose agent is not signed in is status 3
+# there: in the app the run goes on, and ends at the sign-in step below with
+# status 4, for the window to sign the person in; in Terminal it is a stop
+SIGN_IN=0
 agents_status=0
 FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || agents_status=$?
 if [ "$agents_status" -ne 0 ]; then
-  if [ "$APP_MODE" -eq 1 ] && [ "$agents_status" -eq 3 ]; then exit 3; fi
-  exit 1
+  if [ "$APP_MODE" -eq 1 ] && [ "$agents_status" -eq 3 ]; then SIGN_IN=1; else exit 1; fi
 fi
 
 mobile_app
@@ -421,6 +424,14 @@ if out="$("$PY" "$REPO/shell_integration.py" install --quiet 2>&1)"; then
 else
   printf '%s\n' "$out" >&2
   exit 1
+fi
+
+# the last step in the app when an agent is left to sign in to: the window takes over from
+# here, with the sign-in box, and writes the ready lines itself once every agent is signed in
+if [ "$SIGN_IN" -eq 1 ]; then
+  section '4. Signing in'
+  say 'Sign in so Facilitator can start your agents.'
+  exit 4
 fi
 
 printf '\n%s✦%s Facilitator is ready!\n\n' "$GREEN" "$RESET"

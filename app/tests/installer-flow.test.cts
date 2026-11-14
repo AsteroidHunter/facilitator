@@ -125,12 +125,13 @@ test("a download that cannot finish stops setup with its reason, and the copies 
   });
 });
 
-test("a yes that is not signed in stops setup with the line the check gives", async () => {
+test("in Terminal a yes that is not signed in stops setup, after the download, with the line the check gives", async () => {
   await using({ download: "unsigned" }, async f => {
     const { code, text } = await f.piped();
     assert.equal(code, 1, text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n"), text);
     assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then run setup again.\n"), text);
-    assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+    assert.doesNotMatch(text, /3\. Mobile app|4\. Signing in|Facilitator is ready/);
   });
 });
 
@@ -777,13 +778,26 @@ test("in the app, no to both stops with the line that says an agent is needed, t
   });
 });
 
-test("in the app, a yes whose agent is not signed in stops with the check's line and status 3; outside the app it stays status 1", async () => {
+test("in the app, a yes whose agent is not signed in goes on through the phone step and the command step and ends at 4. Signing in with status 4; outside the app it stays status 1", async () => {
   await using({ download: "unsigned" }, async f => {
     await inApp(f);
-    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
-    assert.equal(code, 3, text);
-    assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then press Check again.\n"), text);
-    assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+    const { code, text, unsent } = await inBox(f, "y", "n");
+    assert.equal(code, 4, text);
+    assert.deepEqual(unsent, []);
+    // the download came first, the other steps ran, and the last step is the sign-in
+    assert.ok(text.includes("✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
+    assert.ok(text.includes("✓ facilitator command and agent skill installed\n"), text);
+    assert.ok(text.endsWith("\n4. Signing in\n─────────────\n\nSign in so Facilitator can start your agents.\n"), JSON.stringify(text));
+    assert.doesNotMatch(text, /Check again|⚠|Facilitator is ready|Starting the board/);
+    assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex n"]);
+  });
+  // a person signed in to everything gets the ready lines and status 0, as before
+  await using({}, async f => {
+    await inApp(f);
+    const { code, text } = await inBox(f, "y", "y");
+    assert.equal(code, 0, text);
+    assert.doesNotMatch(text, /Signing in/);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
   });
   await using({ download: "unsigned" }, async f => {
     const { code } = await f.piped();

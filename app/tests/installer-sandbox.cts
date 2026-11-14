@@ -69,7 +69,8 @@ async function script(file: string, text: string) {
 
 // download: what the stand-in for the operator's agent download does when setup
 // calls it: "ready" (each agent answered y is made ready), "fails" (the first
-// one cannot be downloaded) or "unsigned" (an agent answered y is not signed in).
+// one cannot be downloaded) or "unsigned" (each agent answered y is downloaded, and the
+// first of them is not signed in: its line in Terminal, none in the app, status 3).
 // Its calls are written down as "agents --claude y --codex n". mdfind and open are
 // stand-ins that only write each call down, so nothing real is looked up or
 // opened. python: "system" (a good
@@ -131,13 +132,6 @@ with open(${JSON.stringify(log)}, "a") as calls:
 words = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 mode = ${JSON.stringify(download)}
 names = {"--claude": "Claude Code", "--codex": "Codex"}
-if mode == "unsigned":
-    # as the real one: in the app's setup window, its Check again
-    import os
-    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
-    print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
-          + " is not signed in on this machine. Sign in to it, then " + again + ".")
-    sys.exit(3)
 for word, name in names.items():
     if words[word] != "y":
         continue
@@ -146,6 +140,14 @@ for word, name in names.items():
         print("\\N{WARNING SIGN} Facilitator's copy of " + name + " could not be downloaded: the server said 404.")
         sys.exit(1)
     print("Facilitator's copy of " + name + " is ready.")
+if mode == "unsigned":
+    # as the real one, after the downloads: in Terminal its line, in the app's setup window
+    # nothing, which the app answers by signing the person in itself
+    import os
+    if os.environ.get("FACILITATOR_INSTALL_FROM_APP") != "1":
+        print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
+              + " is not signed in on this machine. Sign in to it, then run setup again.")
+    sys.exit(3)
 `);
   await script(path.join(tools, "mdfind"), `#!/bin/sh\necho "mdfind $*" >> "${log}"\nexit 0\n`);
   await script(path.join(tools, "open"), `#!/bin/sh\necho "open $*" >> "${log}"\necho 'Unable to find application' >&2\nexit 1\n`);

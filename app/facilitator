@@ -5725,11 +5725,12 @@ def cmd_agents(args):
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
     line that starts with the warning sign is shown as a stop on standard error.
-    Exits 0 when every chosen copy is ready, 3 when an agent answered y is not
-    signed in (the operator's own status for that, which the app's setup window
-    answers with Check again), 1 when setup has to stop for any other reason, 130
-    on Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
-    again."""
+    Exits 0 when every chosen copy is ready and signed in, 3 when an agent
+    answered y is not signed in (the operator's own status for that, after the
+    copies are downloaded: in Terminal with its words as a stop, in the app's
+    setup window with none, which signs the person in itself), 1 when setup has
+    to stop for any other reason, 130 on Ctrl+C. Nothing is asked, so copies
+    already downloaded are not downloaded again."""
     words = args[1:]
     if (len(words) != 4 or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
             or words[0] == words[2] or any(a not in ("y", "n") for a in (words[1], words[3]))):
@@ -5775,9 +5776,13 @@ def cmd_agents(args):
     if spinner is not None:
         spinner.stop()
     if code != 0:
+        # 3 is the operator's own: an agent answered y is not signed in, and it said so itself
+        # (in Terminal) or left it to the app (in the app's setup window)
+        if code == 3:
+            sys.exit(3)
         if not stopped:
             print("\N{WARNING SIGN} The download of the agent copies did not finish.", file=sys.stderr)
-        sys.exit(3 if code == 3 and stopped else 1)
+        sys.exit(1)
 
 
 def installer_step(step, *args, **kwargs):

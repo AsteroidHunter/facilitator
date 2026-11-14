@@ -27,6 +27,14 @@ carry the board's seal made with that key, as on the Mac (board.door_post).
     python3 agent_operator.py --folder DIR succeed
                                         on the Mac: take over from an operator of an
                                         earlier version once its agents are between turns
+    python3 agent_operator.py agents --claude y|n --codex y|n --folder DIR
+                                        on the Mac, setup: record the answers, download
+                                        Facilitator's copy of each agent answered y, then
+                                        check the sign-in of each
+    python3 agent_operator.py sign-in --folder DIR [--without claude|codex]
+                                        on the Mac, setup: print as JSON what the app runs to
+                                        sign in to each agent answered y, and where each stands
+                                        (--without records a no for an agent that cannot be signed in to)
 
 On the Mac the app and the facilitator command start it the same way, with
 --folder DIR before the word (the board's data/operator). It then reads mac.json
@@ -761,11 +769,8 @@ def terminated(signum, frame):
 def unsigned(answers, folder):
     """One line for each agent answered y that the person is not signed in to
     (agents.sign_in_of, the same check a board set up earlier is told by), each
-    saying to sign in and run setup again, or in the app's setup window
-    (FACILITATOR_INSTALL_FROM_APP=1) to press its Check again; none when all are
-    signed in."""
+    saying to sign in and run setup again; none when all are signed in."""
     import agents
-    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
     lines = []
     for name in agents.CHOICE:
         if not answers[name]:
@@ -775,20 +780,24 @@ def unsigned(answers, folder):
         if there and why is None:
             continue
         label = entry["label"]
-        lines.append(why + " Then %s." % again if there else
-                     "%s is not signed in on this machine. Sign in to %s, then %s." % (label, label, again))
+        lines.append(why + " Then run setup again." if there else
+                     "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
     return lines
 
 
 def agents_command(words):
     """agents --claude y|n --codex y|n --folder DIR: record the answers of
     setup's two questions in DIR/agents/chosen.json, then download Facilitator's
-    copy of each agent answered y, one after another. Exits 0 when every chosen
-    agent is installed, 1 with the reason when one is not, 2 when the words are
-    not these, or when both answers are n (nothing is written then), and 3 when
-    an agent answered y is not signed in (its own words say so; nothing is
-    written or downloaded then). Each line that stops it starts with a warning
-    sign."""
+    copy of each agent answered y, one after another, and then check the sign-in
+    of each (so the check always finds Facilitator's own copy). Exits 0 when
+    every chosen agent is installed and signed in, 1 with the reason when one is
+    not installed, 2 when the words are not these, or when both answers are n
+    (nothing is written then), and 3 when an agent answered y is not signed in
+    (the answers are written and the copies downloaded by then). Its own words
+    for that say so, each starting with a warning sign; in the app's setup
+    window (FACILITATOR_INSTALL_FROM_APP=1) it says nothing and exits 3, for the
+    app to sign the person in itself (the sign-in command below). Each other
+    line that stops it starts with a warning sign."""
     import agents
     answers, folder, i = {}, None, 0
     while i < len(words):
@@ -806,11 +815,6 @@ def agents_command(words):
         return 2
     if not any(answers.values()):
         return 2
-    stops = unsigned(answers, folder)
-    if stops:
-        for line in stops:
-            print("\N{WARNING SIGN} " + line)
-        return 3
     try:
         agents.write_chosen(folder, answers)
     except OSError as problem:
@@ -835,6 +839,73 @@ def agents_command(words):
                 print("  " + line)
             return 1
         print("%s is ready." % label)
+    stops = unsigned(answers, folder)
+    if stops:
+        if os.environ.get("FACILITATOR_INSTALL_FROM_APP") != "1":
+            for line in stops:
+                print("\N{WARNING SIGN} " + line)
+        return 3
+    return 0
+
+
+def sign_in_command(words):
+    """sign-in --folder DIR [--without claude|codex]: what the app's setup window runs to
+    sign the person in to each agent answered y in DIR/agents/chosen.json, in agents.CHOICE
+    order, and then to see where each stands. One line of JSON, exit 0:
+
+      {"env": {...}, "agents": [{"name", "label", "argv", "state"}, ...]}
+
+    env is the clean environment (acp.clean_environment) of the environment this was
+    started with: the one the sign-in program must run with, so that what it writes is
+    what the operator reads. argv is Facilitator's own copy of the agent and the words
+    that sign in (agents.LOGIN_WORDS), never a program found on PATH. state is where the
+    operator's own read of the sign-in puts it (agents.sign_in_state): ok, signed-out,
+    api-key, other-way or unread. With --without, the person goes on without that agent
+    (one they cannot sign in to, such as Claude Code on a free plan): it is recorded as a
+    no, as long as another agent stays answered y, and the answer is of the agents left.
+    Nothing is downloaded or signed in here. Exits 1 with one plain line when no answers
+    are recorded, a chosen copy is not downloaded, or the agent named is the only one left,
+    and 2 when the words are not these."""
+    import acp
+    import agents
+    without = None
+    if len(words) == 4 and words[2] == "--without" and words[3] in agents.CHOICE:
+        without, words = words[3], words[:2]
+    if len(words) != 2 or words[0] != "--folder" or not words[1]:
+        print("usage: agent_operator.py sign-in --folder DIR [--without claude|codex]")
+        return 2
+    folder = Path(words[1])
+    said = agents.chosen(folder)
+    if said is None:
+        print("Setup has not recorded which of Claude Code and Codex you use.")
+        return 1
+    if without is not None:
+        left = dict(said, **{without: False})
+        if not said[without] or not any(left.values()):
+            print("Facilitator needs one of Claude Code and Codex to go on.")
+            return 1
+        try:
+            agents.write_chosen(folder, left)
+        except OSError as problem:
+            print("Could not record the answer: %s." % (problem.strerror or type(problem).__name__))
+            return 1
+        said = left
+    found = []
+    for name in agents.CHOICE:
+        if not said[name]:
+            continue
+        entry = agents.KNOWN[name]
+        where = agents.installed(name, entry, folder=folder)
+        program = None
+        if where is not None:
+            program = agents.claude_code(entry, where) if entry.get("claude_code") else agents.codex_native(entry, where)
+        if program is None:
+            print("%s is not downloaded." % agents.copy_of(entry["label"]))
+            return 1
+        reader = agents.read_sign_in if entry.get("claude_code") else agents.read_codex_sign_in
+        found.append({"name": name, "label": entry["label"], "argv": [str(program), *agents.LOGIN_WORDS[name]],
+                      "state": agents.sign_in_state(reader(program, os.environ))})
+    print(json.dumps({"env": acp.clean_environment(None, os.environ), "agents": found}))
     return 0
 
 
@@ -843,6 +914,8 @@ def main(argv):
     words = argv[1:]
     if words[:1] == ["agents"]:
         return agents_command(words[1:])
+    if words[:1] == ["sign-in"]:
+        return sign_in_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \

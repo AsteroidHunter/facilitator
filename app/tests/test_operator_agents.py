@@ -37,6 +37,10 @@ would.
   choice    with no agent named, Claude Code when it can start (alone or beside
             Codex), else Codex, else one refusal naming both reasons, one to a
             line, or one reason naming both when neither finds Node
+  command   setup's agents command records the answers, downloads each chosen copy and only
+            then checks the sign-in (words in Terminal, none in the app, exit 3 either way);
+            the sign-in command gives the app each chosen agent's own copy to run, the clean
+            environment to run it in and where each one's sign-in stands
   operator  a start the board wants and a reload both download into the
             operator's folder, and a refusal goes to the operator's log; nothing
             newer having come, the lane is not tried again
@@ -927,34 +931,59 @@ class Command(Scratch):
         self.assertEqual((code, lines), (0, ["Facilitator's copy of Claude Code is ready."]))
         self.assertEqual(len(self.install_calls()), 1)
 
-    def test_a_yes_that_is_not_signed_in_stops_with_one_line_and_changes_nothing(self):
+    def test_the_answers_are_written_and_the_copies_downloaded_before_the_sign_in_is_checked(self):
+        seen = []
+
+        def asked(name, entry, environ=None, base=None, folder=None):
+            seen.append((name, agents.chosen(folder), len(self.install_calls()), agents.installed(name, entry, folder=folder)
+                         is not None))
+            return (True, None)
+        with mock.patch.object(agents, "sign_in_of", asked):
+            code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
+        self.assertEqual(code, 0)
+        # each check finds the answers recorded, both downloads done and its own copy there
+        both = {"claude": True, "codex": True}
+        self.assertEqual(seen, [("claude", both, 2, True), ("codex", both, 2, True)])
+
+    def test_a_yes_that_is_not_signed_in_is_told_after_its_copy_is_downloaded_and_exits_3(self):
         self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 3)
-        self.assertEqual(lines, ["\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
-                                 "run codex login. Then run setup again."])
-        self.assertEqual(list(self.operator.iterdir()), [])
-        self.assertIsNone(agents.chosen(self.operator))
-        self.assertEqual(self.install_calls(), [])
+        self.assertEqual(lines[-1], "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
+                                    "run codex login. Then run setup again.")
+        self.assertEqual(lines[:-1], ["Downloading Facilitator's copy of Claude Code.",
+                                      "Facilitator's copy of Claude Code is ready.",
+                                      "Downloading Facilitator's copy of Codex.",
+                                      "Facilitator's copy of Codex is ready."])
+        # the answers and the copies stay: the person signs in and runs setup again
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
+        self.assertEqual(len(self.install_calls()), 2)
 
     def test_an_agent_with_no_program_to_ask_is_not_signed_in_and_each_such_yes_has_its_own_line(self):
         self.signed_in = {"claude": (False, None), "codex": (False, None)}
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
-        self.assertEqual((code, lines), (3, [
+        self.assertEqual((code, lines[-2:]), (3, [
             "\N{WARNING SIGN} Claude Code is not signed in on this machine. Sign in to Claude Code, then run setup again.",
             "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in to Codex, then run setup again."]))
-        self.assertEqual(self.install_calls(), [])
 
-    def test_in_the_apps_setup_window_each_line_says_to_press_check_again(self):
+    def test_in_the_apps_setup_window_a_yes_that_is_not_signed_in_prints_nothing_and_exits_3(self):
         self.signed_in = {"claude": (False, None),
                           "codex": (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")}
         with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
             code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
-        self.assertEqual((code, lines), (3, [
-            "\N{WARNING SIGN} Claude Code is not signed in on this machine. Sign in to Claude Code, then press Check again.",
-            "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: run codex login. "
-            "Then press Check again."]))
-        self.assertEqual(self.install_calls(), [])
+        # only the downloads are said; the app signs the person in itself
+        self.assertEqual((code, lines), (3, ["Downloading Facilitator's copy of Claude Code.",
+                                             "Facilitator's copy of Claude Code is ready.",
+                                             "Downloading Facilitator's copy of Codex.",
+                                             "Facilitator's copy of Codex is ready."]))
+        self.assertFalse(any("Check again" in line or "signed in" in line for line in lines))
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
+        self.assertEqual(len(self.install_calls()), 2)
+
+    def test_in_the_apps_setup_window_every_agent_signed_in_exits_0(self):
+        with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
+            code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
+        self.assertEqual(code, 0)
 
     def test_only_the_agents_answered_yes_are_checked(self):
         self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
@@ -971,6 +1000,244 @@ class Command(Scratch):
             self.assertEqual((code, lines[:1]), (2, ["usage: agent_operator.py agents --claude y|n --codex y|n "
                                                     "--folder DIR"]), words)
         self.assertEqual(self.install_calls(), [])
+
+
+class SignInCommand(Scratch):
+    """agent_operator.py sign-in --folder DIR: what the app's setup window runs to sign the person in,
+    with stand-ins that answer as the real Claude Code and Codex do."""
+
+    def setUp(self):
+        super().setUp()
+        entry = {"node": 22, "package": str(self.package), "program": PROGRAM}
+        self.known = {"claude": dict(entry, label="Claude Code", claude_code=CLAUDE),
+                      "codex": dict(entry, label="Codex", codex_native=CODEX_NATIVE)}
+        patch = mock.patch.object(agents, "KNOWN", self.known)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.install_control(makes=[PROGRAM, CLAUDE.format(platform=PLATFORM), CODEX_PROGRAM],
+                             claude=self.claude_text(SIGNED_OUT), texts={CODEX_PROGRAM: self.codex_text(CODEX_SIGNED_OUT)})
+        self.environ = {"HOME": str(self.home), "PATH": str(self.path_dir), "LANG": "C"}
+
+    def setup_for(self, **answers):
+        """The answers recorded and the copies of the agents answered yes downloaded."""
+        agents.write_chosen(self.operator, {"claude": answers.get("claude", True), "codex": answers.get("codex", True)})
+        for name in agents.CHOICE:
+            if answers.get(name, True):
+                agents.install(name, self.known[name], self.operator)
+        self.pin = self.operator / "agents" / "claude" / self.lock_sha()[:16]
+
+    def lock_sha(self):
+        return hashlib.sha256((self.package / "package-lock.json").read_bytes()).hexdigest()
+
+    def programs(self):
+        """The two copies, each in its own pin folder."""
+        found = {}
+        for name, entry in self.known.items():
+            pin = self.operator / "agents" / name / self.lock_sha()[:16]
+            found[name] = pin / (entry.get("claude_code") or entry["codex_native"]).format(
+                platform=PLATFORM, triple=CODEX_TRIPLE)
+        return found
+
+    def says(self, claude=None, codex=None):
+        """The stand-in copies answer a status as the control says (None leaves one as it was)."""
+        programs = self.programs()
+        if claude is not None and programs["claude"].exists():
+            programs["claude"].write_text(self.claude_text(claude))
+        if codex is not None and programs["codex"].exists():
+            programs["codex"].write_text(self.codex_text(codex))
+        agents._signed_in.clear()
+
+    def run_command(self, *words, environ=None):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environ if environ is not None else self.environ, clear=True):
+            with contextlib.redirect_stdout(out):
+                code = agent_operator.main(["agent_operator.py", "sign-in"] + list(words))
+        return code, out.getvalue()
+
+    def asked(self, **given):
+        code, text = self.run_command("--folder", str(self.operator), **given)
+        self.assertEqual(code, 0, text)
+        return json.loads(text)
+
+    def test_the_programs_are_facilitators_own_copies_and_their_words_are_those_that_sign_in(self):
+        self.setup_for()
+        said = self.asked()
+        programs = self.programs()
+        self.assertEqual([a["name"] for a in said["agents"]], ["claude", "codex"])
+        self.assertEqual([a["label"] for a in said["agents"]], ["Claude Code", "Codex"])
+        self.assertEqual(said["agents"][0]["argv"], [str(programs["claude"]), "auth", "login"])
+        self.assertEqual(said["agents"][1]["argv"], [str(programs["codex"]), "login"])
+        for a in said["agents"]:
+            # inside the operator folder, never a program of the person's own on PATH
+            self.assertTrue(a["argv"][0].startswith(str(self.operator / "agents")), a["argv"][0])
+        self.assertEqual(self.claude_runs(), ["auth status --json"])
+        self.assertEqual(self.codex_runs(), ["login status"])
+        # it only reads: nothing was downloaded again and no sign-in was run
+        self.assertEqual(len(self.install_calls()), 2)
+
+    def test_a_person_own_claude_on_path_is_never_the_program(self):
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        executable(self.path_dir / "codex", self.codex_text(CHATGPT))
+        self.setup_for()
+        for a in self.asked()["agents"]:
+            self.assertNotEqual(os.path.dirname(a["argv"][0]), str(self.path_dir))
+            self.assertEqual(a["state"], "signed-out")
+
+    def test_only_the_agents_answered_yes_are_listed_and_their_copies_asked(self):
+        self.setup_for(claude=False)
+        said = self.asked()
+        self.assertEqual([a["name"] for a in said["agents"]], ["codex"])
+        self.assertEqual(self.claude_runs(), [])
+        agents._signed_in.clear()
+        shutil.rmtree(str(self.operator / "agents"))
+        self.setup_for(codex=False)
+        self.assertEqual([a["name"] for a in self.asked()["agents"]], ["claude"])
+
+    def test_claude_code_is_told_to_sign_in_before_codex_whatever_the_order_of_the_record(self):
+        self.setup_for()
+        agents.write_chosen(self.operator, {"codex": True, "claude": True})
+        self.assertEqual([a["name"] for a in self.asked()["agents"]], ["claude", "codex"])
+
+    def test_each_state_is_the_operators_own_read_of_the_copy(self):
+        self.setup_for()
+        cases = [
+            # (what Claude Code says, what Codex says, the two states)
+            (SIGNED_IN, CHATGPT, ("ok", "ok")),
+            (SIGNED_OUT, CODEX_SIGNED_OUT, ("signed-out", "signed-out")),
+            ({"out": "", "code": 1}, {"err": "", "code": 1}, ("signed-out", "signed-out")),
+            (API_KEY, CODEX_API_KEY, ("other-way", "api-key")),
+            ({"out": json.dumps({"loggedIn": True, "authMethod": "console"}), "code": 0},
+             {"err": "Logged in using access token\n", "code": 0}, ("other-way", "other-way")),
+            ({"out": json.dumps({"loggedIn": True, "apiProvider": "firstParty"}), "code": 0},
+             {"err": "Welcome!\n", "code": 0}, ("other-way", "unread")),
+            ({"out": "Welcome!\n{", "code": 0}, {"err": "Error checking login status: broken\n", "code": 1},
+             ("unread", "unread")),
+        ]
+        for claude, codex, want in cases:
+            self.says(claude, codex)
+            got = tuple(a["state"] for a in self.asked()["agents"])
+            self.assertEqual(got, want, (claude, codex))
+
+    def test_every_sentence_the_readers_give_is_sorted_to_its_state(self):
+        # each refusal the two readers can give, by the stand-in that makes it
+        self.setup_for()
+        programs = self.programs()
+        seen = {}
+        for claude, codex in [(SIGNED_OUT, CODEX_SIGNED_OUT), (API_KEY, CODEX_API_KEY),
+                              ({"out": "x", "code": 0}, {"err": "Logged in using access token\n", "code": 0}),
+                              (SIGNED_IN, CHATGPT)]:
+            self.says(claude, codex)
+            seen[agents.sign_in_state(agents.read_sign_in(programs["claude"], self.environ))] = True
+            seen[agents.sign_in_state(agents.read_codex_sign_in(programs["codex"], self.environ))] = True
+        self.assertEqual(set(seen), {"ok", "signed-out", "other-way", "unread", "api-key"})
+        # the reader that cannot ask at all, and the one that gets no answer in time
+        for reader in (agents.read_sign_in, agents.read_codex_sign_in):
+            self.assertEqual(agents.sign_in_state(reader(str(self.dir / "not-there"), self.environ)), "unread")
+        programs["claude"].write_text(self.claude_text(SIGNED_IN, sleep=10))
+        programs["codex"].write_text(self.codex_text(CHATGPT, sleep=10))
+        agents._signed_in.clear()
+        self.assertEqual(agents.sign_in_state(agents.read_sign_in(programs["claude"], self.environ, seconds=1)), "unread")
+        self.assertEqual(agents.sign_in_state(agents.read_codex_sign_in(programs["codex"], self.environ, seconds=1)), "unread")
+        for fixed, state in [(agents.CLAUDE_SIGNED_OUT, "signed-out"), (agents.CODEX_SIGNED_OUT, "signed-out"),
+                             (agents.CODEX_API_KEY, "api-key"), (agents.CLAUDE_OTHER_WAY, "other-way"),
+                             (agents.CODEX_OTHER_WAY, "other-way"), (agents.CLAUDE_UNREAD, "unread"),
+                             (agents.CODEX_UNREAD, "unread")]:
+            self.assertEqual(agents.sign_in_state(fixed + " and the rest"), state, fixed)
+        # a sentence nobody knows is never taken for a sign-in
+        self.assertEqual(agents.sign_in_state("Something else."), "unread")
+        self.assertEqual(agents.sign_in_state(None), "ok")
+
+    def test_the_words_the_readers_give_are_those_the_states_are_read_from(self):
+        self.assertEqual(agents.sign_in_state("Claude Code is not signed in on this machine. " + agents.CLAUDE_FIX), "signed-out")
+        self.assertEqual(agents.sign_in_state("Codex is signed in with an API key, not ChatGPT, and Facilitator never "
+                                              "uses API keys. " + agents.CODEX_FIX), "api-key")
+        self.assertEqual(agents.sign_in_state('Codex is signed in another way ("access token"), not with ChatGPT. '
+                                              + agents.CODEX_FIX), "other-way")
+        self.assertEqual(agents.sign_in_state('Claude Code is signed in with "api_key", not a Claude plan, and '
+                                              "Facilitator never uses API keys. " + agents.CLAUDE_FIX), "other-way")
+        self.assertEqual(agents.sign_in_state("Claude Code's sign-in could not be read: it did not answer within 20 "
+                                              "seconds."), "unread")
+        self.assertEqual(agents.sign_in_state("Codex's sign-in could not be read: its answer was not one it gives."),
+                         "unread")
+
+    def test_the_environment_is_the_operators_clean_one_and_nothing_else(self):
+        self.setup_for()
+        loud = dict(self.environ, ANTHROPIC_API_KEY="sk-never", CLAUDE_CONFIG_DIR="/elsewhere", FACILITATOR_APP_PYTHON="/py",
+                    FACILITATOR_INSTALL_FROM_APP="1", OPENAI_API_KEY="sk-never", CLAUDE_CODE_ENTRYPOINT="cli",
+                    USER="somebody", LOGNAME="somebody", SHELL="/bin/zsh", TMPDIR="/var/t")
+        for codex_home in (None, "/the/codex/home"):
+            environ = dict(loud, CODEX_HOME=codex_home) if codex_home else loud
+            code, text = self.run_command("--folder", str(self.operator), environ=environ)
+            self.assertEqual(code, 0, text)
+            env = json.loads(text)["env"]
+            self.assertTrue(set(env) <= set(acp.KEEP), sorted(env))
+            self.assertEqual(env, {name: environ[name] for name in acp.KEEP if name in environ})
+            for name in ("ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "FACILITATOR_APP_PYTHON", "FACILITATOR_INSTALL_FROM_APP",
+                         "OPENAI_API_KEY", "CLAUDE_CODE_ENTRYPOINT"):
+                self.assertNotIn(name, env)
+            self.assertEqual(env.get("CODEX_HOME"), codex_home)
+            self.assertEqual(env["HOME"], str(self.home))
+
+    def test_the_reads_are_made_in_that_same_environment(self):
+        self.setup_for()
+        seen = self.dir / "seen-codex.json"
+        self.programs()["codex"].write_text(self.codex_text(CHATGPT, env=str(seen)))
+        agents._signed_in.clear()
+        self.run_command("--folder", str(self.operator), environ=dict(self.environ, CODEX_HOME="/h", ANTHROPIC_API_KEY="k"))
+        got = json.loads(seen.read_text())
+        self.assertEqual(got.get("CODEX_HOME"), "/h")
+        self.assertNotIn("ANTHROPIC_API_KEY", got)
+
+    def test_no_answers_recorded_is_one_line_and_exit_1(self):
+        code, text = self.run_command("--folder", str(self.operator))
+        self.assertEqual((code, text.count("\n")), (1, 1))
+        self.assertEqual(text, "Setup has not recorded which of Claude Code and Codex you use.\n")
+
+    def test_a_chosen_copy_that_is_not_downloaded_is_one_line_and_exit_1(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": False})
+        code, text = self.run_command("--folder", str(self.operator))
+        self.assertEqual((code, text), (1, "Facilitator's copy of Claude Code is not downloaded.\n"))
+        self.setup_for(codex=False)
+        self.programs()["claude"].unlink()
+        code, text = self.run_command("--folder", str(self.operator))
+        self.assertEqual(code, 1)
+        self.assertEqual(text.count("\n"), 1)
+
+    def test_words_that_are_not_these_are_usage_and_nothing_is_run(self):
+        for words in ([], ["--folder"], ["--folder", ""], ["--folder", "x", "y"], ["x", "y"],
+                      ["--folder", "x", "--without"], ["--folder", "x", "--without", "gemini"],
+                      ["--without", "claude", "--folder", "x"]):
+            code, text = self.run_command(*words)
+            self.assertEqual((code, text), (2, "usage: agent_operator.py sign-in --folder DIR [--without claude|codex]\n"), words)
+        self.assertEqual((self.claude_runs(), self.codex_runs()), ([], []))
+
+    def test_going_on_without_an_agent_records_a_no_for_it_and_lists_the_one_left(self):
+        self.setup_for()
+        code, text = self.run_command("--folder", str(self.operator), "--without", "claude")
+        self.assertEqual(code, 0, text)
+        self.assertEqual([a["name"] for a in json.loads(text)["agents"]], ["codex"])
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+        # a later plain ask lists only the one answered yes, and does not read the other
+        agents._signed_in.clear()
+        runs = len(self.claude_runs())
+        self.assertEqual([a["name"] for a in self.asked()["agents"]], ["codex"])
+        self.assertEqual(len(self.claude_runs()), runs)
+
+    def test_the_only_agent_left_cannot_be_gone_without_and_nothing_is_written(self):
+        self.setup_for(claude=False)
+        code, text = self.run_command("--folder", str(self.operator), "--without", "codex")
+        self.assertEqual((code, text), (1, "Facilitator needs one of Claude Code and Codex to go on.\n"))
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+        # nor one that was answered no already
+        code, text = self.run_command("--folder", str(self.operator), "--without", "claude")
+        self.assertEqual((code, text), (1, "Facilitator needs one of Claude Code and Codex to go on.\n"))
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+
+    def test_it_changes_nothing_in_the_operator_folder(self):
+        self.setup_for()
+        before = sorted(str(p.relative_to(self.operator)) for p in self.operator.rglob("*"))
+        self.asked()
+        self.assertEqual(sorted(str(p.relative_to(self.operator)) for p in self.operator.rglob("*")), before)
 
 
 class Leftovers(Scratch):

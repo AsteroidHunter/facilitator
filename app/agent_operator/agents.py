@@ -653,6 +653,24 @@ def _private_write(path, text):
 
 # ---- the sign-in ----------------------------------------------------------------------
 
+# how each sign-in reader's answer begins, which sign_in_state reads to say what state the
+# sign-in is in; the readers build their sentences from these, so the two cannot drift
+CLAUDE_SIGNED_OUT = "Claude Code is not signed in on this machine."
+CLAUDE_OTHER_WAY = "Claude Code is signed in with "
+CLAUDE_UNREAD = "Claude Code's sign-in could not be read"
+CODEX_SIGNED_OUT = "Codex is not signed in on this machine."
+CODEX_API_KEY = "Codex is signed in with an API key"
+CODEX_OTHER_WAY = "Codex is signed in another way"
+CODEX_UNREAD = "Codex's sign-in could not be read"
+# the states: signed in the one way allowed, signed out, signed in with an API key (Codex says
+# so by name), signed in some other way, and not read
+SIGN_IN_STATES = (("ok", None), ("signed-out", (CLAUDE_SIGNED_OUT, CODEX_SIGNED_OUT)),
+                  ("api-key", (CODEX_API_KEY,)), ("other-way", (CLAUDE_OTHER_WAY, CODEX_OTHER_WAY)),
+                  ("unread", (CLAUDE_UNREAD, CODEX_UNREAD)))
+# the words each agent is signed in with, run as Facilitator's own copy of it
+LOGIN_WORDS = {"claude": ("auth", "login"), "codex": ("login",)}
+
+
 def claude_code(entry, folder):
     """Claude Code inside the installed package, or None when it is not there."""
     for platform in platform_names():
@@ -685,23 +703,21 @@ def _ask_sign_in(program, environ, seconds):
                               cwd=os.path.dirname(program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=seconds, start_new_session=True)
     except subprocess.TimeoutExpired:
-        return "Claude Code's sign-in could not be read: it did not answer within %d seconds." % seconds
+        return CLAUDE_UNREAD + ": it did not answer within %d seconds." % seconds
     except OSError as problem:
-        return "Claude Code's sign-in could not be read: it did not start (%s)." % (
-            problem.strerror or type(problem).__name__)
+        return CLAUDE_UNREAD + ": it did not start (%s)." % (problem.strerror or type(problem).__name__)
     try:
         said = json.loads(done.stdout.decode("utf-8", "replace"))
     except ValueError:
         said = None
     if done.returncode == 1 or (isinstance(said, dict) and said.get("loggedIn") is False):
-        return "Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth login."
+        return CLAUDE_SIGNED_OUT + " " + CLAUDE_FIX
     if done.returncode != 0 or not isinstance(said, dict) or said.get("loggedIn") is not True:
-        return "Claude Code's sign-in could not be read: its answer was not one it gives."
+        return CLAUDE_UNREAD + ": its answer was not one it gives."
     method = said.get("authMethod")
     if method != "claude.ai":
-        return ("Claude Code is signed in with %s, not a Claude plan, and Facilitator never uses API keys. "
-                "Sign in with a Claude plan: run claude auth login."
-                % (json.dumps(str(method)[:40]) if method else "no named method"))
+        return ((CLAUDE_OTHER_WAY + "%s, not a Claude plan, and Facilitator never uses API keys. ")
+                % (json.dumps(str(method)[:40]) if method else "no named method")) + CLAUDE_FIX
     return None
 
 
@@ -740,26 +756,37 @@ def _ask_codex_sign_in(program, environ, seconds):
                               cwd=os.path.dirname(program), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=seconds, start_new_session=True)
     except subprocess.TimeoutExpired:
-        return "Codex's sign-in could not be read: it did not answer within %d seconds." % seconds
+        return CODEX_UNREAD + ": it did not answer within %d seconds." % seconds
     except OSError as problem:
-        return "Codex's sign-in could not be read: it did not start (%s)." % (problem.strerror or type(problem).__name__)
+        return CODEX_UNREAD + ": it did not start (%s)." % (problem.strerror or type(problem).__name__)
     lines = [" ".join(line.split()) for raw in (done.stderr, done.stdout)
              for line in raw.decode("utf-8", "replace").splitlines()]
     lines = [line for line in lines if line]
     if done.returncode == 0 and CODEX_SIGNED_IN in lines:
         return None
     if any(line.startswith("API key configured") for line in lines):
-        return ("Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. "
-                "Sign in with ChatGPT: run codex login.")
+        return CODEX_API_KEY + ", not ChatGPT, and Facilitator never uses API keys. " + CODEX_FIX
     said = next((line for line in lines if line.startswith("Logged in using ")
                  and not line.startswith(CODEX_SIGNED_IN)), None)
     if done.returncode == 0 and said is not None:
-        return ("Codex is signed in another way (%s), not with ChatGPT. Sign in with ChatGPT: run codex login."
-                % json.dumps(said[len("Logged in using "):][:40]))
+        return (CODEX_OTHER_WAY + " (%s), not with ChatGPT. " % json.dumps(said[len("Logged in using "):][:40])
+                + CODEX_FIX)
     if "Not logged in" in lines or (done.returncode != 0 and not any(
             line.startswith("Error checking login status") for line in lines)):
-        return "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
-    return "Codex's sign-in could not be read: its answer was not one it gives."
+        return CODEX_SIGNED_OUT + " " + CODEX_FIX
+    return CODEX_UNREAD + ": its answer was not one it gives."
+
+
+def sign_in_state(why):
+    """The state of a sign-in from a reader's answer (read_sign_in or read_codex_sign_in): "ok"
+    when it is None, else "signed-out", "api-key", "other-way" or "unread", by how the answer
+    begins; a sentence none of them begins is "unread", never "ok"."""
+    if why is None:
+        return "ok"
+    for state, openings in SIGN_IN_STATES[1:]:
+        if why.startswith(openings):
+            return state
+    return "unread"
 
 
 # the sign-in refusals' fixes and their place, as a paired server's operator words them for a
