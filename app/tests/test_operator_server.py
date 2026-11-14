@@ -850,22 +850,29 @@ class Operator(unittest.TestCase):
             self.assertFalse((self.folder / name).exists(), name)
         self.assertTrue(json.loads((self.top / "operator.state").read_text())["refused"])
 
-    def test_pairing_again_keeps_the_record_and_drops_the_lanes_keys(self):
+    def test_pairing_again_keeps_the_record_and_the_handoff_docs_and_drops_the_lanes_keys(self):
         held, fresh = self.dir / "held", self.dir / "fresh"
         (held / "lanes").mkdir(parents=True)
         (held / "lanes" / "demo.key").write_text("old\n")
         (held / "agents.json").write_text('{"version": 1, "agents": []}\n')
+        (held / "handoffs" / "demo").mkdir(parents=True)
+        (held / "handoffs" / "demo" / "handoff-20261113-demo-opus-auto-1200.md").write_text("the doc\n")
         fresh.mkdir()
         pair.keep_installed(held, fresh)
         self.assertEqual((fresh / "agents.json").read_text(), '{"version": 1, "agents": []}\n')
         self.assertFalse((fresh / "lanes").exists())
+        self.assertEqual((fresh / "handoffs" / "demo" / "handoff-20261113-demo-opus-auto-1200.md").read_text(),
+                         "the doc\n")
 
-    def test_forgetting_removes_the_lanes_keys(self):
+    def test_forgetting_removes_the_lanes_keys_and_keeps_the_handoff_docs(self):
         self.addCleanup(agent_operator.FORGOTTEN.clear)
         (self.folder / "lanes").mkdir()
         (self.folder / "lanes" / "demo.key").write_text("x\n")
+        (self.folder / "handoffs" / "demo").mkdir(parents=True)
+        (self.folder / "handoffs" / "demo" / "handover.md").write_text("the list\n")
         agent_operator.remove_downloads(self.folder)
         self.assertFalse((self.folder / "lanes").exists())
+        self.assertEqual((self.folder / "handoffs" / "demo" / "handover.md").read_text(), "the list\n")
 
     def test_magic_finds_the_operators_lane_keys(self):
         spec = importlib.util.spec_from_file_location("magic_for_servers", CLONE / ".agents" / "skills" / "facilitator"

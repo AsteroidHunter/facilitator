@@ -33,6 +33,12 @@ offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
 
+A session can be opened, or picked up again, with folders beside its own
+(directories: ACP's additionalDirectories, absolute paths) when the agent
+offers that at initialize (offers_directories): the Claude agent passes them
+to Claude Code as working folders (its --add-dir), and Codex's adapter adds
+them to the writable folders of its workspace-write sandbox.
+
 A prompt can also be sent without waiting for its turn to end (start_prompt),
 which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
@@ -474,6 +480,27 @@ def way_back(capabilities):
     if caps.get("loadSession") is True:
         return "load"
     return None
+
+
+def offers_directories(capabilities):
+    """Whether an agent offers, in the capabilities it gave at initialize,
+    to open a session with folders beside its own
+    (sessionCapabilities.additionalDirectories), which new_session and
+    resume_session send as directories."""
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    offered = caps.get("sessionCapabilities")
+    return isinstance(offered, dict) and isinstance(offered.get("additionalDirectories"), dict)
+
+
+def _directories(directories):
+    """The folders a session is opened with beside its own, as sent
+    (additionalDirectories), or None for none. Raises AcpError for one that
+    is not an absolute path."""
+    if not directories:
+        return None
+    if any(not isinstance(d, str) or not os.path.isabs(d) for d in directories):
+        raise AcpError("a session's added folders must be absolute")
+    return list(directories)
 
 
 def not_found(problem):
@@ -1355,10 +1382,16 @@ class Client:
         self.capabilities = result.get("agentCapabilities") or {}
         return result
 
-    def new_session(self, folder, meta=None):
+    def new_session(self, folder, meta=None, directories=None):
+        """Open a new session in folder, with directories (absolute paths)
+        beside it when given, which only an agent that offers_directories
+        takes."""
         if not isinstance(folder, str) or not os.path.isabs(folder):
             raise AcpError("a session needs an absolute folder")
         params = {"cwd": folder, "mcpServers": []}
+        added = _directories(directories)
+        if added:
+            params["additionalDirectories"] = added
         if meta:
             params["_meta"] = meta
         result = self.request("session/new", params, timeout=120)
@@ -1369,11 +1402,12 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None):
         """Pick up the conversation session_id, which this agent held before its
-        program was ended, in folder: how is "resume" or "load" (way_back). The
-        history a load sends back is read and thrown away. Raises AcpError when
-        the agent will not (it no longer knows the conversation, say)."""
+        program was ended, in folder: how is "resume" or "load" (way_back), with
+        directories beside the folder as for new_session. The history a load
+        sends back is read and thrown away. Raises AcpError when the agent will
+        not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1381,6 +1415,9 @@ class Client:
         if not isinstance(session_id, str) or not session_id:
             raise AcpError("there is no recorded conversation to pick up")
         params = {"sessionId": session_id, "cwd": folder, "mcpServers": []}
+        added = _directories(directories)
+        if added:
+            params["additionalDirectories"] = added
         if meta:
             params["_meta"] = meta
         self.session_id = session_id
