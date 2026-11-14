@@ -638,9 +638,10 @@ interface SpeechReply {
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
 // around the microphone, whether the browser will ask the person before it opens
-// the microphone ("prompt", "granted", "denied", or null where it cannot say), and
-// the step that shows the record button from the moment it listens until the
-// microphone closes
+// the microphone ("prompt", "granted", "denied", or null where it cannot say), the
+// step that shows the record button from the moment it listens until the
+// microphone closes, and the step told a listening is open, from its start until
+// its words have landed and the faint words have gone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
@@ -653,6 +654,7 @@ interface DictationSessionOptions {
   beforeMic?(): void;
   afterMic?(): void;
   recording?(target: DictationTarget, on: boolean): void;
+  listens?(on: boolean): void;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -719,8 +721,9 @@ interface DictationAudio {
 // when a hold on it may listen now (the phone's), the page's own step while a finger
 // holds a reply box (on as the hold starts, off once its press is over), the button
 // that is the record button while a reply box listens, the card on screen where a
-// reply box is, where a line for a reply box goes, and the page's own steps around the
-// microphone
+// reply box is, where a line for a reply box goes, the page's own steps around the
+// microphone, and the page's own step while a listening is open (on as it starts, off
+// once its words have landed and the faint words have gone)
 interface DictationPage {
   platform: DictationPlatform;
   focusedBox(): DictationTarget | null;
@@ -733,6 +736,7 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  listens?(on: boolean): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
