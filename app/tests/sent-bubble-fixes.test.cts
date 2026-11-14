@@ -302,7 +302,7 @@ test("a band coming down under the bubbles never pulls the answer's scroll: its 
 });
 
 // a sent bubble opened, the answer scrolled to its very end under it, and the bubble
-// cut back again (the owner's recording, 14 November): the cut is run by openAnswered
+// cut back again (seen on a recording): the cut is run by openAnswered
 // itself, frame by frame as the sheet's transition would draw it, and the band is
 // written on each frame as the page's watch writes it. the scroller is pulled back to
 // its end on each write, as the browser pulls a scroll its content no longer reaches.

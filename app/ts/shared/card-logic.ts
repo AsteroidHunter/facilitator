@@ -2681,7 +2681,7 @@ function tikTravelAt(travel: TicketTravel, t: number){
 // while a press redraws the board (tens of milliseconds on a full one) the screen
 // keeps moving, but a read of the sheet's place inside the press gives where it
 // stood when the press began: a new slide from that read pulled the list back by
-// however far it had gone meanwhile, then set off again from a standstill
+// however far it had gone meanwhile, then set off again from a standstill.
 // the travel is worked out from its own record instead, on
 // the clock the slides run on, and drawn on as one slide from now. a press the
 // same way adds its sections on top of the motion in flight, so the list only
@@ -7589,7 +7589,7 @@ function sentBand(el: Partial<CardParts>, band: number){
 // a bubble the reader cuts back is the one exception. held, its room stood
 // under a reader at the end of the answer for good: a tall blank gap between
 // the answer's last line and the bubble, until the reader scrolled up off it
-// (the owner's recording, 14 November). so while a sent bubble is cut back
+// (seen on a recording). so while a sent bubble is cut back
 // (answCut, openAnswered) nothing is held: the band follows the bubble's top
 // edge on every frame, the browser pulls the scroll back to the shortened end
 // as it goes, and the answer comes down with the bubble, its last line resting

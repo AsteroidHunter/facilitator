@@ -2,8 +2,8 @@
 // words for it (card-logic.js: agentTypingOn, sentTyping, and the seat syncSent
 // puts each new bubble in): on the Mac board and on the phone alike, a turning
 // symbol, a word of Facilitator's own and an ellipsis, as "✻ Drafting …".
-// Pinned the way the reference app pins its own typing dots (paratrooper's
-// pwa/tests/dots.test.ts): against a stand-in of the few node calls the module
+// Pinned the way the reference app pins its own typing dots (in a unit
+// test of their own): against a stand-in of the few node calls the module
 // makes, with the order of the seat's children as what is checked, so no
 // browser is needed. The device bug that reference was written for: a message
 // sent while the dots showed was added past them and landed below them. Here
