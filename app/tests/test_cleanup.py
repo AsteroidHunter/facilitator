@@ -34,6 +34,12 @@ when a test answers its questions.
   last      the Python copy goes after everything else
   here      a cloned folder, or a board folder anywhere but the app's own
             Library folder, is refused with one line and nothing changes
+  again     a kept board loses the app's setup mark, so an app downloaded
+            again sets up the command and the links again; a removal that
+            fails after data/.venv is gone names a line that runs cleanup
+            again on the Python copy, with no python3 on PATH
+  updates   the update Squirrel.Mac downloaded for the app's ID goes, and
+            Facilitator Uno's own folder stays
 
     python3 -m unittest tests/test_cleanup.py
 """
@@ -43,6 +49,7 @@ import http.server
 import json
 import os
 import pty
+import re
 import shlex
 import shutil
 import socket
@@ -58,6 +65,12 @@ sys.path.insert(0, str(APP))
 import shell_integration  # noqa: E402
 
 CARDS = [{"id": "m1", "title": "first"}, {"id": "m2", "title": "second"}]
+# the release build's app ID (desktop/electron/ts/scripts/kinds.mts) and Squirrel.Mac's
+# folder for it, and Facilitator Uno's
+RELEASE_ID = "com.theonetrueakash.facilitator"
+UPDATES = RELEASE_ID + ".ShipIt"
+UNO_UPDATES = RELEASE_ID + ".uno.ShipIt"
+SETUP_MARK = ".facilitator-app-setup.json"
 BLOCK = shell_integration.block(b"\n")
 SCRATCH = os.environ.get("FACILITATOR_TEST_SCRATCH") or None
 # the two questions, as uninstall asks them
@@ -206,6 +219,7 @@ class Fixture:
         (agents / "node_modules" / ".bin" / "claude").symlink_to("../cli.js")
         (data / "operator" / "mac.json").write_text(json.dumps({"board": f"http://127.0.0.1:{self.port}"}))
         (data / "desktop-app.json").write_text(json.dumps({"engine": "electron", "bundle": str(self.apps / "Facilitator.app")}))
+        (data / SETUP_MARK).write_text(json.dumps({"version": 1, "at": "2026-11-13T10:00:00Z"}))
         # the Python copy beside the board folder, and the app's own files
         (self.python / "bin").mkdir(parents=True)
         (self.python / "bin" / "python3.14").write_text("#!/bin/sh\n")
@@ -270,6 +284,13 @@ class Fixture:
     def make_others(self):
         for folder in (self.uno / "board" / "data", self.clone / "data", self.clone / "app"):
             folder.mkdir(parents=True)
+        # an update Squirrel.Mac downloaded for the app, and one for Facilitator Uno
+        self.caches = self.home / "Library" / "Caches"
+        for name in (UPDATES, UNO_UPDATES):
+            update = self.caches / name / "update.Ab12Cd" / "Facilitator.app" / "Contents"
+            update.mkdir(parents=True)
+            (update / "Info.plist").write_text("<plist/>")
+            (self.caches / name / "ShipItState.plist").write_text("<plist/>")
         (self.uno / "board" / "data" / "state.json").write_text(json.dumps({"boxes": CARDS}))
         (self.uno / "python").mkdir()
         (self.uno / "python" / "python.json").write_text("{}")
@@ -286,7 +307,7 @@ class Fixture:
     def outside(self):
         """Everything of the fixture that cleanup must never change."""
         return {"uno": tree(self.uno), "clone": tree(self.clone), "apps": tree(self.apps),
-                "trash": tree(self.home / ".Trash")}
+                "trash": tree(self.home / ".Trash"), "uno updates": tree(self.caches / UNO_UPDATES)}
 
     def check_contained(self, test):
         """HOME and every folder the command can reach are in the scratch folder."""
@@ -352,7 +373,7 @@ class CleanupTest(unittest.TestCase):
         """data/ as cleanup should leave it on a keep: all but .venv, the app's
         record and the two records shell_integration takes out with what they
         name."""
-        gone = (".venv", "desktop-app.json", ".facilitator-skills.json", ".facilitator-statusline.json")
+        gone = (".venv", "desktop-app.json", ".facilitator-skills.json", ".facilitator-statusline.json", SETUP_MARK)
         return {k: v for k, v in tree(self.f.data).items() if k.split(os.sep)[0] not in gone}
 
     def test_refused_while_a_downloaded_app_is_outside_the_trash(self):
@@ -631,6 +652,72 @@ class CleanupTest(unittest.TestCase):
         # the same record with nothing running is a stale one, and cleanup goes on
         done = f.run(self, "--keep-data")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_kept_board_loses_the_setup_mark_so_an_app_downloaded_again_sets_up_again(self):
+        f = self.f
+        kept = self.kept_data()
+        done = f.run(self, answers="\n")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(os.path.lexists(f.data / SETUP_MARK))
+        # what made the command and the links is gone with them, and the cards stay
+        self.assertFalse(os.path.lexists(f.home / ".local/share/facilitator/bin/facilitator"))
+        self.assertEqual(tree(f.data), kept)
+        self.assertEqual(json.loads((f.data / "state.json").read_text()), {"boxes": CARDS})
+        # the mark is what the app reads to skip its setup (board-folder.ts, SETUP_MARKER)
+        board_folder = (APP.parent / "desktop" / "electron" / "ts" / "board-folder.ts").read_text()
+        self.assertIn(f'const SETUP_MARKER = path.join("data", "{SETUP_MARK}");', board_folder)
+
+    def test_the_update_the_app_downloaded_goes_and_facilitator_unos_stays(self):
+        kinds = (APP.parent / "desktop" / "electron" / "ts" / "scripts" / "kinds.mts").read_text()
+        self.assertEqual(re.search(r'release: \{[^}]*appId: "([^"]+)"', kinds).group(1), RELEASE_ID)
+        for args, answers in ((("--keep-data",), None), (("--delete-data",), "y\n")):
+            f = Fixture()
+            self.addCleanup(f.clean)
+            outside = f.outside()
+            done = f.run(self, *args, answers=answers)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertFalse(os.path.lexists(f.caches / UPDATES), args)
+            self.assertIn(f"Removed the update the Facilitator app downloaded, in {f.caches / UPDATES}.", done.stdout)
+            self.assertEqual(f.outside(), outside)
+        # none downloaded: nothing said
+        f = self.f
+        shutil.rmtree(f.caches / UPDATES)
+        done = f.run(self, "--keep-data")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("downloaded", done.stdout)
+
+    def test_a_removal_that_fails_after_the_venv_is_gone_names_a_line_that_runs_with_no_python3(self):
+        f = self.f
+        stuck = f.board / ".agents" / "skills" / "facilitator"
+        stuck.chmod(0o555)   # its files cannot be removed
+        done = f.run(self, "--keep-data")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("Removed the board's Python.", done.stdout)
+        self.assertFalse(os.path.lexists(f.data / ".venv"))
+        self.assertTrue((f.board / "app" / "facilitator").is_file(), "the program went before the failed removal")
+        said = done.stderr.strip().splitlines()
+        self.assertEqual(said[0], "⚠ Could not remove .agents: Permission denied.")
+        lead = "  Fix that, then run cleanup again: "
+        self.assertTrue(said[1].startswith(lead), said)
+        line = shlex.split(said[1][len(lead):])
+        self.assertEqual(line, [str(f.python / "bin" / "python3"), str(f.board / "app" / "facilitator"), "cleanup"])
+        # the line, with the cause fixed, on a Mac with no python3 on PATH: the Python copy
+        # runs the program it names (a real Python stands in for the copy's)
+        stuck.chmod(0o755)
+        (f.python / "bin" / "python3").unlink()
+        (f.python / "bin" / "python3").symlink_to(sys.executable)
+        empty = f.dir / "Empty Bin"
+        empty.mkdir()
+        env = {**f.env, "PATH": str(empty)}
+        f.check_contained(self)
+        again = subprocess.run([line[0], "-I", "-B", "-c", DRIVER, str(f.board), str(f.apps), *line[2:]],
+                               capture_output=True, text=True, env=env, cwd=str(f.dir), stdin=subprocess.DEVNULL,
+                               timeout=120)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("Cleanup finished.", again.stdout)
+        self.assertEqual(sorted(os.listdir(f.board)), ["data"])
+        self.assertFalse(os.path.lexists(f.python))
+        self.assertEqual(json.loads((f.data / "state.json").read_text()), {"boxes": CARDS})
 
 
 class UninstallBesideAppTest(unittest.TestCase):

@@ -3982,8 +3982,10 @@ def bridge_note(port):
     return None
 
 
-# the next step a removal that failed names. cleanup names its own launcher by its
-# path, since by then it may have taken the facilitator command's link away
+# the next step a removal that failed names. cleanup names the copy of the app's
+# Python and its own program by their paths, since by then it may have taken the
+# facilitator command's link and data/.venv away, and the launcher needs one of them
+# or a python3 on PATH, which a Mac without Apple's developer tools does not have
 REMOVE_AGAIN = "Fix that, then run uninstall again."
 
 
@@ -4344,20 +4346,36 @@ def cmd_uninstall(args):
 # uninstall's own questions and functions, restricted to what the drag leaves. It works
 # only on the folder it runs from, found from its own path and checked to be the
 # downloaded app's own, so a cloned folder, another account's or another app's folder
-# (Facilitator Uno's) is never touched; and it refuses while a downloaded app is still
-# outside the Trash, since then nothing was dragged.
+# (Facilitator Uno's) is never touched; outside it, only the updater's own folder for
+# the downloaded app's ID (UPDATER_CACHE) goes. And it refuses while a downloaded app
+# is still outside the Trash, since then nothing was dragged.
 TRASHES = (".Trash", ".Trashes")
 # beside the board folder: the copy of the app's Python, the one data/.venv is made
 # from; keep in step with pythonCopyOf in desktop/electron/ts/pure/board-folder.ts
 PYTHON_COPY = "python"
 PYTHON_STAGING = (".python-new", ".python-old")   # a copy of it the app left half way
+# in data/: the mark that the app's setup has run, which the app writes and reads
+# (desktop/electron/ts/board-folder.ts, SETUP_MARKER). cleanup takes it away even when
+# the data is kept, so an app downloaded again sets up the facilitator command, the
+# PATH lines and the skill links again, which cleanup removed
+APP_SETUP_MARKER = ".facilitator-app-setup.json"
+# Squirrel.Mac's own folder for the downloaded app's ID, where Electron's updater keeps
+# the update it downloaded until the app next starts, and ShipIt its state and logs:
+# <home>/Library/Caches/<app ID>.ShipIt. The ID is the release build's (keep in step
+# with KINDS.release in desktop/electron/ts/scripts/kinds.mts); Facilitator Uno's ID
+# names another folder, which is never touched
+RELEASE_APP_ID = "com.theonetrueakash.facilitator"
+UPDATER_CACHE = Path.home() / "Library" / "Caches" / (RELEASE_APP_ID + ".ShipIt")
+# DRAFT-WORDS: "the board's program and its Python, and an update the app
+# downloaded" in the first paragraph
 CLEANUP_HELP = """usage: facilitator cleanup [--keep-data | --delete-data]
 
 For the Facilitator app you downloaded, once you have dragged it to the Trash.
 Removes what the app leaves behind in
   ~/Library/Application Support/Facilitator
 and in your home folder: the facilitator command and its PATH lines in your
-shell profile, the agent skill links, and the board's program and its Python.
+shell profile, the agent skill links, the board's program and its Python, and
+an update the app downloaded.
 It does not run while a Facilitator app is still outside the Trash, or while
 Facilitator is open.
 
@@ -4424,11 +4442,12 @@ def remove_app_files(library):
 
 def remove_program_copy():
     """The board's program the app copied into this folder: every entry at its
-    top but data/, the launcher and the program itself last. A link is
-    unlinked, never followed."""
-    last = ("app", "facilitator", "facilitator-command")
+    top but data/, the launchers next and the program itself (app/) last, since
+    the line that runs cleanup again after a failed removal runs app/facilitator.
+    A link is unlinked, never followed."""
+    last = ("facilitator", "facilitator-command", "app")
     removed = False
-    for path in sorted(CLONE.iterdir(), key=lambda p: (p.name in last, p.name)):
+    for path in sorted(CLONE.iterdir(), key=lambda p: (last.index(p.name) if p.name in last else -1, p.name)):
         if path.name != "data":
             removed = remove_path(path) or removed
     if removed:
@@ -4474,9 +4493,10 @@ def cmd_cleanup(args):
     the command link and the PATH block, each only when it is this board's own;
     the install record's artifacts; the data only after "Are you sure?", and
     the app's own files with it while no Facilitator app is installed; the
-    app's record and data/.venv; the program copy; then say how to take
-    Facilitator out of Login Items, and remove the Python copy last, since this
-    command may be running on it."""
+    app's record and its setup mark, so an app downloaded again sets up again;
+    the update the app downloaded (UPDATER_CACHE); data/.venv; the program
+    copy; then say how to take Facilitator out of Login Items, and remove the
+    Python copy last, since this command may be running on it."""
     global REMOVE_AGAIN
     words = args[1:]
     if any(w in ("-h", "--help") for w in words):
@@ -4514,8 +4534,10 @@ def cmd_cleanup(args):
     print()
     # loaded before the program copy, which holds it, goes
     import shell_integration
+    # DRAFT-WORDS: the line after a removal that failed
     REMOVE_AGAIN = ("Fix that, then run cleanup again: "
-                    + shlex.quote(str(CLONE / "facilitator-command")) + " cleanup")
+                    + shlex.quote(str(library / PYTHON_COPY / "bin" / "python3")) + " "
+                    + shlex.quote(str(HERE / "facilitator")) + " cleanup")
     remove_shell_integration(shell_integration)
     # only what a record names: in the app's board folder the rest is the app's, not
     # an install's, and data/.venv goes below whatever the record says
@@ -4532,6 +4554,11 @@ def cmd_cleanup(args):
     if keep and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
+    if keep:
+        remove_path(DATA / APP_SETUP_MARKER)
+    if remove_path(UPDATER_CACHE):
+        # DRAFT-WORDS
+        ok(f"Removed the update the Facilitator app downloaded, in {UPDATER_CACHE}.")
     if remove_path(VENV):
         ok("Removed the board's Python.")
     remove_program_copy()
