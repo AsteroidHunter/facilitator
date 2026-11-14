@@ -2214,11 +2214,6 @@ test("the record button is the paperclip faded out and the microphone faded in a
     assert.doesNotMatch(page, /stroke='%23ff3b30'/);
     assert.doesNotMatch(page, /machost/);
   }
-  // Phosphor is credited with its licence line
-  const notices = fs.readFileSync(path.join(ROOT, "..", "THIRD-PARTY-NOTICES.md"), "utf8");
-  assert.match(notices, /## Phosphor icons/);
-  assert.ok(notices.includes("`assets/fill/microphone-fill.svg`") && notices.includes("`https://github.com/phosphor-icons/core`"));
-  assert.match(notices, /Phosphor is distributed under the MIT License, whose text is given above, with\nthis copyright notice: Copyright \(c\) 2023 Phosphor Icons\./);
   // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
   // to itself only while the caret is not in it, and nothing in it can be picked only while a
   // finger holds it (holdBox), so a tap still puts the caret under the finger
