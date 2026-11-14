@@ -599,12 +599,17 @@
 /* a message the reader sent with words speech to text put in the box still in
    it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
    small microphone before its first word the same way, at the robot's size,
-   room, drop, ink and line weight, a line icon in the same 24 unit box. a message spoken on
-   a voice call (via=voice) carries neither, and an agent's wears the robot */
+   room, drop and ink. it is the record button's microphone (index.html,
+   m.html), Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md), one solid
+   shape in the robot's ink, still and with no red, drawn from its own bounds
+   (its 160 by 232 of the 256 it is drawn in) as tall as the line microphone it
+   took over from stood in the box, 20.6 of 24, and centred as that one was. a
+   message spoken on a voice call (via=voice) carries neither, and an agent's
+   wears the robot */
 .answmsg.dictated > :first-child::before{
   content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
   margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695A' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/%3E%3Cpath d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/%3E%3Cpath d='M12 17.8v3.4'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 59.2% 85.83%;
   pointer-events:none;
 }
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
