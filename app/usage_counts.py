@@ -609,7 +609,9 @@ def checked(properties) -> bool:
         return False
     for name, value in properties.items():
         if name in DAILY_FIELDS:
-            ok = type(value) is int and value >= 0
+            # days_since_install alone may be below zero: a day the agents
+            # spent tokens on before the transcript's first row
+            ok = type(value) is int and (value >= 0 or name == "days_since_install")
         elif name in FLAG_PROPERTIES:
             ok = type(value) is bool
         elif name in TEXT_PROPERTIES:

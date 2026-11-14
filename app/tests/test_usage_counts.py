@@ -1662,6 +1662,17 @@ class Tokens(TokenBoard):
         self.assertEqual(spent["tokens_board"] + spent["tokens_off_board"] + spent["tokens_board_unknown"],
                          spent["tokens_claude"] + spent["tokens_codex"], "the shares do not split the same tokens")
 
+    def test_a_day_before_the_boards_first_day_still_goes_with_its_days_since_install_below_zero(self):
+        # the first day is the transcript's first stamped row, which can come
+        # after a day the agents spent tokens on: that day goes as it always
+        # did, and the check before each send does not hold it back
+        self.first_day = AFTER.isoformat()
+        self.after_day()
+        self.assertTrue(self.sender().look())
+        [day] = self.sent("daily_usage")
+        self.assertEqual(day["properties"]["days_since_install"], -1)
+        self.assertNotIn(("usage", {"outcome": "unchecked", "day": DAY.isoformat()}), self.lines)
+
     def test_a_day_of_tokens_alone_is_sent_with_zeros_for_the_board_and_a_day_of_neither_is_not(self):
         self.assertEqual(set(uc.NOT_USED), set(EXPECTED))
         self.log(self.projects / "solo.jsonl", [claude_line("m4", AFTER, [3, 0, 60, 7])])
