@@ -860,7 +860,7 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     setAttribute: (n: string, v: string) => { content.attrs[n] = v; }, removeAttribute: (n: string) => { delete content.attrs[n]; },
     blur() { context.document.activeElement = null; } };
   const context: any = vm.createContext({
-    els: { a1: first, a2: second }, pickPhase: "", HTMLTextAreaElement: TextArea,
+    els: { a1: first, a2: second }, pickPhase: "", HTMLTextAreaElement: TextArea, macHost: null,
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
@@ -905,6 +905,64 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
   assert.equal(content.attrs.contenteditable, "true");
   page.note({ box: "a1", ta: first.ta as any }, DRAFTS.busy);
   assert.deepEqual(toasts, [DRAFTS.busy]);
+});
+
+test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's holds: the paperclip with the mouse, no reply box hold, the Mac's Settings line", async () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("let stillBox");
+  const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("Dictation.wire("));
+  const field: any = { closest: () => field }, clip = {}, other = {}, ta = { selectionStart: 0, selectionEnd: 0 };
+  const card: any = { ta, clip, bottombar: { contains: () => true }, titleEl: { isContentEditable: false } };
+  let focused: any = null, kb = false;
+  const context: any = vm.createContext({
+    els: { a1: card }, pickPhase: "", macHost: {},
+    document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
+    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {},
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
+  assert.equal(page.platform, "phone");
+  assert.deepEqual(seen(page.clipBox!(clip as any)), ["a1", ta], "the paperclip is held, as the Mac's is");
+  assert.equal(page.clipBox!(other as any), null, "nothing else is");
+  card.titleEl.isContentEditable = true;
+  assert.equal(page.clipBox!(clip as any), null, "not while the card's name is being typed");
+  card.titleEl.isContentEditable = false;
+  context.pickPhase = "closing";
+  assert.equal(page.clipBox!(clip as any), null, "not while the last picker is taken down");
+  context.pickPhase = "";
+  assert.equal(page.pressBox, undefined, "the reply box is not held: a mouse could not hold it");
+  assert.equal(page.holdBox, undefined);
+  focused = ta;
+  assert.deepEqual(seen(page.focusedBox()), ["a1", ta], "the space bar, with the caret in the box");
+  kb = true;
+  assert.equal(page.focusedBox(), null);
+  // the red dot fade stays, as on the Mac page
+  assert.equal(page.recordButton!({ box: "a1", ta: ta as any }), clip);
+  // wired, a mouse held on the paperclip listens and a finger held on the box does not
+  focused = null;
+  kb = false;
+  const run = fakePage({ page });
+  card.clip = run.clip;
+  run.wiring.setOn(true);
+  run.doc.fire("pointerdown", { ...touch(), target: run.field });
+  run.clock.advance(1000);
+  run.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(run.board.asked, [], "a finger on the reply box is not a hold here");
+  run.doc.fire("pointerdown", { ...point({ pointerType: "mouse" }), target: run.clip });
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(run.board.urls(), ["/speech/start?box=a1"], "the paperclip held with the mouse listens");
+  assert.ok(run.clip.classList.contains("rec"), "and wears the red dot");
+  // the Settings line is the Mac page's own words
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const macLine = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  assert.ok(mac.includes('<small class="sethelp">' + macLine + "</small>"));
+  assert.ok(phone.includes('if (macHost) document.querySelector(".setspeech .sethelp").textContent =\n  "' + macLine + '";'));
 });
 
 // ---- the order of the posts ------------------------------------------------------

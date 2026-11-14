@@ -5842,7 +5842,9 @@ function keyBytes(b64url: string){
 // the reply box and the space bar do exactly what they did before. a hold switches the
 // phone's sound to record as well as play, and every end of it puts the sound back to
 // playback, the setting the box sounds play through in silent mode. a line it has for
-// the person goes in the page's one-line toast (toastNote)
+// the person goes in the page's one-line toast (toastNote). in the Mac's window (macHost)
+// the Mac's holds stay instead: the paperclip held with the mouse and the space bar, and
+// the Settings line that names them is the Mac page's own
 let stillBox: { el: HTMLElement; was: string | null } | null = null;
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
@@ -5853,10 +5855,21 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
     return null;
   },
+  // the Mac's own window shows this page when it is narrow (macHost), and there the Mac's
+  // holds stay as they were: the paperclip held with the mouse, and no hold on the reply
+  // box, which only a finger can make. the paperclip's own press rules hold: a press that
+  // comes while the last picker is still being taken down, or while the card's name is
+  // being typed, stays as it is
+  clipBox: macHost ? clip => {
+    if (pickPhase === "closing") return null;
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  } : undefined,
   // a finger on a card's reply box, the field itself and not the send square beside it,
   // while the keyboard is down and the caret is not in the box. while the card's name
   // is being typed the box is left as it is
-  pressBox: at => {
+  pressBox: macHost ? undefined : at => {
     if (document.body.classList.contains("kb")) return null;
     const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
     if (!field) return null;
@@ -5872,7 +5885,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // be picked while it cannot (body.speechon, in the css), has neither. once the press
   // is over the field is as it was, and a caret the phone put in it all the same is
   // taken out, so the keyboard does not come up
-  holdBox: (to, on) => {
+  holdBox: macHost ? undefined : (to, on) => {
     if (on){
       const field = ComposeFormat.fieldOf(to.ta), el = field ? field.focusEl() : to.ta;
       if (el instanceof HTMLTextAreaElement){
@@ -5905,6 +5918,8 @@ function speechWatch(data: PhoneState){
 // never sees (Dictation.settings in dictation.js). Read from the board when the page
 // starts and again when its section is opened; a key added or taken away arms or
 // disarms the holds at the board's next reading, which is asked for at once
+if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
+  "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
 {
   const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
