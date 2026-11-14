@@ -103,9 +103,22 @@ class Shape(unittest.TestCase):
         self.assertTrue(props["lines"].startswith("…x"))
         self.assertTrue(props["lines"].endswith("y" * 3000))
 
-    def test_fields_that_are_not_text_are_empty(self):
+    def test_fields_that_are_not_text_are_empty_and_an_empty_error_or_lines_is_left_out(self):
         props = uc.report_properties({"step": 5, "reason": None, "error": ["a"], "lines": {"a": 1}}, "v", "m", SHAPE)
-        self.assertEqual([props[k] for k in ("step", "reason", "error", "lines")], ["", "", "", ""])
+        self.assertEqual(props, {"step": "", "reason": "", "facilitator_version": "v", "macos_version": "m"})
+
+    def test_an_error_that_is_the_reason_again_is_left_out_and_so_are_no_lines(self):
+        def built(**fields):
+            return uc.report_properties(fields, "v", "m", SHAPE)
+
+        # the same text once cleaned, whatever the cuts do to each
+        same = built(step="s", reason="Same words.\r\n", error="Same words.", lines="a")
+        self.assertEqual(list(same), ["step", "reason", "lines", "facilitator_version", "macos_version"])
+        long = built(step="s", reason="r" * 1500, error="r" * 1500)
+        self.assertEqual(list(long), ["step", "reason", "facilitator_version", "macos_version"])
+        # a different error stays, in its place; lines that clean to nothing are none
+        other = built(step="s", reason="seen", error="raw", lines=["", "  \t"])
+        self.assertEqual(list(other), ["step", "reason", "error", "facilitator_version", "macos_version"])
 
 
 class Preview(Report):

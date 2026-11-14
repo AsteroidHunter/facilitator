@@ -59,19 +59,21 @@ function reportLines(value: unknown, shape: ReportShape = SHAPE): string {
 }
 
 // the report's own properties, in the shape's order: exactly what the person is shown before
-// it goes
+// it goes. the error is left out when it is the same text as the reason, and the lines when
+// there are none, as the board's builder leaves them out
 function reportProperties(fields: ReportFields, version: string, macos: string, shape: ReportShape = SHAPE): ReportProperties {
   const f: ReportFields = fields && typeof fields === "object" && !Array.isArray(fields) ? fields : {};
-  const out: ReportProperties = {
+  const reason = reportText(f.reason), error = reportText(f.error), lines = reportLines(f.lines, shape);
+  const out: Record<string, string> = {
     step: head(reportText(f.step), shape.most.step),
-    reason: head(reportText(f.reason), shape.most.reason),
-    error: head(reportText(f.error), shape.most.error),
-    lines: reportLines(f.lines, shape),
-    facilitator_version: String(version),
-    macos_version: String(macos),
+    reason: head(reason, shape.most.reason),
   };
+  if (error !== reason) out.error = head(error, shape.most.error);
+  if (lines) out.lines = lines;
+  out.facilitator_version = String(version);
+  out.macos_version = String(macos);
   const ordered: Record<string, string> = {};
-  for (const key of shape.properties) ordered[key] = out[key as keyof ReportProperties];
+  for (const key of shape.properties) if (key in out) ordered[key] = out[key];
   return ordered as unknown as ReportProperties;
 }
 

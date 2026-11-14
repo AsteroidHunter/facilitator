@@ -550,8 +550,9 @@ def feedback_payload(install_id: str, message: str, version: str, person: dict) 
 # The app builds the same event in TypeScript (desktop/electron/ts/pure/
 # failure-report.ts) from the same file's values, and a test holds both to it,
 # so two reports of the same failure read the same in PostHog. A report holds
-# what the person saw (reason), the raw error, the last lines of the step's
-# output when there are any, the version and the macOS version; never a name,
+# what the person saw (reason), the raw error (unless it is the same words),
+# the last lines of the step's output when there are any, the version and the
+# macOS version; never a name,
 # an email, a card's words or the install id in a log line. The raw lines can
 # hold folder names, which is why the person sees the whole report first.
 REPORT_FILE = Path(__file__).resolve().with_name("failure-report.json")
@@ -610,13 +611,20 @@ def report_properties(fields: dict, version: str, macos: str, shape: dict) -> di
     """The report's own properties, in the shape's order: step, reason and
     error cut at their ends past their most characters, lines kept from their
     end, then the version and the macOS version. Exactly what the person is
-    shown before it goes."""
+    shown before it goes. The error is left out when it is the same text as
+    the reason, and the lines when there are none, so nothing is said twice or
+    said empty; the app's builder does the same (pure/failure-report.ts)."""
     fields = fields if isinstance(fields, dict) else {}
-    out = {key: _report_head(_report_text(fields.get(key)), shape["most"][key]) for key in ("step", "reason", "error")}
-    out["lines"] = report_lines(fields.get("lines"), shape)
+    texts = {key: _report_text(fields.get(key)) for key in ("step", "reason", "error")}
+    out = {key: _report_head(texts[key], shape["most"][key]) for key in texts}
+    if texts["error"] == texts["reason"]:
+        del out["error"]
+    lines = report_lines(fields.get("lines"), shape)
+    if lines:
+        out["lines"] = lines
     out["facilitator_version"] = str(version)
     out["macos_version"] = str(macos)
-    return {key: out[key] for key in shape["properties"]}
+    return {key: out[key] for key in shape["properties"] if key in out}
 
 
 def report_payload(install_id: str, properties: dict, shape: dict) -> dict:

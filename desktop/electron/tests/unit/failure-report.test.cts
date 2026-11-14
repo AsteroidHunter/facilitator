@@ -55,6 +55,16 @@ test("the preview is the properties exactly as they go, in the shape's order", a
                                 properties: { $process_person_profile: false, $geoip_disable: true, ...shown } });
 });
 
+test("the error is left out when it is the reason again, and the lines when there are none", () => {
+  const keys = (fields: ReportFields) => Object.keys(shape.reportProperties(fields, "v0.4.98", "26.5"));
+  assert.deepEqual(keys({ step: "s", reason: "Same words.\r\n", error: "Same words.", lines: "a" }),
+                   ["step", "reason", "lines", "facilitator_version", "macos_version"]);
+  assert.deepEqual(keys({ step: "s", reason: "seen", error: "raw", lines: ["", "  \t"] }),
+                   ["step", "reason", "error", "facilitator_version", "macos_version"]);
+  assert.deepEqual(keys({ step: "s", reason: "r".repeat(1500), error: "r".repeat(1500) }),
+                   ["step", "reason", "facilitator_version", "macos_version"]);
+});
+
 test("the install id is the board's when its file holds one, and one for the report alone otherwise", async () => {
   bodies = [];
   status = 200;
@@ -142,6 +152,10 @@ test("the app builds every report exactly as the board does", () => {
     { step: "osc \x1b]8;;https://x.example\x07link\x1b]8;;\x07 end", lines: ["🙂".repeat(5000)] },
     { step: 5, reason: null, error: ["a"], lines: { a: 1 } },
     {},
+    // the error that is the reason again, once cleaned or before the cuts, and lines that clean to nothing
+    { step: "s", reason: "Same words.\r\n", error: "Same words.", lines: "a" },
+    { step: "s", reason: "r".repeat(1500), error: "r".repeat(1500) },
+    { step: "s", reason: "seen", error: "raw", lines: ["", "  \t"] },
   ];
   const script = [
     "import json, sys",

@@ -300,11 +300,12 @@ interface ReportFields {
   error?: unknown;
   lines?: unknown;
 }
+// error is left out when it is the reason's own text, and lines when there are none
 interface ReportProperties {
   step: string;
   reason: string;
-  error: string;
-  lines: string;
+  error?: string;
+  lines?: string;
   facilitator_version: string;
   macos_version: string;
 }
