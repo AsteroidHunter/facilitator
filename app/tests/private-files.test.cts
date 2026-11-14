@@ -1,5 +1,5 @@
 // What the board writes about the person's work (state, transcript, logs, the
-// push key, settings, token counts, uploads) can be read by the person's Mac
+// push key, settings, token counts, active minutes, uploads) can be read by the person's Mac
 // account alone, whatever the account's umask. A board that earlier left such
 // files readable by other accounts is tightened when it starts, and nothing
 // that is not the board's own is touched.
@@ -39,7 +39,7 @@ after(async () => {
 });
 
 async function board() {
-  const b = await startBoard({ extra: ["tokens.py"], env: { HOME: home, TZ: "UTC" } });
+  const b = await startBoard({ extra: ["tokens.py", "usage_counts.py", "agent_names.py"], env: { HOME: home, TZ: "UTC" } });
   boards.push(b);
   return b;
 }
@@ -50,6 +50,7 @@ async function exercise(b: BoardFixture) {
   assert.equal((await b.call("GET", "/push/key")).status, 200);
   assert.equal((await b.call("POST", "/settings", JSON.stringify({ bgcolor: "#336699" }))).status, 200);
   assert.equal((await b.call("GET", "/tokens/daily?days=3")).status, 200);
+  assert.equal((await b.call("POST", "/active?age=0")).status, 200);
   const deadline = Date.now() + 5000;
   while (!fs.existsSync(path.join(b.data, "transcript.jsonl")) && Date.now() < deadline)
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -62,10 +63,10 @@ const octal: (file: string) => string = file => `${path.basename(file)} is ${mod
 test("every file a fresh board writes is readable by this account alone", async () => {
   const b = await board();
   await exercise(b);
-  const written = ["state.json", "transcript.jsonl", "settings.json", "vapid-key.pem", "tokens-cache.json", "server.lock"]
+  const written = ["state.json", "transcript.jsonl", "settings.json", "vapid-key.pem", "tokens-cache.json", "usage-active.json", "server.lock"]
     .map(name => path.join(b.data, name));
   written.push(...logsOf(b, /^server-\d{8}(\.\d+)?\.log$/));
-  assert.ok(written.length >= 7, "the server's log file is among them");
+  assert.ok(written.length >= 8, "the server's log file is among them");
   for (const file of written) assert.ok(fs.existsSync(file), `${path.basename(file)} was not written`);
   const loose = written.filter(file => mode(file) & 0o077).map(octal);
   assert.deepEqual(loose, [], "files other accounts can read");
@@ -85,7 +86,7 @@ test("files an earlier board left readable by others are tightened at startup, a
   const oldBackup = "state.json.bak-20200101T000000";
   const ours = ["state.json", oldBackup, "state.tmp", "transcript.jsonl", "settings.json", "settings.json.tmp",
     "settings.json.bad-20200101T000000", "vapid-key.pem", "bridge-auth.json", "tokens-cache.json", "claude-limits.json",
-    "server.lock"].map(name => path.join(b.data, name));
+    "usage-active.json", "usage-active.json.tmp", "server.lock"].map(name => path.join(b.data, name));
   const olderLogs = ["server-20200101.log", "client-20200101.jsonl", "bridge-20200101.log"].map(name => path.join(b.logs, name));
   const kept = [path.join(uploads, "picture.png"), path.join(uploads, ".half.part"), path.join(legacyUploads, "old.png")];
 

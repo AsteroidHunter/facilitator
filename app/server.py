@@ -101,7 +101,7 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP] -> body = the message text (plain text).
+  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow] -> body = the message text (plain text).
                                via states where it was typed: mini is the small
                                card in the corner, voice is words spoken through
                                the voice layer (app/voice), whose reply is read
@@ -118,6 +118,19 @@ Endpoints:
                                any older caller land exactly as before. A card
                                sent a voice message is never held for typing
                                (see /wait).
+                               device=mac-narrow is the one thing a page says of
+                               where the message came from: the phone page in the
+                               Mac's narrow window. The board works out the rest
+                               itself, as it does how the message was sent, and
+                               keeps both (device phone, mac, mac-small,
+                               mac-narrow or unknown; method typed, dictation or
+                               voice) with the number of words on the reader's
+                               own message in the transcript row and on the
+                               card's message, for the daily counts and the home
+                               page's later chart alone: no answer carries
+                               them. The phone's door says phone whatever the
+                               page says, and a Mac page can never say phone;
+                               any other value of device is ignored.
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
@@ -1017,6 +1030,22 @@ Endpoints:
                                the local port like every route here, and the
                                phone bridge hands a signed-in session through to
                                them exactly as it does to every other route
+  POST /active?age=N       -> a page is in front and its last touch, key,
+                               scroll or spoken word was N seconds ago (a whole
+                               number, 0 to 120; anything else is a 400 with
+                               nothing kept). No body is read. The board takes
+                               the device from the door the request came
+                               through (phone through the phone's door, else
+                               mac) and the minute from its own clock, and keeps
+                               the minute for the daily usage counts in
+                               usage-active.json (usage_counts.py ActiveMinutes),
+                               at every log level and with the counts switch
+                               off. Only the board's own pages on this Mac and
+                               the signed-in phone may ask: an agent, the agent
+                               door or the operator is a 403. Answers {ok}.
+                               Each message the reader sends from a page
+                               (/send without by, /magic/send) also marks its
+                               minute, with age 0.
   POST /clientlog          -> body = {"page": "board"|"phone"|"page",
                                "client": "chrome"|"electron"|"tauri"|"safari"|
                                "phone"|"other", "window": 16 hex characters,
@@ -1092,8 +1121,7 @@ Endpoints:
                                and notifyresult (whether the card was shown
                                once drawn). A field outside the list or a
                                value outside its words is a 400. A notifycheck
-                               from a phone is also noted in usage-phone.json
-                               for the daily usage counts, at every log level.
+                               from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
   GET  /thread?box=ID&n=N   -> last N user/agent/note messages of a box from the
                                transcript (read by the page view's reply
@@ -1609,9 +1637,9 @@ every field). The thread is no route and
 answers nothing; usage-counts.json beside state.json holds the last day it dealt
 with, and usage-install.json beside it holds the install's random id, which
 every message carries, and the email and the profile's answers when the person
-said yes to feedback mail (POST /profile); usage-phone.json beside it holds the
-five-minute stretches the phone app was opened in, and usage-baseline.json
-says the baseline has gone. With the switch off nothing
+said yes to feedback mail (POST /profile); usage-active.json beside it holds the
+minutes the person was active by device (usage_counts.py ActiveMinutes), and
+usage-baseline.json says the baseline has gone. With the switch off nothing
 is sent at all, except a message the person writes in the feedback box and
 sends (POST /feedback) and a failure report the person sends with "Report to
 developer" (POST /report), each their own choice and the only ones with words
@@ -6194,6 +6222,9 @@ def _handed_record(m: dict) -> dict:
     if m.get("via"):
         rec["via"] = m["via"]
     rec.update(_sender(m))
+    # where it was sent from and how, for the daily counts and a later chart
+    # alone; _answered_out and every other reading leave them out
+    rec.update(_sent_from(m))
     if _refs_of(m):
         rec["refs"] = _refs_of(m)
     return rec
@@ -10022,13 +10053,15 @@ def _post_magic_send(q: Query, text: str):
         if op:
             _op_commit(op, fp, "widget", bid, result)
         _log("widget", bid, words, log_fields={"widget": name}, widget=name, about=about, wid=wid,
-             **({"op": op} if op else {}))
+             **({"op": op} if op else {}),
+             device="phone" if q.gated else "mac", method="typed", words=_word_count(words))
         _widget_saved(bid, name, before)
         _widget_sends[bid] = sent + [now]
         # one more change on the card, so the typing hold covers a quick run
         # of them as it covers messages typed on the card
         _typing_change(bid, time.monotonic())
         _notify()
+        _note_active(q)
         return 200, result
 
 
@@ -10145,7 +10178,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "settings.json.tmp", "settings.json.bad-*", "vapid-key.pem", "bridge-auth.json",
                  "tokens-cache.json", "tokens-cache.json.tmp", "claude-limits.json",
                  "claude-limits.json.tmp", "usage-counts.json", "usage-counts.json.tmp",
-                 "usage-install.json", "usage-install.json.tmp", "usage-phone.json", "usage-phone.json.tmp",
+                 "usage-install.json", "usage-install.json.tmp", "usage-active.json", "usage-active.json.tmp",
                  "usage-baseline.json", "usage-baseline.json.tmp", "profile.json", "profile.json.tmp",
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "board.sqlite", "board.sqlite-wal", "board.sqlite-shm",
@@ -10209,11 +10242,6 @@ def _post_clientlog(q: Query, raw: bytes):
         return 400, {"error": "bad input trail"}
     if any(r["kind"] == "appreturn" and not _return_valid(page, r) for r in reports):
         return 400, {"error": "bad return record"}
-    if (_usage_sender is not None and who.get("client") == "phone"
-            and any(r["kind"] == "notifycheck" for r in reports)):
-        # the phone app opened or came back: kept for the daily usage counts
-        # at every log level, since at error the client file never gets it
-        _usage_sender.phone_opened()
     try:
         written, dropped = _client_batch(page, reports, who)
     except OSError:
@@ -10347,6 +10375,75 @@ MINI_VIAS = ("mini", "mini-dictation")
 DICTATION_VIAS = ("dictation", "mini-dictation")
 # the by values /send keeps on a message: an agent that sent it for the reader
 SEND_BYS = ("agent",)
+# where the reader's own message came from, and how it was sent, as the board
+# works them out (_send_device, _send_method) and keeps beside the message for
+# the daily usage counts and a later chart. The same lists usage_counts.py
+# counts by. No answer carries them
+SEND_DEVICES = ("phone", "mac", "mac-small", "mac-narrow", "unknown")
+SEND_METHODS = ("typed", "dictation", "voice")
+# the one thing a page says of its device: the phone page in the Mac's narrow window
+NARROW_DEVICE = "mac-narrow"
+
+
+def _send_device(q: Query, via: str) -> str:
+    """The device a message of the reader's came from. The board decides, not
+    the page: the voice layer's words come through the phone's door from a
+    device the board cannot know (unknown); anything through the phone's door
+    is the phone, whatever the page says; the small card is mac-small; the
+    phone page in the Mac's narrow window says so with device=mac-narrow, which
+    is believed only here, on the Mac's own door; every other page on the Mac
+    is mac. Never another value than SEND_DEVICES, whatever the request
+    carries."""
+    if via == "voice":
+        return "unknown"
+    if q.gated:
+        return "phone"
+    if via in MINI_VIAS:
+        return "mac-small"
+    return "mac-narrow" if q.one("device") == NARROW_DEVICE else "mac"
+
+
+def _send_method(via: str) -> str:
+    """How a message of the reader's was sent: dictation (speech to text put
+    words in the reply box), voice (the voice layer) or typed."""
+    return "dictation" if via in DICTATION_VIAS else "voice" if via == "voice" else "typed"
+
+
+def _word_count(text: str) -> int:
+    """The words of a message as it is saved: split on whitespace, a line that
+    holds only the board's attachment links left out. A whole number, which is
+    all the daily counts ever read of the words."""
+    count = 0
+    for line in text.split("\n"):
+        words = line.split()
+        if words and all(w.startswith("/uploads/") for w in words):
+            continue
+        count += len(words)
+    return count
+
+
+def _sent_from(m: dict) -> dict:
+    """device and method of a message the reader sent, as /send kept them, for
+    every place the message is carried on to; nothing for an agent's message
+    or one stored before the fields, and nothing for a value outside the
+    lists."""
+    if m.get("by") in SEND_BYS or m.get("device") not in SEND_DEVICES or m.get("method") not in SEND_METHODS:
+        return {}
+    return {"device": m["device"], "method": m["method"]}
+
+
+def _note_active(q: Query) -> None:
+    """A message the reader sent from a page marks its minute active for the
+    device its door says: the phone through the phone's door, else the Mac.
+    Nothing without the daily counts' sender. Called only for the reader's own
+    sends, never an agent's or the voice layer's, whose door may not be the
+    device the reader is at."""
+    if _usage_sender is None:
+        return
+    try:
+        _usage_sender.active("phone" if q.gated else "mac", 0)
+    except Exception as e:   # a count that fails must never fail the message it follows
+        _error("activefail", reason=type(e).__name__)
 
 
 def _post_send(q: Query, text: str):
@@ -10391,6 +10488,10 @@ def _post_send(q: Query, text: str):
             return 409, {"error": unsure}
         text = kept
         msg = {"mid": _state["next_mid"], "text": text, "ts": time.time()}
+        # where it came from and how, which the board works out itself and
+        # keeps only on the reader's own messages (an agent's carry neither)
+        sent_from = {} if by else {"device": _send_device(q, via), "method": _send_method(via)}
+        msg.update(sent_from)
         # where it was typed: via=mini means the small card in the corner,
         # via=voice that it was spoken through the voice layer, and
         # via=dictation (mini-dictation from the small card) that words speech
@@ -10452,7 +10553,8 @@ def _post_send(q: Query, text: str):
         # no row for a message the board never durably had
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg),
-             **({"via": via} if _dictated(msg) else {}))
+             **({"via": via} if _dictated(msg) else {}),
+             **({**sent_from, "words": _word_count(text)} if sent_from else {}))
         _link_refs(box, refs, agent, msg["ts"], _card_ref_kinds(text))
         _save()
         # a send is one more change: the reader may be sending a word at a
@@ -10463,6 +10565,8 @@ def _post_send(q: Query, text: str):
             _voice_cards.add(bid)
         _typing_change(bid, time.monotonic())
         _notify()
+        if sent_from and via != "voice":
+            _note_active(q)
         return 200, {**result, "rev": _state["rev"]}
 
 
@@ -15445,9 +15549,12 @@ async def _post_speech_end(q: Query, body: bytes):
 # turn it off. usage-counts.json holds only the last day already dealt with;
 # usage-install.json holds the install's random id and, after a yes to feedback
 # mail, the email and the profile's answers that go with it (POST /profile, and
-# the email alone through POST /usage/email below); usage-phone.json holds
-# only the five-minute stretches the phone app was opened in, noted when POST
-# /clientlog takes its notifycheck report, at every log level;
+# the email alone through POST /usage/email below); usage-active.json holds
+# the minutes the person was active, by device, noted when POST /active takes a
+# page's report or the person sends a message, at every log level and with the
+# switch off: the current day's minutes, each day before it as two totals, and
+# the time the file was first made; usage-phone.json, which an earlier version
+# kept of when the phone app opened, is taken away when the board starts;
 # usage-baseline.json says the one token_baseline message has gone. All are
 # readable only by this account and ignored by git. The token numbers come from the token counter
 # (_ledger, tokens.py), read on the thread only when a day is due or the
@@ -15458,7 +15565,7 @@ async def _post_speech_end(q: Query, body: bytes):
 # sends no token numbers.
 USAGE_MARKER = DATA / "usage-counts.json"
 USAGE_INSTALL = DATA / "usage-install.json"
-USAGE_PHONE = DATA / "usage-phone.json"
+USAGE_ACTIVE = DATA / "usage-active.json"
 USAGE_BASELINE = DATA / "usage-baseline.json"
 USAGE_SETTING = "usagecounts"
 USAGE_EMAIL_BODY_MAX = 2048
@@ -15483,15 +15590,39 @@ def _start_usage_counts() -> None:
     def usage_log(kind, **fields):
         # sent and forgotten are the usual run of things; any other outcome
         # went wrong, and a board logging errors only must write it down too
-        (_info if fields.get("outcome") in ("sent", "forgotten") else _error)(kind, **fields)
+        (_info if fields.get("outcome") in ("sent", "forgotten", "removed") else _error)(kind, **fields)
 
     sender = usage_counts.Sender(transcript=TRANSCRIPT_PATH, marker=USAGE_MARKER,
                                  index_html=HERE / "index.html", sharing=_usage_sharing, log=usage_log,
-                                 install_file=USAGE_INSTALL, phone_file=USAGE_PHONE,
+                                 install_file=USAGE_INSTALL, active_file=USAGE_ACTIVE,
                                  tokens=token_tally if (HERE / "tokens.py").is_file() else None,
                                  installed=_installed_day, baseline_file=USAGE_BASELINE)
     _usage_sender = sender
+    sender.begin()   # the active file's since time, and the old phone file taken away
     threading.Thread(target=sender.run, args=(_STOPPING,), name="usage-counts", daemon=True).start()
+
+
+ACTIVE_AGE = re.compile(r"[0-9]{1,3}")
+ACTIVE_REFUSED = "Only the board's own pages and the signed-in phone report activity."
+
+
+def _post_active(q: Query, _):
+    """A page is in front and its last touch, key, scroll or spoken word was
+    age seconds ago: the current minute is active for the device the request's
+    door says (the phone through the phone's door, else the Mac). The route
+    takes no body and one age, a whole number from 0 to 120, so a page cannot
+    carry anything else in. Only the board's own pages on this Mac and the
+    signed-in phone may ask; an agent, the agent door and the operator are
+    refused. The minute is kept by usage_counts.Sender.active, at every log
+    level and with the counts switch off; without it nothing is kept."""
+    if q.agent or q.operator or not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": ACTIVE_REFUSED}
+    ages = q.get("age") or []
+    if len(ages) != 1 or not ACTIVE_AGE.fullmatch(ages[0]) or int(ages[0]) > 120:
+        return 400, {"error": "age is a whole number of seconds, 0 to 120"}
+    if _usage_sender is not None:
+        _usage_sender.active("phone" if q.gated else "mac", int(ages[0]))
+    return 200, {"ok": True}
 
 
 def _post_usage_email(q: Query, text: str):
@@ -17649,6 +17780,7 @@ ROUTES = [
     Route("/spotify/session", _endpoint(_get_spotify_session), methods=["GET"]),
     Route("/spotify/session", _endpoint(_post_spotify_session, "text"), methods=["POST"]),
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
+    Route("/active", _endpoint(_post_active), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
     Route("/report", _endpoint(_post_report, "text", REPORT_BODY_MAX), methods=["POST"]),
     Route("/crash", _endpoint(_post_crash, "text", CRASH_BODY_MAX), methods=["POST"]),
