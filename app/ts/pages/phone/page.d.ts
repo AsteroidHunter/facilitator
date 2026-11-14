@@ -131,12 +131,14 @@ interface PhoneOpBase {
   since?: number;
   refused?: boolean;
 }
-// what a send is asked to do (doSend): move on to the next card, the step to take with the
-// operation once it is made when the send waited for the last spoken words, and, from that
-// wait, the box and files the press took with the words that came
+// what a send is asked to do (doSend): move on to the next card; for a send that waits for
+// the last spoken words, the step to take at the press (waits) and the one to take with
+// the operation once it is made, or with null when the store had no room for it (minted);
+// and, from that wait, the box and files the press took with the words that came
 interface PhoneSendOpts {
   advance?: boolean;
-  minted?: (op: PhoneSendOp) => void;
+  waits?: () => void;
+  minted?: (op: PhoneSendOp | null) => void;
   late?: { held: WordsHeld; words: string };
 }
 // a send (doSend): its card, its words, whether it opens a done card again, and the card

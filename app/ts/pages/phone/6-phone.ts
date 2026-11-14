@@ -537,15 +537,12 @@ function makeBox(b: PhoneBox){
       notePhoneEnter("handler", e, "empty", ta);
       return;
     }
-    // the second press's arming, which a send that waits for the last spoken words
-    // takes once its operation is made
-    const armed = (op: PhoneSendOp) => {
-      armPhoneEnterAgain(b.id, op);
-      if (now) askPhoneEnterAdvance(b.id);
-    };
-    const op = doSend(b.id, { advance: false, minted: armed });
+    // the second press counts from this one, a send that waits for the last spoken
+    // words included (phoneAgainOn)
+    const again = phoneAgainOn(b.id, "enter", now);
+    const op = doSend(b.id, { advance: false, waits: again.waits, minted: again.minted });
     notePhoneEnter("handler", e, op ? "send" : "held", ta, !!op, hadDraft);
-    if (op) armed(op);
+    if (op) again.arm(op);
   });
   // fitted again once the web faces have landed. their sheets are asked for off
   // the first paint, so they can still be on the way here, and a plain
@@ -1056,13 +1053,37 @@ function askPhoneEnterAdvance(id: string, source = "enter", opens = false){
   if (intent.delivered) schedulePhoneAdvance(intent.op, intent);
   return true;
 }
+// the second press a send arms, counted from its first press (arm). a send that waits
+// for the last spoken words (doSend's wait) has no operation until they are in, so its
+// press arms on a stand-in (waits), which the operation takes the place of once it is
+// made (minted), with the move a second press asked for meanwhile, as on the Mac. a
+// second press the window closed on is not armed again then, and one the stand-in did
+// not live to hand on (the store was full) is let go
+function phoneAgainOn(id: string, source: string, now = false){
+  const stand = { kind: "send", box: id, advance: false } as PhoneSendOp;
+  const arm = (op: PhoneSendOp) => {
+    armPhoneEnterAgain(id, op, source);
+    if (now) askPhoneEnterAdvance(id, source);
+  };
+  return {
+    arm,
+    waits: () => arm(stand),
+    minted: (op: PhoneSendOp | null) => {
+      const intent = phoneEnterAgain;
+      if (!intent || intent.op !== stand) return;
+      if (!op){ clearPhoneEnterAgain(intent); return; }
+      intent.op = op;
+      op.advance = stand.advance;
+    },
+  };
+}
 function composerArrow(id: string){
   if (phoneArrowAgainFor(id) && askPhoneEnterAdvance(id, "arrow")) return;
   const el = els[id];
   if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
-  const armed = (op: PhoneSendOp) => armPhoneEnterAgain(id, op, "arrow");
-  const op = doSend(id, { advance: false, minted: armed });
-  if (op) armed(op);
+  const again = phoneAgainOn(id, "arrow");
+  const op = doSend(id, { advance: false, waits: again.waits, minted: again.minted });
+  if (op) again.arm(op);
 }
 // ---- what the phone has asked the board and not yet heard back on -----------------
 // the phone is a room and a radio away from the board. a tap has to show
@@ -1492,6 +1513,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     draftClear(id);     // and the kept draft with them
     el.tick();          // the square goes with the words, and the row falls back to one line
     phoneDictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
+    if (opts.waits) opts.waits();   // its second press counts from this one
     endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
     return;
   }
@@ -1520,6 +1542,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     if (late){
       el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + text : text;
       el.tick();
+      if (opts.minted) opts.minted(null);
     }
     el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
     endPhoneTrace(trace, { outcome: "failed" });

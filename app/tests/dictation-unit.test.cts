@@ -2587,7 +2587,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
   vm.runInContext(wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
     wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(PHONE_PAGE, "function speechHeard(") +
     wholeFunction(PHONE_PAGE, "function doSend("), ctx);
-  return { ops, log, els, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
+  return { ops, log, els, ctx, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
 }
 
 test("letting go and sending a second later, with the last words still faint, goes as one message and leaves the box empty", async () => {
@@ -3187,5 +3187,63 @@ test("on the Mac, the board's block caret is laid again when a waiting send empt
     end.resolve({ status: 200, data: { events: [], done: true } });
     await settle();
     await going;
+  });
+});
+
+// the phone's send arrow and its second press, cut out of m.html around the phone's doSend,
+// on the page's own clock
+function phoneArrow(box: any, page: any, compose: any) {
+  const phone = phoneSender(box, page, compose);
+  const moves: string[] = [];
+  const ctx: any = vm.createContext({
+    ...phone.ctx, ops: phone.ops, lastState: { boxes: [{ id: "b1" }] }, activeOwner: "facilitator", curView: () => "todo", autoNext: null,
+    Date: { now: () => page.clock.now() },
+    setTimeout: (fn: () => void, ms: number) => page.clock.wait(ms, fn), clearTimeout: (id: number) => page.clock.cancel(id),
+    schedulePhoneAdvance: (op: any) => moves.push("move after " + op.id),
+  });
+  const cut = (start: string) => wholeFunction(PHONE_PAGE, start);
+  vm.runInContext("let phoneEnterAgain = null;\nconst ENTER_AGAIN_MS = " + D_ENTER_AGAIN + ";\n" +
+    cut("function phoneEnterViewKey(") + cut("function clearPhoneEnterAgain(") + cut("function phoneArrowAgainFor(") +
+    cut("function cancelAutoNext(") + cut("function armPhoneEnterAgain(") + cut("function askPhoneEnterAdvance(") +
+    (PHONE_PAGE.includes("function phoneAgainOn(") ? cut("function phoneAgainOn(") : "") +
+    cut("function composerArrow("), ctx);
+  return { ...phone, moves, arrow: (id: string) => ctx.composerArrow(id), intent: () => vm.runInContext("phoneEnterAgain", ctx) };
+}
+const D_ENTER_AGAIN = Number(/const ENTER_AGAIN_MS = (\d+);/.exec(PHONE_PAGE)![1]);
+
+test("on the phone and the Mac's narrow window, the second press of a waiting send counts from the first, as on the Mac", async () => {
+  // a second tap on the send arrow while the last words are awaited is the move to the next
+  // card, once the message is in, as it is on the Mac's board
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneArrow(box, page, compose);
+    await letGo();
+    phone.arrow("b1");
+    assert.equal(phone.ops.length, 0, "the send waits");
+    page.clock.advance(200);
+    phone.arrow("b1");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.text, o.advance]), [["first part The rest.", true]],
+      "one message, which moves on once it is in");
+    assert.equal(phone.intent() && phone.intent().op, phone.ops[0], "the second press waits for that message");
+  });
+  // with no second press in time, the message that goes later arms nothing: a tap then,
+  // with new words typed in the wait, sends them
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneArrow(box, page, compose);
+    await letGo();
+    phone.arrow("b1");
+    page.clock.advance(D_ENTER_AGAIN + 1);
+    box.type("a new message");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.intent(), null, "no second press is waited for after the message goes");
+    phone.arrow("b1");
+    assert.deepEqual(phone.ops.map(o => [o.text, o.advance]), [["first part The rest.", false], ["a new message", false]],
+      "the tap sent the new words");
   });
 });
