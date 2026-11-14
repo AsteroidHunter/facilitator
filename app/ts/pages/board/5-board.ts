@@ -3166,7 +3166,7 @@ async function newCard(owner: string, how: string){
 function createRefused(r: { error?: unknown } | null){
   if (!r || typeof r.error !== "string") return;
   // DRAFT-WORDS: the pop-up for a card the board turned down
-  const said = "The board did not make the card: " + r.error + ".";
+  const said = "The card could not be made: " + r.error;
   openReport({ step: "card: the board turned it down", reason: said, error: r.error }, { notice: said });
 }
 
