@@ -221,8 +221,15 @@ interface BoardState {
   agentTyping?: Record<string, string>;
   onboarding?: boolean;
   update?: UpdateReading;
+  // speech to text in the reply box: the provider whose key the board keeps, on
+  // every reading while one is kept, and absent otherwise
+  speech?: SpeechFlag;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
+}
+// the reading's speech to text flag (speech)
+interface SpeechFlag {
+  provider: string;
 }
 
 // a lean /state answer built on the reading a page holds (_desk_reading, _phone_delta)
@@ -313,7 +320,9 @@ interface PhoneLive {
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
-// the board's fields come only when it changed
+// the board's fields come only when it changed. epoch, the board's run, and page,
+// the mark of the phone page's own files, come on every reading from a board that
+// knows them
 interface PhoneState {
   rev: number;
   changed: boolean;
@@ -326,6 +335,7 @@ interface PhoneState {
   pwds?: Record<string, string>;
   projects?: BoardProject[];
   epoch?: string;
+  page?: string;
   delta?: number;
   count?: number;
   gone?: string[];
@@ -333,6 +343,8 @@ interface PhoneState {
   ids?: string[];
   ops?: Record<string, OpStatus>;
   boxes?: PhoneBox[];
+  // speech to text, as the desk's reading carries it (BoardState's speech)
+  speech?: SpeechFlag;
 }
 
 // what an agent holding a card is handed mid-work (_get_fresh)
@@ -463,11 +475,18 @@ interface LimitWindow {
   used: number;
   resets: number | null;
 }
+// the windows of one tool that /limits has: fable, the weekly Fable limit, is only
+// ever Claude's
+interface LimitWindows {
+  five_hour?: LimitWindow;
+  weekly?: LimitWindow;
+  fable?: LimitWindow;
+}
 // /limits (limits.py, answer): each tool that has a window to show, when codex was
 // last read, the clock's own time and whether a renewal is running
 interface LimitsAnswer {
-  claude?: { five_hour?: LimitWindow; weekly?: LimitWindow };
-  codex?: { five_hour?: LimitWindow; weekly?: LimitWindow };
+  claude?: LimitWindows;
+  codex?: LimitWindows;
   fetched: number | null;
   now: number;
   refreshing: boolean;

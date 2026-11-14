@@ -31,6 +31,12 @@ const WORDS = {
   python: "Facilitator could not set up the board's Python.",
   venv: "Facilitator could not set up the board's Python.",
 };
+// a step whose command fails without saying why: a plain reason in place of the first
+// words, and the command's raw line under it, in a code block; drafts for the person to approve
+const NO_REASON = {
+  stop: "Could not stop your old board.",
+  venv: "Could not set up the board's Python.",
+};
 // what a Python started from here must not inherit
 const PYTHON_VARS = ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__"];
 
@@ -200,6 +206,11 @@ async function prepareBoardFolder({ folder, resources, python, port, log, env = 
     log({ kind: "board-folder", event: "failed", step, folder, detail, level: "error" });
     return { ok: false, step, text: `${WORDS[step]} ${detail}` };
   };
+  const failSilent = (step, raw) => {
+    log({ kind: "board-folder", event: "failed", step, folder, detail: raw, level: "error" });
+    return { ok: false, step, text: NO_REASON[step], code: raw };
+  };
+  const said = (done) => lastLine(done.stderr) || lastLine(done.stdout);
   const reason = (error) => (error instanceof Error ? error.message : String(error));
   try {
     fs.mkdirSync(folder, { recursive: true });
@@ -226,7 +237,9 @@ async function prepareBoardFolder({ folder, resources, python, port, log, env = 
     const command = path.join(folder, "facilitator-command");
     if (fs.existsSync(command) && await probe(port)) {
       const done = await run(command, ["stop"], { cwd: folder, env, timeout: STOP_WAIT_MS });
-      if (done.status !== 0) return fail("stop", lastLine(done.stderr) || lastLine(done.stdout) || `facilitator stop ended with ${done.status}.`);
+      if (done.status !== 0) {
+        return said(done) ? fail("stop", said(done)) : failSilent("stop", `facilitator stop ended with ${done.status}.`);
+      }
       stopped = true;
     }
   }
@@ -258,7 +271,9 @@ async function prepareBoardFolder({ folder, resources, python, port, log, env = 
     for (const name of PYTHON_VARS) delete clean[name];
     const done = await run(path.join(pythonBin, "python3"), ["-m", "venv", "--without-pip", "--system-site-packages", venv],
                            { cwd: folder, env: clean, timeout: VENV_WAIT_MS });
-    if (done.status !== 0) return fail("venv", lastLine(done.stderr) || lastLine(done.stdout) || `python3 -m venv ended with ${done.status}.`);
+    if (done.status !== 0) {
+      return said(done) ? fail("venv", said(done)) : failSilent("venv", `python3 -m venv ended with ${done.status}.`);
+    }
     if (!madeFrom()) return fail("venv", "The environment it made does not use the app's Python.");
     venvMade = true;
   }
@@ -313,4 +328,5 @@ async function checkMoveFrom({ folder, log, trash, env = process.env, now = () =
   return { did: "nothing", why: action.why };
 }
 
-module.exports = { prepareBoardFolder, checkMoveFrom, SETUP_MARKER, MOVE_RECORD, WORDS };
+// installProgram is also Facilitator Uno's copy from a cloned folder (scripts/uno-program.mjs)
+module.exports = { prepareBoardFolder, checkMoveFrom, installProgram, SETUP_MARKER, MOVE_RECORD, WORDS, NO_REASON };

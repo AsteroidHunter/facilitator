@@ -295,22 +295,17 @@ interface BoardSectionEls {
   cnt: CountWords;
 }
 // a press on a row of the project list, before and during its carry (projCarry): the row
-// and its lane, where the press began, the rows' resting boxes once it lifts (null
-// before), whether it is pulled out of its box, the list it is in, that box and the rows'
-// selector, and once it lifts the rows, its place among them and the place it would drop in
+// and its lane, where the press began, whether the row has lifted, whether it is pulled
+// out of its box, the list it is in and that box
 interface ProjCarry {
   el: Element;
   ow: string;
   x: number;
   y: number;
-  rects: DOMRect[] | null;
+  lifted: boolean;
   out: boolean;
   list: HTMLElement;
   box: HTMLElement;
-  row: string;
-  rows?: Element[];
-  idx?: number;
-  slot?: number;
 }
 // a piece of the bar's glass the pointer holds (glassPress): its press, its release after
 // the least time a press shows, and its drop with no wait

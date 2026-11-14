@@ -28,6 +28,9 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
 """
 
 import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shlex
@@ -38,6 +41,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
@@ -388,6 +392,173 @@ class MoveTest(unittest.TestCase):
             self.assertIn("This board moved into the Facilitator app. Open the app to resume working on your projects.", done.stderr)
         self.assertIn("moved into the Facilitator app", " ".join(data_folder.moved_to_app(clone)))
         self.assertIsNone(data_folder.moved_to_app(f.board))
+
+
+# what each stage looks like when it is told: run in a child on the fixture's HOME, so
+# shell_integration's links are the fake home's, never this account's
+SAY_PROBE = """import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import app_move
+old, board, stops = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+link = Path.home() / ".local" / "share" / "facilitator" / "bin" / "facilitator"
+told = []
+def say(kind, *words):
+    told.append({"kind": kind, "words": [w if isinstance(w, (int, list)) else str(w) for w in words],
+                 "stopped": stops.exists(), "staging": (board / "data" / app_move.STAGING).exists(),
+                 "state": (board / "data" / "state.json").exists(), "link": os.readlink(link),
+                 "marker": (board / "data" / app_move.SETUP).exists()})
+app_move.move_from(old, board, say=say)
+print(json.dumps(told))
+"""
+
+
+class StepsTest(unittest.TestCase):
+    """The move's steps as the app's setup window shows them (`_move-from <old> --steps`)."""
+
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.clean)
+
+    def steps(self, *extra):
+        return self.f.run("_move-from", str(self.f.old), "--steps", *extra)
+
+    def test_each_stage_is_told_in_order_as_it_runs(self):
+        f = self.f
+        env = dict(f.env, STOP_LOG=str(f.stop_log))
+        done = subprocess.run([sys.executable, "-c", SAY_PROBE, str(f.board / "app"), str(f.old), str(f.board), str(f.stop_log)],
+                              capture_output=True, text=True, env=env, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        told = json.loads(done.stdout)
+        self.assertEqual([t["kind"] for t in told], ["stopping", "stopped", "copying", "copied", "placed", "linking", "linked", "moved"])
+        at = {t["kind"]: t for t in told}
+        old_link, new_link = str(f.old / "facilitator-command"), str(f.board / "facilitator-command")
+        # told before its stage runs, or once it is done, never ahead of what happened
+        self.assertEqual((at["stopping"]["stopped"], at["stopped"]["stopped"]), (False, True))
+        self.assertEqual((at["copying"]["staging"], at["copied"]["staging"], at["copied"]["state"]), (False, True, False))
+        self.assertEqual((at["placed"]["state"], at["placed"]["staging"], at["placed"]["link"]), (True, False, old_link))
+        self.assertEqual((at["linking"]["link"], at["linked"]["link"]), (old_link, new_link))
+        self.assertFalse(at["linked"]["marker"])
+        self.assertTrue(at["moved"]["marker"])
+        record = json.loads((f.board / "data" / ".moved-from.json").read_text())
+        size = sum(os.lstat(f.old / "data" / rel).st_size for rel in record["files"])
+        self.assertEqual(at["copied"]["words"], [len(record["files"]), size])
+        self.assertEqual(sorted(line.split(" at ")[0] for line in at["linked"]["words"][0]),
+                         ["Command linked", "Skill linked", "Skill linked"])
+
+    def test_the_steps_show_two_to_four_then_the_moved_line(self):
+        f = self.f
+        done = self.steps()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertEqual(done.stderr, "")
+        record = json.loads((f.board / "data" / ".moved-from.json").read_text())
+        size = sum(os.lstat(f.old / "data" / rel).st_size for rel in record["files"])
+        self.assertLess(size, 1024 * 1024)
+        self.assertEqual(done.stdout, (
+            "\n2. Stopping your board\n──────────────────────\n\n"
+            "✓ Your board is stopped.\n"
+            "\n3. Copying your cards and settings\n──────────────────────────────────\n\n"
+            f"✓ Copied {len(record['files'])} files ({size / 1024:.1f} KB) and checked each one.\n"
+            "✓ Put them in the app's board folder and checked each one again.\n"
+            "\n4. Command and skill\n────────────────────\n\n"
+            "✓ The facilitator command in your terminal now opens the app's board.\n"
+            "✓ Your agents now use the Facilitator skill from the app.\n"
+            "\n✦ Your cards and settings are now in the Facilitator app!\n"))
+        # the move is the same one: stopped once, links and marker in place
+        self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
+        self.assertEqual(os.readlink(f.home / ".local/share/facilitator/bin/facilitator"), str(f.board / "facilitator-command"))
+        self.assertEqual(json.loads((f.board / "data" / ".facilitator-app-setup.json").read_text())["moved_from"], str(f.old))
+
+    def test_links_that_were_not_changed_are_said_in_one_line(self):
+        f = self.f
+        # the links lead into the old folder by another path, so the move leaves them as they are
+        detour = f.dir / "Detour"
+        detour.symlink_to(f.old)
+        for link, target in ((f.home / ".local/share/facilitator/bin/facilitator", detour / "facilitator-command"),
+                             (f.home / ".claude/skills/facilitator", detour / ".agents/skills/facilitator"),
+                             (f.home / ".agents/skills/facilitator", detour / ".agents/skills/facilitator")):
+            link.unlink()
+            link.symlink_to(target)
+        done = self.steps()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("\n4. Command and skill\n────────────────────\n\n"
+                      "⊘ The facilitator command and the agent skill were left as they were.\n\n✦ ", done.stdout)
+        self.assertNotIn("✓ The facilitator command", done.stdout)
+
+    def test_a_step_that_cannot_finish_stops_like_the_setup_with_its_reason(self):
+        f = self.f
+        # the old board will not stop: step 2 is shown, then the stop line, status 1
+        (f.old / "facilitator").write_text("import sys\nsys.exit('the old board would not stop')\n")
+        done = self.steps()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "\n2. Stopping your board\n──────────────────────\n\n")
+        self.assertEqual(done.stderr, f"⚠ The old board in {f.old} could not be stopped: the old board would not stop\n")
+        self.assertFalse((f.board / "data" / "state.json").exists())
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+        # a refusal before step 2, under the step that found the board: a blank line, then the stop line
+        g = Fixture()
+        self.addCleanup(g.clean)
+        (g.board / "data" / "state.json").write_text("{}")
+        refused = g.run("_move-from", str(g.old), "--steps")
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(refused.stdout, "")
+        self.assertEqual(refused.stderr, f"\n⚠ This board already holds cards ({g.board / 'data' / 'state.json'}), so {g.old} was not moved.\n")
+        self.assertFalse(g.stop_log.exists())
+        # a developer install, which plain _move-from answers with 3, is a stop like any other here
+        h = Fixture()
+        self.addCleanup(h.clean)
+        (h.old / "data" / ".facilitator-install.json").write_text(json.dumps({"tests/node_modules": "directory"}))
+        self.assertEqual(h.run("_move-from", str(h.old), "--steps").returncode, 1)
+
+    def test_a_stop_that_fails_without_saying_why_gives_a_plain_reason_and_its_raw_line(self):
+        f = self.f
+        # the old board's stop ends with 1 and prints nothing: the plain reason, then the
+        # raw line under it, which the app's box shows in a code block (plain off a terminal)
+        (f.old / "facilitator").write_text("import sys\nsys.exit(1)\n")
+        done = self.steps()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "\n2. Stopping your board\n──────────────────────\n\n")
+        self.assertEqual(done.stderr, "⚠ Could not stop your old board.\n  facilitator stop ended with 1.\n")
+        self.assertFalse((f.board / "data" / "state.json").exists())
+        # the plain command says the same in two lines
+        plain = f.move()
+        self.assertEqual(plain.returncode, 1)
+        self.assertEqual(plain.stderr, "Could not stop your old board.\n  facilitator stop ended with 1.\n")
+        # on a terminal the raw line is on the paper colour, a space at each end
+        loader = importlib.machinery.SourceFileLoader("move_steps_facilitator", str(f.board / "app" / "facilitator"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+        with mock.patch("sys.stdout", new=Terminal()):
+            self.assertEqual(cli.code_block("facilitator stop ended with 1."),
+                             "\033[48;2;245;244;241m facilitator stop ended with 1. \033[0m")
+        with mock.patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(cli.code_block("facilitator stop ended with 1."), "facilitator stop ended with 1.")
+
+    def test_a_stop_that_runs_too_long_or_cannot_start_gives_the_plain_reason_and_a_raw_line(self):
+        # the raw line is what happened to the command, never the name of a Python error
+        for error, raw in ((subprocess.TimeoutExpired(["facilitator", "stop"], app_move.STOP_SECONDS),
+                            f"facilitator stop did not end in {app_move.STOP_SECONDS} seconds."),
+                           (PermissionError(13, "Permission denied", "/old/facilitator"),
+                            "[Errno 13] Permission denied: '/old/facilitator'")):
+            with mock.patch.object(app_move.subprocess, "run", side_effect=error):
+                with self.assertRaises(app_move.Refused) as caught:
+                    app_move._stop_old_board(self.f.old)
+            self.assertEqual((caught.exception.headline, caught.exception.raw, caught.exception.code),
+                             ("Could not stop your old board.", raw, 1))
+            self.assertNotIn("Expired", caught.exception.raw)
+
+    def test_only_the_steps_word_is_taken(self):
+        f = self.f
+        done = self.steps("--more")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("usage: facilitator _move-from <old folder> [--steps]", done.stderr)
+        done = f.run("_move-from", str(f.old), "--stepz")
+        self.assertIn("usage: facilitator _move-from <old folder> [--steps]", done.stderr)
+        self.assertFalse(f.stop_log.exists())
 
 
 class CheckTest(unittest.TestCase):

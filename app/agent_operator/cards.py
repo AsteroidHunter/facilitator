@@ -86,6 +86,12 @@ one message with no card attached (late_text): it names the card and the work,
 and the operator posts nothing for it, so the agent posts on the card itself
 when the person needs to know.
 
+A conversation due for a handoff is asked, in one message with no card
+attached (handoff_text), to write its handoff doc with the person's handoff
+skill into the one file the operator names in the project's handoffs folder,
+starting it with the person's frontmatter, which links [[handover]] (lanes.py);
+nothing it writes is posted.
+
 When the agent the operator starts by itself for a project cannot start, the
 operator answers the project's next card itself (start_failed_texts): the
 reason, as the refusal words it (agents.py's sentences for Node, the install
@@ -144,6 +150,32 @@ LATE_NOTE = ("Work you started while answering card %s ended after that turn clo
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+
+# what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
+# turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
+# handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]])
+HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
+                "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
+                "to a new conversation, which starts from the handoff doc you write now. The new conversation "
+                "receives the doc in its first message, beside the project's cards, and knows nothing else of "
+                "this conversation.\n\n"
+                "Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+                "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
+                "project's handoff docs and which you can write in:\n\n%s\n\n"
+                "- Write that one file. It does not exist yet; do not choose another name or folder, even where "
+                "the handoff skill names another place.\n"
+                "- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. "
+                "Keep \"[[handover]]\" in its links: handover.md, in the same folder, lists the project's handoff "
+                "docs, and the operator adds this doc to it. Add a link in the same form for each other file the "
+                "doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very "
+                "low, and description to one or two plain sentences saying what the doc covers.\n\n"
+                "---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: complete\n"
+                "importance:\ndescription:\n---\n\n"
+                "- In this turn, post nothing on any card, start no worker or background command, and ask the "
+                "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+                "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
+                "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
+                "- Once the doc is written and checked, end your turn with its path as your last message.")
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -378,12 +410,18 @@ def prompt_text(claim):
                                   "\n\n".join(p for p in parts if p))
 
 
+HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "
+             "Review the new message alongside the previous ones and modify the previous response or draft a "
+             "new, better response.")
+
+
 def more_text(card, fresh):
-    """The prompt for what came on the card after it was handed over."""
+    """The prompt for what came on the card after it was handed over, with
+    HELD_BACK under its first line: the reply the agent wrote before it was not posted."""
     parts = [_messages(fresh.get("messages") or [], fresh.get("message_via") or [],
                        fresh.get("message_by") or [], fresh.get("message_agent") or []),
              _widget_messages(fresh.get("widget_messages") or [])]
-    return "More came on card %s:\n\n%s" % (card, "\n\n".join(p for p in parts if p))
+    return "More came on card %s:\n\n%s\n\n%s" % (card, HELD_BACK, "\n\n".join(p for p in parts if p))
 
 
 def again_text(claim):
@@ -578,6 +616,16 @@ def late_text(card, works):
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
+def handoff_text(filled, threshold, skill, path, day):
+    """The message, with no card attached, asking a conversation due for a
+    handoff to write its handoff doc with the person's handoff skill (whose
+    instructions are in the file skill) into the file path, with the person's
+    frontmatter dated day (yyyymmdd): filled is how full its context window is
+    and threshold the auto-handoff threshold, in whole percent. Nothing the
+    turn writes is posted."""
+    return HANDOFF_NOTE % (filled, threshold, skill, path, day, day)
+
+
 class Notice:
     """One line the next reply posted carries at its end, once (MANUAL_LINE, say)."""
 
@@ -765,11 +813,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     released (nothing was posted and the lane's claim on the card was let go),
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
-    carried. Raises BoardError when the board cannot be reached or refuses a
+    carried, and held, how many replies the agent wrote that were not posted because new
+    words came. Raises BoardError when the board cannot be reached or refuses a
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
-            "again": False, "unposted": []}
+            "again": False, "unposted": [], "held": 0}
     taken = []
 
     def steps():
@@ -844,6 +893,8 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             return done
         if held == card and (fresh.get("messages") or fresh.get("widget_messages")):
             text = more_text(card, fresh)
+            if turn.last_message().strip():
+                done["held"] += 1       # a reply was written and is not posted: the new words went instead
         else:
             reply = turn.last_message()
             if not reply.strip():

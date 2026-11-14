@@ -11,7 +11,7 @@ const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { after, afterEach, before, test }: typeof import("node:test") = require("node:test");
 const rules: import("../../ts/pure/board-folder").Api = require("../../src/pure/board-folder");
-const { prepareBoardFolder, SETUP_MARKER }: import("../../ts/board-folder").Api = require("../../src/board-folder");
+const { prepareBoardFolder, installProgram, SETUP_MARKER, NO_REASON }: import("../../ts/board-folder").Api = require("../../src/board-folder");
 
 const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvHome, venvMadeFrom, pythonCopyOf, parsePythonList, samePython } = rules;
 const HASH = "a".repeat(64);
@@ -121,7 +121,7 @@ exit 3
 `;
 const FAKE_COMMAND = `#!/bin/sh
 echo "$@" >> "$FAKE_MARKER"
-echo "stop said this" >&2
+[ -n "$FAKE_STOP_QUIET" ] || echo "stop said this" >&2
 exit \${FAKE_STOP_STATUS:-0}
 `;
 
@@ -307,6 +307,19 @@ test("with no board answering nothing is stopped, and a stop that fails leaves t
   assert.equal(failed.step, "stop");
 });
 
+test("a stop that fails without saying why gives its plain reason, and the raw line for a code block", async () => {
+  const s = stand(PROGRAM);
+  await prepare(s);
+  const s2 = stand({ ...PROGRAM, "app/server.py": "print('server 2')\n" }, "0.4.16");
+  const silent = await prepare(s2, { probe: async () => true, env: { ...process.env, FAKE_MARKER: s2.marker, FAKE_STOP_STATUS: "1", FAKE_STOP_QUIET: "1" } });
+  assert.deepEqual(silent.result, { ok: false, step: "stop", text: "Could not stop your old board.", code: "facilitator stop ended with 1." });
+  assert.equal(read(path.join(s2.folder, "app", "server.py")), PROGRAM["app/server.py"], "the program changed under a running board");
+  const failed = silent.lines.find(l => l.event === "failed")!;
+  assert.equal(failed.detail, "facilitator stop ended with 1.");
+  assert.equal(failed.level, "error");
+  assert.deepEqual(NO_REASON, { stop: "Could not stop your old board.", venv: "Could not set up the board's Python." });
+});
+
 test("a bundle whose file is not the one the build listed copies nothing and says so", async () => {
   const s = stand(PROGRAM);
   await prepare(s);
@@ -360,13 +373,21 @@ test("an environment made from another place, or by an older Python, is made aga
   assert.equal(fs.lstatSync(venv).isSymbolicLink(), false);
 });
 
-test("an environment that cannot be made is a failure with Python's last line", async () => {
+test("an environment that cannot be made is a failure with Python's last line, or, when it says nothing, the plain reason and the raw line", async () => {
   const s = stand(PROGRAM);
-  const { result, lines } = await prepare(s, { env: { ...process.env, FAKE_MARKER: s.marker, FAKE_VENV_STATUS: "1" } });
-  assert.equal(result.ok, false);
-  assert.equal(!result.ok && result.step, "venv");
-  assert.match(!result.ok ? result.text : "", /^Facilitator could not set up the board's Python\./);
-  assert.ok(lines.some(l => l.event === "failed" && l.step === "venv" && l.level === "error"));
+  // the stand-in python says nothing when it fails
+  const silent = await prepare(s, { env: { ...process.env, FAKE_MARKER: s.marker, FAKE_VENV_STATUS: "1" } });
+  assert.deepEqual(silent.result, { ok: false, step: "venv", text: "Could not set up the board's Python.", code: "python3 -m venv ended with 1." });
+  assert.ok(silent.lines.some(l => l.event === "failed" && l.step === "venv" && l.level === "error"));
+  // one that says why keeps the step's first words and its line, with no code block (the
+  // stand-in made the environment before it failed, so it is taken away first). the
+  // environment is made from the Python copy beside the board folder, so that is the one
+  // changed
+  fs.rmSync(path.join(s.folder, "data", ".venv"), { recursive: true, force: true });
+  const python = path.join(s.python, "bin", "python3");
+  fs.writeFileSync(python, read(python).replace('  exit ${FAKE_VENV_STATUS:-0}', '  [ -z "$FAKE_VENV_STATUS" ] || echo "Error: no ensurepip (fake)" >&2\n  exit ${FAKE_VENV_STATUS:-0}'));
+  const said = await prepare(s, { env: { ...process.env, FAKE_MARKER: s.marker, FAKE_VENV_STATUS: "1" } });
+  assert.deepEqual(said.result, { ok: false, step: "venv", text: "Facilitator could not set up the board's Python. Error: no ensurepip (fake)" });
 });
 
 test("a half-done earlier copy is cleared, and the folder is made again after a swap that stopped", async () => {
@@ -475,4 +496,23 @@ test("the copy never reaches into the board folder: a link where the copy should
   assert.deepEqual(fs.readdirSync(elsewhere), ["keep"]);
   assert.equal(read(path.join(elsewhere, "keep")), "x");
   assert.deepEqual(fs.readdirSync(s.folder).sort(), [".agents", "app", "data", "facilitator", "facilitator-command", "install.sh", "program.json"]);
+});
+
+test("the checked install is exported for Facilitator Uno's copy, and on its own writes only the program into the folder", () => {
+  const s = stand(PROGRAM);
+  const source = path.join(s.resources, "board");
+  const text = read(path.join(source, "program.json"));
+  const listed = parseManifest(text)!;
+  fs.mkdirSync(path.join(s.folder, "data"), { recursive: true });
+  fs.writeFileSync(path.join(s.folder, "data", "state.json"), "cards");
+  fs.writeFileSync(path.join(s.folder, "uno.json"), "record");
+  installProgram(s.folder, source, listed, text, null);
+  for (const [rel, body] of Object.entries(PROGRAM)) assert.equal(read(path.join(s.folder, rel)), body, rel);
+  assert.equal(read(path.join(s.folder, "program.json")), text);
+  assert.equal(read(path.join(s.folder, "data", "state.json")), "cards");
+  assert.equal(read(path.join(s.folder, "uno.json")), "record");
+  assert.deepEqual(fs.readdirSync(s.folder).sort(), [".agents", "app", "data", "facilitator", "facilitator-command", "install.sh", "program.json", "uno.json"]);
+  assert.deepEqual(fs.readdirSync(s.resources).sort(), ["board", "python", "python.json"]);
+  assert.equal(fs.existsSync(s.python), false, "the Python was copied");
+  assert.deepEqual(called(s), []);
 });

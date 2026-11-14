@@ -659,11 +659,11 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
-    // the three dots under the reader's last message while the card's agent is
-    // writing words for it, as on the desktop (sentTyping in card-logic.js),
-    // drawn first, so an answer that has landed has taken them away before its
-    // page turns
-    sentTyping(el, agentTypingOn(state, b));
+    // the sign under the reader's last message while the card's agent is writing
+    // words for it, a turning symbol and a word, as on the desktop and with the
+    // same word for the same answer (sentTyping in card-logic.js), drawn first, so
+    // an answer that has landed leaves it standing for its page turn
+    sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page, as it does on the desktop
     // (card-logic.js): the sheet over the page the reader was on is laid before
     // anything of the new one is drawn, and turnGo below glides it. while it
@@ -1160,7 +1160,13 @@ function wakeOps(){
 }
 function runOps(lane: string){
   if (opWorkers[lane]) return;
-  opWorkers[lane] = (async () => {
+  // a loop that never waits (every operation it finds stopped on the spot, as
+  // after a reload) has run its finally before the line under it, so it is
+  // kept only while it is still running: kept once ended, it would hold its
+  // card for the life of the page, with the arrow and every later send on it
+  // making no request
+  let ended = false;
+  const worker = (async () => {
     try {
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
@@ -1176,8 +1182,9 @@ function runOps(lane: string){
           await retrySleep(backoffMs(op.tries));
         }
       }
-    } finally { delete opWorkers[lane]; }
+    } finally { ended = true; delete opWorkers[lane]; }
   })();
+  if (!ended) opWorkers[lane] = worker;
 }
 // one try. done means the operation is settled either way; retry means the
 // board could not be reached or was busy, which says nothing about whether
@@ -1864,16 +1871,18 @@ function setTab(owner: string){
   }
   paneFadeLand(fade);
 }
-// the board's tabs, in the board's order and without the ones the board has
-// closed. this page is a bridge, so its list shows exactly those; a board that
-// has closed every lane leaves the list whole rather than empty. the keys that
-// jump to a tab count along this same list, so a number is the project in that
-// place in the list
+// the board's tabs, without the ones the board has closed, in the projects'
+// one order (projectOrder in card-logic.js): the project the capsule names
+// first, then the rest by their newest message. while home is up the capsule
+// names Home, so every project stands by its newest message. this page is a
+// bridge, so its list shows exactly those; a board that has closed every lane
+// leaves the list whole rather than empty. the keys that jump to a tab count
+// along this same list, so a number is the project in that place in the list
 function barOwners(st: PhoneBoard){
   const all = allRowsOf(st);
   if (macHost && parent.macPhoneProject) return all.filter(ow => ow === parent.macPhoneProject);
   const open = all.filter(ow => !tabShut(st, ow));
-  return open.length ? open : all;
+  return projectOrder(st, open.length ? open : all, homeOpen ? null : activeOwner);
 }
 
 // ---- the project's capsule and its list ------------------------------------------
@@ -1889,7 +1898,6 @@ const projList = document.getElementById("projlist")!;
 const PROJ_CHECK = '<svg class="pcheck" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>';
 function renderTabs(st: PhoneBoard){
-  if (projCarry && projCarry.rects) return;   // a project being carried owns the list
   const owners = barOwners(st);
   // the current tab closed on the other device: step to the first one left,
   // the way the board does. setTab repaints, and the paint below is the same
@@ -1955,7 +1963,6 @@ function openProjects(){
   projMenu.querySelector(".projrow.on")?.scrollIntoView({ block: "nearest" });
 }
 function closeProjects(){
-  endProjCarry();
   if (!projOpen()) return;
   document.body.classList.remove("projopen");
   projBtn.setAttribute("aria-expanded", "false");
@@ -1982,7 +1989,7 @@ function chooseRow(row: { dataset: DOMStringMap }){
 // every row shuts the list
 projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   const row = e.target.closest?.(".projrow");
-  if (!row || projCarried) return;
+  if (!row) return;
   if (row === house) closeProjects();
   else if (row.id === "projnew"){ closeProjects(); pickFolder(); }
   else chooseRow(row);
@@ -2107,98 +2114,6 @@ document.addEventListener("visibilitychange", () => {
 // and opens nothing. a key's press on the capsule, Enter or Space, is a click too
 projBtn.addEventListener("click", () => { if (projOpen()) closeProjects(); else openProjects(); });
 
-// ---- carrying a project along the list ----------------------------------------------
-// the board reorders its tabs by pressing a tab and sliding it along; here a
-// press is held on a project's row in the open list and the finger carries it
-// up or down. with no mouse the press has to be held first, or every scroll of
-// the list would pick a row up, and nothing at all shows until it is held. the
-// order it lands on goes to the board, so the desktop bar follows on its next
-// poll
-const TAB_PRESS = 420;   // ms a finger rests on a row before the row lifts
-const TAB_SLIP = 10;     // px of travel that makes the touch a scroll of the list
-let projCarry: ProjCarry | null = null;    // the finger on the list, before and during the carry
-let projCarried = false; // a carry just ended: the release is not a choice
-function endProjCarry(){
-  const t = projCarry;
-  if (!t) return;
-  projCarry = null;
-  clearTimeout(t.timer);
-  for (const el of (t.rows || [])) el.style.transform = "";
-  t.el.classList.remove("lifted");
-}
-// the press has been held: the resting spots are measured once, the held row
-// lifts, and every swap reads against those fixed midpoints, as on the board
-function liftRow(){
-  const t = projCarry;
-  if (!t) return;
-  t.rows = [...projList.querySelectorAll(".projrow")];
-  t.idx = t.rows.indexOf(t.el);
-  if (t.idx < 0){ projCarry = null; return; }   // the list rebuilt under the finger
-  t.rects = t.rows.map(el => el.getBoundingClientRect());
-  t.slot = t.idx;
-  t.el.classList.add("lifted");
-}
-function moveRow(y: number){
-  const t = projCarry as ProjCarryLifted, r = t.rects, i = t.idx;
-  const raw = y - t.y;
-  // the held row pins at the ends of the list and never leaves it
-  const dy = Math.max(r[0].top - r[i].top, Math.min(r[r.length - 1].bottom - r[i].bottom, raw));
-  t.el.style.transform = "translateY(" + dy + "px)";
-  const center = r[i].top + r[i].height / 2 + raw;
-  let slot = 0;
-  for (let j = 0; j < r.length; j++)
-    if (j !== i && center > r[j].top + r[j].height / 2) slot++;
-  if (slot === t.slot) return;
-  t.slot = slot;
-  const shift = r[i].height;   // the rows stand edge to edge
-  for (let j = 0; j < t.rows.length; j++){
-    if (j === i) continue;
-    const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
-    t.rows[j].style.transform = move ? "translateY(" + move + "px)" : "";
-  }
-}
-function dropRow(){
-  const t = projCarry;
-  if (!t || !t.rects){ endProjCarry(); return; }
-  projCarried = true;
-  setTimeout(() => { projCarried = false; }, 0);   // the release that ends the carry
-  if (t.slot === t.idx){ endProjCarry(); return; }   // put back where it was
-  const strip = t.rows.map(el => el.dataset.owner!);
-  strip.splice(t.slot, 0, strip.splice(t.idx, 1)[0]);
-  // closed tabs sat out of the carry, so the strip is not the whole order: the
-  // held lane is lifted out of the full order and set down behind the visible
-  // lane it now follows, which leaves every closed lane exactly where it was
-  const rec = tabRecord(lastState);
-  const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
-  const prev = strip[strip.indexOf(t.ow) - 1];
-  order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
-  endProjCarry();
-  writeTabs({ order, closed: rec.closed });
-  projList.dataset.sig = "";
-  if (lastState) renderTabs(lastState);
-}
-projList.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
-  endProjCarry();
-  const el = e.target.closest && e.target.closest(".projrow");
-  if (!el || e.touches.length !== 1) return;
-  const p = e.touches[0];
-  projCarry = { el, ow: el.dataset.owner!, x: p.clientX, y: p.clientY, rects: null };
-  projCarry.timer = setTimeout(liftRow, TAB_PRESS);
-}, { passive: true });
-projList.addEventListener("touchmove", e => {
-  const t = projCarry;
-  if (!t) return;
-  const p = e.touches[0];
-  if (!t.rects){
-    // still only a finger resting: this much travel is a scroll of the list
-    if (Math.abs(p.clientX - t.x) > TAB_SLIP || Math.abs(p.clientY - t.y) > TAB_SLIP) endProjCarry();
-    return;
-  }
-  e.preventDefault();   // the list may not scroll under a row being carried
-  moveRow(p.clientY);
-}, { passive: false });
-projList.addEventListener("touchend", () => { if (projCarry && projCarry.rects) dropRow(); else endProjCarry(); });
-projList.addEventListener("touchcancel", endProjCarry);
 function applySelection(state: PhoneBoard){
   const pool = state.boxes.filter(b => b.owner === activeOwner && b.id !== "q");
   if (!pool.length){ deselect(); return; }
@@ -2990,11 +2905,11 @@ function paintMenu(panel: HTMLElement, v: number){
     ++ticketDrawerRun;
     panel.classList.remove("drawer-settled");
     // the list is drawn as it first comes on show, so a tap or a pull opens it
-    // onto current rows, and as far as they need. going back to the list is
-    // moving away from the card, so a card sent on is drawn in its real place
-    // (releaseHeldOrder, card-logic.js)
+    // onto current rows, and as far as they need. the card on show is still the
+    // one on screen, so a card just sent on stays where it stood in the list, as
+    // it does in the Mac's list, until another card is shown or a row is tapped
+    // (holdListOrder, card-logic.js)
     if (v > 0 && !panel.classList.contains("live")){
-      releaseHeldOrder();
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
     }
@@ -4306,7 +4221,9 @@ function typingHere(){
   return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
 function versionReloadNow(){
-  if (!typingHere()) location.reload();
+  // a reload for the page's own new code (pageCodeSeen, below) is the same
+  // reload, said first, so this one leaves it to that
+  if (!typingHere() && pageWanted === null) location.reload();
 }
 function versionSeen(version: string){
   if (typeof version !== "string" || !version) return;
@@ -4316,6 +4233,90 @@ function versionSeen(version: string){
   try { localStorage.removeItem(BRAND_KEY); } catch (_) {}
   document.addEventListener("focusout", () => setTimeout(versionReloadNow, 0));
   versionReloadNow();
+}
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING.
+//
+// While the board is away, a white cover over the card (#restarting) says
+// "Your board is restarting…", so a page that has stopped working is seen to be
+// waiting and not broken. It comes up after AWAY_READS readings in a row have
+// not been answered, never on one alone, and when an answered reading names
+// another run of the board (epoch) than the last one did: a restart quicker
+// than those readings. It goes when a reading is answered, and once up it
+// stays at least COVER_MIN_MS, so it is never a flicker. A refusal (401, 403)
+// is the board answering. The cover takes every touch on the card while it is
+// up and no focus, so a reply box that has the caret keeps it.
+//
+// Every reading also names the files this page is made of by a mark (page,
+// server.py _phone_code_mark), which moves when a merge changes them with no
+// restart. The first mark heard is the one this page loaded with. When another
+// comes, the page reloads onto the new files, which the worker never answers
+// from a copy and the board sends with no-store, as reopening the app would:
+// once no box holds the caret and no input method is composing (the words in
+// a box are kept as they are typed, draftSave in card-logic.js), with
+// "Facilitator was updated. Reloading…" on the cover for RELOAD_SAY_MS first.
+// The mark it reloads for is kept for the tab (PAGE_RELOAD_MARK), and a page
+// told that mark again does not reload for it a second time, so a page that
+// still comes up on the old files cannot reload over and over
+const AWAY_READS = 2;
+const COVER_MIN_MS = 1000;
+const RELOAD_SAY_MS = 1000;
+const PAGE_RELOAD_MARK = "facilitator-page-reload";
+const RESTART_WORDS = "Your board is restarting…";
+const UPDATED_WORDS = "Facilitator was updated. Reloading…";
+let awayReads = 0, boardRun: string | null = null;
+let coverWords = "", coverAt = 0, coverTimer: number | null = null;
+let pageMark: string | null = null, pageWanted: string | null = null, pageReloading = false, pageComposing = false;
+function coverShow(words: string){
+  const cover = document.getElementById("restarting");
+  if (!cover) return;
+  clearTimeout(coverTimer); coverTimer = null;
+  if (!coverWords) coverAt = Date.now();
+  coverWords = words;
+  cover.firstElementChild!.textContent = words;
+  cover.classList.add("on");
+}
+function coverHide(){
+  if (!coverWords || pageReloading) return;
+  clearTimeout(coverTimer); coverTimer = null;
+  const left = coverAt + COVER_MIN_MS - Date.now();
+  if (left > 0){ coverTimer = setTimeout(coverHide, left); return; }
+  coverWords = "";
+  document.getElementById("restarting")?.classList.remove("on");
+}
+// a reading that was not answered: the response, when one came
+function boardAway(response: Response | null){
+  if (response && (response.status === 401 || response.status === 403)){ boardAnswered(null); return; }
+  awayReads++;
+  if (awayReads >= AWAY_READS && !pageReloading) coverShow(RESTART_WORDS);
+}
+// a reading that was answered, and the run of the board it names
+function boardAnswered(run: string | null | undefined){
+  awayReads = 0;
+  if (typeof run === "string" && run){
+    if (boardRun !== null && run !== boardRun && !pageReloading) coverShow(RESTART_WORDS);
+    boardRun = run;
+  }
+  coverHide();
+}
+function pageCodeSeen(mark: string | null | undefined){
+  if (typeof mark !== "string" || !mark) return;
+  if (pageMark === null){ pageMark = mark; return; }
+  if (mark === pageMark || mark === pageWanted) return;
+  try { if (sessionStorage.getItem(PAGE_RELOAD_MARK) === mark) return; } catch (_) {}
+  pageWanted = mark;
+  pageReloadNow();
+}
+function pageReloadNow(){
+  if (pageWanted === null || pageReloading || pageComposing || typingHere()) return;
+  pageReloading = true;
+  try { sessionStorage.setItem(PAGE_RELOAD_MARK, pageWanted); } catch (_) {}
+  // a page a notification opened by its address reloads onto the card it is on,
+  // not that one again: the entry is marked as seen, as the spare page marks its own
+  try {
+    if (!history.state?.phonePage) history.replaceState({ ...(history.state || {}), phonePage: "board" }, "");
+  } catch (_) {}
+  coverShow(UPDATED_WORDS);
+  setTimeout(() => location.reload(), RELOAD_SAY_MS);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is
@@ -4358,6 +4359,7 @@ async function readBoard(){
     pollFails++;
     pollGap = Math.min(POLL_BACKOFF_MAX_MS, pollGap * 2);
     linkDown(asked, response);
+    boardAway(response);
     startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
   }
   endPhoneTrace(trace, { status: response?.status || 0, rev: data?.rev,
@@ -4369,7 +4371,10 @@ async function readBoard(){
       linkUp(asked);
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
+      boardAnswered(data.epoch);
+      pageCodeSeen(data.page);
       versionSeen(data.version);
+      speechWatch(data);
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -4454,9 +4459,9 @@ async function readBoard(){
           // agent moved. its ages move with the clock alone (LIST_TICK_MS)
           if (JSON.stringify(lastState.agents || null) !== agentsWere) renderTickets(lastState);
           // and which card each lane's agent is writing on moves without one too:
-          // the dots on the cards that are built are drawn again when it moved
+          // the sign on the cards that are built is drawn again when it moved
           if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
-            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b));
+            for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b);
           // a server's link moves without the revision too, and fades its projects
           showRemoteFade(remoteFaded(lastState, activeOwner));
           syncSelectedHistory();
@@ -5516,6 +5521,11 @@ const phoneShortcutActions: ShortcutActions = {
     e.preventDefault();
     house.click();
   },
+  // command+shift+comma and period: back and forward through the cards shown
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
+  },
   tab(e, shortcut){
     if (!lastState || (homeOpen && menuOut())) return;
     const ow = barOwners(lastState)[shortcut.value];
@@ -5821,6 +5831,107 @@ function keyBytes(b64url: string){
   const raw = atob((b64url + pad).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(raw, ch => ch.charCodeAt(0));
 }
+// ---- speech to text ---------------------------------------------------------------
+// a finger held on the reply box while the on-screen keyboard is down, or the space bar
+// of a keyboard paired with the phone held while that keyboard is down, talks into the
+// box (dictation.js). with the keyboard up a long press in the box is the phone's own:
+// it moves the caret and offers Paste. while it listens the box's paperclip is the
+// record button, and a tap on it stops the listening; the paperclip itself only
+// attaches files. it is armed by the board's reading alone (speechWatch): while the
+// reading says no speech to text key is kept, none of its listeners is on the page, and
+// the reply box and the space bar do exactly what they did before. a hold switches the
+// phone's sound to record as well as play, and every end of it puts the sound back to
+// playback, the setting the box sounds play through in silent mode. a line it has for
+// the person goes in the page's one-line toast (toastNote). in the Mac's window (macHost)
+// the Mac's holds stay instead: the paperclip held with the mouse and the space bar, and
+// the Settings line that names them is the Mac page's own
+let stillBox: { el: HTMLElement; was: string | null } | null = null;
+const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "phone",
+  // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
+  // with the on-screen keyboard up is that keyboard's, which moves the caret with it
+  focusedBox: () => {
+    if (document.body.classList.contains("kb")) return null;
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // the Mac's own window shows this page when it is narrow (macHost), and there the Mac's
+  // holds stay as they were: the paperclip held with the mouse, and no hold on the reply
+  // box, which only a finger can make. the paperclip's own press rules hold: a press that
+  // comes while the last picker is still being taken down, or while the card's name is
+  // being typed, stays as it is
+  clipBox: macHost ? clip => {
+    if (pickPhase === "closing") return null;
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  } : undefined,
+  // a finger on a card's reply box, the field itself and not the send square beside it,
+  // while the keyboard is down and the caret is not in the box. while the card's name
+  // is being typed the box is left as it is
+  pressBox: macHost ? undefined : at => {
+    if (document.body.classList.contains("kb")) return null;
+    const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
+    if (!field) return null;
+    for (const [id, el] of Object.entries(els)) {
+      if (!el.bottombar.contains(field)) continue;
+      return ComposeFormat.focused(el.ta) || el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    }
+    return null;
+  },
+  // while a finger holds the box, the box is kept from taking the press as its own. the
+  // phone's long press in a field shows the magnifier and puts the caret there, which
+  // brings the keyboard up; a field that cannot be typed in, and from which nothing can
+  // be picked while it cannot (body.speechon, in the css), has neither. once the press
+  // is over the field is as it was, and a caret the phone put in it all the same is
+  // taken out, so the keyboard does not come up
+  holdBox: macHost ? undefined : (to, on) => {
+    if (on){
+      const field = ComposeFormat.fieldOf(to.ta), el = field ? field.focusEl() : to.ta;
+      if (el instanceof HTMLTextAreaElement){
+        stillBox = { el, was: el.readOnly ? "readonly" : null };
+        el.readOnly = true;
+      } else {
+        stillBox = { el, was: el.getAttribute("contenteditable") };
+        el.setAttribute("contenteditable", "false");
+      }
+      return;
+    }
+    const held = stillBox;
+    stillBox = null;
+    if (!held) return;
+    if (held.el instanceof HTMLTextAreaElement) held.el.readOnly = held.was === "readonly";
+    else if (held.was === null) held.el.removeAttribute("contenteditable");
+    else held.el.setAttribute("contenteditable", held.was);
+    if (document.activeElement === held.el) held.el.blur();
+  },
+  recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
+  shown: () => shownId,
+  note: (to, text) => toastNote(text),
+  beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+}) : null;
+function speechWatch(data: PhoneState){
+  if (phoneDictation) phoneDictation.setOn(!!data.speech);
+}
+// Editor, Speech to text: the key the board keeps for the provider, which this phone
+// never sees (Dictation.settings in dictation.js). Read from the board when the page
+// starts and again when its section is opened; a key added or taken away arms or
+// disarms the holds at the board's next reading, which is asked for at once
+if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
+  "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+{
+  const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById<HTMLInputElement>("setspeechkey")!,
+    add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
+    remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    note: document.getElementById("setspeechnote")!,
+  }, { changed: () => { poll(); } }) : null;
+  if (item){
+    document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());
+    item.read();
+  }
+}
 // the composer's typed formatting, the one choice this page holds that the
 // board's own settings hold too. the mark writes straight through to it
 {
@@ -5955,6 +6066,34 @@ ComposeFormat.preload();
         if (answer && answer.values) kept = answer.values.agentmodel || "";
         model.show(models, kept);
       });
+  };
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
+  read();
+}
+// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
+// phone show the same number. Read from the board when the page starts and again when
+// its section is opened, and a number saved goes straight back to the board; one the
+// board does not take goes back
+{
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
+      const mine = ++asked;
+      fetch("/settings", { method: "POST", body: JSON.stringify({ autohandoff: value }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) handoff.show(kept); });
+    },
+  });
+  let kept: string | null = null, asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => {
+    if (!answer || !answer.values) return;
+    kept = answer.values.autohandoff || null;
+    handoff.show(kept);
+  };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
@@ -6358,7 +6497,8 @@ if (macHost) {
     },
   };
   macHost.connect(window, adapter);
-  addEventListener("pagehide", () => macHost.lost(window));
+  // a page reloading itself onto new code (pageReloadNow) says so, and the view stays up
+  addEventListener("pagehide", () => macHost.lost(window, pageReloading));
 }
 
 // ---- the board's live line ------------------------------------------------------
@@ -6379,6 +6519,21 @@ if (macHost) {
   };
   if (macHost) pollRings = typeof macHost.listen === "function" ? macHost.listen(window, page) : null;
   else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
+}
+
+// ---- the board restarting, and the page's own new code ----------------------------
+// (THE BOARD RESTARTING, with the reading.) the cover takes the touches that land
+// on it, so nothing under it is pressed, swiped or pulled, and it moves the focus
+// nowhere, so a box that has the caret keeps it. a reload waiting for the typing to
+// end tries again whenever a box lets the caret go or an input method is done
+{
+  const cover = document.getElementById("restarting")!;
+  const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
+  cover.addEventListener("pointerdown", e => e.stopPropagation());
+  document.addEventListener("compositionstart", () => { pageComposing = true; }, true);
+  document.addEventListener("compositionend", () => { pageComposing = false; setTimeout(pageReloadNow, 0); }, true);
+  document.addEventListener("focusout", () => setTimeout(pageReloadNow, 0));
 }
 // a reading that brings no new revision draws no list (readBoard), and the ages
 // in the list move with the clock alone, so while the page is on screen the

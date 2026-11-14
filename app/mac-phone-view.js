@@ -29,6 +29,9 @@
     let child = null, childWindow = null, frame = null, wanted = false, active = false;
     let transferring = false, timer = null, failed = false;
     let composing = false, lastPhone = null, recovering = false;
+    // the view's page is reloading itself onto new code (lost): the view stays on
+    // screen with no word of its own until the page that loads is on show
+    let reloading = false;
     // the phone document hears the board's live line through the board's own
     // (options.line, board-line.js relay) and opens none of its own
     let relay = null;
@@ -48,17 +51,22 @@
       frame = doc.createElement("iframe"); frame.id = "phoneview";
       frame.title = "Facilitator phone view";
       frame.hidden = true;
-      frame.setAttribute("allow", "clipboard-read; clipboard-write");
+      // the microphone for the phone page's speech to text, as on the phone
+      frame.setAttribute("allow", "clipboard-read; clipboard-write; microphone");
       frame.src = "/m?mac=1";
       frame.addEventListener("load", () => {
-        if (!child) { failed = true; note("Phone view could not load. Restart the updated server, then reload."); }
+        if (!child) {
+          failed = true; note("Phone view could not load. Restart the updated server, then reload.");
+          // a page that reloaded itself (lost) and did not come back gives the Mac back
+          if (!active && !frame.hidden) show(false);
+        }
         tick();
       });
       frame.addEventListener("error", () => { failed = true; tick(); });
       doc.body.appendChild(frame);
     }
     function show(on) {
-      active = on;
+      active = on; reloading = false;
       win.macPhoneInactive = on;
       if (childWindow) childWindow.macPhoneInactive = !on;
       frame.hidden = !on;
@@ -85,9 +93,10 @@
       }
       const target = wanted;
       if (target && !frame) mount();
-      if (target === active) { note(""); return; }
+      // the view turned off while its page reloaded itself: the Mac, which holds the words, comes back
+      if (target === active) { if (reloading && !target) show(false); note(""); return; }
       if (!child) {
-        note(failed ? "Phone view could not load. Restart the updated server, then reload." : "Loading phone view…");
+        note(failed ? "Phone view could not load. Restart the updated server, then reload." : reloading ? "" : "Loading phone view…");
         if (!failed) schedule();
         return;
       }
@@ -97,7 +106,7 @@
         schedule(); return;
       }
       const snapshot = from.capture();
-      if (!into.ready(snapshot)) { note("Waiting for the board before switching views…"); schedule(); return; }
+      if (!into.ready(snapshot)) { note(reloading ? "" : "Waiting for the board before switching views…"); schedule(); return; }
       transferring = true;
       try {
         from.prepare?.();
@@ -135,7 +144,7 @@
       current() { return active && child ? child.capture() : null; },
       active() { return active; },
       refresh: tick,
-      lost(source) {
+      lost(source, reloadingItself) {
         if (source !== childWindow) return;
         if (relay) { relay.stop(); relay = null; }
         if (active) {
@@ -145,10 +154,15 @@
           lastPhone = child.capture();
           try { options.adapter.restore(lastPhone); }
           catch (_) { recovering = true; schedule(); }
-          show(false);
+          // a page reloading itself onto new code keeps the view on screen, and
+          // the page that loads is handed the words back as it connects (tick),
+          // as any switch into the view is. one that does not load gives the
+          // Mac back (the frame's load)
+          if (reloadingItself) { active = false; reloading = true; }
+          else show(false);
         }
-        child = null; childWindow = null; failed = true;
-        note("Phone view closed. Your words are kept on the Mac board. Reload to reconnect.");
+        child = null; childWindow = null; failed = !reloadingItself;
+        if (!reloadingItself) note("Phone view closed. Your words are kept on the Mac board. Reload to reconnect.");
       },
     };
   }

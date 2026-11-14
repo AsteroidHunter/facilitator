@@ -42,7 +42,9 @@ Endpoints:
                                while there is one to tell of: {offer: main's
                                version, version: this board's} while a newer
                                version waits for the person's yes, {running:
-                               true} while an update runs (GET /update)
+                               true} while an update runs (GET /update), and
+                               speech: {provider} while speech to text is on,
+                               a key kept and wsproto installed (GET /speech)
   GET  /state?since=R[&delta=E] -> the same reading for a page that holds one
                                (the Mac board). since blank, or a reading
                                this run cannot build on, is the whole reading
@@ -57,14 +59,16 @@ Endpoints:
                                differ}. Laid over the reading held, that is
                                the reading /state gives
   GET  /m/state[?since=R][&delta=E][&ops=A,B] -> what the phone reads: {rev,
-                               changed, live, ...}. With since naming the
-                               revision the phone already holds and nothing
-                               saved since, only rev, changed:false and the
-                               live section (who is listening) come back;
-                               otherwise the cards with the fields the phone
-                               draws, the title, the tabs and the lanes as
-                               well, and epoch, this server run's name for its
-                               readings. delta names the epoch of the reading
+                               changed, live, epoch, page, ...}. epoch is this
+                               server run's name for its readings and page the
+                               mark of the phone page's own files
+                               (_phone_code_mark), both on every answer. With
+                               since naming the revision the phone already
+                               holds and nothing saved since, only rev,
+                               changed:false, those two and the live section
+                               (who is listening) come back; otherwise the cards with
+                               the fields the phone draws, the title, the tabs
+                               and the lanes as well. delta names the epoch of the reading
                                the phone holds: when it is this run's and the
                                board still remembers the cards it sent at R
                                (its last PHONE_KEPT readings), the answer has
@@ -80,7 +84,8 @@ Endpoints:
                                when Accept-Encoding takes gzip. ops names up
                                to 32 operation ids and each is answered
                                {status: applied|unknown, result} in the same
-                               reading
+                               reading. Every reading carries speech as /state
+                               does, while speech to text is on
   GET  /op?id=OP            -> one operation id's receipt: {status, kind, box,
                                result, rev}; status unknown for an id the board
                                holds no receipt of. A receipt is kept well past
@@ -278,7 +283,16 @@ Endpoints:
                                per-page sid/seq order; an older command cannot
                                replace a newer one from that page. Dock and park
                                refuse a move decided before an owner message
-                               newer than after, when that basis is supplied
+                               newer than after, when that basis is supplied.
+                               A move to Done, Docked or Deferred (done, dock
+                               and park with v=1, close, delete) is refused
+                               while the card is green (409, green true, with
+                               its sections as they stand): while its working
+                               flag is live, and for the board's own pages
+                               while its lane holds the claim on it too. The
+                               agent's own move under its claim alone is kept
+                               ({ok, pending, note}) and made when its answer
+                               is posted or the claim ends (_green_move)
   POST /context?box=ID      -> body = the box's two-line context strip (agent-kept)
   POST /title?box=ID        -> body = replacement title (agent keeps titles brief;
                                auto-names are just the chopped first message)
@@ -488,6 +502,11 @@ Endpoints:
                                run.config.json's compose_format_default (off
                                when the key is missing), is written in front
                                of the file as it goes out
+  GET  /dictation.js, /dictation-worklet.js -> speech to text in a card's
+                               reply box: the holds, the microphone and the
+                               words, armed only while the reading's speech
+                               flag is on, and the audio thread's half that
+                               gathers the microphone for it
   GET  /fonts/<name>.css, /fonts/<name>.woff2 -> the pages' web fonts (IBM Plex,
                                Newsreader, Inter), plain files under fonts/ that
                                the pages' own sheets name, so no page asks
@@ -683,7 +702,10 @@ Endpoints:
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the home chart,
+                               Default; see /agent-models), the auto-handoff
+                               threshold (autohandoff, the digits of a whole
+                               percent from 10 to 80, agent_names.handoff_percent,
+                               none for the default), the home chart,
                                the typed page's tasks and the one-time layout
                                passes, under the key names and
                                text values the browsers kept them under. They
@@ -710,9 +732,10 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel is a 403 with nothing stored: only
-                               the board's own pages and the signed-in phone
-                               choose the agent model. seed=1 is a browser's one-time
+                               agentmodel or autohandoff is a 403 with nothing
+                               stored: only the board's own pages and the
+                               signed-in phone choose the agent model and the
+                               auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
@@ -725,7 +748,7 @@ Endpoints:
                                never asked) that their pinned versions know
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
-                               at once
+                               at once, and so does one of autohandoff (handoff)
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -799,6 +822,50 @@ Endpoints:
                                otherwise) and to a signed-in phone, body capped
                                at 40960 bytes; the log line holds the outcome
                                and a character count, never a word of it
+  GET  /speech              -> {provider, providers: [{value, title, key,
+                               refused}]}: the speech to text providers
+                               Settings lists (speech_to_text.PROVIDERS), the
+                               one in use, and for each whether a key is kept
+                               and whether the provider refused it during a
+                               session. Never a key. The speech routes are
+                               answered to a page on this Mac (naming its own
+                               origin to write) and to the signed-in phone; an
+                               agent's call is a 403 and the agent door lets
+                               none through
+  POST /speech/key          -> body = {"provider": "<name>", "key": "<key>"}:
+                               the key checked with the provider by a call
+                               that makes no audio and costs nothing, and kept
+                               in settings.json (owner-only, under speech)
+                               when the provider takes it: {ok}, or {ok, kind:
+                               no-credit} for a key whose account has run
+                               out. A 422 {kind: refused} or a 502 {kind:
+                               unreachable or failed} keeps nothing. "key":
+                               null removes the provider's key and ends its
+                               sessions. Body capped at 4096 bytes; the key is
+                               never answered back or logged
+  POST /speech/start?box=B  -> {session}: listening starts for card B, its
+                               connection to the provider made in the
+                               background (a failure comes back on the next
+                               answer). 409 {kind: no-key} with no key kept,
+                               429 {kind: busy} with two sessions open
+  POST /speech/audio?session=S&seq=N -> body = the next piece of audio, 16 kHz
+                               16-bit mono PCM, at most 64 KiB, numbered from
+                               0: {events: [{kind: update or final, text, n}],
+                               error: kind when the provider failed}. An update
+                               is the phrase heard so far, replacing the one
+                               before; a final is a finished phrase; n numbers
+                               them in the order heard. A piece ahead of one
+                               still on its way is held (two at most); a
+                               session with no audio for 5 s, or open 5 min 10
+                               s, is ended; 410 {kind: ended} for a session
+                               that is gone. The kinds: refused, no-credit,
+                               unreachable, failed
+  POST /speech/end?session=S&seq=N -> body = the last piece, or nothing: the
+                               provider is told no more audio comes and its
+                               last words are waited for, up to 3 s: {events,
+                               error, done: true}. Nothing heard is kept: the
+                               log lines say the provider, the card, how long,
+                               how many bytes and how the session ended
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
                                profile.json beside state.json, owner-only, and
@@ -1140,9 +1207,10 @@ Endpoints:
                                what the home page's limits box draws: {"claude":
                                {...}, "codex": {...}} holding only the tools with
                                a window to show, each window ("five_hour",
-                               "weekly") {used, resets}: a whole percent from 0
-                               to 100, 0 once the reset time has passed, and the
-                               reset as epoch seconds or null, plus "fetched"
+                               "weekly", and Claude's "fable") only when there
+                               is one, {used, resets}: a whole percent from 0
+                               to 100, 0 once the reset time has passed, and
+                               the reset as epoch seconds or null, plus "fetched"
                                (epoch seconds when the Codex reading was taken,
                                a session log's own time for one from the logs,
                                or null), "now" (this server's clock) and
@@ -1203,11 +1271,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version} in, {asks, wanted, model,
-                               challenge} out, wanted being the lanes whose
+                               handoff, challenge} out, wanted being the lanes whose
                                agent the operator starts by itself (see agents
                                started by themselves): [{lane, folder, project,
-                               since}], and model the agent model setting
-                               (agentmodel, "" for Default).
+                               since}], model the agent model setting
+                               (agentmodel, "" for Default), and handoff the
+                               auto-handoff threshold, a whole percent
+                               (autohandoff, agent_names.handoff_percent).
                                401 with a new challenge to a poll that does not
                                prove itself (the agent key alone included); 403
                                to the phone or the agent door.
@@ -1438,9 +1508,10 @@ Endpoints:
                                in, at most once a second, and the readings
                                name the card (agentTyping) until
                                AGENT_TYPING_HOLD passes with no word more,
-                               which the pages draw as three dots under the
-                               person's last message. claim is the claim's
-                               receipt, as on /release. Nothing is saved. 409
+                               which the pages draw as a turning symbol and
+                               a word under the person's last message. claim
+                               is the claim's receipt, as on /release.
+                               Nothing is saved. 409
                                (held false) when the lane holds no claim on the
                                card, or not that one. Agents only. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
@@ -1555,6 +1626,14 @@ try:
     import board_db
 except ImportError:
     board_db = None
+# speech to text in the reply box (speech_to_text.py, and ws_client.py under
+# it). A copy of the board without the files has none, and its routes answer
+# not found; one without wsproto installed starts with it off (see speech to
+# text, below)
+try:
+    import speech_to_text
+except ImportError:
+    speech_to_text = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -4493,6 +4572,12 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
+    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
+    # sat green in Done, Docked or Deferred, as one could before the rule,
+    # starts with that card in Doing, each move written down like a move by
+    # hand. Nothing else on the card changes, and the Bin is not looked at
+    for b in _state["boxes"]:
+        _lit(b, False)
     _save()
 
 
@@ -4868,6 +4953,9 @@ def _bin_box(box: dict) -> None:
         _state["busy"][ow] = None
         _state["claimed"][ow] = []
         _state["ack"][ow] = None
+    # a move its agent asked for while it answered goes with the claim: the
+    # Bin is a move of its own, and a restored card is back in its own section
+    box.pop("move_after", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -4885,6 +4973,9 @@ def _restore_binned(entry: dict) -> dict:
     if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
     _log("restore", card["id"], card["title"])
+    # a card in the Bin is green nowhere; one that comes back under a live
+    # flag turns green here, and a green card is in Doing (_lit)
+    _lit(card, False)
     _connect_waiting(card)
     return card
 
@@ -5722,6 +5813,11 @@ def _pages(owner: str) -> list:
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
 # itself and when a quiet lane is heard again (_heard).
+# A card that turns green, by its raised flag or its lane's claim, leaves
+# Done, Docked or Deferred for Doing in that same move (_lit), and stays in
+# Doing when its green ends. While it is green no move takes it out of Doing:
+# one is refused, or, asked by its agent under its claim, made once the claim
+# ends (_green_move, _move_after).
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -5742,6 +5838,108 @@ def _green(b: dict) -> None:
     and deferred stay exactly what they were."""
     if b["state"] not in GREEN:
         b["state"] = "working"
+
+
+def _green_now(b: dict) -> bool:
+    """Whether the card is green this moment, as both pages paint it: its
+    working flag is live (_flag_live) or its lane holds the claim on it.
+    Callers hold _lock."""
+    return _flag_live(b) or _state["busy"].get(b.get("owner", "facilitator")) == b["id"]
+
+
+def _lit(b: dict, was: bool) -> None:
+    """The one rule for a card that turns green: a green card is in Doing. was
+    is whether the card was green (_green_now) before the move that may have
+    lit it; a card that was not and is now leaves Done, Docked or Deferred
+    the way those sections' own routes take it out (_to_doing).
+
+    A card turns green in four places, and each calls this: its flag raised
+    (/working v=1, which counts as lighting it every time, since an agent
+    may have moved the card it held by its claim alone), its lane's claim on
+    it (/wait, a reminder or a follow-up handed over with it included), its
+    return from the Bin with a live flag, and a board starting on a saved
+    state that held one green (_migrate). A reply or a message under a live
+    flag keeps a green the card already had, so neither lights it. A green
+    card is not moved out of Doing while it stays green (_green_move), and a
+    card whose green ends stays in Doing. Callers hold _lock and save."""
+    if not was and _green_now(b):
+        _to_doing(b)
+
+
+# what a move of a green card out of Doing is answered, by the reason the card
+# is green: its working flag, or its lane's claim on it, which the agent's
+# reply or release ends
+GREEN_FLAG_STAYS = "the card is green, so it stays in Doing: it moves only after its working flag is off"
+GREEN_CLAIM_STAYS = "the card is green, so it stays in Doing: it moves only after its agent's claim on it ends"
+# the sections a move out of Doing can ask for, and the name an agent is told
+# its kept move goes to (_green_move)
+MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
+
+
+def _green_move(q: Query, b: dict, to: str | None):
+    """The other half of the rule _lit keeps, a green card is in Doing: what a
+    move of a card is answered when the card is green, or None when the route
+    makes the move now and saves. to is the section the move asks for
+    (deferred, docked or done, from /park, /dock and /done with v=1; close,
+    from /close and /delete), None for a move back to Doing, which always goes.
+    The Bin is no move: it holds a card in no section.
+
+    Every move call lets go of a move pending on the card (_move_after), since
+    it is newer: a move the person makes, the agent's next one, a move back
+    to Doing. Under a live working flag (_flag_live) a move out of Doing is
+    refused, to every caller alike, until the flag is off or its green
+    expires. Under the lane's claim alone a page's is refused, since the
+    pages paint a claimed card green (_green_now), and the agent's is kept:
+    the card stays in Doing, the move is held on the card as move_after,
+    saved with it, and made the moment the card stops being green, when its
+    reply is posted or its claim ends without one (_move_after). A refusal
+    is a 409 with green true and the card's sections as they stand
+    (_section_fields), so a page puts the card back where the board holds it.
+    Callers hold _lock."""
+    dropped = b.pop("move_after", None) is not None
+    answer = None
+    if to is not None and _green_now(b):
+        if _flag_live(b):
+            answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
+        elif not q.agent:
+            answer = 409, {"error": GREEN_CLAIM_STAYS, "green": True, **_section_fields(b)}
+        else:
+            b["move_after"] = {"to": to, "ts": time.time()}
+            dropped = True   # the card changed: saved below
+            answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
+                           "note": f"the card stays in Doing while you answer it: it moves to "
+                                   f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
+    # a pending move let go is saved here, whatever the route does next
+    if dropped:
+        _save()
+    return answer
+
+
+def _move_after(b: dict) -> bool:
+    """Make the move an agent asked for while it answered the card (move_after,
+    _green_move), once the card is no longer green: the same move its route
+    makes, with the same transcript row, and the pending move let go in the
+    same change, so it is made once. One still green waits; one naming no
+    section this board knows is let go. Called where the claim ends with the
+    answer (/reply, /release) and by _sweep for every other end, so a board
+    that starts with one waiting makes it at its first sweep. True when the
+    card changed. Callers hold _lock and save."""
+    if "move_after" not in b or _green_now(b):
+        return False
+    move = b.pop("move_after")
+    to = move.get("to") if isinstance(move, dict) else None
+    if to in ("deferred", "docked"):
+        flag = "parked" if to == "deferred" else "docked"
+        b[flag] = True
+        b["done"] = False
+        b["parked" if flag == "docked" else "docked"] = False
+        _stamp_rest(b, time.time())
+        _log("park" if to == "deferred" else "dock", b["id"], "")
+    elif to == "done":
+        _mark_box_done(b)
+    elif to == "close":
+        _close_box(b)
+    return True
 
 
 def _rest(b: dict) -> str:
@@ -6123,6 +6321,11 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    # a move an agent asked for under its claim, made once the claim has
+    # ended by any way this sweep is behind (_move_after). A close can take
+    # an empty card off the board, so the cards are walked from a copy
+    for b in [b for b in _state["boxes"] if "move_after" in b]:
+        moved = _move_after(b) or moved
     if moved and persist:
         _save()
     return moved
@@ -6579,11 +6782,61 @@ def _op_status(op: str) -> dict:
 PHONE_KEPT = 32          # readings whose cards are remembered, the newest kept
 PHONE_GZIP_MIN = 256     # a shorter answer goes as it is: gzip saves little on it
 # this run's name for its readings: a phone names it back beside the revision
-# it holds, and a reading made by any other run is never built on
+# it holds, and a reading made by any other run is never built on. every reading
+# carries it, so a phone also learns from it that the board has started again
 PHONE_EPOCH = secrets.token_hex(4)
 # rev -> (the card ids in board order, {id: fingerprint, or None once the card
 # has read two ways at that revision}), or None for a revision never built on
 _phone_kept: dict = {}
+
+# The files the phone page loads, beside this one: the page (with the two sheets
+# it goes out with, PHONE_SHEETS), the shared scripts and sheets it asks for at
+# load or on first use, and its worker, which the browser only takes up again
+# when the page is opened. A merge changes them on disk without restarting the
+# board, and an open page keeps running the code it loaded, so every phone
+# reading names them by a mark ("page") and the page reloads itself when the
+# mark moves (m.html). The vendored editor and the font files are left out: they
+# are prebuilt and do not change with a merge, and the worker keeps its own copy
+# of the editor and the board's font sheet until a new cache name in m-sw.js,
+# which is in the list
+PHONE_CODE = (
+    "m.html", "m-sw.js", "card-tokens.css", "home-widgets.css",
+    "card-markdown.js", "card-logic.js", "magic-box.js", "card-report.js", "compose-format.js",
+    "dictation.js", "dictation-worklet.js", "home-widgets.js", "m-splash.js", "board-line.js",
+    "folder-picker.js", "folder-picker.css",
+)
+_phone_code_seen: tuple = (None, None)   # (each file's stamp, the mark worked out from them)
+
+
+def _phone_code_mark() -> str:
+    """The first 12 hex characters of a SHA-256 over PHONE_CODE, each file's
+    name then its bytes, in the list's order. Each file's stamp (modification
+    time, size and inode) is read on every call and the files are read and
+    hashed again only when a stamp has moved. While an update this server
+    started runs, the mark from before it stands, for the reason
+    _reading_version gives."""
+    global _phone_code_seen
+    if _update_running() and _phone_code_seen[1] is not None:
+        return _phone_code_seen[1]
+    stamps = []
+    for name in PHONE_CODE:
+        try:
+            seen = (HERE / name).stat()
+            stamps.append((seen.st_mtime_ns, seen.st_size, seen.st_ino))
+        except OSError:
+            stamps.append(None)
+    stamps = tuple(stamps)
+    if _phone_code_seen[0] != stamps:
+        digest = hashlib.sha256()
+        for name in PHONE_CODE:
+            try:
+                data = (HERE / name).read_bytes()
+            except OSError:
+                data = None
+            digest.update(name.encode() + b"\0")
+            digest.update(b"\0" if data is None else b"\1" + len(data).to_bytes(8, "big") + data)
+        _phone_code_seen = (stamps, digest.hexdigest()[:12])
+    return _phone_code_seen[1]
 
 
 def _phone_box(b: dict) -> dict:
@@ -6673,7 +6926,7 @@ def _agent_typing_reading() -> dict:
     """{lane: card} for each lane whose agent is writing words on the card it
     holds: the operator said so (POST /agent-typing) less than AGENT_TYPING_HOLD
     ago, under the claim the lane holds now. The reply landing ends that claim,
-    so the dots go with the reply, and a claim made on the card after it has a
+    so the sign goes with the reply, and a claim made on the card after it has a
     receipt of its own, so what was said under the last one shows nothing.
     Callers hold _lock."""
     now = time.time()
@@ -6706,9 +6959,15 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
     rev = _state.get("rev", 0)
     # the version the board shows, on every reading, changed or not: a phone
     # open across an update reloads itself onto the new one (m.html) once the
-    # update is through (_reading_version)
+    # update is through (_reading_version). the run and the mark of the page's
+    # own code go on every reading too: a phone shows the board restarting when
+    # the run changes, and reloads onto new code when the mark does (m.html)
     out = {"rev": rev, "changed": since is None or since != rev, "now": time.time(), "incidentSchema": INCIDENT_SCHEMA,
-           "version": _reading_version(), "live": _live_section()}
+           "version": _reading_version(), "epoch": PHONE_EPOCH, "page": _phone_code_mark(), "live": _live_section()}
+    # speech to text, on every reading while it is on, as on the Mac's
+    speech = _speech_reading()
+    if speech:
+        out["speech"] = speech
     cards: list[str] = []
     if out["changed"]:
         qpos, seen = {}, {ow: 0 for ow in OWNERS}
@@ -6730,7 +6989,6 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
-            "epoch": PHONE_EPOCH,
         })
         if base is None:
             cards = texts
@@ -6978,7 +7236,8 @@ def _ui_state() -> dict:
         **({"phoneOff": _serve_hold} if _serve_hold is not None else {}),
         "busy": st["busy"],
         # the card each lane's agent is writing words on now, {lane: card}: the
-        # pages draw three dots under the person's last message there
+        # pages draw a turning symbol and a word under the person's last message
+        # there
         "agentTyping": _agent_typing_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
@@ -7007,6 +7266,9 @@ def _ui_state() -> dict:
         **({"quicknotes": [_quicknote_meta(n) for n in st.get("quicknotes", [])]} if QUICK_NOTES_ON else {}),
         "listenerGap": {ow: round(time.time() - _last_wait.get(ow, 0.0), 1) for ow in OWNERS},
         "agents": _agents_reading(),
+        # speech to text, only while it is on: {provider}, which arms the
+        # reply boxes' holds (speech to text, below)
+        **({"speech": speech} if (speech := _speech_reading()) else {}),
     }
 
 
@@ -7298,8 +7560,9 @@ def _quiet_fields() -> dict:
     who is listening, each lane's agent (its name, alive and off the
     record), each server's link, the card each lane's agent is writing words
     on, what is off while Serve is held, the update, the onboarding, the
-    settings' own revision and the version a phone reloads onto. Callers hold
-    _lock."""
+    settings' own revision, the version a phone reloads onto, the mark of the
+    phone page's own code (_phone_code_mark) and whether speech to text is
+    on. Callers hold _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
@@ -7310,6 +7573,8 @@ def _quiet_fields() -> dict:
         "onboarding": _profile_needed(),
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
+        "page": _phone_code_mark(),
+        "speech": _speech_reading(),
     }
 
 
@@ -7767,8 +8032,10 @@ _token_ledger_lock = threading.Lock()
 
 def _operator_session_ids() -> list:
     """The ids of every conversation this Mac's operator started for a project's
-    agent, its present one and its past ones, from the operator's record (ids
-    only): the usage counts take those sessions for board use."""
+    agent, its present one, its past ones and one it is switching to (fresh's
+    session: a new conversation from a handoff that has not answered yet, while
+    the present one is still the previous), from the operator's record (ids
+    only), each once: the usage counts take those sessions for board use."""
     try:
         data = json.loads((DATA / "operator" / "agents.json").read_text())
     except (OSError, ValueError):
@@ -7778,7 +8045,10 @@ def _operator_session_ids() -> list:
         if isinstance(entry, dict):
             out.append(entry.get("session"))
             out.extend(entry.get("past_sessions") or [])
-    return [i for i in out if isinstance(i, str)]
+            fresh = entry.get("fresh")
+            if isinstance(fresh, dict):
+                out.append(fresh.get("session"))
+    return list(dict.fromkeys(i for i in out if isinstance(i, str)))
 
 
 def _ledger():
@@ -7850,11 +8120,12 @@ def _installed_day():
 
 
 # the limits box on the home page: the 5-hour and weekly windows of Claude Code
-# and of Codex as a percent used, for the tools that have a number to show.
-# Claude's come from the file the operator writes into data/ from what the
-# agents it starts report (gitignored); Codex's from its own app server, at most once in five minutes,
-# or, until it has answered once in this run, from its session logs, dated by
-# their own time. limits.py is loaded when the page first asks. The first ask
+# and of Codex, and Claude's weekly Fable window, as a percent used, for the
+# tools that have a number to show. Claude's come from the file the operator
+# writes into data/ from what the agents it starts report (gitignored); Codex's
+# from the app server of Facilitator's own copy of Codex in data/operator, for a
+# person who uses Codex, at most once in five minutes, or, until it has answered
+# once in this run, from its session logs, dated by their own time. limits.py is loaded when the page first asks. The first ask
 # waits for Codex; every later one is answered at once from the last reading,
 # with the time it was taken, while a stale reading is renewed in the
 # background (`refreshing` says so). Each change of source writes one
@@ -7870,7 +8141,7 @@ def _get_limits(q: Query, _):
     with _limits_lock:
         if _limits is None:
             _limits = limits.Limits(
-                CLAUDE_LIMITS, lambda: _ledger().latest_limits(),
+                CLAUDE_LIMITS, lambda: _ledger().latest_limits(), operator=DATA / "operator",
                 note=lambda old, new, why: _info("limitsource", old=old, new=new, reason=why))
         reader = _limits
     shown = reader.answer()
@@ -8702,7 +8973,10 @@ def _wait_poll(owner: str):
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
+                was = _green_now(box)
                 _state["busy"][owner] = bid
+                # the claim turns the card green, which brings it to Doing
+                _lit(box, was)
                 _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -9982,6 +10256,10 @@ def _post_send(q: Query, text: str):
         box["pending"].append(msg)
         box["docked"] = False
         box["parked"] = False
+        # a message takes the card back to Doing, so a move its agent asked
+        # for while it answered (_green_move) is let go: the card stays in
+        # Doing with the message waiting, as it did when the move was made at once
+        box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
@@ -10043,10 +10321,11 @@ def _post_send(q: Query, text: str):
 # card's messages, replies, answered batches, /thread and the pages' readings
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
-# while a post waits, and a claim on it shows green as any claim does; the
-# agent's reply to a claim that handed one over brings a card resting in Done,
-# Docked or Deferred back to Doing (_to_doing), and a reply to the person's own
-# words alone does not. A board from before kept a reminder's post among the
+# while a post waits; the claim that hands it over turns the card green as any
+# claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
+# The agent's reply to that claim brings it to Doing again if it left Doing
+# meanwhile (_to_doing), and then makes any move the agent asked for under the
+# claim (_move_after). A board from before kept a reminder's post among the
 # card's messages, from the agent "reminder"; _migrate moves one still waiting
 # into the queue.
 #
@@ -12624,8 +12903,12 @@ def _post_reply(q: Query, text: str):
             box["context"] = ctx
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
-        # comes back to Doing for the person to see it (_to_doing). A reply to
-        # the person's own words alone leaves the card where it is
+        # comes back to Doing for the person to see it (_to_doing). The claim
+        # already brought it there when it turned the card green (_lit), and no
+        # move takes a green card out (_green_move); a move the agent asked for
+        # under the claim is made after the reply (_move_after). Any other
+        # reply leaves the card where it is: one under a live flag keeps a
+        # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
@@ -12676,6 +12959,9 @@ def _post_reply(q: Query, text: str):
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"reply_refs": refs} if refs else {}))
+        # the reply ended the claim: a move the agent asked for under it is
+        # made now, when no working flag keeps the card green
+        _move_after(box)
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         _save()
         return 200, {"ok": True}
@@ -12728,6 +13014,7 @@ def _post_release(q: Query, text: str):
             box["state"] = _rest(box)
         _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
+        _move_after(box)   # the turn ended with no answer: a move it asked for is made
         _save()
         return 200, {"ok": True}
 
@@ -12737,13 +13024,14 @@ def _post_agent_typing(q: Query, text: str):
     says so while the words of the agent's message come in, at most once a
     second (lanes.py), and the readings name the card (agentTyping) until
     AGENT_TYPING_HOLD passes with no word more (_agent_typing_reading), which
-    the Mac board and the phone draw as three dots under the person's last
-    message. The pages hear of it at once (_ring_quiet). Nothing is saved, and
-    the card's own state, its spinner and its green are not touched. claim is
-    the receipt of the claim the words are for, as on /release. 409 (held
-    false) when the lane holds no claim on the card, or not that one: what an
-    agent still writing after its reply landed is told, and what a call that
-    comes late, after the reply and a new claim on the card, is told."""
+    the Mac board and the phone draw as a turning symbol and a word under the
+    person's last message. The pages hear of it at once (_ring_quiet). Nothing
+    is saved, and the card's own state, its spinner and its green are not
+    touched. claim is the receipt of the claim the words are for, as on
+    /release. 409 (held false) when the lane holds no claim on the card, or not
+    that one: what an agent still writing after its reply landed is told, and
+    what a call that comes late, after the reply and a new claim on the card,
+    is told."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -12781,7 +13069,11 @@ def _post_done(q: Query, text: str):
             return 400, {"error": "bad box"}
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
-        box["done"] = q.one("v", "1") == "1"
+        want = q.one("v", "1") == "1"
+        held = _green_move(q, box, "done" if want else None)
+        if held:
+            return held
+        box["done"] = want
         if box["done"]:
             box["docked"] = False
             box["parked"] = False
@@ -12804,6 +13096,13 @@ def _post_working(q: Query, text: str):
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
+            # raised, even again or over its lane's claim, the flag brings the
+            # card to Doing, and a move its agent asked for while it held the
+            # card by its claim alone is let go (_green_move): the flag keeps
+            # the card green from here, and a move out of Doing is refused
+            # until it is off
+            box.pop("move_after", None)
+            _lit(box, False)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
@@ -12988,6 +13287,9 @@ def _post_shelf(q: Query, flag: str, event: str):
         kept = _section_fields(box)
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **kept}
+        held = _green_move(q, box, ("deferred" if flag == "parked" else "docked") if want else None)
+        if held:
+            return held
         if want and basis:
             newest = max((m.get("ts", 0) for m in box["pending"]), default=0)
             if newest > basis:
@@ -13766,6 +14068,10 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def handoff_percent():
+        return _handoff_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -13817,9 +14123,14 @@ class OperatorPollRoute:
 
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
-    questions: the lanes it is to start an agent for (_wanted_lanes), and the
-    agent model setting (_agent_model_now)."""
-    return {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    questions: the lanes it is to start an agent for (_wanted_lanes), the agent
+    model setting (_agent_model_now) and the auto-handoff threshold
+    (_handoff_now, left out by a copy of the board without agent_names.py)."""
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    handoff = _handoff_now()
+    if handoff is not None:
+        answer["handoff"] = handoff
+    return answer
 
 
 # ---- the agent model setting ------------------------------------------------------
@@ -13861,8 +14172,32 @@ def _get_agent_models(q: Query, _):
     return 200, {"models": agent_names.model_choices(agents)}
 
 
+# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# window at or above which the operators hand a project's conversation off to
+# a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
+# its digits, none saved for the default). Kept as a board setting
+# (HANDOFF_SETTING) and sent with every answer to an operator's poll, this
+# Mac's and each paired server's, as handoff, a whole number; a change wakes
+# their held polls as the agent model's does (lanes.py takes it from there)
+HANDOFF_SETTING = "autohandoff"
+
+
+def _handoff_now() -> int | None:
+    """The auto-handoff threshold as the operators are sent it, in percent: the
+    saved number, or the default for none or any other value; None for a copy
+    of the board without agent_names.py, whose operators keep their own default."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(HANDOFF_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return None
+    return agent_names.handoff_percent(value)
+
+
 def _agent_model_changed() -> None:
-    """The setting changed: the operators' held polls go home with it at once."""
+    """The agent model setting or the auto-handoff threshold changed: the
+    operators' held polls go home with it at once."""
     remote = _remote
     if remote is None:
         return
@@ -13947,6 +14282,9 @@ def _post_close(q: Query, text: str):
             return 400, {"error": "bad box"}
         if _section_order_stale(box, order):
             return 200, {"ok": False, "stale": "superseded", **_section_fields(box)}
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         action = _close_box(box)
         _save()
         return 200, {"ok": True, "action": action}
@@ -13958,6 +14296,9 @@ def _post_delete(q: Query, text: str):
         box = _box(bid)
         if box is None or box["bucket"] != "meta":
             return 400, {"error": "only meta boxes can be deleted"}
+        held = _green_move(q, box, "close")
+        if held:
+            return held
         # Compatibility for already-open pages and other old clients:
         # the current persisted record decides, never their stale copy.
         action = _close_box(box)
@@ -14327,6 +14668,8 @@ def _post_seen(q: Query, text: str):
 #
 # The Spotify sign-in is kept in the same file, under "spotify", and never
 # travels on these routes: /spotify/session alone answers it, to a local page.
+# The speech to text keys are kept there too, under "speech", and travel on no
+# route at all (speech to text, below).
 SETTINGS_PATH = DATA / "settings.json"
 SETTINGS_VALUE_MAX = 65536      # characters in one value; a box's place is a few dozen
 SETTINGS_KEYS_MAX = 4000        # keys in the whole store
@@ -14336,7 +14679,8 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -14345,7 +14689,8 @@ _settings: dict | None = None   # the file as last written, read the first time 
 
 
 def _settings_file() -> dict:
-    """The settings as kept: {rev, values, spotify}. Callers hold
+    """The settings as kept: {rev, values, spotify}, and speech while a
+    speech to text section is kept (_speech_kept). Callers hold
     _settings_lock. A file that cannot be read as settings is moved aside
     under a dated name rather than written over, and the board starts with
     none beside it."""
@@ -14358,9 +14703,11 @@ def _settings_file() -> dict:
         spotify = raw.get("spotify", {})
         if not isinstance(values, dict) or not isinstance(spotify, dict):
             raise ValueError("not a settings file")
+        speech = _speech_kept(raw.get("speech"))
         _settings = {"rev": int(raw.get("rev", 0)),
                      "values": {k: v for k, v in values.items() if isinstance(k, str) and isinstance(v, str)},
-                     "spotify": {k: v for k, v in spotify.items() if k in SPOTIFY_FIELDS and isinstance(v, str)}}
+                     "spotify": {k: v for k, v in spotify.items() if k in SPOTIFY_FIELDS and isinstance(v, str)},
+                     **({"speech": speech} if speech else {})}
     except FileNotFoundError:
         _settings = {"rev": 0, "values": {}, "spotify": {}}
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -14382,8 +14729,9 @@ def _settings_rev() -> int:
 def _save_settings(store: dict) -> None:
     """settings.json the way state.json is written: a temp file beside it,
     flushed to the disk, then one rename. Owner-only, since it holds the
-    Spotify sign-in. The caller installs the new store in memory only after
-    this returns, so a save that fails leaves memory as the file still is."""
+    Spotify sign-in and the speech to text keys. The caller installs the new
+    store in memory only after this returns, so a save that fails leaves
+    memory as the file still is."""
     global _settings
     payload = json.dumps(store, indent=1)
     tmp = SETTINGS_PATH.with_name("settings.json.tmp")
@@ -14402,7 +14750,8 @@ def _save_settings(store: dict) -> None:
 
 
 def _settings_answer(store: dict) -> dict:
-    """What a page is told of the settings: never the Spotify sign-in."""
+    """What a page is told of the settings: never the Spotify sign-in, and
+    never the speech to text keys."""
     return {"rev": store["rev"], "values": dict(store["values"])}
 
 
@@ -14443,10 +14792,12 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model is chosen on the board's own pages and the signed-in
-    # phone, never by an agent's call
+    # the agent model and the auto-handoff threshold are chosen on the board's
+    # own pages and the signed-in phone, never by an agent's call
     if q.agent and AGENT_MODEL_SETTING in changes:
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
+    if q.agent and HANDOFF_SETTING in changes:
+        return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):
@@ -14476,9 +14827,11 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        model_changed = store["values"].get(AGENT_MODEL_SETTING) != values.get(AGENT_MODEL_SETTING)
+        # the two settings the operators follow: a change goes to them at once
+        operators_follow = any(store["values"].get(key) != values.get(key)
+                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
-    if model_changed:
+    if operators_follow:
         _agent_model_changed()
     return 200, answer
 
@@ -14509,6 +14862,276 @@ def _post_spotify_session(q: Query, text: str):
             return 200, {"ok": True, "seeded": False, **store["spotify"]}
         _save_settings({**store, "spotify": rec})
         return 200, {"ok": True, **rec}
+
+
+# ---- speech to text --------------------------------------------------------------
+# A reply box listens while a page holds the space bar or the paperclip: the
+# page sends the board its microphone's audio in short pieces, the board
+# streams them to the provider with the key it keeps, and the words come back
+# in the answers (speech_to_text.py, which also says what is kept: no audio
+# and no words). The key is kept in settings.json beside the Spotify sign-in,
+# under "speech": {provider, keys: {provider: key}, refused: {provider: when
+# the provider refused that key mid-session}}, owner-only, and leaves this Mac
+# only for the provider it is for: no answer, log line, error or reading
+# carries it, and nothing is started with it on a command line. The pages
+# learn that speech to text is on from the speech field of /state and
+# /m/state, there only while a key is kept and wsproto is installed
+# (ws_client.py); without it the space bar and the paperclip do what they
+# always did, and a board started without wsproto writes one warning line.
+#
+# The routes are the pages' alone: an agent's request is refused, the agent
+# door lets none of them through, a page on this Mac names its own origin to
+# write, and the phone comes signed in through its gate. They are async, so a
+# session's connection to the provider lives on the board's own loop.
+SPEECH_KEY = re.compile(r"[\x21-\x7e]{1,512}")    # visible ASCII, no spaces: what a header can carry
+SPEECH_KEY_BODY_MAX = 4096
+SPEECH_PIECE_MAX = 64 * 1024        # bytes of audio in one piece: about 2 s at 16 kHz
+SPEECH_SEQ_MAX = 10 ** 6
+SPEECH_SESSION = re.compile(r"[0-9a-f]{32}")
+SPEECH_STAMP_MAX = 64
+
+
+def _speech_kept(raw) -> dict | None:
+    """The speech section of settings.json as it may be kept, or None: a
+    provider named in PROVIDERS, keys mapping provider names to keys, and
+    refused mapping provider names to when each refused its key. A section of
+    any other shape reads as none, and the rest of the file as it is."""
+    names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
+    if not isinstance(raw, dict) or raw.get("provider") not in names:
+        return None
+    keys, refused = raw.get("keys"), raw.get("refused", {})
+    if not isinstance(keys, dict) or not isinstance(refused, dict):
+        return None
+    if any(name not in names or not isinstance(key, str) or not SPEECH_KEY.fullmatch(key)
+           for name, key in keys.items()):
+        return None
+    if any(name not in names or not isinstance(when, str) or len(when) > SPEECH_STAMP_MAX
+           for name, when in refused.items()):
+        return None
+    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused)}
+
+
+def _speech_store() -> dict | None:
+    """A copy of the kept speech section, or None."""
+    with _settings_lock:
+        kept = _settings_file().get("speech")
+        return {**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"])} if kept else None
+
+
+def _speech_reading() -> dict | None:
+    """What /state and /m/state say of speech to text: {provider} while a key
+    for the provider in use is kept and wsproto is installed, None otherwise.
+    A key the provider refused mid-session still counts, so the next hold
+    says why (GET /speech has it as refused)."""
+    if speech_to_text is None or not speech_to_text.ws_client.available():
+        return None
+    with _settings_lock:
+        kept = _settings_file().get("speech")
+        return {"provider": kept["provider"]} if kept and kept["provider"] in kept["keys"] else None
+
+
+def _speech_change(change) -> bool:
+    """change(section) on a copy of the kept section ({provider: "", keys: {},
+    refused: {}} when none is kept), saved when it returns the section and
+    left alone when it returns None. A section left with no key goes from the
+    file whole, so the file is as an old board wrote it. Whether it saved."""
+    with _settings_lock:
+        store = _settings_file()
+        kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}}
+        section = change({"provider": kept["provider"], "keys": dict(kept["keys"]),
+                          "refused": dict(kept["refused"])})
+        if section is None:
+            return False
+        new = {k: v for k, v in store.items() if k != "speech"}
+        if section["keys"]:
+            new["speech"] = section
+        _save_settings(new)
+        return True
+
+
+def _speech_keep(name: str, key: str) -> None:
+    def keep(section):
+        section["keys"][name] = key
+        section["refused"].pop(name, None)
+        section["provider"] = name
+        return section
+    _speech_change(keep)
+
+
+def _speech_forget(name: str) -> bool:
+    def forget(section):
+        if name not in section["keys"] and name not in section["refused"]:
+            return None
+        section["keys"].pop(name, None)
+        section["refused"].pop(name, None)
+        if section["provider"] == name:
+            section["provider"] = next(iter(section["keys"]), "")
+        return section
+    return _speech_change(forget)
+
+
+def _speech_mark_refused(name: str, mark: str) -> None:
+    """A kept key its provider refused mid-session, marked so Settings can say
+    so; only while that same key is still the one kept."""
+    def refused(section):
+        key = section["keys"].get(name)
+        if key is None or speech_to_text.key_mark(key) != mark:
+            return None
+        section["refused"][name] = time.strftime("%Y%m%dT%H%M%S")
+        return section
+    try:
+        if _speech_change(refused):
+            _info("speechkey", provider=name, change="refused")
+    except SaveFailed:
+        pass        # written down by _save_settings; the next refusal marks it again
+
+
+def _speech_note(level: str, kind: str, box: str = "", /, **fields) -> None:
+    (_error if level == "error" else _info)(kind, box, **fields)
+
+
+def _speech_refused_later(name: str, mark: str) -> None:
+    asyncio.get_running_loop().run_in_executor(None, _speech_mark_refused, name, mark)
+
+
+def _speech_ring() -> None:
+    """The pages hear at once that speech to text went on or off, rather
+    than at the board clock's next pass."""
+    with _lock:
+        _ring_quiet()
+
+
+_speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later)
+           if speech_to_text is not None else None)
+
+
+def _speech_route(work, cap: int = 0, write: bool = True):
+    """One speech route: the refusals they all make, the body read up to cap
+    bytes, then work(q, body) on the board's loop, answered as _endpoint
+    answers."""
+    async def endpoint(request: Request) -> Response:
+        q = _query(request.scope)
+        route, box = q.path, q.one("box")
+        if q.agent:
+            return _answer(403, {"error": "speech to text is for the board's pages, not agents"},
+                           route=route, box=box)
+        if _speech is None:
+            return _answer(404, {"error": "not found"}, route=route, box=box)
+        if not (q.gated or (q.local and (q.same_origin or not write))):
+            return _answer(403, {"error": "origin refused"}, route=route, box=box)
+        body = b""
+        if cap:
+            try:
+                body = await _read_body(request, cap)
+            except _TooLarge:
+                return _answer(413, {"error": "body too large"}, route=route, box=box, close=True)
+            except TimeoutError:
+                return _answer(408, {"error": "the request body did not arrive in time"},
+                               route=route, box=box, close=True)
+            except ClientDisconnect:
+                _debug("hungup", box, route=_route_name(route))
+                return Response(status_code=400)
+        try:
+            outcome = await work(q, body)
+        except SaveFailed:
+            return _answer(500, {"error": "the board could not save its settings"}, route=route, box=box)
+        return _answer(*outcome, route=route, box=box)
+    return endpoint
+
+
+def _speech_piece(q: Query) -> tuple[str, int] | None:
+    """The session and seq a piece of audio names, or None when either is not one."""
+    sid, seq = q.one("session"), q.one("seq")
+    if not SPEECH_SESSION.fullmatch(sid) or not seq.isascii() or not seq.isdigit() \
+            or int(seq) > SPEECH_SEQ_MAX:
+        return None
+    return sid, int(seq)
+
+
+async def _get_speech(q: Query, _):
+    """The providers Settings lists, and whether each has a key kept and
+    whether it refused it. Never a key."""
+    kept = await run_in_threadpool(_speech_store) or {"provider": "", "keys": {}, "refused": {}}
+    names = speech_to_text.PROVIDERS
+    return 200, {"provider": kept["provider"] or next(iter(names)),
+                 "providers": [{"value": name, "title": provider.title, "key": name in kept["keys"],
+                                "refused": name in kept["refused"]}
+                               for name, provider in names.items()]}
+
+
+async def _post_speech_key(q: Query, body: bytes):
+    """{"provider", "key"}: the key checked with the provider and kept when
+    it takes it, or with "key": null, the provider's key removed. Answers
+    {ok}, or 422 {kind: refused} and 502 {kind: unreachable or failed} with
+    nothing kept. A key the provider takes but whose account has no credit
+    left is kept, and the answer says {ok, kind: no-credit}."""
+    try:
+        rec = json.loads(body) if body else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or set(rec) != {"provider", "key"}:
+        return 400, {"error": "bad request"}
+    name, key = rec["provider"], rec["key"]
+    provider = speech_to_text.PROVIDERS.get(name) if isinstance(name, str) else None
+    if provider is None:
+        return 400, {"error": "unknown provider"}
+    if key is None:
+        removed = await run_in_threadpool(_speech_forget, name)
+        await _speech.close_provider(name, "key-removed")
+        if removed:
+            _info("speechkey", provider=name, change="removed")
+            await run_in_threadpool(_speech_ring)
+        return 200, {"ok": True}
+    if not isinstance(key, str) or not SPEECH_KEY.fullmatch(key):
+        return 400, {"error": "bad key"}
+    kind = await provider.check_key(key)
+    if kind not in ("ok", "no-credit"):
+        _info("speechkey", provider=name, change="not-added", result=kind)
+        return (422 if kind == "refused" else 502), {"kind": kind}
+    await run_in_threadpool(_speech_keep, name, key)
+    _info("speechkey", provider=name, change="added", result=None if kind == "ok" else kind)
+    await run_in_threadpool(_speech_ring)
+    return 200, {"ok": True, **({"kind": kind} if kind != "ok" else {})}
+
+
+async def _post_speech_start(q: Query, _):
+    """A session opened on the provider in use, for the card named box;
+    its connection is made in the background, and a failure comes back on
+    the next piece's answer. 409 {kind: no-key} with none kept, 429 {kind:
+    busy} with MOST_SESSIONS open."""
+    if not speech_to_text.ws_client.available():
+        return 503, {"error": "speech to text is off: wsproto is not installed"}
+    kept = await run_in_threadpool(_speech_store)
+    if not kept or kept["provider"] not in kept["keys"]:
+        return 409, {"kind": "no-key"}
+    box = q.one("box")
+    sid, kind = _speech.start(speech_to_text.PROVIDERS[kept["provider"]], kept["keys"][kept["provider"]],
+                              box if _incident_box(box) else "")
+    if sid is None:
+        return 429, {"kind": kind}
+    return 200, {"session": sid}
+
+
+async def _post_speech_audio(q: Query, body: bytes):
+    """One piece of audio, 16 kHz 16-bit mono PCM: {events: [{kind: update
+    or final, text, n}], error: kind when the provider failed}; 410 {kind:
+    ended} for a session that is gone."""
+    piece = _speech_piece(q)
+    if piece is None:
+        return 400, {"error": "bad session or piece"}
+    if len(body) % 2:
+        return 400, {"error": "audio comes in whole 16-bit samples"}
+    return _speech.audio(*piece, body)
+
+
+async def _post_speech_end(q: Query, body: bytes):
+    """The last piece (or none), then the last words: {events, done: true}."""
+    piece = _speech_piece(q)
+    if piece is None:
+        return 400, {"error": "bad session or piece"}
+    if len(body) % 2:
+        return 400, {"error": "audio comes in whole 16-bit samples"}
+    return await _speech.end(*piece, body)
 
 
 # ---- the daily usage counts -------------------------------------------------------
@@ -15686,7 +16309,8 @@ def _answer(status: int, payload, ctype: str | None = None, *,
     write it down: it is the server working correctly and saying no, so it is
     INFO and not an error, and the reason is the sentence the caller already
     wrote for the page, by _safe_words' rule, since a few of those sentences
-    carry an exception's words and those can name a file."""
+    carry an exception's words and those can name a file. A refusal answered
+    as a kind (the speech routes') gives the kind as its reason."""
     if isinstance(payload, (dict, list)):
         body = json.dumps(payload).encode()
         ctype = "application/json"
@@ -15694,7 +16318,7 @@ def _answer(status: int, payload, ctype: str | None = None, *,
         body = payload
     if status >= 400:
         _info("refusal", box, route=_route_name(route), code=status,
-              reason=_safe_words(payload.get("error")) if isinstance(payload, dict) else None)
+              reason=_safe_words(payload.get("error") or payload.get("kind")) if isinstance(payload, dict) else None)
     headers = {"Cache-Control": "no-store"}
     if close:
         headers["Connection"] = "close"
@@ -16441,6 +17065,12 @@ async def _lifespan(app):
         yield
     finally:
         watch.cancel()
+        if _speech is not None:
+            # every listening session ends with the board, its provider
+            # connection closed
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(5):
+                    await _speech.close_all("stop")
         _LOOP = None
 
 
@@ -16503,6 +17133,11 @@ ROUTES = [
     Route("/graph.css", _static("graph.css", "text/css; charset=utf-8"), methods=["GET"]),
     Route("/graph-force.js", _static("graph-force.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/compose-format.js", _endpoint(_get_compose_format), methods=["GET"]),
+    # speech to text in a card's reply box: the pages' side, and the audio
+    # thread's half that side loads into the page's audio processing
+    Route("/dictation.js", _static("dictation.js", "application/javascript; charset=utf-8"), methods=["GET"]),
+    Route("/dictation-worklet.js", _static("dictation-worklet.js", "application/javascript; charset=utf-8"),
+          methods=["GET"]),
     Route("/card-report.js", _static("card-report.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/home-widgets.js", _static("home-widgets.js", "application/javascript; charset=utf-8"), methods=["GET"]),
     Route("/home-widgets.css", _static("home-widgets.css", "text/css; charset=utf-8"), methods=["GET"]),
@@ -16620,6 +17255,14 @@ ROUTES = [
     Route("/spotify/session", _endpoint(_post_spotify_session, "text"), methods=["POST"]),
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
+    # speech to text: the key, kept in settings.json and never answered, and
+    # the listening sessions, on the board's loop where their provider
+    # connections live
+    Route("/speech", _speech_route(_get_speech, write=False), methods=["GET"]),
+    Route("/speech/key", _speech_route(_post_speech_key, SPEECH_KEY_BODY_MAX), methods=["POST"]),
+    Route("/speech/start", _speech_route(_post_speech_start), methods=["POST"]),
+    Route("/speech/audio", _speech_route(_post_speech_audio, SPEECH_PIECE_MAX), methods=["POST"]),
+    Route("/speech/end", _speech_route(_post_speech_end, SPEECH_PIECE_MAX), methods=["POST"]),
     # the update: what it has reached, the yes that starts it, Remind me later
     Route("/update", _endpoint(_get_update), methods=["GET"]),
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
@@ -17406,6 +18049,10 @@ def main() -> None:
         pushed = _state.get("push_last_ok") or {}
         _info("start", port=PORT, boxes=len(_state["boxes"]), log_level=LOG_LEVEL,
               push_ok=pushed.get("ts"), push_host=pushed.get("host"))
+        if speech_to_text is not None and not speech_to_text.ws_client.available():
+            # a .venv not synced since wsproto was added (only install and
+            # update sync it): the board runs as before, with speech to text off
+            _warning("speechoff", reason="wsproto is not installed")
         _start_usage_counts()
         threading.Thread(target=_update_clock, name="update-check", daemon=True).start()
         _start_card_search()

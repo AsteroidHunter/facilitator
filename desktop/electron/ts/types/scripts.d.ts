@@ -1,6 +1,7 @@
 // shapes the app's build scripts and its engine hook share (scripts/*.mjs,
-// measure/hook.mjs), and the parts of the test helpers they load with createRequire
-// (tests/helpers/isolation.cts, fixture.cts). global, types only
+// measure/hook.mjs), and the parts of the test helpers and of the app's own modules
+// they load with createRequire (tests/helpers/isolation.cts, fixture.cts,
+// src/board-folder.js). global, types only
 
 // tests/helpers/isolation.cts
 interface IsolationHelpers {
@@ -28,6 +29,25 @@ interface FixtureHelpers {
   makeFixture(options?: { judging?: boolean; port?: number; appSource?: boolean }): FixtureInfo;
   removeFixture(info: FixtureInfo): unknown;
   PYTHON: string;
+}
+
+// program.json as program.mjs makes it (programManifest): the program's files, each
+// with its SHA-256, and the version they are of
+interface ProgramList {
+  layout: "app";
+  version: string;
+  files: Record<string, string>;
+}
+
+// the app's own src/board-folder.js and src/pure/board-folder.js, the parts
+// uno-program.mjs loads with createRequire: the checked install of a program into a
+// board folder, and the rules that read and compare program.json
+interface BoardFolderInstall {
+  installProgram(folder: string, source: string, manifest: ProgramManifest, manifestText: string, before: ProgramManifest | null): void;
+}
+interface BoardFolderRules {
+  parseManifest(text: string | null): ProgramManifest | null;
+  sameProgram(a: ProgramManifest | null, b: ProgramManifest | null): boolean;
 }
 
 // the engine hook's command line: its verb, its words, and each --option's value

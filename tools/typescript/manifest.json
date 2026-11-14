@@ -37,6 +37,10 @@
       "output": "app/compose-format.js"
     },
     {
+      "source": "app/ts/shared/dictation.ts",
+      "output": "app/dictation.js"
+    },
+    {
       "source": "app/ts/shared/folder-picker.ts",
       "output": "app/folder-picker.js"
     },
@@ -71,6 +75,10 @@
     {
       "source": "app/ts/workers/board-line-worker.ts",
       "output": "app/board-line-worker.js"
+    },
+    {
+      "source": "app/ts/workers/dictation-worklet.ts",
+      "output": "app/dictation-worklet.js"
     },
     {
       "source": "app/ts/workers/m-sw.ts",
@@ -289,8 +297,28 @@
       "output": "desktop/electron/scripts/source.mjs"
     },
     {
+      "source": "desktop/electron/ts/scripts/uno-program.mts",
+      "output": "desktop/electron/scripts/uno-program.mjs"
+    },
+    {
       "source": "desktop/electron/ts/share.ts",
       "output": "desktop/electron/src/share.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup-view.ts",
+      "output": "desktop/electron/src/setup-view.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/setup.ts",
+      "output": "desktop/electron/src/pure/setup.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup-preload.ts",
+      "output": "desktop/electron/src/setup/setup-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup.ts",
+      "output": "desktop/electron/src/setup/setup.js"
     },
     {
       "source": "desktop/electron/ts/shells.ts",
@@ -380,7 +408,8 @@
         "app/ts/pages/board/1-page-guard.ts",
         "app/ts/pages/board/2-watch-pictures.ts",
         "app/ts/pages/board/3-spotify-return.ts",
-        "app/ts/pages/board/4-board.ts"
+        "app/ts/pages/board/4-curtain.ts",
+        "app/ts/pages/board/5-board.ts"
       ]
     },
     {
@@ -392,7 +421,7 @@
     {
       "page": "app/m.html",
       "regions": [
-        "app/ts/pages/phone/1-screen-height.ts",
+        "app/ts/pages/phone/1-curtain.ts",
         "app/ts/pages/phone/2-page-guard.ts",
         "app/ts/pages/phone/3-watch-pictures.ts",
         "app/ts/pages/phone/4-page-zoom-guard.ts",

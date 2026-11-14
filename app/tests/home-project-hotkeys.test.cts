@@ -37,6 +37,7 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
     chatPoll() { calls.push("chat"); }, fileNavPoll() { calls.push("files"); },
     boardFadeTake() { return null; }, boardFadeLand() {},
     apply() { calls.push("apply"); }, closeProjMenu() {},
+    projPill: {},   // the pill the folder question goes back to (setTab's trustHold)
     ...overrides,
   });
   const run: (source: string) => any = source => vm.runInContext(source, context);
@@ -86,6 +87,33 @@ test("Mac project shortcuts keep their existing order and selection outside Home
   assert.equal(f.snapshot().selected, null);
 });
 
+test("Command + number follows the pill's list: the open project is 1 and the rest stand by their newest message", () => {
+  const now = Date.now() / 1000;
+  // gamma's agent replied a minute ago, beta's reader wrote an hour ago, alpha holds no message;
+  // the board's saved order (gamma, beta, alpha) sets nothing, and the closed hidden takes no number
+  const f = fixture({ homeOpen: false, lastSel: {}, validActiveOwnerIds: new Set(["alpha", "beta", "gamma", "hidden"]),
+    lastState: { boxes: [{ id: "a1", owner: "alpha" }, { id: "b1", owner: "beta", ts: now - 3600, pending: 1 },
+      { id: "g1", owner: "gamma", replies: 1, agentTs: now - 60, ts: now - 60 }, { id: "h1", owner: "hidden", replies: 1, agentTs: now, ts: now }],
+      projects: [], tabs: { order: ["gamma", "beta", "alpha", "hidden"], closed: ["hidden"] } } });
+  const order = () => [...f.context.rowsOf(f.context.lastState)];
+  assert.deepEqual(order(), ["alpha", "gamma", "beta"]);
+  assert.equal(f.key("2").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "gamma");
+  // gamma moved into the pill: alpha, just left with no message, is now last
+  assert.deepEqual(order(), ["gamma", "beta", "alpha"]);
+  assert.equal(f.key("1").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "gamma", "Command + 1 is the open project");
+  assert.equal(f.key("3").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "alpha");
+  // a reply landing on beta makes it the newest after the pill's project
+  f.context.lastState.boxes.push({ id: "b2", owner: "beta", replies: 1, agentTs: now, ts: now });
+  assert.deepEqual(order(), ["alpha", "beta", "gamma"]);
+  assert.equal(f.key("2").defaultPrevented, true);
+  assert.equal(f.snapshot().owner, "beta");
+  // there are three open projects, so 4 opens nothing
+  assert.equal(f.key("4").defaultPrevented, false);
+});
+
 test("Mac Home preserves modal and focus guards and ignores unavailable numbers", () => {
   for (const overrides of [{ pageWarn: {} }, { pageMenu: {} }, { setOpen: true },
     { FOCUS: false }, { lastState: null }]) {
@@ -109,8 +137,9 @@ test("Mac Home opens projects above a remembered blank page, which keeps the pro
   f.context.curPage = () => ({ kind: "blank" });
   assert.equal(f.key("2").defaultPrevented, true);
   assert.equal(f.snapshot().home, false);
-  // the blank page chooses a project as Home does
-  assert.equal(f.key("1").defaultPrevented, true);
+  // the blank page chooses a project as Home does. beta is open now and stands
+  // first, so alpha, which has no message either, is number 2
+  assert.equal(f.key("2").defaultPrevented, true);
   assert.equal(f.snapshot().owner, "alpha");
   const before = f.snapshot();
   for (const key of ["t", "ArrowLeft", "0"]) assert.equal(f.key(key).defaultPrevented, false, key);

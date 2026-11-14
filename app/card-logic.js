@@ -1073,6 +1073,17 @@ const CARD_SHORTCUT_DEFINITIONS = [
     match: e => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing &&
       e.code === "Digit0" ? true : null,
   },
+  // command+shift+comma steps back through the cards this window has shown and
+  // command+shift+period steps forward (cardTrailBack, cardTrailForward): the
+  // arrows' < and >, read by the physical key since shift changes the character.
+  // no control or option; like the other command keys it works from a typing
+  // box too. back is -1, forward 1
+  {
+    action: "cardTrail", mini: false,
+    match: e => e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
+      (e.code === "Comma" || e.code === "Period")
+      ? (e.code === "Comma" ? -1 : 1) : null,
+  },
   // an Escape an input method takes is its own (imeKey)
   {
     action: "escape", mini: false,
@@ -2834,9 +2845,11 @@ function sortedPool(state, scoped, held = null){
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
 // pages, and the small card's step on the board, each after the step or the jump
-// has picked its card off the list), when the phone's list comes out over it, and
-// on a click or tap in the list. a card that leaves Doing (closed, docked,
-// deferred) or is deleted is out of the list at once. it is held for the project
+// has picked its card off the list), and on a click or tap in the list. the phone's
+// list coming out over the card is no move away: it shows the card where it
+// stood, as the Mac's list does, and its keys walk that order. a card that
+// leaves Doing (closed, docked, deferred) or is deleted is out of the list at
+// once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder = null;
@@ -2882,7 +2895,8 @@ function installHeldOrder(list, redraw){
 function sampleLane(state, owner){
   return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
 }
-// project rows in fixed order: tool meta on top, the rest as the board lists them
+// project rows in fixed order: tool meta on top, the rest as the board lists them.
+// the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state){
   let owners = [];
   for (const b of state.boxes)
@@ -2892,21 +2906,37 @@ function allRowsOf(state){
     if (!owners.includes(p.id)) owners.push(p.id);
   owners = owners.filter(ow => !sampleLane(state, ow));
   owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  // a dragged tab order outlives reloads, server restarts and the device it
-  // was dragged on: saved lanes lead in their saved sequence, lanes the record
-  // does not know keep the natural order after them, and stale saved ids must
-  // never throw
-  const saved = tabRecord(state).order;
-  const lead = saved.filter(ow => owners.includes(ow));
-  return [...lead, ...owners.filter(ow => !lead.includes(ow))];
+  return owners;
+}
+// the one order of every list of projects: the Mac's pill list, its home
+// page's list and its faint names, and the phone's list, whose numbers are
+// the Command + number keys. the project the pill names stands first, and the
+// rest follow by their newest message, the newest first, the reader's and the
+// agents' alike. a card's ts moves when the reader sends and when an agent
+// replies, and once when the card is made, so a card that has never held a
+// message counts for nothing rather than for its making. projects with no
+// message keep the order they were handed in, after the rest
+function laneMessageTimes(state){
+  const at = new Map();
+  for (const b of state.boxes){
+    if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
+    at.set(b.owner, Math.max(at.get(b.owner) || 0, b.ts || 0, b.agentTs || 0));
+  }
+  return at;
+}
+function projectOrder(state, owners, lead){
+  const at = laneMessageTimes(state);
+  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
-// which lanes the bar shows and in what order is the board's own record, kept
-// on the server and handed out with the state, so the desktop and the phone
-// draw one bar and either of them may reorder it. an empty order is a board
-// that has never had an arrangement written, and both pages then fall back to
-// the natural lane order they always used.
+// which lanes the bar shows is the board's own record, kept on the server and
+// handed out with the state, so the desktop and the phone close the same
+// projects. the record still holds the order rows were once dragged into, which
+// the server asks for with every write, but no list reads it: they stand in
+// projectOrder's order. an empty order is a board that has never had a record
+// written, which the board's one-time carry-over (seedTabsOnce) looks for.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state){
@@ -2922,7 +2952,7 @@ function tabRecord(state){
   return now;
 }
 function tabShut(state, ow){ return tabRecord(state).closed.includes(ow); }
-// one write, the whole record at once, so a reorder can never half land. what
+// one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec){
   const clean = { order: (rec.order || []).slice(), closed: (rec.closed || []).slice() };
@@ -6048,9 +6078,13 @@ function syncSent(el, batch, arrive){
   if (!el || !el.sentwrap) return;
   const shown = (batch || []).concat(el.sentHeld || []).filter(m => !ANSWERED_BLANK.test(answeredText(m)));
   if (!shown.length){ dropSent(el); return; }
-  // a pass bringing the same again touches no dom
+  // a pass bringing the same again touches no dom, but for the agent's sign when the
+  // answer it stood for has landed over these same bubbles (sentTyping)
   const key = sentKeyOf(shown);
-  if (el.sent && el.sentKey === key) return;
+  if (el.sent && el.sentKey === key){
+    if (el.signAnswered) sentTypingDraw(el);
+    return;
+  }
   el.sentKey = key;
   const room = el.sentRoom || null;
   const own = arrive ? (batch || []).filter(m => !ANSWERED_BLANK.test(answeredText(m))).at(-1) || null : null;
@@ -6073,7 +6107,7 @@ function syncSent(el, batch, arrive){
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap.insertBefore(panel, standing[later.id]);
-      else el.sentwrap.insertBefore(panel, sentDotsIn(el));
+      else el.sentwrap.insertBefore(panel, sentSignIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -6225,7 +6259,7 @@ function dropSent(el){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
-  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
+  signGone(el);
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
@@ -6236,48 +6270,241 @@ function dropSent(el){
 
 // ---- the agent writing ---------------------------------------------------------------------
 // while the card's agent is writing words for it (the board's agentTyping names the
-// card: the words of the agent's message are coming in through the operator), three
-// dots stand under the reader's last message, the newest bubble at the foot, as a
-// messaging app shows the other side typing, with no bubble round them. they stand in
-// the room that bubble already keeps under its foot for its word (Delivered, Read),
-// at the seat's left where the word stands at the right, and take no room of their own
-// (card-tokens.css), so nothing moves when they come or go: no message is covered or
-// pushed, the answer does not scroll, and the row the reader types in keeps its size
-// and its place. a message sent while they show is seated above them (syncSent puts
-// every new bubble in before them), so they stay under whatever the reader sends, and
-// they go with the last bubble when the answer lands. they come and go at once, with
-// no motion but their own blink. a card with nothing of the reader's at its foot has
-// no message for them to stand under, and shows none. on is the page's last reading
+// card: the words of the agent's message are coming in through the operator), a sign
+// stands under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
+// back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
+// phone. it stands in a row of its own under that bubble, a little in from the seat's
+// left (card-tokens.css, and the phone's own measures in m.html), so the bubbles move
+// up by that row when it comes: no message is covered, the answer does not scroll,
+// and the row the reader types in keeps its size and its place. a message sent while
+// it shows is seated above it (syncSent puts every new bubble in before it), so it
+// stays under whatever the reader sends. a card with nothing of the reader's at its
+// foot has no message for it to stand under, and shows none.
+// it comes with the agent's first words and stays until the answer it stands for
+// lands, for as long as the lane holds the card (the reading's writing), through any
+// pause in the words, so the message over it does not go back down between the last
+// word and the answer. the answer landing on the card on show turns the page with the
+// sign still standing (turnSheet pictures it), so the message over it only rises and
+// the new answer comes up in the room the sign held; the sign goes with the bubbles it
+// stood under. the lane letting the card go with no answer, or an answer that leaves
+// bubbles standing, takes it away from under the bubbles still there.
+// it comes and goes gently (signMove): its row opens from nothing as it fades in, so
+// the bubbles over it glide up as they do to make room for a new message, and closes
+// the same way as it fades out. on is the page's last reading, b the card as that
+// reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
   return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
 }
-function sentTyping(el, on){
+function sentTyping(el, on, b){
   if (!el) return;
+  const answer = typingAnswer(b);
+  // the answer the sign stood for has landed, under a name of its own. the sign stands
+  // as it is for the pass that draws the new page, so the page turn carries it up with
+  // the message over it, and the seat's draw in that pass lets it go (syncSent). words
+  // for the next answer already, on a page that missed the reading between them, give
+  // it that answer's word where it stands
+  if (el.sentSign && el.typingFor !== answer) el.signAnswered = true;
   el.agentTyping = on;
-  sentTypingDraw(el);
+  el.agentHolds = !!b.writing;
+  el.typingFor = answer;
+  if (el.signAnswered && on && el.sentSign){
+    el.signAnswered = false;
+    el.sentSign.replaceChildren(...typingWordSign(answer).childNodes);
+  }
+  if (!el.signAnswered) sentTypingDraw(el);
 }
-// the dots as the card stands now: under the newest bubble while the agent writes and
-// a bubble stands, else gone. dots already standing last in the seat are not touched,
-// so their blink runs on through a send
+// the answer a card's agent is writing: the one after the card's last reply, named by
+// the card and that reply's own name (replyId, which the board makes once for the life
+// of the board and gives the desktop and the phone alike). a card with no reply yet
+// names its first
+function typingAnswer(b){
+  return b.id + " " + (b.replyId || "");
+}
+// the sign as the card stands now: under the newest bubble from the agent's first words
+// while the lane holds the card for the same answer and a bubble stands, else gone. a
+// sign already standing last in the seat is not touched, so its motion runs on through
+// a send
 function sentTypingDraw(el){
   const seat = el.sentwrap;
-  let dots = el.sentDots || null;
-  if (!seat || !el.agentTyping || !sentPanels(el).length){
-    if (dots){ dots.remove(); el.sentDots = null; }
+  let sign = el.sentSign || null;
+  // no bubble left to stand under: it goes with them
+  if (!seat || !sentPanels(el).length){
+    if (sign) signGone(el);
     return;
   }
-  if (!dots){
-    dots = el.sentDots = h("div", "sentdots");
-    dots.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  if (!el.agentTyping && !(sign && !el.signAnswered && el.agentHolds)){
+    // under bubbles still standing it closes as it fades out, once a page turning
+    // over them has landed (turnEnd draws it again)
+    if (sign && !el.turning) signMove(el, false);
+    return;
   }
-  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+  if (!sign){
+    sign = el.sentSign = typingWordSign(el.typingFor || "");
+    sign.setAttribute("aria-hidden", "true");
+    seat.appendChild(sign);
+    signMove(el, true);
+  } else if (el.signRun && !el.signRun.open) signMove(el, true);   // words again as it went
+  if (seat.lastElementChild !== sign) seat.appendChild(sign);
+  typingTurn();
 }
-// the dots when they stand in the card's seat, which a new bubble is put in before
-function sentDotsIn(el){
-  const dots = el.sentDots;
-  return dots && dots.parentNode === el.sentwrap ? dots : null;
+// the sign coming (open) or going. its row opens from nothing to the height the sheet
+// gives it, the room over and under it with it, as the sign fades in, on the glide the
+// bubbles standing make room for a new message on (SENT_GLIDE_MS, SENT_GLIDE_EASE), so
+// the bubbles over it rise as they do then. going, it closes the same way as it fades
+// out, and leaves the seat once it is shut. a sign turned back part way sets off from
+// where it stands, for the part of the glide that is left. the row cuts what does not
+// fit in it yet, so no part of the sign stands over a bubble's word or the typing row.
+// a reader who asked for no motion, or a seat not on screen, has it come or go at once,
+// and the clock ends it rather than the animation, so a page that draws no frames is
+// not left holding it
+const SIGN_SHUT = { height:"0px", marginTop:"0px", marginBottom:"0px", opacity:"0" };
+function signMove(el, open){
+  const sign = el.sentSign, was = el.signRun || null;
+  if (was && was.open === open) return;
+  const moves = !stillMotion() && typeof sign.animate === "function" && sentMotionVisible(el.sentwrap);
+  const from = moves && was ? signRow(sign) : open ? SIGN_SHUT : null;
+  if (was) signStop(el);
+  if (!moves){
+    if (!open) signGone(el);
+    return;
+  }
+  const whole = signRow(sign), start = from || whole, to = open ? whole : SIGN_SHUT;
+  const length = SENT_GLIDE_MS * Math.min(1, Math.abs(signDepth(to) - signDepth(start)) / (signDepth(whole) || 1));
+  const motion = sign.animate([{ ...start, clipPath:"inset(0px)" }, { ...to, clipPath:"inset(0px)" }],
+    { duration:length, easing:SENT_GLIDE_EASE, fill:"forwards" });
+  const run = el.signRun = { open, motion, timer:setTimeout(() => {
+    if (el.signRun !== run) return;
+    signStop(el);
+    if (!open) signGone(el);
+  }, length + 60) };
+}
+// the sign's row as it stands, part way through a motion or not, and how deep it is
+function signRow(sign){
+  const look = getComputedStyle(sign);
+  return { height:look.height, marginTop:look.marginTop, marginBottom:look.marginBottom, opacity:look.opacity };
+}
+function signDepth(row){
+  return (parseFloat(row.height) || 0) + (parseFloat(row.marginTop) || 0) + (parseFloat(row.marginBottom) || 0);
+}
+// the motion stopped where it is, the sign standing as the sheet sets it
+function signStop(el){
+  const run = el.signRun;
+  if (!run) return;
+  el.signRun = null;
+  clearTimeout(run.timer);
+  run.motion.cancel();
+}
+function signGone(el){
+  signStop(el);
+  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  el.signAnswered = false;
+}
+// the sign when it stands in the card's seat, which a new bubble is put in before
+function sentSignIn(el){
+  const sign = el.sentSign;
+  return sign && sign.parentNode === el.sentwrap ? sign : null;
+}
+// the sign: the symbol, a space, the answer's word, a space and an ellipsis, and
+// nothing after it. the word stands still; only the symbol moves
+function typingWordSign(answer){
+  const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
+  sign.appendChild(sym);
+  sign.appendChild(document.createTextNode(" " + typingWordFor(answer) + " …"));
+  typingTurning.set(sym, performance.now());
+  typingWatcher()?.observe(sym);
+  return sign;
+}
+// the words, Facilitator's own. an answer's word is worked out from the answer's name
+// alone (typingAnswer), with no chance in it, so every page that draws its sign shows
+// the same one: the desktop's large face of the card and its small one, and the
+// phone. it holds through any pause in the agent's words, and the next answer, under a
+// name of its own, takes its own pick. the name's letters are mixed one by one
+// (FNV-1a, in 32 bits), and the mix divided by the number of words leaves the place
+// of the one it picks
+const TYPING_WORDS = [
+  "Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
+  "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating",
+  "Sanity-checking", "Cherry-picking", "Forking", "Spawning", "Matchmaking", "Tag-teaming",
+  "Load-balancing", "Multiplexing", "Swarming", "Ringmastering", "Quarterbacking",
+  "Masterminding", "Conducting", "Grokking", "Spitballing", "Whiteboarding", "Scaffolding",
+  "Scribbling", "Grasping", "Nine-braining", "Stage-managing",
+];
+function typingWordFor(answer){
+  let mix = 0x811c9dc5;
+  for (let i = 0; i < answer.length; i++) mix = Math.imul(mix ^ answer.charCodeAt(i), 0x01000193);
+  return TYPING_WORDS[(mix >>> 0) % TYPING_WORDS.length];
+}
+// the symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
+// eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
+// never as an emoji. ms is the time since the sign came
+const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
+const TYPING_ROUND_MS = 2000;
+function typingFrame(ms){
+  const m = (1 - Math.cos(2 * Math.PI * ms / TYPING_ROUND_MS)) / 2;
+  return TYPING_FRAMES[Math.round(m * (TYPING_FRAMES.length - 1))] + "\uFE0E";
+}
+// the times in a round at which the symbol changes, from its start: where the eased
+// turn crosses halfway between two frames on its way out, and again on its way back.
+// ten a round, from 131 to 410 ms apart, so about five a second
+const TYPING_STEPS = (() => {
+  const out = [];
+  for (let k = 1; k < TYPING_FRAMES.length; k++)
+    out.push(Math.acos(1 - 2 * (k - 0.5) / (TYPING_FRAMES.length - 1)) / (2 * Math.PI) * TYPING_ROUND_MS);
+  return [...out, ...out.map(t => TYPING_ROUND_MS - t).reverse()];
+})();
+// how long from ms, the time since the sign came, until its symbol next changes
+function typingWait(ms){
+  const at = (ms % TYPING_ROUND_MS + TYPING_ROUND_MS) % TYPING_ROUND_MS;
+  return (TYPING_STEPS.find(t => t > at) ?? TYPING_ROUND_MS + TYPING_STEPS[0]) - at;
+}
+// the symbols on the page, each with the time its sign came. a timer turns them, set
+// for the moment the next of them changes, so the page wakes for the symbol's own
+// steps and draws nothing in between. it runs only while one of them is in view:
+// none while the page is hidden, nor while every card holding one is out of view
+// (not the card on show, or scrolled away), and a symbol coming back into view is
+// given the frame of its turn at that moment, as if it had turned all along. a
+// symbol whose sign has gone is let go
+const typingTurning = new Map();
+const typingInView = new Set();
+let typingAsked = 0;
+let typingSeen;
+// what tells the symbols they came into view or went out of it, made with the first
+// sign, along with the page's shown and hidden. a page with no such watcher counts
+// every symbol as in view
+function typingWatcher(){
+  if (typingSeen !== undefined) return typingSeen;
+  typingSeen = typeof IntersectionObserver === "function" ? new IntersectionObserver(seen => {
+    for (const one of seen){
+      const sym = one.target;
+      if (one.isIntersecting) typingInView.add(sym);
+      else typingInView.delete(sym);
+    }
+    typingTurn();
+  }) : null;
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", () => typingTurn());
+  if (typeof addEventListener === "function") addEventListener("pageshow", () => typingTurn());
+  return typingSeen;
+}
+function typingTurn(){
+  clearTimeout(typingAsked);
+  typingAsked = 0;
+  if (document.hidden) return;
+  const now = performance.now();
+  let wait = Infinity;
+  for (const [sym, from] of typingTurning){
+    if (!sym.isConnected){ typingTurning.delete(sym); typingInView.delete(sym); typingSeen?.unobserve(sym); continue; }
+    if (typingSeen && !typingInView.has(sym)) continue;
+    wait = Math.min(wait, typingWait(now - from));
+    // laid out on screen but hidden under a page drawn over the card: the timer goes
+    // on, so the symbol turns again the moment that page goes, and nothing is written
+    if (sym.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+    const glyph = typingFrame(now - from);
+    if (sym.textContent !== glyph) sym.textContent = glyph;
+  }
+  // a timer may run a hair early: the extra millisecond keeps it past the change
+  if (wait < Infinity) typingAsked = setTimeout(typingTurn, Math.ceil(wait) + 1);
 }
 
 // ---- the merge ---------------------------------------------------------------------------
@@ -7593,16 +7820,24 @@ function turnSheet(el, turn, b){
   sheet.style.height = (foot - top) + "px";
   const page = h("div", "turnpage");
   const pictures = shown.map(node => [node, turnPicture(el, node, turn, 0)]);
+  // the agent's sign rises in the seat's picture with the message over it, as it
+  // stands: a picture carries no motion, so one part way through coming or going is
+  // pictured at that point of it (signMove)
+  const signAt = el.sentSign ? [...el.sentwrap.children].indexOf(el.sentSign) : -1;
+  const seatCopy = pictures.find(([node]) => node === el.sentwrap)?.[1];
+  if (signAt >= 0 && el.signRun && seatCopy)
+    Object.assign((seatCopy.children[signAt]).style, { ...signRow(el.sentSign), clipPath:"inset(0px)" });
   // the seat's picture holds only the bubbles that rise, and its white ends at
   // the sheet's foot, so none of it is carried up over the answer coming in
   // under them. that answer stops where an answer at rest stops over the seat,
   // its own clear air above the head of the first bubble left standing, which
   // is the line its own fade lands on as it lands, or as much of that air as
   // the seat keeps empty there, so the first frame is the page as it stood
-  // (the sheet's --turnair)
+  // (the sheet's --turnair). the agent's sign stands under those bubbles, and is
+  // left standing with them
   if (stays.length){
-    const seat = pictures.find(([node]) => node === el.sentwrap)[1], copies = [...seat.children];
-    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node)) copies[i].remove(); });
+    const seat = seatCopy, copies = [...seat.children];
+    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node) || i === signAt) copies[i].remove(); });
     seat.style.height = (foot - sr.top) + "px";
     seat.style.overflow = "hidden";
     const clear = parseFloat(getComputedStyle(el.replyview || el.reply).marginBottom) || 0;
@@ -7669,6 +7904,9 @@ function turnEnd(el){
   el.turning = null;
   clearTimeout(turn.timer);
   if (turn.sheet) turn.sheet.remove();
+  // the agent's sign the answer left standing under bubbles still waiting goes now,
+  // so they stand still for the whole glide (sentTypingDraw)
+  if (el.sentSign) sentTypingDraw(el);
 }
 
 // the print, for a new answer that has nothing to glide with: its blocks come in
@@ -7791,6 +8029,16 @@ function flagShown(id, kind){
 }
 
 function toggleFlag(id, kind){ return setFlag(id, kind, !flagShown(id, kind)); }
+
+// a green card stays in Doing, which the board holds to (server.py
+// _green_move): work is under way on it, so a move to Docked, Deferred or
+// Done is neither drawn nor asked for, and the card stays where it stands. A
+// move back to Doing always goes. Green is the green the ticket wears
+// (ticketGreen), the card's working flag or its lane's claim on it
+function greenStays(id){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && ticketGreen(b);
+}
 
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
@@ -7940,6 +8188,7 @@ const SECTION_KEY_CHIPS = { doing: "sun", docked: "dock", deferred: "arc", done:
 function sectionKeyMove(id, section, el, close){
   const chip = el && el[SECTION_KEY_CHIPS[section]];
   if (!chip || chipOff(chip)) return false;
+  if (section !== "doing" && greenStays(id)) return false;   // a green card stays in Doing
   if (section === "doing") wakeCard(id);
   else if (section === "docked" || section === "deferred") setCardDestination(id, section);
   else close(id);
@@ -7956,6 +8205,7 @@ function sectionKeyMove(id, section, el, close){
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id, kind, want){
+  if (want && greenStays(id)) return;   // a green card stays in Doing
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
@@ -8035,6 +8285,14 @@ function flagAnswered(key, tap, sent, status, body, lost){
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
+  if (answer && answer.green === true){
+    // the card turned green before the board had the tap, and a green card
+    // stays in Doing (greenStays): it goes back to where the board holds it
+    // with no note, as a tap this page would not have sent had it known
+    flagTell(hold.id, spec, said, "");
+    poll();
+    return;
+  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8262,6 +8520,7 @@ function closeCardUrl(id){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id, send){
+  if (greenStays(id)) return;   // a green card stays in Doing
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -8404,6 +8663,13 @@ function fitTitle(t){
     fit = titleFitSize(at, base);
     at(fit.size);
   }
+  // the headings in the card's words are sized off its title (card-tokens.css,
+  // "a heading is sized off the card's title"), so a title fitted smaller names
+  // its size on its card and they come down with it. the title's own rule does
+  // not read the name, so the sheet's size above is still the one it starts from
+  const card = typeof t.closest === "function" ? t.closest(".box") : null;
+  if (card && fit.size < base) card.style.setProperty("--title-size", fit.size + "px");
+  else if (card) card.style.removeProperty("--title-size");
   if (!fit.over){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
   s.setProperty("max-height", TITLE_LINES * titlePitch(t) + "px");
   s.setProperty("overflow", "hidden");
@@ -9680,6 +9946,12 @@ function settingsPage(root, source, opts){
   root.replaceChildren(head, body);
 
   let current = sections[0], view = "list";
+  // whether the page was last worked with keys or with a pointer: a section opened by a
+  // key shows the focus ring where the focus lands, one opened by a press, a tap or the
+  // page's own script does not
+  let keyed = false;
+  root.addEventListener("keydown", () => { keyed = true; }, true);
+  root.addEventListener("pointerdown", () => { keyed = false; }, true);
   function paint(){
     const detail = narrow.matches && view === "pane";
     root.dataset.view = view;
@@ -9694,6 +9966,8 @@ function settingsPage(root, source, opts){
       else s.item.removeAttribute("aria-current");
     }
   }
+  // narrow, the focus goes to the back mark over the section; wide, a focus in the list
+  // goes to the section chosen, so the ring is never on one section while another shows
   function show(id){
     const next = sections.find(s => s.id === id);
     if (!next) return;
@@ -9701,7 +9975,9 @@ function settingsPage(root, source, opts){
     view = "pane";
     panes.scrollTop = 0;
     paint();
-    if (narrow.matches) back.focus({ preventScroll: true });
+    const held = root.ownerDocument.activeElement;
+    if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
+    else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
   }
   function toList(){
     view = "list";
@@ -9920,7 +10196,9 @@ function textSizeStart(control, win = window){
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
 // page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
-// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// its longest name, so it does not move as the choice changes, and where the page is
+// wide every field of one section is as wide as the longest name of any of them, so
+// they stand as one column. An entry is chosen by a
 // press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
 // Tab, a press anywhere else, a scroll of the page and a resize put the list away with
 // nothing chosen, and an Escape it spends does not reach the page. A choice goes to
@@ -9961,8 +10239,11 @@ function settingsPick(button, opts){
     list.replaceChildren(...items);
   }
   // under the field, its left edge on the field's, and at least as wide; over it when
-  // there is more room above, and never past the page's edge: a list longer than the
-  // room scrolls
+  // only the room above holds it whole, and never past the page's edge. a list that
+  // neither side holds whole but the page does stands on the page's edge on the side
+  // with more room, over the field only as far as it must, so it shows whole; only a
+  // list longer than the page is cut, to the side with more room, and scrolls, the edge
+  // it can still scroll past fading out (edges)
   const EDGE = 8, GAP = 4;
   function place(host){
     const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
@@ -9971,15 +10252,36 @@ function settingsPick(button, opts){
     list.style.minWidth = b.width + "px";
     list.style.maxHeight = "";
     const tall = list.offsetHeight, wide = list.offsetWidth;
-    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
-    const down = tall <= below || below >= above;
-    const fits = Math.min(tall, down ? below : above);
+    const first = room.top + EDGE, last = room.bottom - EDGE;
+    const below = last - (b.bottom + GAP), above = b.top - GAP - first;
+    let top = b.bottom + GAP, fits = tall;
+    if (tall > below){
+      if (tall <= above) top = b.top - GAP - tall;
+      else if (tall <= last - first) top = below >= above ? last - tall : first;
+      else if (below >= above) fits = below;
+      else { fits = above; top = b.top - GAP - above; }
+    }
     if (fits < tall) list.style.maxHeight = fits + "px";
-    const top = down ? b.bottom + GAP : b.top - GAP - fits;
     const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
     // from the parent's padding edge, inside its border
     list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
     list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  // a list that scrolls is marked at each edge it can still scroll past (data-up,
+  // data-down), where its entries fade out into its white (.setpicklist in
+  // card-tokens.css), so the cut reads as more to come
+  function edges(){
+    list.toggleAttribute("data-up", list.scrollTop > 0);
+    list.toggleAttribute("data-down", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  }
+  list.addEventListener("scroll", edges);
+  // the entry the focus is on is kept in view, clear of the fades
+  const FADE = 22;
+  function reveal(item){
+    const over = list.clientHeight < list.scrollHeight ? FADE : 0;
+    if (item.offsetTop - over < list.scrollTop) list.scrollTop = item.offsetTop - over;
+    else if (item.offsetTop + item.offsetHeight + over > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight + over - list.clientHeight;
   }
   function openList(){
     if (open || !entries.length) return;
@@ -9988,6 +10290,9 @@ function settingsPick(button, opts){
     host.appendChild(list);
     button.setAttribute("aria-expanded", "true");
     place(host);
+    list.scrollTop = 0;
+    reveal(items[at()]);
+    edges();
     items[at()].focus({ preventScroll: true });
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("scroll", scrolled, true);
@@ -10029,6 +10334,7 @@ function settingsPick(button, opts){
       e.stopPropagation();
       const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
       items[next].focus({ preventScroll: true });
+      reveal(items[next]);
     } else if (e.key === "Escape" && !imeKey(e)){
       e.preventDefault();
       e.stopPropagation();
@@ -10048,6 +10354,85 @@ function settingsPick(button, opts){
       if (was) openList();
     },
     close: () => close(),
+  };
+}
+
+// ---- the auto-handoff threshold ---------------------------------------------
+// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// the phone: how full a conversation's context window is, in percent, when the operator
+// hands the project's conversation off to a new one. It is a field for a whole number
+// from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
+// the range handoff_percent in agent_names.py takes, kept as the board's autohandoff
+// setting: the number's digits, and none for the default, HANDOFF_DEFAULT, which the
+// board and the operator also take for any other value, so the field shows the default
+// for such a value too. Only digits go in: a key that types anything else does nothing,
+// and a paste holding anything else, or more digits than the field's two, is refused.
+// Up and Down add or take one within the range, again at the key's own repeat while it
+// is held, and change only the number shown. The number is saved on Enter and when the
+// field loses focus (Tab, a press anywhere else), as the profile's fields are: one in
+// the range goes to opts.save as its digits, or null for the default, and anything else,
+// an empty field included, puts the saved number back with nothing saved. show takes the
+// value as the board keeps it; one that comes while the number is being changed waits
+// for the change to be saved or put back
+const HANDOFF_DEFAULT = "67";
+const HANDOFF_LOWEST = 10;
+const HANDOFF_HIGHEST = 80;
+const HANDOFF_DIGITS = 2;
+// the percent a field's text or a saved value names, or null for one out of the range
+function handoffNumber(text){
+  if (typeof text !== "string" || !/^[0-9]{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= HANDOFF_LOWEST && n <= HANDOFF_HIGHEST ? n : null;
+}
+function handoffField(input, opts){
+  let kept = HANDOFF_DEFAULT, changing = false, good = "";
+  const onlyDigits = (text) => /^[0-9]*$/.test(text);
+  const put = (text) => { input.value = good = text; };
+  function commit(){
+    const n = handoffNumber(input.value);
+    changing = false;
+    if (n === null){ put(kept); return; }
+    put(String(n));
+    if (String(n) === kept) return;
+    kept = String(n);
+    opts.save(kept === HANDOFF_DEFAULT ? null : kept);
+  }
+  input.addEventListener("beforeinput", e => {
+    if (e.data != null && !onlyDigits(e.data) && e.cancelable) e.preventDefault();
+  });
+  input.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? from;
+    if (!/^[0-9]+$/.test(text) || input.value.length - (to - from) + text.length > HANDOFF_DIGITS) e.preventDefault();
+  });
+  // what got past the keys (a drop, a word the keyboard finished) goes back out
+  input.addEventListener("input", () => {
+    changing = true;
+    if (onlyDigits(input.value) && input.value.length <= HANDOFF_DIGITS) good = input.value;
+    else input.value = good;
+  });
+  input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown"){
+      e.preventDefault();
+      e.stopPropagation();
+      const now = /^[0-9]+$/.test(input.value) ? Number(input.value) : Number(kept);
+      put(String(Math.min(HANDOFF_HIGHEST, Math.max(HANDOFF_LOWEST, now + (e.key === "ArrowUp" ? 1 : -1)))));
+      input.setSelectionRange(input.value.length, input.value.length);
+      changing = true;
+    } else if (e.key === "Enter"){
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    }
+  });
+  input.addEventListener("blur", commit);
+  return {
+    show(value){
+      const n = handoffNumber(value);
+      kept = n === null ? HANDOFF_DEFAULT : String(n);
+      if (!changing) put(kept);
+    },
   };
 }
 

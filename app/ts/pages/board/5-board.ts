@@ -548,11 +548,6 @@ function setTab(owner: string){
   // stepped onto
   if (homeOpen && !tabShut(lastState, activeOwner!)) setHome(false);
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
-  // the project being left leads the faint suggestions beside the pill
-  if (owner !== activeOwner && validActiveOwnerIds.has(activeOwner)){
-    projLeft = activeOwner;
-    try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
-  }
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one saved from the
   // last session, or applySelection's pick), so leaving records it too. this
@@ -645,26 +640,22 @@ function seedSeenOnce(st: BoardReading){
 }
 // ---- the project pill, its list and the faint suggestions ---------------------
 // the bar names the open project on a glass pill beside the house, and a click
-// on the pill opens the list of every open project in the board's order, the
-// phone's project list on the Mac. after the pill stand a few faint names,
-// open projects worth one click, so switching stays quick without a row of
-// every project. the list and the names are built again only when the
-// projects, their names or the suggestions change, so a poll that changes
+// on the pill opens the list of every open project in the projects' one order
+// (rowsOf), the phone's project list on the Mac. after the pill stand a few
+// faint names, open projects worth one click, so switching stays quick without
+// a row of every project. the list and the names are built again only when the
+// projects, their names or their order change, so a poll that changes
 // nothing touches only the marks
 const projPill = document.getElementById<HTMLButtonElement>("projpill")!;
 const projName = document.getElementById("projname")!;
 const projChev = document.getElementById("projchev")!;
 const projMenu = document.getElementById("projmenu")!;
 const projList = document.getElementById("projlist")!;
-// the project last left (setTab), which always leads the suggestions. it is
-// this browser's own, like the open project, so a reload keeps it
-let projLeft: string | null = null;
-try { projLeft = localStorage.getItem("projleft"); } catch (err) {}
 let projCarry: ProjCarry | null = null;    // the press on a row of the list, before and during its carry
 let projCarried = false; // a carry just ended: the release is not a choice
 function renderTabs(st: BoardReading){
   if (!FOCUS || !st) return;
-  if (projCarry?.rects) return;   // a row being carried owns the list; the repaint lands after the drop
+  if (projCarry?.lifted) return;   // a row being carried owns the list; the next paint lands after the drop
   // a board with no project to show opens on the home page, where one is added,
   // and so does one whose open project was the onboarding's sample.
   // asked once per load, so leaving home for a new folder is not undone on the next paint
@@ -716,7 +707,7 @@ function renderTabs(st: BoardReading){
 }
 // the list's rows: the project's number, the name, bold while it holds a reply
 // not yet read, and the cross that fades in on the row under the pointer. the
-// numbers are rebuilt with the rows, so a reorder renumbers them. the open project's row
+// numbers are rebuilt with the rows, so a new order renumbers them. the open project's row
 // (none while home is up) is marked for assistive tech only (aria-current)
 function renderProjList(st: BoardReading, owners: string[]){
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
@@ -757,10 +748,10 @@ function renderProjList(st: BoardReading, owners: string[]){
 // the home page's list: the pill's list's rows in home's glass box, built from
 // the same projects in the same paint, so an order, a name, a close or a new
 // project shows in both at once. what a row does is what the pill's list's
-// rows do: a click opens its project, a row held and carried reorders the
-// projects or, carried out of the box, opens in a window of its own, and the
-// cross on the row under the pointer closes it. the names take the bold while
-// a reply is unread, as there. with no project open the box says so
+// rows do: a click opens its project, a row held and carried out of the box
+// opens in a window of its own, and the cross on the row under the pointer
+// closes it. the names take the bold while a reply is unread, as there. with
+// no project open the box says so
 const homeRows = document.getElementById<HomeRows>("homerows")!;
 const homeListBox = document.getElementById("homelistbox")!;
 const homeGlass = document.getElementById("homeglass")!;
@@ -816,34 +807,17 @@ function homeFades(){
   if (down !== homeRows._down){ homeRows._down = down; homeRows.style.setProperty("--downband", down + "px"); }
 }
 homeRows.addEventListener("scroll", homeFades, { passive: true });
-// the faint names: every open project in one order, those holding a reply not
-// yet read first and then the rest, each group by its most recent activity,
-// the newest first. the bar shows that order without the open project, with
-// the project just left moved to the front, and never more than SUGGEST_MAX.
-// so a switch only swaps the open project and the one just left, and the
-// other names stay as they were. a project's activity is the newest message
-// on any of its cards, the reader's or an agent's; a project with none stands
-// last, in the board's order, and shows if there is room. unread is the same
-// test the names' bold uses (laneUnread)
+// the faint names: the pill's list after the project the pill names, in the
+// same order (rowsOf), never more than SUGGEST_MAX
 const SUGGEST_MAX = 4;
-function laneActiveAt(st: BoardReading, ow: string){
-  let at = 0;
-  for (const b of st.boxes) if (b.owner === ow && b.id !== "q") at = Math.max(at, b.ts || 0, b.agentTs || 0);
-  return at;
-}
-function suggestedProjects(st: BoardReading, active: string | null, left: string | null){
-  const ranked = rowsOf(st)
-    .map(ow => ({ ow, unread: laneUnread(st, ow) as any, at: laneActiveAt(st, ow) }))
-    .sort((a, b) => b.unread - a.unread || b.at - a.at)
-    .map(p => p.ow).filter(ow => ow !== active);
-  const out = left && ranked.includes(left) ? [left, ...ranked.filter(ow => ow !== left)] : ranked;
-  return out.slice(0, SUGGEST_MAX);
+function suggestedProjects(st: BoardReading, active: string | null){
+  return rowsOf(st).filter(ow => ow !== active).slice(0, SUGGEST_MAX);
 }
 function renderSuggestions(st: BoardReading){
   const bar = document.getElementById("tabbar")!;
   // on Home the project the reader came from (still the active one) is named in
   // the pill, so it is not repeated here: the names are the same on Home as on it
-  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner, projLeft);
+  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner);
   const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
   if (bar.dataset.sig !== sig){
     bar.dataset.sig = sig;
@@ -920,7 +894,7 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
 });
 // the cross on the row under the pointer, and on that row alone
 projMenu.addEventListener<"mouseover", Targeted<MouseEvent, MaybeElement>>("mouseover", e => {
-  const row = projCarry?.rects ? null : e.target.closest?.("#projlist .projrow");
+  const row = projCarry?.lifted ? null : e.target.closest?.("#projlist .projrow");
   for (const r of projList.querySelectorAll(".projrow.hot")) if (r !== row) r.classList.remove("hot");
   row?.classList.add("hot");
 });
@@ -962,82 +936,39 @@ function projCloseMark(ow: string){
   });
   return b;
 }
-// ---- carrying a project along the list -----------------------------------------
-// a row held down and dragged up or down reorders the projects, as on the
-// phone, and the order goes to the board, so the phone follows on its next
-// poll. dragged out past the list's edge it fades, and let go there it opens
-// in a window of its own, as a tab tugged down out of the bar did. the pill's
-// list and the home page's carry alike: the carry knows which list its rows
-// are in and which box it is pulled out of
+// ---- carrying a project out of the list ----------------------------------------
+// a row held down and dragged out past its list's edge fades, and let go there
+// it opens in a window of its own, as a tab tugged down out of the bar did.
+// over the list the held row stays in its place, since the list keeps the
+// projects' one order (rowsOf). the pill's list and the home page's carry
+// alike: the carry knows which list its row is in and which box it is pulled
+// out of
 const ROW_PULL = 24;   // px past the list's edge that make a carried row a window of its own
 function endProjCarry(){
   const t = projCarry;
   if (!t) return;
   projCarry = null;
-  for (const el of (t.rows || [])) el.style.transform = "";
   t.el.classList.remove("lifted", "tearing");
-  t.box.classList.remove("carrying");
 }
-// the press has moved: the resting spots are measured once, the held row
-// lifts, and every swap reads against those fixed midpoints
+// the press has moved: the held row lifts where it stands
 function liftRow(){
   const t = projCarry!;
-  t.rows = [...t.list.querySelectorAll(t.row)];
-  t.idx = t.rows.indexOf(t.el);
-  if (t.idx < 0){ projCarry = null; return; }   // the list rebuilt under the pointer
-  t.rects = t.rows.map(el => el.getBoundingClientRect());
-  t.slot = t.idx;
+  if (!t.list.contains(t.el)){ projCarry = null; return; }   // the list rebuilt under the pointer
+  t.lifted = true;
   for (const r of projList.querySelectorAll(".projrow.hot")) r.classList.remove("hot");
-  t.box.classList.add("carrying");
   t.el.classList.add("lifted");
-}
-function moveRow(y: number){
-  const t = projCarry!, r = t.rects!, i = t.idx!;
-  const raw = y - t.y;
-  // the held row pins at the ends of the list
-  const dy = Math.max(r[0].top - r[i].top, Math.min(r[r.length - 1].bottom - r[i].bottom, raw));
-  t.el.style.transform = "translateY(" + dy + "px)";
-  const center = r[i].top + r[i].height / 2 + raw;
-  let slot = 0;
-  for (let j = 0; j < r.length; j++)
-    if (j !== i && center > r[j].top + r[j].height / 2) slot++;
-  if (slot === t.slot) return;
-  t.slot = slot;
-  const shift = r[i].height;   // the rows stand edge to edge
-  for (let j = 0; j < t.rows!.length; j++){
-    if (j === i) continue;
-    const move = j < i ? (j >= slot ? shift : 0) : (j <= slot ? -shift : 0);
-    t.rows![j].style.transform = move ? "translateY(" + move + "px)" : "";
-  }
 }
 function dropRow(e: MouseEvent | null){
   const t = projCarry;
-  if (!t?.rects){ projCarry = null; return; }   // a press that never moved is the row's own click
+  if (!t?.lifted){ projCarry = null; return; }   // a press that never moved is the row's own click
   projCarried = true;
   setTimeout(() => { projCarried = false; }, 0);
-  if (t.out){
-    endProjCarry();
-    if (!e) return;   // let go outside the window: nothing opens
-    closeProjMenu();
-    open(location.pathname + "?project=" + t.ow, "_blank",
-         "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
-    return;
-  }
-  if (t.slot === t.idx){ endProjCarry(); return; }   // put back where it was
-  const strip = t.rows!.map(el => el.dataset.owner!);
-  strip.splice(t.slot!, 0, strip.splice(t.idx!, 1)[0]);
-  // closed projects sat out of the carry, so the strip is not the whole order:
-  // the held lane is lifted out of the full order and set down behind the
-  // visible lane it now follows, which leaves every closed lane where it was
-  const rec: BoardTabs = tabRecord(lastState);
-  const order = (lastState ? allRowsOf(lastState) : strip).filter(ow => ow !== t.ow);
-  const prev = strip[strip.indexOf(t.ow) - 1];
-  order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, t.ow);
   endProjCarry();
-  writeTabs({ order, closed: rec.closed });
-  projList.dataset.sig = "";
-  homeRows.dataset.sig = "";
-  if (lastState) renderTabs(lastState);
+  if (lastState) renderTabs(lastState);   // the paint the carry held back
+  if (!t.out || !e) return;   // let go over the list, or outside the window: nothing opens
+  closeProjMenu();
+  open(location.pathname + "?project=" + t.ow, "_blank",
+       "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
 }
 // a press on a project's row, in the pill's list or on home, may become a carry
 function carryFrom(list: HTMLElement, box: HTMLElement, row: string){
@@ -1045,7 +976,7 @@ function carryFrom(list: HTMLElement, box: HTMLElement, row: string){
     if (e.button !== 0 || LOCKED) return;
     const el = e.target.closest?.(row);
     if (!el) return;
-    projCarry = { el, ow: el.dataset.owner!, x: e.clientX, y: e.clientY, rects: null, out: false, list, box, row };
+    projCarry = { el, ow: el.dataset.owner!, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
   });
 }
 carryFrom(projList, projMenu, ".projrow");
@@ -1054,7 +985,7 @@ addEventListener("mousemove", e => {
   const t = projCarry;
   if (!t) return;
   if (!e.buttons){ dropRow(null); return; }   // let go outside the window
-  if (!t.rects){
+  if (!t.lifted){
     if (Math.abs(e.clientX - t.x) < 5 && Math.abs(e.clientY - t.y) < 5) return;
     liftRow();
     if (!projCarry) return;
@@ -1063,7 +994,6 @@ addEventListener("mousemove", e => {
   const out = e.clientX < m.left - ROW_PULL || e.clientX > m.right + ROW_PULL ||
     e.clientY < m.top - ROW_PULL || e.clientY > m.bottom + ROW_PULL;
   if (out !== t.out){ t.out = out; t.el.classList.toggle("tearing", out); }
-  moveRow(out ? t.y : e.clientY);   // pulled out, the others go back to their places
 });
 addEventListener("mouseup", e => { if (projCarry) dropRow(e); });
 addEventListener("blur", () => endProjCarry());
@@ -1240,10 +1170,6 @@ async function pickFolder(slot: { picking: boolean } | null){
     }
     const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
     endDraft();
-    if (validActiveOwnerIds.has(activeOwner)){
-      projLeft = activeOwner;   // the project left leads the suggestions, as in setTab
-      try { localStorage.setItem("projleft", activeOwner); } catch (err) {}
-    }
     trustedOwners.add(pr.id);
     activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
@@ -1676,6 +1602,14 @@ function setHome(on: boolean){
 }
 // the house is a place, like a tab: pressing it while home is up changes nothing
 document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
+// the Mac app's first load of a board its setup box has just moved in from an
+// older cloned Facilitator asks for home (?home, desktop/electron main.js): what
+// was open before stays in that board's browser. it is kept as any visit to home
+// is, so later loads reopen what was open last, and the address loses it at once
+if (!LOCKED && new URLSearchParams(location.search).has("home")){
+  try { localStorage.setItem(HOME_KEY, "1"); } catch (err){}
+  history.replaceState(history.state, "", location.pathname + location.hash);
+}
 // put back once the whole script has run, since leaving the board touches
 // state declared further down
 document.addEventListener("DOMContentLoaded", () => {
@@ -2269,9 +2203,13 @@ function updatePwd(st?: BoardReading | null){
 }
 
 // the lanes the bar is showing, which is what the keys walk and what counts as
-// a neighbour: a closed tab is simply not among them
+// a neighbour: a closed tab is simply not among them. they stand in the
+// projects' one order (projectOrder): the project the pill names first, which
+// is none while a new project is choosing its folder, then the rest by their
+// newest message
 function rowsOf(state: BoardReading): string[]{
-  return allRowsOf(state).filter(ow => !tabClosed(ow, state));
+  const open = allRowsOf(state).filter(ow => !tabClosed(ow, state));
+  return projectOrder(state, open, draft ? null : activeOwner);
 }
 
 function nav(dx: number, dy: number, opts?: { focus?: boolean }){
@@ -3598,10 +3536,10 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const el = els[b.id];
     if (!el) continue;
     const rawReply = replyFull(b);
-    // the three dots under the reader's last message while the card's agent is
-    // writing words for it (sentTyping in card-logic.js), drawn first, so an
-    // answer that has landed has taken them away before its page turns
-    sentTyping(el, agentTypingOn(state, b));
+    // the sign under the reader's last message while the card's agent is writing
+    // words for it, a turning symbol and a word (sentTyping in card-logic.js), drawn
+    // first, so an answer that has landed leaves it standing for its page turn
+    sentTyping(el, agentTypingOn(state, b), b);
     // a new answer on the card on show turns the page (card-logic.js): the sheet
     // over the page the reader was on is laid here, before anything of the new
     // one is drawn, and turnGo below glides it once the new page stands under
@@ -8206,7 +8144,7 @@ function renderMiniCards(state: BoardReading){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;
+        if (chipOff(x) || greenStays(b.id)) return;   // a green card stays in Doing
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
@@ -8313,8 +8251,8 @@ function renderMiniCards(state: BoardReading){
     // place when nothing was sent. it waits for a merge of the waiting bubbles,
     // as the large card's does, and a card built just now has nothing to turn from
     const shortReply = replyShort(b);
-    // the three dots while the card's agent writes, drawn before a page turn, as on the large card
-    sentTyping(el, agentTypingOn(state, b));
+    // the sign while the card's agent writes, drawn before a page turn, as on the large card
+    sentTyping(el, agentTypingOn(state, b), b);
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;
@@ -9354,6 +9292,9 @@ async function poll(timed = false){
     try { updateWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { speechWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9370,6 +9311,10 @@ async function poll(timed = false){
   // and whether the update's pop-up, or its progress, goes up, on its own try
   // for the same reason
   try { updateWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether speech to text is armed, on its own try for the same reason
+  try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -9616,6 +9561,12 @@ const boardShortcutActions: ShortcutActions = {
   home(e){
     e.preventDefault();
     if (!homeOpen) document.getElementById("homeico")!.click();
+  },
+  // command+shift+comma and period: back and forward through the cards shown.
+  // cancelled so the key types nothing; with no step to go to it does nothing
+  cardTrail(e, shortcut){
+    e.preventDefault();
+    if (shortcut.value < 0) cardTrailBack(); else cardTrailForward();
   },
   // the first Escape leaves the composer, or any field; the next one unselects
   // the card, which stays on screen browsed. a key something else answered
@@ -10538,6 +10489,54 @@ function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
 }
 
+// ---- speech to text --------------------------------------------------------
+// holding the space bar in a card's reply box, or holding the card's
+// paperclip, talks into the box (dictation.js), on the large card in either
+// layout and on the small card of magic box 2, which has a reply box and no
+// paperclip. while the large card's box listens its paperclip is the record
+// button, and a click on it stops the listening; the small card has no
+// paperclip, so it has no record button. it is armed by the board's reading
+// alone (speechWatch): while the reading says no speech to text key is kept,
+// none of its listeners is on the page, and the space bar and the paperclip do
+// exactly what they did before. a line it has for the person stands for a few
+// seconds in the large card's own note line, where a tap the board refused is
+// said (flagNote, in card-logic.js); the small card has no note line, so its
+// line goes in the bar's note (projNote)
+const SPEECH_NOTE_MS = 6000;
+// the small card's reply box a hold listens into, or null for the large card's
+const miniTarget = (to: DictationTarget) => {
+  const mini = miniEls[to.box];
+  return mini && mini.ta === to.ta ? mini : null;
+};
+const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
+  platform: "mac",
+  focusedBox: () => {
+    for (const [id, el] of Object.entries(els)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    for (const [id, el] of Object.entries(miniEls)) if (ComposeFormat.focused(el.ta)) return { box: id, ta: el.ta };
+    return null;
+  },
+  // while the card's name is being typed the paperclip is left as it is
+  clipBox: clip => {
+    for (const [id, el] of Object.entries(els))
+      if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+    return null;
+  },
+  recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
+  // the card on show where the reply box is: the small card walks its own
+  shown: to => (miniTarget(to) ? miniId : shownId),
+  note: (to, text) => {
+    if (miniTarget(to)) { projNote(text); return; }
+    flagNote(to.box, text);
+    setTimeout(() => {
+      const note = els[to.box] && els[to.box].metaNote;
+      if (note && note.textContent === text) flagNote(to.box, "");
+    }, SPEECH_NOTE_MS);
+  },
+}) : null;
+function speechWatch(state: BoardReading){
+  if (dictation) dictation.setOn(!!state.speech);
+}
+
 // ---- settings --------------------------------------------------------------
 // the board's own choices for this browser, on one page over the whole window,
 // opened by the mark on the bar. the page itself is the shared one in
@@ -10581,6 +10580,16 @@ function updateWatch(state: BoardReading){
   // which follows the board, is on
   SENT_CURSES.switch = masking;
   sentCursesRead();
+  // Editor, Speech to text: the key the board keeps for the provider, which this
+  // page never sees (Dictation.settings in dictation.js), read from the board
+  // each time the page opens. a key added or taken away arms or disarms the
+  // holds at the board's next reading, which is asked for at once
+  const speechItem = typeof Dictation === "object" && Dictation ? Dictation.settings({
+    input: document.getElementById<HTMLInputElement>("setspeechkey")!,
+    add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
+    remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    note: document.getElementById("setspeechnote")!,
+  }, { changed: () => poll() }) : null;
   // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
   // list is the board's (GET /agent-models), read when the page loads and again
@@ -10599,6 +10608,18 @@ function updateWatch(state: BoardReading){
       showModel();
     }, () => {});
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
+  // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+  // off (the autohandoff setting, which they follow): the number's digits, absent for the
+  // default (handoffField in card-logic.js)
+  const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
+    save: value => {
+      if (value) settingsStore.setItem("autohandoff", value);
+      else settingsStore.removeItem("autohandoff");
+    },
+  });
+  const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
+  showHandoff();
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10723,8 +10744,10 @@ function updateWatch(state: BoardReading){
       curses.checked = masking();
       showModel();
       readModels();
+      showHandoff();
       readProfile();
       readBin();
+      if (speechItem) speechItem.read();
     },
     onClose(){
       model.close();

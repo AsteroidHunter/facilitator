@@ -45,12 +45,20 @@ GONE_KINDS = ("expire", "delete")
 
 class Refused(Exception):
     """The move will not go on. headline is the one line; code is the exit code:
-    1 for a refusal, 3 when the old folder is a developer install, which stays."""
+    1 for a refusal, 3 when the old folder is a developer install, which stays;
+    raw, for a step whose command failed without saying why, is that command's
+    raw line, which is shown under the headline in a code block."""
 
-    def __init__(self, headline, code=1):
+    def __init__(self, headline, code=1, raw=""):
         super().__init__(headline)
         self.headline = headline
         self.code = code
+        self.raw = raw
+
+
+# the plain reason when the old board's stop fails without saying why; a draft for
+# the person to approve
+STOP_FAILED = "Could not stop your old board."
 
 
 def _skipped(name):
@@ -149,12 +157,16 @@ def _stop_old_board(old):
     command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "stop"]
     try:
         done = subprocess.run(command, cwd=str(old), capture_output=True, text=True, timeout=STOP_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(f"The old board in {old} could not be stopped ({type(error).__name__}).")
+    except subprocess.TimeoutExpired:
+        raise Refused(STOP_FAILED, raw=f"facilitator stop did not end in {STOP_SECONDS} seconds.")
+    except OSError as error:
+        # the system's own line, such as [Errno 13] Permission denied: '...'
+        raise Refused(STOP_FAILED, raw=str(error))
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
-        raise Refused(f"The old board in {old} could not be stopped"
-                      + (f": {lines[-1]}" if lines else f" (it ended with {done.returncode})."))
+        if lines:
+            raise Refused(f"The old board in {old} could not be stopped: {lines[-1]}")
+        raise Refused(STOP_FAILED, raw=f"facilitator stop ended with {done.returncode}.")
 
 
 def _write_json(path, value):
@@ -184,7 +196,9 @@ def _refuse_checks(old, clone):
 
 
 def _copy_checked(old, staging, files, folders):
+    """Copies and checks every file; returns their size in bytes, together."""
     base = Path(old) / data_folder.DATA_NAME
+    size = 0
     for rel in folders:
         os.makedirs(staging / rel, mode=0o700, exist_ok=True)
     for rel, digest in files.items():
@@ -193,6 +207,8 @@ def _copy_checked(old, staging, files, folders):
         data_folder.copy_entry(base / rel, target)
         if data_folder.file_hash(target) != digest or data_folder.file_hash(base / rel) != digest:
             raise Refused(f"{rel} did not copy whole, so nothing was moved. The old folder is as it was.")
+        size += os.lstat(target).st_size
+    return size
 
 
 def _merge(source, target, aside):
@@ -252,17 +268,25 @@ def repoint_records(old, clone):
             _write_json(path, swapped)
 
 
-def move_from(old, clone, say=lambda text: None, statusline=None):
+def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
     """Move the old folder's board into clone (the app's board folder). Raises
     Refused with one line when it will not, with nothing changed except that the
     old board may have been stopped. statusline(old, clone) takes out the status
     line entry the old folder's install added, saying nothing (the command owns
     that step); shell_integration re-points the links.
+    say(kind, *words) is told each stage, in order, for a run that shows them:
+    "stopping" and "stopped" around the old board's stop; "copying", then
+    ("copied", files, bytes) once every file is copied and checked; "placed"
+    once they are in data/ and checked again; "linking", then ("linked", lines)
+    with shell_integration's line for each link it changed or kept; "moved".
     Returns the move's record."""
     old, clone = Path(old), Path(clone)
     old = Path(os.path.realpath(old)) if old.exists() else old
     _refuse_checks(old, clone)
+    say("stopping")
     _stop_old_board(old)
+    say("stopped")
+    say("copying")
     data = clone / data_folder.DATA_NAME
     data.mkdir(mode=0o700, exist_ok=True)
     staging = data / STAGING
@@ -270,7 +294,8 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
         shutil.rmtree(staging)
     staging.mkdir(mode=0o700)
     files, folders = data_files(old)
-    _copy_checked(old, staging, files, folders)
+    size = _copy_checked(old, staging, files, folders)
+    say("copied", len(files), size)
     when = time.time()
     record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
               "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
@@ -288,9 +313,11 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
     _put_in_place(staging, data, aside, True)
     os.rmdir(staging)
     _verify_landed(files, data, True)
+    say("placed")
+    say("linking")
     import shell_integration
     shell_integration.QUIET = True
-    shell_integration.repoint_from(old)
+    say("linked", shell_integration.repoint_from(old))
     if statusline:
         statusline(old, clone)
     repoint_records(old, clone)

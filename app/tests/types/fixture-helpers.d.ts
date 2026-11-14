@@ -232,6 +232,7 @@ interface PhoneHistoryFixtureParts {
   now(value: number): void;
   answer(value: PhoneHistoryFixtureAnswer): void;
   tick(ms: number): void;
+  intervals(): number[];
   hidden(value: boolean): void;
   fire(name: string, value?: unknown): void;
   run(): Promise<void>;
@@ -437,8 +438,17 @@ interface LimitsFixtureCodexOptions {
   reply?: LimitsFixtureCodexReply;
   mode?: LimitsFixtureCodexMode;
 }
+// what installCopy is asked for besides: the folder whose agent_operator/agents/codex
+// holds the pinned lockfile, the person's answers at setup, and a stamp to write in
+// place of the right one
+interface LimitsFixtureCopyOptions extends LimitsFixtureCodexOptions {
+  code?: string;
+  chosen?: { claude: boolean; codex: boolean } | null;
+  stamp?: string | null;
+}
 // a fake codex in a bin folder (installCodex): what it answers, how, and after how
-// long, and what it was asked: its starts, their pids and the methods called
+// long, and what it was asked: its starts, their pids and the methods called, and
+// the folder it and its state files are in
 interface LimitsFixtureCodex {
   setReply(value: LimitsFixtureCodexReply): void;
   setMode(value: LimitsFixtureCodexMode): void;
@@ -447,24 +457,27 @@ interface LimitsFixtureCodex {
   pids(): number[];
   calls(): string[];
   reset(): void;
+  folder: string;
 }
 // one window of a Codex session log's limits (logLine): used percent, window minutes,
 // resets at
 type LimitsFixtureLogWindow = [used: number, minutes: number, resets: number];
-// what serve is asked for: a fake codex on PATH, the claude-limits.json the board
+// what serve is asked for: a fake codex as Facilitator's own copy, the claude-limits.json the board
 // holds, the log level, and the seconds between two asks of Codex
 interface LimitsFixtureServeOptions {
-  codex?: LimitsFixtureCodexOptions | null;
+  codex?: LimitsFixtureCopyOptions | null;
   claude?: Record<string, unknown> | null;
   level?: string;
   every?: number;
 }
 // a board of its own on a spare port (serve): its folders, its server once started,
-// its fake codex, its address and files, and the calls a test makes on it
+// its operator folder (data/operator) and its fake codex, its address and files, and
+// the calls a test makes on it
 interface LimitsFixtureBoard {
   dir: string;
   home: string;
   bin: string;
+  operator: string;
   child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable> | null;
   codex: LimitsFixtureCodex | null;
   origin: string;

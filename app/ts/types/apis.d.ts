@@ -279,7 +279,9 @@ interface PhoneViewHost {
   current(): PhoneViewState | null;
   active(): boolean;
   refresh(): void;
-  lost(source: Window): void;
+  // the phone page is going: closed, navigated away, or reloading itself onto new code
+  // (reloading), when the view stays on screen and the new page is handed the words back
+  lost(source: Window, reloading?: boolean): void;
   // the board's live line for the phone page inside the narrow view: a client that hears
   // the board page's own line (BoardLine's relay), or null for a page that is not the one
   // the view holds, or a board with no line
@@ -498,6 +500,277 @@ interface ComposeFormatApi {
     changes: { from: number; to: number; insert: string }[] | { from: number; to: number; insert: string };
     selection: { anchor: number };
   } | null;
+  listening(ta: unknown, state: ListeningState | null): void;
+  insertWords(ta: unknown, text: string): boolean;
+  unType(ta: unknown, ch: string): boolean;
+}
+// what a reply box shows at its caret while it listens (ComposeFormat.listening): the
+// words heard so far in the phrase, and how loud the microphone hears them, 0 to 1,
+// which nothing draws yet
+interface ListeningState {
+  words: string;
+  level?: number;
+}
+// the editor's side of a listening row (the listen field): the words drawn at the caret
+// and the drawing
+interface ComposeListen {
+  words: string | null;
+  deco: import("@codemirror/view").DecorationSet;
+}
+// the plain field's side of a listening row (shadeOn): the layer laid over the field,
+// the field, the words, the field's own text fill from before, the frame that keeps
+// the layer over the field, and what the layer was last drawn from
+interface ComposeShade {
+  el: HTMLDivElement;
+  ta: HTMLTextAreaElement;
+  words: string;
+  fill: string;
+  frame: number;
+  drawn: string;
+}
+
+// ---- dictation.js (Dictation) ---------------------------------------------------------
+
+// where a page runs: the phone page, or the Mac's board page
+type DictationPlatform = "phone" | "mac";
+// a key event as the space hold reads it (spaceHold)
+type HoldKey = Pick<KeyboardEvent, "key" | "repeat" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey" |
+  "isComposing" | "keyCode" | "preventDefault">;
+// a pointer event as a press hold reads it (pressHold)
+type HoldPointer = Pick<PointerEvent, "pointerId" | "button" | "isPrimary" | "clientX" | "clientY" | "pointerType">;
+// the reply box a hold listens into: its card and its field
+interface DictationTarget {
+  box: string;
+  ta: HTMLElement;
+}
+// the clock holds and listenings run on: the page's own, or a test's
+interface DictationClock {
+  now(): number;
+  wait(ms: number, fn: () => void): number;
+  cancel(timer: number): void;
+}
+// a hold's state: nothing pressed, pressed and not yet a hold, a hold
+type HoldState = "idle" | "armed" | "held";
+// the space hold (spaceHold): the clock, the reply box a press may listen into now, and
+// what a hold starts and ends
+interface SpaceHoldOptions {
+  clock: DictationClock;
+  armed(event: HoldKey): DictationTarget | null;
+  onHold(target: DictationTarget): void;
+  onEnd(why: string): void;
+}
+interface SpaceHold {
+  state(): HoldState;
+  keydown(event: HoldKey): void;
+  keyup(event: HoldKey): void;
+  stop(why: string): void;
+}
+// a press held on the Mac's paperclip or the phone's reply box (pressHold): the clock,
+// the reply box a press on an element may listen into now, whether a point is still
+// on what was pressed, how far in px the press may move from where it came down, the
+// press itself and a press that ended before it was a hold, and what a hold starts
+// and ends
+interface PressHoldOptions {
+  clock: DictationClock;
+  armed(pressed: Element, event: HoldPointer): DictationTarget | null;
+  inside?(pressed: Element, x: number, y: number): boolean;
+  slop?: number;
+  onPress?(target: DictationTarget): void;
+  onLetGo?(target: DictationTarget): void;
+  onHold(target: DictationTarget): void;
+  onEnd(why: string): void;
+}
+interface PressHold {
+  state(): HoldState;
+  down(event: HoldPointer, pressed: Element): void;
+  move(event: HoldPointer): void;
+  up(event: HoldPointer): void;
+  cancel(event: HoldPointer): void;
+  click(event: Pick<Event, "preventDefault" | "stopImmediatePropagation">): boolean;
+  stop(why: string): void;
+}
+// the microphone while it is open (openMic): its audio as 16 kHz 16-bit mono pieces with
+// their level, and its closing
+interface DictationMic {
+  frames(take: (pcm: Int16Array, level: number) => void): void;
+  close(): void;
+}
+// an answer of the board's speech routes as a listening reads it (ask): whether it was
+// a success, its status and its body; null for a request that never got an answer
+interface SpeechAnswer {
+  ok: boolean;
+  status: number;
+  data: SpeechReply | null;
+}
+// one of the words a session heard, as the board hands it out: an update (the phrase so
+// far) or a final (a finished phrase), and its number in the session's run of words,
+// from 1 in the order the board heard them
+interface SpeechEvent {
+  kind: string;
+  text: string;
+  n?: number;
+}
+// the body of a speech route's answer: a session, the words heard, an error's kind, and
+// whether the session is over
+interface SpeechReply {
+  session?: string;
+  events?: SpeechEvent[];
+  error?: string;
+  kind?: string;
+  done?: boolean;
+}
+// what a listening is handed (session): the page's fetch and clock, where it runs, how
+// to open the microphone, the reply box's two calls, where a line for a reply box
+// goes, which card is on screen where that reply box is, the page's own steps
+// around the microphone, whether the browser will ask the person before it opens
+// the microphone ("prompt", "granted", "denied", or null where it cannot say), and
+// the step that shows the record button from the moment it listens until the
+// microphone closes
+interface DictationSessionOptions {
+  fetch(url: string, init: RequestInit): Promise<Response>;
+  clock: DictationClock;
+  platform: DictationPlatform;
+  mic(): Promise<DictationMic>;
+  permission?(): Promise<string | null>;
+  compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
+  note(target: DictationTarget, text: string): void;
+  shown?(target: DictationTarget): string | null;
+  beforeMic?(): void;
+  afterMic?(): void;
+  recording?(target: DictationTarget, on: boolean): void;
+}
+// a listening's state: none, the microphone and the session opening, listening, and
+// waiting for the last words after the hold ended
+type SessionState = "idle" | "opening" | "listening" | "ending";
+// latched: listening on after a hold the browser's question about the microphone ended,
+// until the person stops it
+interface DictationSession {
+  state(): SessionState;
+  latched(): boolean;
+  start(target: DictationTarget): void;
+  end(why: string): void;
+}
+// one listening, from its hold to its last words (session): its state and why it is
+// ending, the reply box, the board's session, the open microphone and whether it has
+// opened, whether the browser said it would ask about the microphone, whether the
+// window lost its focus while the microphone opened, whether the hold ended while the
+// microphone was still opening (its answer is then waited for), whether it listens on
+// after its hold until stopped, the card on screen when it began, the audio gathered
+// and not yet posted, the posts numbered and on their way, the number of the next
+// words to apply, the words come ahead of one still on its way, how the board said the
+// listening is over (null until it has), the words heard so far, the level, its
+// timers, whether the end has been posted, whether the page's step after the
+// microphone has run, and whether the page has been told it is recording
+interface DictationRun {
+  state: SessionState;
+  why: string;
+  target: DictationTarget;
+  id: string;
+  mic: DictationMic | null;
+  micReady: boolean;
+  asks: boolean;
+  lost: boolean;
+  waits: boolean;
+  latched: boolean;
+  shownAt: string | null;
+  queue: Int16Array[];
+  queued: number;
+  seq: number;
+  inFlight: number;
+  next: number;
+  ahead: Map<number, SpeechEvent>;
+  over: string | null;
+  words: string;
+  level: number;
+  pump: number;
+  cap: number;
+  tail: number;
+  endSent: boolean;
+  micDone: boolean;
+  rec: boolean;
+}
+// the page's audio processing, made at the first press and kept (audioPrime): started
+// at a press, put to rest after a tap or a listening, the context itself, and the
+// worklet loaded into it once
+interface DictationAudio {
+  prime(): void;
+  rest(): void;
+  context(): AudioContext;
+  worklet(context: AudioContext): Promise<void>;
+}
+// what a page hands Dictation.wire: where it runs, the card whose reply box has the
+// caret when a held space may listen into it now, the card a paperclip belongs to when
+// a press on it may listen now (the Mac's), the card whose reply box a finger pressed
+// when a hold on it may listen now (the phone's), the page's own step while a finger
+// holds a reply box (on as the hold starts, off once its press is over), the button
+// that is the record button while a reply box listens, the card on screen where a
+// reply box is, where a line for a reply box goes, and the page's own steps around the
+// microphone
+interface DictationPage {
+  platform: DictationPlatform;
+  focusedBox(): DictationTarget | null;
+  clipBox?(clip: Element): DictationTarget | null;
+  pressBox?(at: Element): DictationTarget | null;
+  holdBox?(target: DictationTarget, on: boolean): void;
+  recordButton?(target: DictationTarget): Element | null;
+  shown(target: DictationTarget): string | null;
+  note(target: DictationTarget, text: string): void;
+  beforeMic?(): void;
+  afterMic?(): void;
+}
+// the page around wire, which a test hands in: its document and window
+interface DictationEnv {
+  doc: Document;
+  win: Window & typeof globalThis;
+}
+// what wire hands back: the switch the board's reading turns, whether it is on, and a
+// stop for whatever is listening
+interface DictationWiring {
+  setOn(on: boolean): void;
+  on(): boolean;
+  stop(why: string): void;
+}
+// GET /speech's answer: the provider in use and each provider with whether a key is
+// kept for it and whether the provider has refused it since
+interface SpeechProviders {
+  provider: string;
+  providers: { value: string; title: string; key: boolean; refused: boolean }[];
+}
+// the Speech to text item in Settings (settings): the key's field, its two buttons and
+// the line under the item's name
+interface SpeechSettingsParts {
+  input: HTMLInputElement;
+  add: HTMLButtonElement;
+  remove: HTMLButtonElement;
+  note: HTMLElement;
+}
+interface SpeechSettingsOptions {
+  fetch?(url: string, init?: RequestInit): Promise<Response>;
+  changed?(): void;
+}
+interface DictationApi {
+  HOLD_MS: number;
+  MOVE_PX: number;
+  TAIL_MS: number;
+  CAP_MS: number;
+  END_MS: number;
+  OPEN_MS: number;
+  PIECE_MS: number;
+  PIECE_MAX: number;
+  IN_FLIGHT: number;
+  RATE: number;
+  LINES: Record<string, string>;
+  SETTINGS_WORDS: Record<string, string>;
+  RECORD_LABEL: string;
+  line(kind: string, platform: DictationPlatform): string | null;
+  resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
+  toPcm16(samples: Float32Array): Int16Array;
+  level(samples: Float32Array): number;
+  spaceHold(options: SpaceHoldOptions): SpaceHold;
+  pressHold(options: PressHoldOptions): PressHold;
+  session(options: DictationSessionOptions): DictationSession;
+  wire(page: DictationPage, env?: DictationEnv): DictationWiring;
+  settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions): { read(): Promise<void> };
 }
 
 // ---- folder-picker.js (FolderPicker) --------------------------------------------------

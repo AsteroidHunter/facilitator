@@ -226,6 +226,7 @@ interface CardShortcutValues {
   create: true;
   tab: number;
   home: true;
+  cardTrail: number;
   escape: true;
   enter: true;
   unfold: true;
@@ -825,10 +826,11 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, and the flags as it holds them now
+// what it had, whether it kept a green card in Doing, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
+  green?: boolean;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
@@ -908,6 +910,11 @@ interface PickEntry {
 interface SettingsPickApi {
   show(entries: PickEntry[] | null, value: string | null | undefined): void;
   close(): void;
+}
+// the auto-handoff field's move for its page (handoffField): the board's autohandoff value
+// shown again (none for the default)
+interface HandoffFieldApi {
+  show(value: string | null | undefined): void;
 }
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
@@ -1030,6 +1037,13 @@ interface UpdateViewApi {
 // lands it, is not quiet)
 interface SentRewordRun {
   land: ((quiet?: boolean | number) => void) | null;
+}
+// the agent's sign coming (open) or going (signMove): its one motion, and the clock that
+// ends it
+interface SignRun {
+  open: boolean;
+  motion: Animation;
+  timer: ReturnType<typeof setTimeout>;
 }
 // what a bubble's change to its saved words starts from (sentRewording): the flight
 // still carrying it, or its box and a copy of it as it stood

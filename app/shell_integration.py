@@ -114,7 +114,7 @@ def profiles():
             raise SystemExit(problem(f"ZDOTDIR {zdot} does not exist."))
         return [zdot / ".zshrc"]
     raise SystemExit(problem("SHELL is not bash or zsh.",
-                             "Set SHELL to bash or zsh, then run ./install.sh again."))
+                             f"Set SHELL to bash or zsh, then {again()}."))
 
 
 def recorded_profiles():
@@ -138,6 +138,73 @@ def owned_link():
     return BIN.is_symlink() and os.readlink(BIN) in (str(CLI), str(OLD_CLI))
 
 
+def in_app():
+    """The Facilitator app's setup runs this (FACILITATOR_INSTALL_FROM_APP=1)."""
+    return os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1"
+
+
+def again():
+    """How a stop's last line says to run the setup again: in the app's setup
+    window that is its Try again button, not ./install.sh."""
+    return "press Try again" if in_app() else "run ./install.sh again"
+
+
+def facilitator_shaped(link):
+    """A link on the command's name or a skill name that is shaped like some
+    Facilitator folder's own and is not this folder's: the command link leading
+    to a facilitator-command or facilitator, a skill link leading to an
+    .agents/skills/facilitator. Whether that folder is still there is not
+    asked."""
+    if not link.is_symlink():
+        return False
+    target = Path(os.readlink(link))
+    if link == BIN:
+        return target.name in ("facilitator-command", "facilitator") and not owned_link()
+    return target.parts[-3:] == (".agents", "skills", "facilitator") and not same_skill(link)
+
+
+def app_takes(link):
+    """In the app's setup, a link shaped like Facilitator's never stops the
+    setup: it is kept when it leads to a developer's own copy that is still
+    there (other_facilitator_link), and every other one, into a deleted clone or
+    into a clone that is not a developer's, is pointed at this folder."""
+    return in_app() and facilitator_shaped(link)
+
+
+def other_facilitator_link(link):
+    """In the app's setup, the folder of a link kept as it is, or None: one
+    shaped like Facilitator's (facilitator_shaped) whose folder is still there
+    and is a developer's own install (app_move.is_dev_install), which keeps
+    running from its folder."""
+    if not app_takes(link):
+        return None
+    # app_move (and data_folder through it) is loaded only here, in the app's
+    # setup, where the program copy holds both beside this file
+    import app_move
+    folder = app_move._clone_of(link)
+    if folder is None or not folder.is_dir() or not app_move.is_dev_install(folder):
+        return None
+    return folder
+
+
+_told = set()
+
+
+def keep_other_link(link, folder):
+    """Say once for the command, and once for the two skill links, that a
+    developer's own copy keeps them."""
+    kind = "command" if link == BIN else "skill"
+    if (kind, str(folder)) in _told:
+        return
+    _told.add((kind, str(folder)))
+    if kind == "command":
+        skipped(f"The facilitator command in your terminal still opens your other Facilitator copy in {folder}. "
+                "This app left it as it was.")
+    else:
+        skipped(f"Your agents still use the Facilitator skill from your other copy in {folder}. "
+                "This app left it as it was.")
+
+
 def inspect_profile(rc):
     if rc.is_symlink():
         raise SystemExit(problem(f"{rc} is a symlink.", "Add the Facilitator bin to PATH by hand."))
@@ -150,9 +217,9 @@ def inspect_profile(rc):
 
 
 def preflight():
-    if (BIN.exists() or BIN.is_symlink()) and not owned_link():
+    if (BIN.exists() or BIN.is_symlink()) and not owned_link() and not app_takes(BIN):
         raise SystemExit(plain_problem(f"The facilitator command could not be set up: a file already exists at {BIN}.",
-                                       "Move or remove that file, then run ./install.sh again. Nothing was changed."))
+                                       f"Move or remove that file, then {again()}. Nothing was changed."))
     for rc in set(profiles() + [Path(p) for p in recorded_profiles()]):
         inspect_profile(rc)
     skills_preflight()
@@ -161,7 +228,15 @@ def preflight():
 def install():
     preflight()
     BIN.parent.mkdir(parents=True, exist_ok=True)
-    if BIN.is_symlink() and os.readlink(BIN) == str(CLI):
+    kept = other_facilitator_link(BIN)
+    if kept:
+        keep_other_link(BIN, kept)
+    elif app_takes(BIN):
+        # in the app's setup, a link into a deleted clone or into one that is not
+        # a developer's: pointed here in one step, and this folder's own from now on
+        _swap_link(BIN, CLI)
+        ok(f"Command linked at {BIN}.")
+    elif BIN.is_symlink() and os.readlink(BIN) == str(CLI):
         ok("Command already linked.")
     elif owned_link():
         # this checkout's link from before the launcher: put the new one in its
@@ -306,7 +381,7 @@ def skills_preflight():
     if not (SKILL / "SKILL.md").is_file():
         raise SystemExit(problem(f"The skill source is missing at {SKILL}."))
     for link in skill_destinations():
-        if (link.exists() or link.is_symlink()) and not same_skill(link):
+        if (link.exists() or link.is_symlink()) and not same_skill(link) and not app_takes(link):
             raise SystemExit(problem(f"{link} already exists.", "Leaving the existing skill untouched."))
 
 
@@ -329,11 +404,21 @@ def skills_install():
     skills_preflight()
     record = skill_record()
     for link in skill_destinations():
-        if link.is_symlink():
+        kept = other_facilitator_link(link)
+        if kept:
+            keep_other_link(link, kept)
+            continue
+        if app_takes(link):
+            # in the app's setup, a link into a deleted clone or into one that is
+            # not a developer's: pointed at this folder's skill in one step, and
+            # recorded as this install's own, so uninstall and cleanup take it out
+            _swap_link(link, SKILL)
+        elif link.is_symlink():
             ok(f"Skill already linked at {link}.")
             continue
-        make_skill_parents(link.parent, record)
-        link.symlink_to(SKILL)
+        else:
+            make_skill_parents(link.parent, record)
+            link.symlink_to(SKILL)
         stat = link.lstat()
         record["links"][str(link)] = {"target": str(SKILL), "dev": stat.st_dev,
                                       "ino": stat.st_ino, "ctime_ns": stat.st_ctime_ns,

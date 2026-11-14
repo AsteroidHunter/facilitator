@@ -113,18 +113,14 @@ test("every touch, mouse and pointer listener over the answer is passive", () =>
     assert.equal(l.options?.passive, true, `${l.where} ${l.type} may cancel, so the phone waits on the page`);
 });
 
-test("the project list's carry is the page's only listener that may cancel a touch", () => {
-  // the project list is a box of its own over the row and holds no answer, so
-  // a pan over the answer never waits on it. the capsule in the row of buttons
-  // takes its tap from the click and cancels nothing
+test("no listener on the page may cancel a touch", () => {
+  // the project list's carry, the last listener that did, went with the
+  // dragging of its rows. the capsule in the row of buttons takes its tap from
+  // the click and cancels nothing
   // The dedicated pinch guard cancels GestureEvents, not ordinary touches.
   // Its registration and event behavior are tested in phone-page-zoom.test.cjs.
   const touchSource = HTML.replace(/<script id="page-zoom-guard">[\s\S]*?<\/script>/, "");
-  const cancellable = [...touchSource.matchAll(/passive\s*:\s*false/g)];
-  assert.equal(cancellable.length, 1);
-  // from the start of the line its listener is added on
-  const owners = cancellable.map(m => touchSource.slice(touchSource.lastIndexOf("\n", touchSource.lastIndexOf("addEventListener(", m.index)), m.index));
-  assert.match(owners[0], /projList\.addEventListener\("touchmove"/);
+  assert.deepEqual([...touchSource.matchAll(/passive\s*:\s*false/g)].map(m => m.index), []);
 });
 
 test("a pull from the left edge opens the list, cancelling nothing", () => {

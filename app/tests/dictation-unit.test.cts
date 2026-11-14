@@ -1,0 +1,1802 @@
+// Speech to text in the reply box, without a browser (dictation.js, and the
+// two calls compose-format.js gained for it): the space hold, the Mac's
+// paperclip hold, the phone's reply box hold, the record button and every way
+// a listening stops, the microphone's audio
+// turned into the board's format, the posts and the order their answers land
+// in, how the words land, the line for each kind the board or the microphone
+// answers, the Settings item, and that with no speech flag not one listener
+// is on the page. A made-up page, clock, microphone and board stand in for
+// the real ones: no browser starts, no microphone opens, nothing leaves this
+// machine.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+
+const ROOT = path.resolve(__dirname, "..");
+const D: DictationApi = require(path.join(ROOT, "dictation.js"));
+const CF: ComposeFormatApi = require(path.join(ROOT, "compose-format.js"));
+const WORKLET = fs.readFileSync(path.join(ROOT, "dictation-worklet.js"), "utf8");
+
+// the words as drafted for the person, each kind's own
+const DRAFTS = {
+  blockedPhone: "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
+  blockedMac: "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
+  offlinePhone: "Can't reach your Mac.",
+  offlineMac: "Can't reach the board.",
+  unreachable: "Can't reach Cartesia.",
+  refused: "Cartesia refused the key. Check it in Settings.",
+  noCredit: "Your Cartesia credits have run out.",
+  noKey: "Add a Cartesia key in Settings first.",
+  failed: "Cartesia couldn't transcribe that. Hold again.",
+  busy: "Already listening on another screen.",
+  dropped: "Stopped listening: the connection dropped.",
+  cap: "Listening stops after 5 minutes.",
+};
+// and the Settings item's, as the page's script sets them
+const SETTINGS_DRAFTS = {
+  checking: "Checking the key...",
+  added: "Key added",
+  noCredit: "Key added, but your Cartesia credits have run out.",
+  refused: "Cartesia did not accept this key.",
+  unreachable: "Could not reach Cartesia to check the key. Try again.",
+  refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+};
+
+// ---- the stand-ins ------------------------------------------------------------
+
+// a clock whose time moves only when a test moves it, running each timer as it falls due
+function fakeClock() {
+  let now = 0, next = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    wait: (ms: number, fn: () => void) => { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
+    cancel: (id: number) => { timers.delete(id); },
+    advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        let due: [number, { at: number; fn: () => void }] | null = null;
+        for (const entry of timers) if (entry[1].at <= end && (!due || entry[1].at < due[1].at)) due = entry;
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+// every promise waiting on another settles
+const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+function deferred() {
+  let resolve: (value: any) => void = () => {};
+  let reject: (error: any) => void = () => {};
+  const promise = new Promise<any>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+// a key as the page hears it
+function key(name: string, extra: any = {}) {
+  return { key: name, repeat: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    isComposing: false, keyCode: name === " " ? 32 : 65, prevented: false,
+    preventDefault() { this.prevented = true; }, ...extra };
+}
+// a pointer as the page hears it, over the paperclip unless moved
+function point(extra: any = {}) {
+  return { pointerId: 1, button: 0, isPrimary: true, clientX: 5, clientY: 5, ...extra };
+}
+// a finger, as the page hears it
+function touch(extra: any = {}) {
+  return point({ pointerType: "touch", ...extra });
+}
+// a button as the page holds it: its place, its classes and its attributes
+function fakeButton(attrs: Record<string, string> = {}) {
+  const classes = new Set<string>(), kept: Record<string, string> = { ...attrs };
+  const el: any = {
+    rect: { left: 0, top: 0, right: 20, bottom: 20 }, getBoundingClientRect() { return el.rect; },
+    closest: (sel: string) => (sel === ".clipbtn" ? el : null),
+    classList: { add: (name: string) => classes.add(name), remove: (name: string) => classes.delete(name),
+                 contains: (name: string) => classes.has(name) },
+    getAttribute: (name: string) => (name in kept ? kept[name] : null),
+    setAttribute: (name: string, value: string) => { kept[name] = String(value); },
+    removeAttribute: (name: string) => { delete kept[name]; },
+  };
+  return el;
+}
+function clickEvent(target: any) {
+  return { target, prevented: false, stopped: false,
+    preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+}
+
+// the board's speech routes: each request written down, and answered by `reply`
+// (or by default: a session, no words, and an end with nothing more to come). an
+// answer is {status, data}, "network" for a request that never got one, or a
+// promise of either, which a test settles when it likes
+function fakeBoard(reply?: (url: string, entry: any) => any) {
+  const asked: any[] = [];
+  const fetch = async (url: string, init?: any) => {
+    const entry = { url, body: init && init.body };
+    asked.push(entry);
+    let out = reply ? reply(url, entry) : undefined;
+    if (out === undefined) {
+      if (url.startsWith("/speech/start")) out = { status: 200, data: { session: "s1" } };
+      else if (url.startsWith("/speech/end")) out = { status: 200, data: { events: [], done: true } };
+      else out = { status: 200, data: { events: [] } };
+    }
+    out = await out;
+    if (out === "network") throw new TypeError("Failed to fetch");
+    return { ok: out.status >= 200 && out.status < 300, status: out.status, json: async () => out.data } as any;
+  };
+  const urls = () => asked.map(entry => entry.url);
+  return { asked, fetch, urls };
+}
+
+// the reply box's two calls, written down
+function fakeCompose() {
+  const calls: any[] = [];
+  return {
+    calls,
+    listening: (ta: any, state: any) => { calls.push(["listening", state ? state.words : null]); },
+    insertWords: (ta: any, text: string) => { calls.push(["insert", text]); return true; },
+    unType: (ta: any, ch: string) => { calls.push(["untype", ch]); return true; },
+    words: () => calls.filter(c => c[0] === "insert").map(c => c[1]),
+    faint: () => calls.filter(c => c[0] === "listening").map(c => c[1]),
+  };
+}
+
+// a microphone a test feeds by hand
+function fakeMic() {
+  let take: ((pcm: Int16Array, level: number) => void) | null = null;
+  const mic = { closed: 0, frames(fn: any) { take = fn; }, close() { mic.closed++; } };
+  return { mic, push: (samples: number) => take && take(new Int16Array(samples), 0.2) };
+}
+
+// one listening without a page, on the stand-ins
+function oneSession(over: any = {}) {
+  const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
+  const { mic, push } = fakeMic();
+  const notes: string[] = [], steps: string[] = [];
+  let shown = "b1";
+  const talk = D.session({
+    fetch: board.fetch, clock, platform: over.platform || "mac",
+    mic: over.mic || (async () => mic),
+    compose, note: (to, text) => notes.push(text), shown: () => shown,
+    beforeMic: () => steps.push("before"), afterMic: () => steps.push("after"),
+  });
+  const ta = {};
+  return { clock, board, compose, mic, push, notes, steps, talk, ta,
+    start: () => talk.start({ box: "b1", ta: ta as any }), show: (id: string) => { shown = id; } };
+}
+
+// a page around wire: a document and a window that keep their listeners and fire
+// them, a card with its reply box and paperclip, the browser's audio stand-ins,
+// and the board
+function fakePage(over: any = {}) {
+  const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
+  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0 };
+  const target = () => {
+    const kept: any[] = [];
+    return {
+      kept,
+      addEventListener(type: string, fn: any, capture?: boolean) { kept.push({ type, fn, capture: !!capture }); },
+      removeEventListener(type: string, fn: any, capture?: boolean) {
+        const at = kept.findIndex(k => k.type === type && k.fn === fn && k.capture === !!capture);
+        if (at >= 0) kept.splice(at, 1);
+      },
+      fire(type: string, event: any) { for (const k of [...kept]) if (k.type === type) k.fn(event); return event; },
+    };
+  };
+  const classes = new Set<string>();
+  const doc: any = Object.assign(target(), { hidden: false,
+    body: { classList: { toggle: (name: string, on: boolean) => { if (on) classes.add(name); else classes.delete(name); } } } });
+  class Context {
+    state = "suspended"; sampleRate = 48000; destination = {};
+    audioWorklet = { addModule: async () => {} };
+    constructor() { audio.contexts.push(this); }
+    resume() { this.state = "running"; return Promise.resolve(); }
+    suspend() { this.state = "suspended"; return Promise.resolve(); }
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+  }
+  class Node {
+    port: any = { onmessage: null, postMessage() {} };
+    constructor() { audio.nodes.push(this); }
+    connect() {}
+    disconnect() {}
+  }
+  const win: any = Object.assign(target(), {
+    performance: { now: clock.now },
+    setTimeout: (fn: () => void, ms: number) => clock.wait(ms, fn),
+    clearTimeout: (id: number) => clock.cancel(id),
+    fetch: board.fetch,
+    AudioContext: Context, AudioWorkletNode: Node, ComposeFormat: compose,
+    navigator: {
+      permissions: { query: async () => ({ state: over.permission || "granted" }) },
+      mediaDevices: { getUserMedia: over.getUserMedia || (async () => {
+        audio.opened++;
+        const track = { stopped: false, stop() { track.stopped = true; } };
+        audio.tracks.push(track);
+        return { getTracks: () => [track] };
+      }) },
+    },
+  });
+  const ta = { selectionStart: 4, selectionEnd: 4, value: "abc " };
+  // the reply box's paperclip, and the reply box's field as a finger presses it
+  const clip = fakeButton({ "aria-label": "attach a file", title: "attach a file", "data-tip": "Attach File" });
+  const field = { closest: () => null };
+  const elsewhere = { closest: () => null };
+  const state = { focused: true, titleEdited: false, shown: "b1", kb: false };
+  // the page's own step while a finger holds the reply box, each call written down
+  const holds: boolean[] = [];
+  const to = { box: "b1", ta: ta as any };
+  // the Mac holds its paperclip, the phone its reply box while its keyboard is down
+  const page: DictationPage = (over.platform || "mac") === "phone" ? {
+    platform: "phone",
+    focusedBox: () => (state.focused && !state.kb ? to : null),
+    pressBox: el => (el === (field as any) && !state.kb && !state.titleEdited ? to : null),
+    holdBox: (target, on) => { holds.push(on); },
+    recordButton: () => clip,
+    shown: () => state.shown,
+    note: (target, text) => notes.push(text),
+  } : {
+    platform: "mac",
+    focusedBox: () => (state.focused && !state.kb ? to : null),
+    clipBox: el => (el === clip && !state.titleEdited ? to : null),
+    recordButton: () => clip,
+    shown: () => state.shown,
+    note: (target, text) => notes.push(text),
+  };
+  const wiring = D.wire(over.page || page, { doc, win });
+  // the frames the worklet would hand the page: 100 ms of the microphone's own rate
+  const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
+  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, wiring, frame, classes,
+    keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
+    listeners: () => doc.kept.length + win.kept.length };
+}
+
+// a page with a hold on, listening: the space bar held to the hold, then the microphone and the session open
+async function listeningPage(over: any = {}) {
+  const page = fakePage(over);
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  return page;
+}
+
+// ---- the space hold -----------------------------------------------------------
+
+function spaceMachine(target: any = { box: "b1", ta: {} }) {
+  const clock = fakeClock(), seen: string[] = [];
+  const hold = D.spaceHold({ clock, armed: () => target, onHold: () => seen.push("hold"), onEnd: why => seen.push("end " + why) });
+  return { clock, seen, hold };
+}
+
+test("a tapped space types its one space and nothing else", () => {
+  const { clock, seen, hold } = spaceMachine();
+  const down = key(" ");
+  hold.keydown(down);
+  assert.equal(down.prevented, false, "the space types itself at once");
+  clock.advance(D.HOLD_MS - 1);
+  hold.keyup(key(" "));
+  clock.advance(1000);
+  assert.deepEqual(seen, []);
+  assert.equal(hold.state(), "idle");
+});
+
+test("a space held for HOLD_MS is a hold, and its repeats never type", () => {
+  const { clock, seen, hold } = spaceMachine();
+  hold.keydown(key(" "));
+  const early = key(" ", { repeat: true });
+  hold.keydown(early);
+  assert.equal(early.prevented, true, "a repeat before the hold is kept from typing");
+  clock.advance(D.HOLD_MS - 1);
+  assert.deepEqual(seen, []);
+  clock.advance(1);
+  assert.deepEqual(seen, ["hold"]);
+  const late = key(" ", { repeat: true });
+  hold.keydown(late);
+  assert.equal(late.prevented, true, "and so is every repeat while held");
+  hold.keyup(key(" "));
+  assert.deepEqual(seen, ["hold", "end release"]);
+});
+
+test("another key before HOLD_MS is fast typing and ends the hold there", () => {
+  const { clock, seen, hold } = spaceMachine();
+  hold.keydown(key(" "));
+  clock.advance(120);
+  const next = key("a");
+  hold.keydown(next);
+  assert.equal(next.prevented, false, "the key still types");
+  clock.advance(1000);
+  assert.deepEqual(seen, []);
+  assert.equal(hold.state(), "idle");
+});
+
+test("a modifier or an input method composing leaves the space bar as it is", () => {
+  for (const extra of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true },
+                       { isComposing: true }, { keyCode: 229 }]) {
+    const { clock, seen, hold } = spaceMachine();
+    const down = key(" ", extra);
+    hold.keydown(down);
+    clock.advance(1000);
+    assert.equal(down.prevented, false);
+    assert.deepEqual(seen, [], JSON.stringify(extra));
+  }
+});
+
+test("with no reply box to listen into the space bar is left as it is", () => {
+  const { clock, seen, hold } = spaceMachine(null);
+  const down = key(" "), again = key(" ", { repeat: true });
+  hold.keydown(down);
+  hold.keydown(again);
+  clock.advance(1000);
+  assert.equal(down.prevented, false);
+  assert.equal(again.prevented, false, "a repeat with nothing armed types as it always did");
+  assert.deepEqual(seen, []);
+});
+
+test("while held, another key stops listening and still does what it does, a modifier alone does not", () => {
+  const { clock, seen, hold } = spaceMachine();
+  hold.keydown(key(" "));
+  clock.advance(D.HOLD_MS);
+  hold.keydown(key("Shift"));
+  assert.equal(hold.state(), "held");
+  const typed = key("k");
+  hold.keydown(typed);
+  assert.equal(typed.prevented, false);
+  assert.deepEqual(seen, ["hold", "end key"]);
+  // and a stop from outside (the window losing the focus) ends a hold the same way
+  const other = spaceMachine();
+  other.hold.keydown(key(" "));
+  other.clock.advance(D.HOLD_MS);
+  other.hold.stop("blur");
+  assert.deepEqual(other.seen, ["hold", "end blur"]);
+});
+
+// ---- the paperclip hold ------------------------------------------------------
+
+function clipMachine(armedTo: any = { box: "b1", ta: {} }) {
+  const clock = fakeClock(), seen: string[] = [], clip = {};
+  const inside = (el: any, x: number, y: number) => x >= 0 && x <= 20 && y >= 0 && y <= 20;
+  const hold = D.pressHold({ clock, armed: () => armedTo, inside, onPress: () => seen.push("press"),
+    onLetGo: () => seen.push("let go"), onHold: () => seen.push("hold"), onEnd: why => seen.push("end " + why) });
+  return { clock, seen, hold, clip };
+}
+
+test("a tapped paperclip lets its click through to open the picker", () => {
+  const { clock, seen, hold, clip } = clipMachine();
+  hold.down(point(), clip as any);
+  clock.advance(150);
+  hold.up(point());
+  const click = clickEvent(clip);
+  assert.equal(hold.click(click), false);
+  assert.equal(click.prevented, false);
+  assert.equal(click.stopped, false);
+  assert.deepEqual(seen, ["press", "let go"]);
+});
+
+test("a held paperclip listens, and the click after it never opens the picker", () => {
+  const { clock, seen, hold, clip } = clipMachine();
+  hold.down(point(), clip as any);
+  clock.advance(D.HOLD_MS);
+  assert.deepEqual(seen, ["press", "hold"]);
+  hold.up(point());
+  const click = clickEvent(clip);
+  assert.equal(hold.click(click), true);
+  assert.equal(click.prevented, true);
+  assert.equal(click.stopped, true);
+  assert.deepEqual(seen, ["press", "hold", "end release"]);
+  // the next tap is a tap again
+  hold.down(point(), clip as any);
+  hold.up(point());
+  assert.equal(hold.click(clickEvent(clip)), false);
+});
+
+test("moving off the paperclip before HOLD_MS leaves the press a tap", () => {
+  const { clock, seen, hold, clip } = clipMachine();
+  hold.down(point(), clip as any);
+  hold.move(point({ clientX: 10, clientY: 10 }));
+  assert.equal(hold.state(), "armed", "moving on it is still a press");
+  hold.move(point({ clientX: 60, clientY: 10 }));
+  clock.advance(1000);
+  assert.deepEqual(seen, ["press", "let go"]);
+  assert.equal(hold.click(clickEvent(clip)), false);
+});
+
+test("a paperclip the page holds back (its title being typed) is left as it is", () => {
+  const { clock, seen, hold, clip } = clipMachine(null);
+  hold.down(point(), clip as any);
+  clock.advance(1000);
+  hold.up(point());
+  assert.deepEqual(seen, []);
+  assert.equal(hold.click(clickEvent(clip)), false);
+  // and only the main button of the main pointer presses at all
+  const other = clipMachine();
+  other.hold.down(point({ button: 2 }), other.clip as any);
+  other.hold.down(point({ isPrimary: false }), other.clip as any);
+  other.clock.advance(1000);
+  assert.deepEqual(other.seen, []);
+});
+
+// ---- the reply box hold -------------------------------------------------------
+
+function boxMachine() {
+  const clock = fakeClock(), seen: string[] = [], field = {};
+  const hold = D.pressHold({ clock, slop: D.MOVE_PX,
+    armed: (el, event) => (event.pointerType === "touch" ? { box: "b1", ta: {} as any } : null),
+    onPress: () => seen.push("press"), onLetGo: () => seen.push("let go"),
+    onHold: () => seen.push("hold"), onEnd: why => seen.push("end " + why) });
+  return { clock, seen, hold, field };
+}
+
+test("a finger held still on the reply box is a hold, and one that moves past MOVE_PX is a scroll and stays a tap", () => {
+  const still = boxMachine();
+  still.hold.down(touch(), still.field as any);
+  still.hold.move(touch({ clientX: 5 + D.MOVE_PX - 3, clientY: 7 }));
+  still.clock.advance(D.HOLD_MS);
+  assert.deepEqual(still.seen, ["press", "hold"], "a finger that wobbles a little still holds");
+  still.hold.up(touch());
+  assert.deepEqual(still.seen, ["press", "hold", "end release"]);
+  const scroll = boxMachine();
+  scroll.hold.down(touch(), scroll.field as any);
+  scroll.hold.move(touch({ clientY: 5 + D.MOVE_PX + 1 }));
+  scroll.clock.advance(1000);
+  assert.deepEqual(scroll.seen, ["press", "let go"]);
+  // the browser taking the press for its own scroll cancels it
+  const cancelled = boxMachine();
+  cancelled.hold.down(touch(), cancelled.field as any);
+  cancelled.hold.cancel(touch());
+  cancelled.clock.advance(1000);
+  assert.deepEqual(cancelled.seen, ["press", "let go"]);
+  // a mouse is not a finger
+  const mouse = boxMachine();
+  mouse.hold.down(point({ pointerType: "mouse" }), mouse.field as any);
+  mouse.clock.advance(1000);
+  assert.deepEqual(mouse.seen, []);
+});
+
+// ---- with no speech flag -------------------------------------------------------
+
+test("with no speech flag not one listener is on the page, and on and off again takes every one away", () => {
+  const page = fakePage();
+  assert.equal(page.listeners(), 0, "nothing at all until the reading says a key is kept");
+  const down = key(" "), again = key(" ", { repeat: true });
+  page.keydown(down);
+  page.keydown(again);
+  page.clock.advance(1000);
+  assert.equal(down.prevented || again.prevented, false);
+  // a press held on the paperclip is a press, and its click opens the picker
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", point());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.equal(click.stopped || click.prevented, false);
+  assert.equal(page.audio.contexts.length, 0, "no audio is started");
+  assert.deepEqual(page.board.asked, []);
+  assert.deepEqual(page.compose.calls, []);
+  page.wiring.setOn(true);
+  assert.equal(page.wiring.on(), true);
+  assert.ok(page.classes.has("speechon"));
+  assert.equal(page.doc.kept.filter((k: any) => k.capture).length, 7, "keys, presses and the click, in the capture pass");
+  assert.deepEqual(page.win.kept.map((k: any) => k.type).sort(), ["blur", "offline", "pagehide"]);
+  page.wiring.setOn(false);
+  assert.equal(page.listeners(), 0);
+  assert.ok(!page.classes.has("speechon"));
+  // the phone's page adds the mouse events and the menu that follow a hold on the reply box
+  const phone = fakePage({ platform: "phone" });
+  phone.doc.fire("pointerdown", { ...touch(), target: phone.field });
+  phone.clock.advance(1000);
+  phone.doc.fire("pointerup", touch());
+  assert.equal(phone.doc.fire("mousedown", clickEvent(phone.field)).prevented, false);
+  assert.deepEqual(phone.holds, []);
+  phone.wiring.setOn(true);
+  assert.deepEqual(phone.doc.kept.filter((k: any) => k.capture).map((k: any) => k.type).slice(7), ["mousedown", "mouseup", "contextmenu"]);
+  phone.wiring.setOn(false);
+  assert.equal(phone.listeners(), 0);
+});
+
+// ---- a whole listening, through a page --------------------------------------------
+
+test("a held space takes back its space and listens; the words land; letting go ends it", async () => {
+  const page = fakePage({
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio") && url.endsWith("seq=0")) return { status: 200, data: { events: [{ kind: "update", text: "so the" }] } };
+      if (url.startsWith("/speech/audio") && url.endsWith("seq=1")) return { status: 200, data: { events: [{ kind: "final", text: "So the build." }] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "Ship it." }], done: true } };
+      return undefined;
+    },
+  });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS - 1);
+  assert.deepEqual(page.compose.calls, [], "nothing before the hold");
+  page.clock.advance(1);
+  assert.deepEqual(page.compose.calls[0], ["untype", " "], "the space the hold typed is taken back first");
+  await settle();
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.equal(page.audio.opened, 1, "the microphone opens at the hold");
+  page.frame();
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(page.board.asked[1].url, "/speech/audio?session=s1&seq=0");
+  assert.equal(page.board.asked[1].body.byteLength, 2 * 1600 * 2, "200 ms at 16 kHz, two bytes a sample");
+  assert.deepEqual(page.compose.faint().slice(-1), ["so the"], "an update stands faint");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(page.compose.words(), ["So the build."], "a final lands");
+  assert.equal(page.compose.faint().at(-1), "", "and the faint words go with it");
+  const repeat = key(" ", { repeat: true });
+  page.keydown(repeat);
+  assert.equal(repeat.prevented, true);
+  page.frame();
+  page.keyup(key(" "));
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the microphone closes at the release");
+  await settle();
+  assert.equal(page.board.asked.at(-1).url, "/speech/end?session=s1&seq=2");
+  assert.equal(page.board.asked.at(-1).body.byteLength, 1600 * 2, "the rest of the audio goes with the end");
+  assert.deepEqual(page.compose.words(), ["So the build.", "Ship it."], "the last words land");
+  assert.equal(page.compose.faint().at(-1), null, "and the box stops listening");
+  assert.deepEqual(page.notes, []);
+});
+
+test("blur, a hidden page, another card, another key and the five minute cap each stop a listening", async () => {
+  const stops: [string, (page: any) => void][] = [
+    ["blur", page => page.win.fire("blur", {})],
+    ["hidden", page => { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }],
+    ["pagehide", page => page.win.fire("pagehide", {})],
+    ["card", page => { page.state.shown = "b2"; page.clock.advance(D.PIECE_MS); }],
+    ["key", page => page.keydown(key("x"))],
+    ["cap", page => page.clock.advance(D.CAP_MS)],
+  ];
+  for (const [name, stop] of stops) {
+    const page = await listeningPage();
+    assert.ok(page.compose.faint().length, name + ": listening");
+    stop(page);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.notes, name === "cap" ? [DRAFTS.cap] : [], name);
+  }
+});
+
+test("the device losing its network stops a listening: the phone says the Mac is out of reach, the Mac that the connection dropped", async () => {
+  for (const [platform, said] of [["phone", DRAFTS.offlinePhone], ["mac", DRAFTS.dropped]]) {
+    const page = await listeningPage({ platform });
+    page.win.fire("offline", {});
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform);
+    assert.deepEqual(page.notes, [said], platform);
+  }
+});
+
+test("on the phone a finger held on the reply box listens, shows the record button, and its press's mouse events never reach the box", async () => {
+  const page = fakePage({ platform: "phone",
+    reply: (url: string) => (url === "/speech/audio?session=s1&seq=0"
+      ? { status: 200, data: { events: [{ kind: "final", text: "So the build." }] } } : undefined) });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  assert.equal(page.audio.contexts[0].state, "running", "the audio is started at the press itself");
+  page.clock.advance(D.HOLD_MS - 1);
+  assert.deepEqual(page.holds, [], "nothing before the hold");
+  page.clock.advance(1);
+  assert.deepEqual(page.holds, [true], "the page keeps the box from the press");
+  assert.ok(!page.clip.classList.contains("rec"), "no record button before the microphone is open");
+  await settle();
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip is the record button");
+  assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
+  assert.equal(page.clip.getAttribute("title"), null, "no tooltip names the paperclip");
+  assert.equal(page.clip.getAttribute("data-tip"), null);
+  // the long press's menu is kept from the page
+  assert.equal(page.doc.fire("contextmenu", clickEvent(page.field)).prevented, true);
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(page.compose.words(), ["So the build."], "the words land in the box");
+  page.doc.fire("pointerup", touch());
+  // the mouse events the phone makes for the press come after it, and are kept from the box
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    const event = page.doc.fire(type, clickEvent(page.field));
+    assert.ok(event.prevented && event.stopped, type + " after the hold is kept from the box");
+  }
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "letting go closes the microphone");
+  assert.ok(!page.clip.classList.contains("rec"), "the record button is the paperclip again");
+  assert.equal(page.clip.getAttribute("aria-label"), "attach a file");
+  assert.equal(page.clip.getAttribute("title"), "attach a file");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  assert.deepEqual(page.holds, [true], "the box is kept still a little past the press");
+  page.clock.advance(D.TAIL_MS);
+  assert.deepEqual(page.holds, [true, false], "and is then the box it was");
+  assert.equal(page.doc.fire("mousedown", clickEvent(page.field)).prevented, false, "a mouse event after that is the page's");
+  // a tap: the audio is put back to rest, and its mousedown and click reach the box
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  for (const type of ["mousedown", "click"])
+    assert.equal(page.doc.fire(type, clickEvent(page.field)).prevented, false, "the " + type + " of a tap");
+  assert.equal(page.audio.contexts[0].state, "suspended");
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1, "a tap never listens");
+  assert.deepEqual(page.holds, [true, false]);
+  // a new press ends the box's quiet at once
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.doc.fire("pointerup", touch());
+  page.clock.advance(50);
+  page.doc.fire("pointerdown", { ...touch(), target: page.elsewhere });
+  assert.deepEqual(page.holds, [true, false, true, false]);
+  assert.equal(page.doc.fire("click", clickEvent(page.elsewhere)).prevented, false);
+  assert.deepEqual(page.notes, []);
+});
+
+test("on the phone the paperclip only attaches files, and a scroll, a mouse or the keyboard up leave the reply box as it is", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  // the paperclip held: a press like any other, and its click opens the picker
+  page.doc.fire("pointerdown", { ...touch(), target: page.clip });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.equal(click.stopped || click.prevented, false, "the paperclip's click opens the picker");
+  // a finger that scrolls
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.doc.fire("pointermove", touch({ clientY: 5 + D.MOVE_PX + 1 }));
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  // a finger the browser took for its own scroll
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.doc.fire("pointercancel", touch());
+  page.clock.advance(1000);
+  // a mouse held on the box
+  page.doc.fire("pointerdown", { ...point({ pointerType: "mouse" }), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", point({ pointerType: "mouse" }));
+  // the keyboard up, and the card's name being typed
+  page.state.kb = true;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  page.state.kb = false;
+  page.state.titleEdited = true;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(page.board.asked, []);
+  assert.deepEqual(page.holds, []);
+  assert.deepEqual(page.compose.calls, []);
+});
+
+test("on the Mac the paperclip is the record button while a held space listens, and a click on it stops the listening and opens no picker", async () => {
+  const page = await listeningPage();
+  assert.ok(page.clip.classList.contains("rec"));
+  assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
+  assert.equal(page.clip.getAttribute("data-tip"), null, "no hover label names the paperclip");
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the press closes the microphone");
+  assert.ok(!page.clip.classList.contains("rec"), "and the record button is the paperclip again");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  page.doc.fire("pointerup", point());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.ok(click.stopped && click.prevented, "its click opens no picker");
+  await settle();
+  // the space still held types nothing, and letting it go ends nothing more
+  assert.equal(page.keydown(key(" ", { repeat: true })).prevented, true);
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1);
+  assert.deepEqual(page.notes, []);
+  // the next click is the paperclip's
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(80);
+  page.doc.fire("pointerup", point());
+  assert.equal(page.doc.fire("click", clickEvent(page.clip)).stopped, false);
+});
+
+test("a paperclip hold listens through the page, and its click is held back from the picker", async () => {
+  const page = fakePage();
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  assert.equal(page.audio.contexts.length, 1, "the audio is started at the press itself");
+  assert.equal(page.audio.contexts[0].state, "running");
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip under the pointer is the record button");
+  page.doc.fire("pointerup", point());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.equal(click.stopped, true);
+  await settle();
+  assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")));
+  assert.ok(!page.clip.classList.contains("rec"), "and the paperclip again once it ends");
+  // a tap: the audio is put back to rest and the click goes through
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", point());
+  const tap = page.doc.fire("click", clickEvent(page.clip));
+  assert.equal(tap.stopped, false);
+  assert.equal(tap.prevented, false);
+  assert.equal(page.audio.contexts[0].state, "suspended");
+  // a key typed during a paperclip hold stops it
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  const ends = page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length;
+  page.keydown(key("a"));
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, ends + 1);
+});
+
+test("a selection, the title being typed and the phone's on-screen keyboard each leave the holds as they are", async () => {
+  const picked = fakePage();
+  picked.wiring.setOn(true);
+  picked.ta.selectionStart = 1;
+  picked.keydown(key(" "));
+  picked.clock.advance(1000);
+  await settle();
+  assert.deepEqual(picked.compose.calls, []);
+  assert.deepEqual(picked.board.asked, []);
+  const titled = fakePage();
+  titled.wiring.setOn(true);
+  titled.state.titleEdited = true;
+  titled.doc.fire("pointerdown", { ...point(), target: titled.clip });
+  titled.clock.advance(1000);
+  const click = titled.doc.fire("click", clickEvent(titled.clip));
+  assert.equal(click.stopped, false);
+  assert.deepEqual(titled.board.asked, []);
+  const keyboard = fakePage({ platform: "phone" });
+  keyboard.wiring.setOn(true);
+  keyboard.state.kb = true;
+  keyboard.keydown(key(" "));
+  keyboard.clock.advance(1000);
+  await settle();
+  assert.deepEqual(keyboard.board.asked, []);
+  // the phone page's own rule: no box to listen into while the on-screen keyboard is up
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.match(phone, /focusedBox: \(\) => \{\n\s*if \(document\.body\.classList\.contains\("kb"\)\) return null;/);
+});
+
+// ---- the Mac page's reply boxes ----------------------------------------------------
+
+test("on the Mac a small card's reply box arms the space hold as a large card's does, and its line goes in the bar's note", async () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  // the Mac page's own wiring, as the page runs it
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const from = mac.indexOf("const SPEECH_NOTE_MS");
+  const code = mac.slice(from, mac.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("Dictation.wire("));
+  const field = () => ({ selectionStart: 0, selectionEnd: 0 });
+  const card = () => ({ ta: field(), clip: {}, titleEl: { isContentEditable: false }, metaNote: { textContent: "" } });
+  // a large card, and a card of the facilitator lane shown both large and in the small card
+  const large = card(), twin = card(), small = { ta: field() };
+  let focused: any = null;
+  const said: string[] = [];
+  const context: any = vm.createContext({
+    els: { b1: large, f1: twin }, miniEls: { f1: small },
+    ComposeFormat: { focused: (ta: any) => ta === focused },
+    flagNote: (box: string, text: string) => said.push("card " + box + ": " + text),
+    projNote: (text: string) => said.push("bar: " + text),
+    shownId: "b1", miniId: "f1", setTimeout: () => 0,
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  // a target made inside the page's own context, read as its card and its field
+  const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
+  focused = small.ta;
+  assert.deepEqual(seen(page.focusedBox()), ["f1", small.ta], "the small card's reply box");
+  focused = twin.ta;
+  assert.deepEqual(seen(page.focusedBox()), ["f1", twin.ta], "the same card's large reply box");
+  focused = large.ta;
+  assert.deepEqual(seen(page.focusedBox()), ["b1", large.ta]);
+  focused = null;
+  assert.equal(page.focusedBox(), null);
+  assert.deepEqual(seen(page.clipBox!(large.clip as any)), ["b1", large.ta], "the large card's paperclip, in either layout");
+  // the large card's paperclip is its record button; the small card has none
+  assert.equal(page.recordButton!({ box: "b1", ta: large.ta as any }), large.clip);
+  assert.equal(page.recordButton!({ box: "f1", ta: small.ta as any }), null);
+  assert.equal(page.pressBox, undefined, "the Mac's reply box is not held");
+  // the card on show is the small card's own for its reply box, the board's for the large one
+  assert.equal(page.shown({ box: "f1", ta: small.ta as any }), "f1");
+  assert.equal(page.shown({ box: "f1", ta: twin.ta as any }), "b1");
+  page.note({ box: "f1", ta: small.ta as any }, DRAFTS.busy);
+  page.note({ box: "b1", ta: large.ta as any }, DRAFTS.busy);
+  assert.deepEqual(said, ["bar: " + DRAFTS.busy, "card b1: " + DRAFTS.busy]);
+  // a whole hold in the small card
+  focused = small.ta;
+  const run = fakePage({ page });
+  run.wiring.setOn(true);
+  run.keydown(key(" "));
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(run.board.urls(), ["/speech/start?box=f1"]);
+  assert.deepEqual(run.compose.calls[0], ["untype", " "]);
+  // the large card changing leaves the small card's hold alone; the small card walking ends it
+  context.shownId = "b2";
+  run.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.ok(!run.board.urls().some((u: string) => u.startsWith("/speech/end")));
+  context.miniId = "f2";
+  run.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.ok(run.board.urls().some((u: string) => u.startsWith("/speech/end")), "another small card shown ends it");
+});
+
+test("a hold on the phone lays nothing over the card above the reply row: the words go into the reply box alone", () => {
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("const phoneDictation");
+  const wiring = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0);
+  assert.doesNotMatch(wiring, /clipWords|heardStrip/, "the page is handed no words of its own to draw");
+  assert.doesNotMatch(phone, /heardstrip|heardwords|\.bottombar\{position:relative\}/, "no strip, and the row is laid out as before it");
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "dictation.js"), "utf8"), /clipWords|\.heard\b/);
+});
+
+test("on the phone every card's reply box arms the holds, the paperclip none, and none while the on-screen keyboard is up", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("let stillBox");
+  const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("Dictation.wire("));
+  class TextArea { readOnly = false; selectionStart = 0; selectionEnd = 0; blur() { context.document.activeElement = null; } }
+  // a card: its plain field, the field a finger presses, the send square and the paperclip in its bar
+  const card = () => {
+    const ta = new TextArea(), field: any = { closest: () => field }, send = { closest: () => null }, clip = { closest: () => null };
+    const bottombar = { contains: (el: any) => el === field || el === send || el === clip };
+    return { ta, field, send, clip, bottombar, titleEl: { isContentEditable: false } };
+  };
+  const first = card(), second = card();
+  let focused: any = null, kb = false;
+  const toasts: string[] = [];
+  // the second card wears the editor: its caret goes in the editor's content
+  const content: any = { attrs: { contenteditable: "true" }, getAttribute: (n: string) => content.attrs[n] ?? null,
+    setAttribute: (n: string, v: string) => { content.attrs[n] = v; }, removeAttribute: (n: string) => { delete content.attrs[n]; },
+    blur() { context.document.activeElement = null; } };
+  const context: any = vm.createContext({
+    els: { a1: first, a2: second }, pickPhase: "", HTMLTextAreaElement: TextArea, macHost: null,
+    document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
+    ComposeFormat: { focused: (ta: any) => ta === focused,
+                     fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
+    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
+  assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
+  for (const [id, el] of [["a1", first], ["a2", second]] as const) {
+    focused = el.ta;
+    assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
+    assert.equal(page.pressBox!(el.field as any), null, id + ": a finger in a box with the caret is the phone's");
+    focused = null;
+    assert.deepEqual(seen(page.pressBox!(el.field as any)), [id, el.ta], id + "'s reply box, for a finger");
+    assert.equal(page.pressBox!(el.send as any), null, id + ": the send square is not the box");
+    assert.equal(page.pressBox!(el.clip as any), null, id + ": nor is the paperclip");
+    assert.equal(page.recordButton!({ box: id, ta: el.ta as any }), el.clip, id + "'s paperclip is its record button");
+  }
+  first.titleEl.isContentEditable = true;
+  assert.equal(page.pressBox!(first.field as any), null, "the card's name being typed");
+  first.titleEl.isContentEditable = false;
+  kb = true;
+  assert.equal(page.focusedBox(), null);
+  assert.equal(page.pressBox!(first.field as any), null, "the keyboard up");
+  kb = false;
+  // held, the plain field cannot be typed in, and is as it was once the press is over
+  const one = { box: "a1", ta: first.ta as any };
+  page.holdBox!(one, true);
+  assert.equal(first.ta.readOnly, true);
+  context.document.activeElement = first.ta;
+  page.holdBox!(one, false);
+  assert.equal(first.ta.readOnly, false);
+  assert.equal(context.document.activeElement, null, "a caret the phone put in it all the same is taken out");
+  // and the editor's content the same way
+  const two = { box: "a2", ta: second.ta as any };
+  page.holdBox!(two, true);
+  assert.equal(content.attrs.contenteditable, "false");
+  assert.equal(second.ta.readOnly, false, "the editor's hidden field is left alone");
+  page.holdBox!(two, false);
+  assert.equal(content.attrs.contenteditable, "true");
+  page.note({ box: "a1", ta: first.ta as any }, DRAFTS.busy);
+  assert.deepEqual(toasts, [DRAFTS.busy]);
+});
+
+test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's holds: the paperclip with the mouse, no reply box hold, the Mac's Settings line", async () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("let stillBox");
+  const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("Dictation.wire("));
+  const field: any = { closest: () => field }, clip = {}, other = {}, ta = { selectionStart: 0, selectionEnd: 0 };
+  const card: any = { ta, clip, bottombar: { contains: () => true }, titleEl: { isContentEditable: false } };
+  let focused: any = null, kb = false;
+  const context: any = vm.createContext({
+    els: { a1: card }, pickPhase: "", macHost: {},
+    document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
+    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {},
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
+  assert.equal(page.platform, "phone");
+  assert.deepEqual(seen(page.clipBox!(clip as any)), ["a1", ta], "the paperclip is held, as the Mac's is");
+  assert.equal(page.clipBox!(other as any), null, "nothing else is");
+  card.titleEl.isContentEditable = true;
+  assert.equal(page.clipBox!(clip as any), null, "not while the card's name is being typed");
+  card.titleEl.isContentEditable = false;
+  context.pickPhase = "closing";
+  assert.equal(page.clipBox!(clip as any), null, "not while the last picker is taken down");
+  context.pickPhase = "";
+  assert.equal(page.pressBox, undefined, "the reply box is not held: a mouse could not hold it");
+  assert.equal(page.holdBox, undefined);
+  focused = ta;
+  assert.deepEqual(seen(page.focusedBox()), ["a1", ta], "the space bar, with the caret in the box");
+  kb = true;
+  assert.equal(page.focusedBox(), null);
+  // the red dot fade stays, as on the Mac page
+  assert.equal(page.recordButton!({ box: "a1", ta: ta as any }), clip);
+  // wired, a mouse held on the paperclip listens and a finger held on the box does not
+  focused = null;
+  kb = false;
+  const run = fakePage({ page });
+  card.clip = run.clip;
+  run.wiring.setOn(true);
+  run.doc.fire("pointerdown", { ...touch(), target: run.field });
+  run.clock.advance(1000);
+  run.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(run.board.asked, [], "a finger on the reply box is not a hold here");
+  run.doc.fire("pointerdown", { ...point({ pointerType: "mouse" }), target: run.clip });
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(run.board.urls(), ["/speech/start?box=a1"], "the paperclip held with the mouse listens");
+  assert.ok(run.clip.classList.contains("rec"), "and wears the red dot");
+  // the Settings line is the Mac page's own words
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const macLine = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  assert.ok(mac.includes('<small class="sethelp">' + macLine + "</small>"));
+  assert.ok(phone.includes('if (macHost) document.querySelector(".setspeech .sethelp").textContent =\n  "' + macLine + '";'));
+});
+
+// ---- the order of the posts ------------------------------------------------------
+
+test("posts go in order, at most IN_FLIGHT at a time, and words wait for the ones the board numbered before them", async () => {
+  const held: Record<string, any> = {};
+  const s = oneSession({
+    reply: (url: string) => {
+      if (!url.startsWith("/speech/audio")) return undefined;
+      const d = deferred();
+      held[url.split("seq=")[1]] = d;
+      return d.promise;
+    },
+  });
+  s.start();
+  await settle();
+  assert.equal(s.talk.state(), "listening");
+  for (let piece = 0; piece < 3; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  assert.deepEqual(Object.keys(held), ["0", "1"], "two on their way and no third");
+  held["1"].resolve({ status: 200, data: { events: [{ kind: "final", text: "two", n: 2 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), [], "words numbered after ones still on their way wait for them");
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "final", text: "one", n: 1 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["one", "two"]);
+  assert.deepEqual(Object.keys(held), ["0", "1", "2"], "a slot came free and the next piece went");
+  const seqs = s.board.urls().filter((u: string) => u.startsWith("/speech/audio")).map((u: string) => u.split("seq=")[1]);
+  assert.deepEqual(seqs, ["0", "1", "2"]);
+});
+
+// a listening whose audio posts are each answered when the test says
+async function heldPosts(pieces: number) {
+  const held: Record<string, any> = {};
+  const s = oneSession({
+    reply: (url: string) => {
+      if (!url.startsWith("/speech/audio")) return undefined;
+      const d = deferred();
+      held[url.split("seq=")[1]] = d;
+      return d.promise;
+    },
+  });
+  s.start();
+  await settle();
+  for (let piece = 0; piece < pieces; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  return { s, held };
+}
+
+test("words go in by the board's numbers, not by the order of the posts their answers came to", async () => {
+  // the board took the second post first: its answer holds the first words
+  const { s, held } = await heldPosts(2);
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 3 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), [], "the second phrase waits for the first");
+  held["1"].resolve({ status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }, { kind: "update", text: "tw", n: 2 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["One.", "Two."], "two finished phrases never land out of order");
+  assert.deepEqual(s.compose.faint().slice(-2), ["tw", ""], "the update between them stood, then went with the phrase");
+});
+
+test("an older update never replaces a newer one, whichever answer comes first", async () => {
+  const { s, held } = await heldPosts(2);
+  // the second post was answered with the newer words, the first with older ones
+  held["1"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 3 }] } });
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }, { kind: "update", text: "the plan", n: 2 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["First."]);
+  assert.equal(s.compose.faint().at(-1), "the plan works");
+  // and the other way round: the newer answer last
+  const other = await heldPosts(2);
+  other.held["0"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 2 }] } });
+  other.held["1"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } });
+  await settle();
+  assert.deepEqual(other.s.compose.faint().slice(-2), ["the plan", "the plan works"],
+    "the older words stood only before the newer ones, never after them");
+});
+
+test("an error's answer waits for the post still on its way, whose words were heard before it", async () => {
+  const { s, held } = await heldPosts(2);
+  held["1"].resolve({ status: 200, data: { events: [], error: "refused" } });
+  await settle();
+  assert.equal(s.mic.closed, 1, "the microphone closes at once");
+  assert.equal(s.talk.state(), "ending");
+  assert.deepEqual(s.notes, []);
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS * 3);
+  await settle();
+  assert.equal(s.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length, 2, "nothing more is posted");
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "final", text: "Heard first.", n: 1 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["Heard first."]);
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.notes, [DRAFTS.refused]);
+});
+
+test("a piece never carries more than PIECE_MAX, and a backlog goes in order before the end", async () => {
+  const s = oneSession();
+  s.start();
+  await settle();
+  s.push(D.PIECE_MAX / 2 + 1000);   // more than one piece's worth, gathered before the first post
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  const sizes = s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio")).map((e: any) => e.body.byteLength);
+  assert.deepEqual(sizes, [D.PIECE_MAX, 2000]);
+});
+
+// ---- the words, and the last of them -----------------------------------------------
+
+test("updates replace the faint words, and the last words land whenever the end's answer brings them", async () => {
+  const end = deferred();
+  const s = oneSession({
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [
+        { kind: "update", text: "the" }, { kind: "update", text: "the plan" }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    },
+  });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(s.compose.faint().slice(-2), ["the", "the plan"]);
+  s.talk.end("release");
+  assert.equal(s.mic.closed, 1, "the microphone closes at once");
+  // the board waits up to 3 seconds for the last words, then the answer travels
+  // back: past 3 seconds the listening is still waiting for it
+  s.clock.advance(4500);
+  assert.equal(s.talk.state(), "ending");
+  assert.notEqual(s.compose.faint().at(-1), null, "the box is still listening");
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 3 }], done: true } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["The plan works."], "a final that came after 3 seconds goes in");
+  assert.equal(s.talk.state(), "idle");
+  assert.equal(s.compose.faint().at(-1), null);
+  assert.ok(D.END_MS > 3000 + 2000, "the page waits clearly longer than the board's own 3 seconds");
+});
+
+test("the end's answer and the audio answer still on its way both land before the listening ends", async () => {
+  const audio = deferred(), end = deferred();
+  const s = oneSession({
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return audio.promise;
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    },
+  });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.talk.end("release");
+  await settle();
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Second.", n: 2 }], done: true } });
+  await settle();
+  assert.equal(s.talk.state(), "ending", "the end came back first, with a post before it still out");
+  assert.deepEqual(s.compose.words(), []);
+  audio.resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["First.", "Second."]);
+  assert.equal(s.talk.state(), "idle");
+});
+
+test("past END_MS the finals that came go in, and words arriving later are dropped", async () => {
+  const audio = deferred(), end = deferred();
+  const s = oneSession({
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return audio.promise;
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    },
+  });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.talk.end("release");
+  await settle();
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Kept.", n: 2 }], done: true } });
+  await settle();
+  // the audio post's answer never comes
+  s.clock.advance(D.END_MS);
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.compose.words(), ["Kept."], "a final held for one that never came still goes in");
+  audio.resolve({ status: 200, data: { events: [{ kind: "final", text: "too late", n: 1 }] } });
+  await settle();
+  assert.deepEqual(s.compose.words(), ["Kept."]);
+});
+
+test("words arriving after END_MS are dropped", async () => {
+  const end = deferred();
+  const s = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  s.start();
+  await settle();
+  s.talk.end("release");
+  s.clock.advance(D.END_MS - 1);
+  assert.equal(s.talk.state(), "ending");
+  s.clock.advance(1);
+  assert.equal(s.talk.state(), "idle");
+  assert.equal(s.compose.faint().at(-1), null);
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "too late" }], done: true } });
+  await settle();
+  assert.deepEqual(s.compose.words(), []);
+});
+
+test("the phrase goes in a space apart from a word before it, through the field, as the reader's own change", () => {
+  const saved = (globalThis as any).document;
+  (globalThis as any).document = { activeElement: null };
+  try {
+    const field = (value: string, at = value.length) => {
+      const heard: any[] = [];
+      const el: any = { value, selectionStart: at, selectionEnd: at,
+        setRangeText(text: string, from: number, to: number) {
+          el.value = el.value.slice(0, from) + text + el.value.slice(to);
+          el.selectionStart = el.selectionEnd = from + text.length;
+        },
+        dispatchEvent(event: Event) { heard.push(event); return true; } };
+      return { el, heard };
+    };
+    const after = field("Look at");
+    assert.equal(CF.insertWords(after.el, "the board."), true);
+    assert.equal(after.el.value, "Look at the board.");
+    assert.equal(after.el.selectionEnd, after.el.value.length, "the caret stands after the words");
+    assert.equal(after.heard.length, 1);
+    assert.equal(CF.readerInput(after.heard[0]), true, "the page hears it as the reader's typing");
+    const spaced = field("Look at ");
+    CF.insertWords(spaced.el, "it.");
+    assert.equal(spaced.el.value, "Look at it.");
+    const empty = field("");
+    CF.insertWords(empty.el, "  Hello.  ");
+    assert.equal(empty.el.value, "Hello.");
+    const lined = field("First\n");
+    CF.insertWords(lined.el, "second");
+    assert.equal(lined.el.value, "First\nsecond");
+    const nothing = field("Same");
+    assert.equal(CF.insertWords(nothing.el, "   "), false);
+    assert.equal(nothing.el.value, "Same");
+    // the space a held space bar typed is taken back only while it is the character before the caret
+    const typed = field("Hello ");
+    assert.equal(CF.unType(typed.el, " "), true);
+    assert.equal(typed.el.value, "Hello");
+    const moved = field("Hello", 5);
+    assert.equal(CF.unType(moved.el, " "), false);
+    assert.equal(moved.el.value, "Hello");
+  } finally {
+    (globalThis as any).document = saved;
+  }
+});
+
+test("in the editor the faint words stand at the caret, and a phrase lands as the reader's own undoable change", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const context = vm.createContext({ navigator: { platform: "MacIntel", vendor: "", userAgent: "Macintosh", maxTouchPoints: 0 },
+    console, localStorage: { getItem: () => "0", setItem() {} } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "cm-markdown.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "compose-format.js"), "utf8"), context);
+  const C: any = vm.runInContext("CM6", context), api: ComposeFormatApi = vm.runInContext("ComposeFormat", context);
+  const ta: any = { spellcheck: false, getAttribute: () => null };
+  const field: any = api.attach(ta);
+  // the editor's own state for the row, carried by a view that only applies what it is handed
+  let state = api.freshState(C, field, "Look at", 7);
+  const view: any = { get state() { return state; }, dispatch(spec: any) { state = state.update(spec).state; } };
+  field.view = view;
+  const faint = () => {
+    const out: [number, string][] = [];
+    for (const set of state.facet(C.EditorView.decorations) as any[])
+      if (typeof set !== "function") set.between(0, state.doc.length, (from: number, to: number, deco: any) => {
+        if (deco.spec.widget && deco.spec.widget.words != null) out.push([from, deco.spec.widget.words]);
+      });
+    return out;
+  };
+  api.listening(ta, { words: "the board" });
+  assert.deepEqual(faint(), [[7, " the board"]], "at the caret, a space apart from the word before it");
+  assert.equal(state.doc.toString(), "Look at", "and never in the row's text");
+  assert.equal(api.insertWords(ta, "the board."), true);
+  assert.equal(state.doc.toString(), "Look at the board.");
+  assert.equal(state.selection.main.head, state.doc.length, "the caret stands after the words");
+  assert.deepEqual(faint(), [[18, " the board"]], "the faint words follow the caret");
+  api.listening(ta, null);
+  assert.deepEqual(faint(), []);
+  const undo = C.historyKeymap.find((binding: any) => binding.key === "Mod-z");
+  assert.equal(undo.run(view), true);
+  assert.equal(state.doc.toString(), "Look at", "undo takes the phrase back");
+  state = api.freshState(C, field, "Hello ", 6);
+  assert.equal(api.unType(ta, " "), true);
+  assert.equal(state.doc.toString(), "Hello");
+  assert.equal(api.unType(ta, " "), false, "only while it is still the character before the caret");
+  field.view = null;
+  field.detach();
+});
+
+// ---- the lines -------------------------------------------------------------------
+
+test("each kind gives its drafted line, on each page", () => {
+  const both = (kind: string) => [D.line(kind, "mac"), D.line(kind, "phone")];
+  assert.deepEqual(both("blocked"), [DRAFTS.blockedMac, DRAFTS.blockedPhone]);
+  assert.deepEqual(both("offline"), [DRAFTS.offlineMac, DRAFTS.offlinePhone]);
+  assert.deepEqual(both("unreachable"), [DRAFTS.unreachable, DRAFTS.unreachable]);
+  assert.deepEqual(both("refused"), [DRAFTS.refused, DRAFTS.refused]);
+  assert.deepEqual(both("no-credit"), [DRAFTS.noCredit, DRAFTS.noCredit]);
+  assert.deepEqual(both("no-key"), [DRAFTS.noKey, DRAFTS.noKey]);
+  assert.deepEqual(both("failed"), [DRAFTS.failed, DRAFTS.failed]);
+  assert.deepEqual(both("busy"), [DRAFTS.busy, DRAFTS.busy]);
+  assert.deepEqual(both("ended"), [DRAFTS.dropped, DRAFTS.dropped]);
+  assert.deepEqual(both("a-kind-from-later"), [DRAFTS.dropped, DRAFTS.dropped]);
+  assert.deepEqual(both("cap"), [DRAFTS.cap, DRAFTS.cap]);
+  assert.deepEqual(both("quiet"), [null, null], "a missing or busy microphone says nothing, as before");
+  assert.deepEqual(both(""), [null, null]);
+  // every line in the table is one of the drafts, character for character, and none is missing
+  assert.deepEqual(Object.values(D.LINES).sort(), Object.values(DRAFTS).sort());
+  assert.deepEqual(D.SETTINGS_WORDS, SETTINGS_DRAFTS);
+  for (const text of [...Object.values(D.LINES), ...Object.values(D.SETTINGS_WORDS)]) assert.doesNotMatch(text, /—/, "no em dash");
+});
+
+test("a listening that cannot start says why, and the microphone is closed in every path", async () => {
+  const cases: [string, any, string[]][] = [
+    ["two already listening", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 429, data: { kind: "busy" } } : undefined) }, [DRAFTS.busy]],
+    ["the key gone", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) }, [DRAFTS.noKey]],
+    ["the phone cannot reach the Mac", { platform: "phone", reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined) }, [DRAFTS.offlinePhone]],
+    ["the Mac cannot reach its board", { reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined) }, [DRAFTS.offlineMac]],
+    ["a board without its packages", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 503, data: { error: "speech to text is off: wsproto is not installed" } } : undefined) }, [DRAFTS.dropped]],
+    ["the microphone refused on the Mac", { mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, [DRAFTS.blockedMac]],
+    ["the microphone refused on the phone", { platform: "phone", mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, [DRAFTS.blockedPhone]],
+    ["no microphone", { mic: async () => { const e = new Error("no"); e.name = "NotFoundError"; throw e; } }, []],
+  ];
+  for (const [name, over, lines] of cases) {
+    const s = oneSession(over);
+    s.start();
+    await settle();
+    assert.equal(s.talk.state(), "idle", name);
+    assert.deepEqual(s.notes, lines, name);
+    assert.deepEqual(s.steps, ["before", "after"], name + ": the sound setting is put back once");
+    assert.equal(s.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing was listened for");
+  }
+});
+
+test("a listening the board or the provider ends says why", async () => {
+  const cases: [string, any, string[]][] = [
+    ["Cartesia unreachable", { status: 200, data: { events: [], error: "unreachable" } }, [DRAFTS.unreachable]],
+    ["the key refused", { status: 200, data: { events: [], error: "refused" } }, [DRAFTS.refused]],
+    ["no credit left", { status: 200, data: { events: [], error: "no-credit" } }, [DRAFTS.noCredit]],
+    ["any other error from Cartesia", { status: 200, data: { events: [], error: "failed" } }, [DRAFTS.failed]],
+    ["the session gone", { status: 410, data: { kind: "ended" } }, [DRAFTS.dropped]],
+    ["the board out of reach", "network", [DRAFTS.offlineMac]],
+  ];
+  for (const [name, answer, lines] of cases) {
+    const s = oneSession({ reply: (u: string) => (u.startsWith("/speech/audio") ? answer : undefined) });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(s.talk.state(), "idle", name);
+    assert.deepEqual(s.notes, lines, name);
+    assert.equal(s.mic.closed, 1, name);
+    assert.deepEqual(s.steps, ["before", "after"], name);
+    const ends = s.board.urls().filter((u: string) => u.startsWith("/speech/end")).length;
+    assert.equal(ends, name === "the session gone" ? 0 : 1, name + ": the board is told unless it said so itself");
+  }
+});
+
+// a page whose browser asks the person about the microphone at the hold, as the phone
+// does at least once after each launch, and waits until the test answers for them
+function askingPage(over: any = {}) {
+  const question = deferred();
+  const page = fakePage({ permission: "prompt", getUserMedia: () => question.promise, ...over });
+  // a hold by the space bar, the Mac's paperclip or a finger on the phone's reply box
+  const hold = (by: string) => {
+    if (by === "space") page.keydown(key(" "));
+    else if (by === "box") page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    else page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  };
+  const letGo = (by: string) => {
+    if (by === "space") page.keyup(key(" "));
+    else if (by === "box") { page.doc.fire("pointerup", touch()); page.doc.fire("click", clickEvent(page.field)); }
+    else { page.doc.fire("pointerup", point()); page.doc.fire("click", clickEvent(page.clip)); }
+  };
+  const allow = () => {
+    page.audio.opened++;
+    const track = { stopped: false, stop() { track.stopped = true; } };
+    page.audio.tracks.push(track);
+    question.resolve({ getTracks: () => [track] });
+  };
+  const refuse = () => { const e = new Error("no"); e.name = "NotAllowedError"; question.reject(e); };
+  return Object.assign(page, { hold, letGo, allow, refuse });
+}
+
+test("the microphone allowed while the space, the paperclip or the reply box is still held listens on that hold", async () => {
+  for (const [platform, by] of [["phone", "space"], ["phone", "box"], ["mac", "space"], ["mac", "paperclip"]]) {
+    const page = askingPage({ platform });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    // the question is read and answered a few seconds into the hold
+    page.clock.advance(4000);
+    page.allow();
+    await settle();
+    assert.deepEqual(page.notes, [], by + ": nothing asks to hold again");
+    assert.equal(page.compose.faint().at(-1), "", by + ": listening");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), by + ": the audio goes to the board");
+    page.letGo(by);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": letting go closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), by + ": the board is told");
+    assert.deepEqual(page.notes, [], by);
+  }
+});
+
+// the phone's question about the microphone takes the window's focus as it comes up,
+// which ends the hold there, and the finger comes off the reply box to answer it
+function questionEndsTheHold(page: any, by: string) {
+  page.hold(by);
+  page.clock.advance(D.HOLD_MS);
+  if (by === "box") {
+    page.win.fire("blur", {});
+    page.doc.fire("pointercancel", touch());
+  } else page.letGo(by);
+}
+
+test("the microphone allowed after the question ended the hold listens at once, and on until the record button is tapped, whose click opens no picker", async () => {
+  for (const wait of [1000, D.OPEN_MS + 5000]) {
+    const name = "allowed " + wait + " ms after the hold ended";
+    const page = askingPage({ platform: "phone",
+      reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : undefined) });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "box");
+    await settle();
+    page.clock.advance(wait);
+    await settle();
+    assert.deepEqual(page.notes, [], name + ": nothing while the question is up");
+    assert.equal(page.compose.faint().length, 0, name + ": nothing listened for before the answer");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": no record button while the question is up");
+    assert.deepEqual(page.holds, [true, false], name + ": the box is as it was once the question ended the hold");
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening from the Allow");
+    assert.ok(page.clip.classList.contains("rec"), name + ": the paperclip is the record button from the Allow");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), name + ": the audio goes to the board");
+    assert.equal(page.compose.faint().at(-1), "so the", name + ": the words heard stand faint at the caret");
+    // no hold is on, and still it listens, past every time limit but the cap
+    page.clock.advance(D.END_MS + D.OPEN_MS);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), name + ": still listening");
+    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, name);
+    // a tap on the record button stops it, and its click never reaches the picker
+    page.doc.fire("pointerdown", { ...touch(), target: page.clip });
+    page.clock.advance(80);
+    page.doc.fire("pointerup", touch());
+    const click = page.doc.fire("click", clickEvent(page.clip));
+    assert.equal(click.stopped, true, name + ": the tap's click is kept from the picker");
+    assert.equal(click.prevented, true, name);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the tap closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": the record button is the paperclip again");
+    assert.deepEqual(page.notes, [], name);
+    // and the next tap is a tap on the paperclip again, which opens the picker
+    page.doc.fire("pointerdown", { ...touch(), target: page.clip });
+    page.clock.advance(80);
+    page.doc.fire("pointerup", touch());
+    assert.equal(page.doc.fire("click", clickEvent(page.clip)).stopped, false, name + ": the next tap opens the picker");
+  }
+});
+
+test("the microphone allowed after Space was let go with the question up listens on until Space is pressed again, which types nothing", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const page = askingPage({ platform });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "space");
+    await settle();
+    page.clock.advance(2000);
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", platform + ": listening from the Allow");
+    page.clock.advance(D.END_MS + D.OPEN_MS);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), platform + ": still listening with Space up");
+    const space = page.keydown(key(" "));
+    assert.equal(space.prevented, true, platform + ": the Space that stops it types nothing");
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": Space closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), platform + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, platform + ": the box stops listening");
+    assert.deepEqual(page.notes, [], platform);
+    // and a Space after it types as ever
+    assert.equal(page.keydown(key(" ")).prevented, false, platform + ": the next Space types");
+  }
+});
+
+test("a listening allowed after its hold still stops for a hidden page, another card, another key, a lost focus and the five minute cap", async () => {
+  const stops: [string, (page: any) => void][] = [
+    ["hidden", page => { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }],
+    ["card", page => { page.state.shown = "b2"; page.clock.advance(D.PIECE_MS); }],
+    ["key", page => page.keydown(key("x"))],
+    ["blur", page => page.win.fire("blur", {})],
+    ["cap", page => page.clock.advance(D.CAP_MS)],
+  ];
+  for (const [name, stop] of stops) {
+    const page = askingPage({ platform: "phone" });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "box");
+    await settle();
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening");
+    stop(page);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.notes, name === "cap" ? [DRAFTS.cap] : [], name);
+  }
+});
+
+test("a hold that ended while the microphone opened with no question up listened for nothing and says nothing", async () => {
+  for (const by of ["space", "box"]) {
+    // the browser said it would not ask, and the window kept its focus
+    const page = askingPage({ platform: "phone", permission: "granted" });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    page.letGo(by);
+    await settle();
+    page.clock.advance(50);
+    page.allow();
+    await settle();
+    page.clock.advance(D.END_MS);
+    await settle();
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, by + ": nothing was listened for");
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": the microphone is closed at once");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), by + ": the session the board opened is closed");
+    assert.deepEqual(page.notes, [], by);
+  }
+  // a question that was up, given up on for a hidden page before it was answered
+  const hidden = askingPage({ platform: "phone" });
+  hidden.wiring.setOn(true);
+  questionEndsTheHold(hidden, "box");
+  await settle();
+  hidden.doc.hidden = true;
+  hidden.doc.fire("visibilitychange", {});
+  hidden.doc.hidden = false;
+  hidden.allow();
+  await settle();
+  assert.equal(hidden.compose.faint().filter((w: any) => w !== null).length, 0, "hidden: nothing was listened for");
+  assert.ok(hidden.audio.tracks.every((t: any) => t.stopped), "hidden: the microphone is closed at once");
+});
+
+test("the microphone refused says it is off, whenever the question is answered", async () => {
+  const cases: [string, boolean, number][] = [
+    ["still held", false, 4000],
+    ["let go just before", true, 1000],
+    ["let go long before", true, D.OPEN_MS + 5000],
+  ];
+  for (const [name, letGo, wait] of cases) {
+    const page = askingPage({ platform: "phone" });
+    page.wiring.setOn(true);
+    page.hold("space");
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (letGo) page.letGo("space");
+    page.clock.advance(wait);
+    await settle();
+    page.refuse();
+    await settle();
+    assert.deepEqual(page.notes, [DRAFTS.blockedPhone], name);
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the session the board opened is closed");
+  }
+});
+
+// ---- the audio ---------------------------------------------------------------------
+
+// how many times a run of samples crosses zero going up, per second
+function rising(samples: Float32Array, rate: number) {
+  let n = 0;
+  for (let i = 1; i < samples.length; i++) if (samples[i - 1] < 0 && samples[i] >= 0) n++;
+  return n * rate / samples.length;
+}
+function tone(hz: number, rate: number, seconds: number) {
+  const out = new Float32Array(Math.round(rate * seconds));
+  for (let i = 0; i < out.length; i++) out[i] = 0.5 * Math.sin(2 * Math.PI * hz * i / rate);
+  return out;
+}
+
+test("the resampler keeps a tone's pitch, and a second of audio is a second at 16 kHz", () => {
+  for (const rate of [48000, 44100, 16000, 8000]) {
+    for (const size of [128, 4800, 997]) {
+      const input = tone(1000, rate, 1);
+      const shrink = D.resampler(rate);
+      const parts: Float32Array[] = [];
+      for (let at = 0; at < input.length; at += size) parts.push(shrink(input.subarray(at, at + size)));
+      const out = Float32Array.from(parts.flatMap(p => Array.from(p)));
+      // the last sample or two wait for the next piece, which they need to be read between
+      const held = Math.ceil(D.RATE / rate);
+      assert.ok(out.length <= D.RATE && D.RATE - out.length <= held, rate + " Hz in pieces of " + size + ": " + out.length + " samples");
+      const pitch = rising(out.subarray(200), D.RATE);
+      assert.ok(Math.abs(pitch - 1000) < 10, rate + " Hz in pieces of " + size + ": " + pitch + " Hz");
+      // the pieces join with no click: no sample jumps further than the tone itself moves
+      const most = 0.5 * 2 * Math.PI * 1000 / D.RATE * 1.05;
+      for (let i = 201; i < out.length; i++) assert.ok(Math.abs(out[i] - out[i - 1]) <= most, rate + "/" + size + " at " + i);
+    }
+  }
+  // a tone above the new rate's half is taken out rather than folded back down
+  const high = D.resampler(48000)(tone(12000, 48000, 0.5));
+  assert.ok(D.level(high.subarray(100)) < 0.02, "12 kHz is gone: " + D.level(high.subarray(100)));
+});
+
+test("samples clip at 16 bits, and the level is the root mean square", () => {
+  assert.deepEqual(Array.from(D.toPcm16(Float32Array.from([0, 1, -1, 2, -2, 0.5, -0.5, NaN]))),
+    [0, 32767, -32768, 32767, -32768, 16384, -16384, 0]);
+  assert.equal(D.level(new Float32Array(0)), 0);
+  assert.ok(Math.abs(D.level(Float32Array.from([0.5, -0.5, 0.5, -0.5])) - 0.5) < 1e-9);
+});
+
+// The audio thread's half (dictation-worklet.js) on a stand-in of the audio thread, at
+// the rate the microphone runs at. Its port hands each piece to the page as the
+// browser does, by moving the piece's memory to the page, which leaves the worklet's
+// own copy of it empty.
+function worklet(rate: number) {
+  const pieces: Float32Array[] = [];
+  class Processor {
+    port = {
+      onmessage: null,
+      postMessage(piece: Float32Array, transfer: Transferable[]) {
+        pieces.push(structuredClone(piece, { transfer }));
+        if (pieces.length > 1000) throw new Error(rate + " Hz: the worklet posts piece after piece without end, " + pieces.length + " so far");
+      },
+    };
+  }
+  let Capture: any = null;
+  vm.runInNewContext(WORKLET, {
+    AudioWorkletProcessor: Processor, sampleRate: rate, Float32Array, Math,
+    registerProcessor: (name: string, made: any) => { Capture = made; },
+  });
+  return { capture: new Capture(), pieces };
+}
+
+test("the audio thread hands the page every 100 ms of the microphone, not only the first", () => {
+  for (const rate of [48000, 44100, 24000, 16000]) {
+    const { capture, pieces } = worklet(rate);
+    // one second of audio, in the audio thread's quanta of 128 samples
+    const input = tone(440, rate, 1);
+    for (let at = 0; at < input.length; at += 128) assert.equal(capture.process([[input.slice(at, at + 128)]]), true);
+    const size = Math.round(rate / 10);
+    assert.equal(pieces.length, Math.floor(input.length / size), rate + " Hz: a piece every 100 ms");
+    for (const piece of pieces) assert.equal(piece.length, size, rate + " Hz: every piece is 100 ms long");
+    // the pieces join with nothing lost or doubled
+    const joined = Float32Array.from(pieces.flatMap(p => Array.from(p)));
+    assert.deepEqual(joined, input.subarray(0, joined.length), rate + " Hz: the pieces are the microphone's audio in order");
+    // and through the page's half, a second of the microphone is a second for the board,
+    // 32000 bytes, not the 3200 of the first piece alone
+    const shrink = D.resampler(rate);
+    const bytes = pieces.reduce((sum, piece) => sum + D.toPcm16(shrink(piece)).byteLength, 0);
+    assert.ok(bytes >= 2 * (D.RATE - Math.ceil(D.RATE / rate)) && bytes <= 2 * D.RATE, rate + " Hz: " + bytes + " bytes for the board");
+  }
+  // a stop from the page ends it
+  const { capture } = worklet(48000);
+  capture.port.onmessage();
+  assert.equal(capture.process([[new Float32Array(128)]]), false);
+});
+
+// ---- Settings, Editor: the Speech to text item -------------------------------------------
+
+function settingsParts() {
+  const control = () => {
+    const kept: Record<string, any[]> = {};
+    return { value: "", hidden: false, disabled: false, textContent: "",
+      addEventListener(type: string, fn: any) { (kept[type] ||= []).push(fn); },
+      fire(type: string, event: any = {}) { for (const fn of kept[type] || []) fn({ preventDefault() {}, ...event }); } };
+  };
+  return { input: control(), add: control(), remove: control(), note: control() };
+}
+
+test("the Settings item checks a key with the board, never shows it back, and says what the board said", async () => {
+  let kept = false, refused = false, verdict: any = null;
+  const asked: any[] = [];
+  const parts = settingsParts();
+  const item = D.settings(parts as any, {
+    fetch: async (url: string, init?: any) => {
+      asked.push({ url, body: init && init.body });
+      if (url === "/speech") return { ok: true, json: async () => ({ provider: "cartesia",
+        providers: [{ value: "cartesia", title: "Cartesia", key: kept, refused }] }) } as any;
+      const body = JSON.parse(init.body);
+      if (body.key === null) { kept = false; return { ok: true, json: async () => ({ ok: true }) } as any; }
+      if (verdict.status === 200) { kept = true; refused = false; }
+      return { ok: verdict.status === 200, status: verdict.status, json: async () => verdict.data } as any;
+    },
+  });
+  await item.read();
+  assert.equal(parts.input.hidden, false);
+  assert.equal(parts.add.hidden, false);
+  assert.equal(parts.remove.hidden, true);
+  assert.equal(parts.note.textContent, "");
+  // refused, and then not reached
+  verdict = { status: 422, data: { kind: "refused" } };
+  parts.input.value = "  wrong-key  ";
+  parts.add.fire("click");
+  assert.equal(parts.note.textContent, "Checking the key...");
+  assert.equal(parts.add.disabled, true);
+  await settle();
+  const sent = JSON.parse(asked.filter(a => a.url === "/speech/key").at(-1).body);
+  assert.deepEqual(sent, { provider: "cartesia", key: "wrong-key" });
+  assert.equal(parts.note.textContent, "Cartesia did not accept this key.");
+  assert.equal(parts.input.value, "", "the key is never left on the page");
+  assert.equal(parts.add.disabled, false);
+  verdict = { status: 502, data: { kind: "unreachable" } };
+  parts.input.value = "a-key";
+  parts.input.fire("keydown", { key: "Enter" });
+  await settle();
+  assert.equal(parts.note.textContent, "Could not reach Cartesia to check the key. Try again.");
+  // accepted: the item says it is added and offers to take it away
+  verdict = { status: 200, data: { ok: true } };
+  parts.input.value = "good-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Key added");
+  assert.equal(parts.input.hidden, true);
+  assert.equal(parts.add.hidden, true);
+  assert.equal(parts.remove.hidden, false);
+  assert.equal(parts.input.value, "");
+  // a key Cartesia takes on an account with no credit left is kept, and said so
+  parts.remove.fire("click");
+  await settle();
+  verdict = { status: 200, data: { ok: true, kind: "no-credit" } };
+  parts.input.value = "spent-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Key added, but your Cartesia credits have run out.");
+  assert.equal(parts.remove.hidden, false);
+  // a check that failed for another reason keeps the line it had
+  parts.remove.fire("click");
+  await settle();
+  verdict = { status: 502, data: { kind: "failed" } };
+  parts.input.value = "a-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Could not reach Cartesia to check the key. Try again.");
+  verdict = { status: 200, data: { ok: true } };
+  parts.input.value = "good-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Key added");
+  // refused by the provider since: said so, with a way to add a new one
+  refused = true;
+  await item.read();
+  assert.equal(parts.note.textContent, "Cartesia no longer accepts this key. Add a new one.");
+  assert.equal(parts.input.hidden, false);
+  assert.equal(parts.remove.hidden, false);
+  // removed
+  parts.remove.fire("click");
+  await settle();
+  assert.equal(JSON.parse(asked.filter(a => a.url === "/speech/key").at(-1).body).key, null);
+  assert.equal(parts.remove.hidden, true);
+  assert.equal(parts.note.textContent, "");
+});
+
+// ---- the pages ------------------------------------------------------------------------
+
+test("both pages arm the holds from the board's reading alone, and lay out the same Settings item", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.match(mac, /dictation\.setOn\(!!state\.speech\)/);
+  assert.match(phone, /phoneDictation\.setOn\(!!data\.speech\)/);
+  // the help under the item's name: the phone's names its own hold
+  const help = new Map([
+    [mac, "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia."],
+    [phone, "Hold a reply box while the keyboard is down, or hold the space bar, to talk into it. Your voice goes through your Mac to Cartesia."],
+  ]);
+  for (const page of [mac, phone]) {
+    assert.equal((page.match(/\.setOn\(/g) || []).length, 1, "nothing else turns them on");
+    assert.match(page, /<script src="\/compose-format\.js"><\/script>\n<script src="\/dictation\.js"><\/script>/);
+    const item = page.slice(page.indexOf('<div class="setrow setspeech">'), page.indexOf('id="setspeechremove"'));
+    assert.match(item, /<span>Speech to text<\/span>/);
+    assert.ok(item.includes('<small class="sethelp">' + help.get(page) + "</small>"));
+    assert.match(item, /placeholder="Cartesia API key"/);
+    // the key is hidden as it is typed, and kept from the password managers
+    assert.match(item, /<input type="password" id="setspeechkey" [^>]*autocomplete="off"[^>]*data-1p-ignore/);
+    assert.match(item, />Add key<\/button>/);
+    assert.match(page, /id="setspeechremove" class="sp-btn" hidden>Remove<\/button>/);
+    // the item sits in the Editor section
+    const editor = page.indexOf('data-section="editor"'), agents = page.indexOf('data-section="agents"');
+    assert.ok(editor < page.indexOf("setspeech") && page.indexOf("setspeech") < agents);
+  }
+  // the phone view the Mac frames may use the microphone, as the phone does
+  assert.match(fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8"), /"clipboard-read; clipboard-write; microphone"/);
+});
+
+test("the record button is the paperclip faded out and a red dot faded in at its place, on both pages, and nothing else moves", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  for (const [name, page, at] of [["mac", mac, "body.focus .box.sel .clipbtn"], ["phone", phone, ".clipbtn"]] as const) {
+    const rules = (sel: string) => {
+      const found: string[] = [];
+      for (let i = page.indexOf(sel); i >= 0; i = page.indexOf(sel, i + 1)) {
+        const open = page.indexOf("{", i), close = page.indexOf("}", open);
+        if (page.slice(i + sel.length, open).trim() === "") found.push(page.slice(open + 1, close));
+      }
+      return found.join(";");
+    };
+    const dot = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    assert.match(dot, /background:#ff3b30/, name + ": a red dot");
+    assert.match(dot, /border-radius:50%/, name);
+    assert.match(dot, /opacity:0/, name + ": out of sight until it records");
+    assert.match(dot, /pointer-events:none/, name + ": the press is the button's");
+    assert.match(dot, /transition:opacity \.18s/, name + ": a short fade");
+    assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
+    assert.equal(on, "opacity:1", name);
+    assert.equal(clipOn, "opacity:0", name);
+    // with reduced motion the two swap at once
+    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
+  }
+  // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
+  // to itself only while the caret is not in it, and nothing in it can be picked only while a
+  // finger holds it (holdBox), so a tap still puts the caret under the finger
+  assert.doesNotMatch(phone, /body\.speechon \.clipbtn/);
+  assert.ok(phone.includes("body.speechon .compose > textarea:not(.twin):not(:focus),\n" +
+    "  body.speechon .compose > .cffield:not(:focus-within){-webkit-touch-callout:none}\n"));
+  assert.ok(phone.includes("body.speechon .compose > textarea[readonly]:not(.twin),\n" +
+    "  body.speechon .compose .cm-content[contenteditable=\"false\"]{-webkit-user-select:none; user-select:none}\n"));
+});

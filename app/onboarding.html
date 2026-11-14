@@ -259,7 +259,10 @@
   body.focus .box.sel :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]:hover{background:var(--card)}
   body.focus .box.sel .num{display:none}
 
-  /* the title, its air, the body and the answer */
+  /* the title, its air, the body and the answer. the title's size and the
+     share of it a heading in the card's words takes are the board's
+     (card-tokens.css, "a heading is sized off the card's title") */
+  :root{--title-size:30px; --md-h1:.8; --md-h2:.7; --md-h3:.6}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
     font:625 30px/1.25 var(--inter); margin-top:0;

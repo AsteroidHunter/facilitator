@@ -305,6 +305,12 @@ def section(title):
     print()
 
 
+def code_block(line):
+    """A step's raw line as the app's setup box shows it, in a code block: on
+    the paper colour with a space at each end on a terminal, plain otherwise."""
+    return style("48;2;245;244;241", f" {line} ") if sys.stdout.isatty() else line
+
+
 def problem(headline, *next_steps, blank=None):
     """The text for sys.exit: the problem, then each next step indented two
     spaces. A blank line comes first, unless the step intro just before it
@@ -3835,10 +3841,14 @@ def cmd_install(args):
     if any(w in ("-h", "--help") for w in words):
         print(INSTALL_HELP)
         return
-    extra = [w for w in words if w != "--dev"]
+    # --from-app is internal (not in the help): the Facilitator app's setup runs
+    # the installer with the Python the app carries, so no uv, no Python check
+    # and no environment are made here
+    extra = [w for w in words if w not in ("--dev", "--from-app")]
     if extra:
         sys.exit("install takes only --dev; got " + " ".join(extra) + "\n" + INSTALL_HELP)
     dev = "--dev" in words
+    from_app = "--from-app" in words
     # keep these lines in order with uv's and npm's when the output is a pipe
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
@@ -3853,9 +3863,10 @@ def cmd_install(args):
     previous = read_install_record()
     before = {name: artifact_path(name).exists() for name in INSTALL_ARTIFACTS}
     try:
-        uv = ensure_uv()
-        check_python()
-        ensure_env(uv)
+        if not from_app:
+            uv = ensure_uv()
+            check_python()
+            ensure_env(uv)
         ensure_config()
         if dev:
             ensure_test_packages(npm)
@@ -5093,19 +5104,82 @@ def statusline_retire(old, clone):
         shell_integration.statusline_unrecorded(scripts=scripts)
 
 
+def say_move_step(kind, *words):
+    """The move's steps 2 to 4 as the app's setup window shows them, each title
+    when its stage begins and each tick when it is done; install.sh shows step 1,
+    the board it found, first. The words are drafts."""
+    if kind == "stopping":
+        section("2. Stopping your board")
+    elif kind == "stopped":
+        ok("Your board is stopped.")
+    elif kind == "copying":
+        section("3. Copying your cards and settings")
+    elif kind == "copied":
+        count, size = words
+        ok(f"Copied {'1 file' if count == 1 else f'{count} files'} ({human_size(size)}) and checked each one.")
+    elif kind == "placed":
+        ok("Put them in the app's board folder and checked each one again.")
+    elif kind == "linking":
+        section("4. Command and skill")
+    elif kind == "linked":
+        lines = words[0]
+        if any(line.startswith("Command linked at ") for line in lines):
+            ok("The facilitator command in your terminal now opens the app's board.")
+        if any(line.startswith("Skill linked at ") for line in lines):
+            ok("Your agents now use the Facilitator skill from the app.")
+        if not any(line.startswith(("Command linked at ", "Skill linked at ")) for line in lines):
+            skipped("The facilitator command and the agent skill were left as they were.")
+
+
 def cmd_move_from(args):
-    """The internal `_move-from <old folder>`: see app_move.py."""
+    """The internal `_move-from <old folder> [--steps]`: see app_move.py. With
+    --steps (install.sh in the app's setup window) each stage is shown as a
+    step of the setup, a refusal as the setup's stop, and the run ends on the
+    moved line with the setup's closing mark; Ctrl+C ends it quietly."""
     import app_move
     if not app_layout():
         sys.exit("facilitator _move-from runs only in the Facilitator app's board folder.")
-    if len(args) != 2:
-        sys.exit("usage: facilitator _move-from <old folder>")
+    steps = args[2:] == ["--steps"]
+    if len(args) != 2 and not steps:
+        sys.exit("usage: facilitator _move-from <old folder> [--steps]")
+    if steps:
+        installer_step(move_with_steps, args[1])
+        return
     try:
         app_move.move_from(args[1], CLONE, statusline=statusline_retire)
     except app_move.Refused as refused:
         print(refused.headline, file=sys.stderr)
+        if refused.raw:
+            print("  " + refused.raw, file=sys.stderr)
         sys.exit(refused.code)
     print(MOVED_LINE)
+
+
+def move_with_steps(old):
+    import app_move
+    try:
+        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire)
+    except app_move.Refused as refused:
+        sys.stdout.flush()
+        sys.exit(problem(refused.headline, *([code_block(refused.raw)] if refused.raw else [])))
+    print()
+    print(f"{style('38;2;0;114;0', '✦')} {MOVED_LINE}")
+
+
+def cmd_old_board(args):
+    """The internal `_old-board`: the older cloned Facilitator this Mac's command
+    and skill links lead to, which install.sh moves in, in the app's setup
+    window, in place of the setup's own steps (app_move.find_old_clone:
+    developer installs and folders without data/state.json are skipped). Prints
+    its path, or nothing when there is none."""
+    import app_move
+    if not app_layout():
+        sys.exit("facilitator _old-board runs only in the Facilitator app's board folder.")
+    if len(args) != 1:
+        sys.exit("usage: facilitator _old-board")
+    found = app_move.find_old_clone(CLONE)
+    if found is not None:
+        print(found)
 
 
 def cmd_move_check(args):
@@ -5114,7 +5188,108 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
-# a draft, shown by the app's setup after a board was moved in
+# Facilitator Uno (app/uno.py): the owner's own build of the app, whose board's
+# program is copied in from this cloned folder by `_uno-program`, which the
+# folder's git hooks run after each merge, commit and checkout on the owner's Mac
+# alone. The words are the owner's own.
+UNO_NOT_COPIED = "Facilitator Uno: the program was not copied ({reason}). facilitator restart tries again."
+UNO_HOLDS_BOARD = "Facilitator Uno already holds a board, so nothing was set up."
+UNO_SET_UP_FOR = "Facilitator Uno is set up for {folder}, so nothing was changed."
+# how long a copy waits for one already running
+UNO_LOCK_WAIT = 60
+
+
+def uno_first_refusal(board):
+    """W4's line when --first must change nothing: the board already holds
+    cards, or its uno.json names another folder; else None."""
+    import uno
+    if (board / "data" / "state.json").exists():
+        return UNO_HOLDS_BOARD
+    checkout = uno.checkout_of(board)
+    if checkout is not None and not uno.names(board, CLONE):
+        return UNO_SET_UP_FOR.format(folder=checkout)
+    return None
+
+
+def uno_copy(board):
+    """Copy this folder's program into the board with node on
+    desktop/electron/scripts/uno-program.mjs, which reads only the tracked
+    files here and writes only in the board. None when it worked (copied, or
+    the same program already there), else the reason it did not."""
+    node = app_node()
+    if not node:
+        return "node was not found"
+    script = APP_PROJECT / "scripts" / "uno-program.mjs"
+    if not script.is_file():
+        return f"{script} is not there"
+    # a git hook's own variables would point the script's git at another repository
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        done = subprocess.run([node, str(script), str(CLONE), str(board)], cwd=str(board), env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    except OSError as error:
+        return f"node could not be started: {error.strerror or error}"
+    if done.returncode == 0:
+        return None
+    for line in reversed(done.stdout.splitlines()):
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(said, dict) and said.get("step") == "error" and said.get("error"):
+            return str(said["error"])
+    return f"node ended with status {done.returncode}"
+
+
+def cmd_uno_program(args):
+    """The internal `_uno-program [--first]`, in no help text: copy this cloned
+    folder's program into the Facilitator Uno board when it changed. Anywhere
+    but the folder the board's uno.json names (a worktree, another clone, a
+    board folder) it does nothing at all and says nothing. --first lays the
+    board out for this folder: its folders (mode 0700) and uno.json, then the
+    copy; it never makes data/, which the move fills, and changes nothing when
+    the board already holds cards or is set up for another folder (W4). A copy
+    that fails says W3 on standard error and exits 1. It writes only in Uno's
+    folder, never here: no record, no log line, no bytecode."""
+    sys.dont_write_bytecode = True
+    import uno
+    words = args[1:]
+    if words not in ([], ["--first"]):
+        sys.exit("usage: facilitator _uno-program [--first]")
+    first = bool(words)
+    board = uno.board()
+    if first:
+        refusal = uno_first_refusal(board)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            sys.exit(1)
+    elif not uno.names(board, CLONE):
+        return
+    try:
+        if first:
+            for folder in (board.parent, board):
+                folder.mkdir(mode=0o700, exist_ok=True)
+        with uno.locked(board, UNO_LOCK_WAIT):
+            if first:
+                # checked again under the lock: another run may have set the board up meanwhile
+                refusal = uno_first_refusal(board)
+                if refusal:
+                    print(refusal, file=sys.stderr)
+                    sys.exit(1)
+                uno.write_record(board, CLONE)
+            elif not uno.names(board, CLONE):
+                return
+            reason = uno_copy(board)
+    except TimeoutError:
+        reason = f"another copy was still running after {UNO_LOCK_WAIT} seconds"
+    except OSError as error:
+        reason = f"{error.strerror or error}" + (f": {error.filename}" if getattr(error, "filename", None) else "")
+    if reason:
+        print(UNO_NOT_COPIED.format(reason=reason), file=sys.stderr)
+        sys.exit(1)
+
+
+# the last line of the app's setup window after a board set up earlier was moved in
 MOVED_LINE = "Your cards and settings are now in the Facilitator app!"
 
 
@@ -5402,8 +5577,10 @@ def cmd_agents(args):
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
     line that starts with the warning sign is shown as a stop on standard error.
-    Exits 0 when every chosen copy is ready and 1 when setup has to stop, 130 on
-    Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
+    Exits 0 when every chosen copy is ready, 3 when an agent answered y is not
+    signed in (the operator's own status for that, which the app's setup window
+    answers with Check again), 1 when setup has to stop for any other reason, 130
+    on Ctrl+C. Nothing is asked, so copies already downloaded are not downloaded
     again."""
     words = args[1:]
     if (len(words) != 4 or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
@@ -5452,7 +5629,7 @@ def cmd_agents(args):
     if code != 0:
         if not stopped:
             print("\N{WARNING SIGN} The download of the agent copies did not finish.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(3 if code == 3 and stopped else 1)
 
 
 def installer_step(step, *args, **kwargs):
@@ -5538,6 +5715,10 @@ def main():
         cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
+    elif cmd == "_old-board":
+        cmd_old_board(args)
+    elif cmd == "_uno-program":
+        cmd_uno_program(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:

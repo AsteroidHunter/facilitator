@@ -1,40 +1,51 @@
 """How much of its plan each coding agent has used, for the home page's limits
-box: the 5-hour window and the weekly window of Claude Code and of Codex, as a
-percent used. Only those numbers leave this module, and nothing here opens a
-sign-in file or calls a web endpoint.
+box: the 5-hour window and the weekly window of Claude Code and of Codex, and
+Claude's weekly Fable window, as a percent used. Only those numbers leave this
+module, and nothing here opens a sign-in file or calls a web endpoint.
 
-  Codex   `codex app-server` is the tool's own JSON-RPC server on stdio. It is
-          started, sent `initialize`, `initialized` and `account/rateLimits/read`,
-          answers, and is stopped. Codex does its own sign-in. It is started at
-          most once every EVERY seconds, under a hard time limit, so a stuck
-          codex cannot hold a request. When it is missing, signed out or too
-          slow, the newest limits Codex wrote into its own session logs stand
-          in (tokens.TokenLedger keeps them), but only until codex has answered
-          once in this run: after that a failed ask keeps the last answer. A
-          reading from the logs is dated by the log record's own time, so the
-          page can say how old it is. The first ask of a run is waited for;
-          after that a request is answered at once from the last reading, and
-          a reading EVERY seconds old is renewed in the background, so no
-          request waits on codex. A renewal that finds nothing keeps the last
-          reading, and the time it was taken stays what it was. Each change of
-          source is handed to `note`, with the reason codex gave nothing.
+  Codex   `codex app-server` is the tool's own JSON-RPC server on stdio. The
+          codex asked is Facilitator's own copy, the one the operator installs
+          into its folder (data/operator/agents/codex/<pin>, find_codex), and
+          only for a person who uses Codex: never one on PATH, and nothing is
+          downloaded for it. It is started, sent `initialize`, `initialized`
+          and `account/rateLimits/read`, answers, and is stopped. Codex does
+          its own sign-in. It is started at most once every EVERY seconds,
+          under a hard time limit, so a stuck codex cannot hold a request. When
+          there is no copy, or it is signed out or too slow, the newest limits
+          Codex wrote into its own session logs stand in (tokens.TokenLedger
+          keeps them), but only until codex has answered once in this run:
+          after that a failed ask keeps the last answer. A reading from the
+          logs is dated by the log record's own time, so the page can say how
+          old it is. The first ask of a run is waited for; after that a request
+          is answered at once from the last reading, and a reading EVERY
+          seconds old is renewed in the background, so no request waits on
+          codex. A renewal that finds nothing keeps the last reading, and the
+          time it was taken stays what it was. Each change of source is handed
+          to `note`, with the reason codex gave nothing.
   Claude  The agents the operator starts report the limits Claude Code gives
-          them, and the operator writes the two windows to a small file
+          them, and the operator writes the windows to a small file
           (agent_operator/acp.py, write_limit). That file is read here on
           every request.
 
 A window is named by its length, never by its place in the reply: Codex has
 sent the weekly window as `primary` with no 5-hour window at all. A window
 whose reset time has passed is shown as 0 percent, since the number stored
-with it describes a window that is over.
+with it describes a window that is over. A Claude window other than the weekly
+one is not shown at all once both are true: its reset time has passed, and an
+update from Claude Code that came after that carried the weekly window and not
+this one (the operator marks it so, LEFT_OUT). An Ultra plan has no 5-hour
+window, so its 5-hour bar goes; an idle Pro or Max plan keeps its bar at 0
+percent, and an update without the window that comes while its window runs
+marks nothing.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
-import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -43,6 +54,26 @@ EVERY = 5 * 60          # seconds between two starts of codex
 TIMEOUT = 8.0           # seconds one whole conversation with codex may take
 WINDOWS = {300: "five_hour", 10080: "weekly"}   # minutes in a window, and its name
 BY_PLACE = {"primary": "five_hour", "secondary": "weekly"}   # only when no length is given
+SHOWN = ("five_hour", "weekly", "fable")        # the windows the page can show
+# the limits file's keys (agent_operator/acp.py, LIMIT_WINDOWS) and the names the page knows them by
+CLAUDE_KEYS = (("five_hour", "five_hour"), ("seven_day", "weekly"), ("seven_day_overage_included", "fable"))
+LEFT_OUT = "left_out"   # the operator's mark on a window a later update left out (acp.py, LEFT_OUT)
+
+# Facilitator's own copy of Codex, as the operator installs it (agent_operator/agents.py,
+# installed and codex_native, which a test holds these to): the operator folder's
+# agents/codex/<pin>, pin being the first PIN_CHARS hex digits of the SHA-256 of the
+# pinned lockfile beside the operator, holding a stamp of that whole SHA-256, the
+# adapter the operator starts and Codex's own program for this system and chip.
+# Whether the person uses Codex is their answer at setup, agents/chosen.json; with
+# no answer recorded the operator tries both agents, so the copy is used too
+CODEX_LOCK = Path(__file__).resolve().parent / "agent_operator" / "agents" / "codex" / "package-lock.json"
+PIN_CHARS = 16
+STAMP = "installed-lock.sha256"
+CODEX_ADAPTER = "node_modules/@agentclientprotocol/codex-acp/dist/index.js"
+CODEX_NATIVE = "node_modules/@openai/codex-{platform}/vendor/{triple}/bin/codex"
+TRIPLES = {"darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin",
+           "linux-arm64": "aarch64-unknown-linux-musl", "linux-x64": "x86_64-unknown-linux-musl"}
+CHIPS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}
 
 
 def _number(value) -> float | None:
@@ -74,7 +105,9 @@ def codex_windows(snapshot) -> dict:
 
 def read_claude(path) -> dict:
     """The windows the operator wrote, or {} when there is no file or nothing
-    readable in it."""
+    readable in it. A window other than the weekly one that the operator marked
+    as left out by a later update carries "left_out": True. A file of an older
+    operator, with no Fable window and no marks, reads as it always has."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError):
@@ -82,24 +115,31 @@ def read_claude(path) -> dict:
     out = {}
     if not isinstance(data, dict):
         return out
-    for key, name in (("five_hour", "five_hour"), ("seven_day", "weekly")):
+    for key, name in CLAUDE_KEYS:
         window = data.get(key)
         used = _number(window.get("used_percentage")) if isinstance(window, dict) else None
         if used is not None:
             out[name] = {"used": used, "resets": _number(window.get("resets_at"))}
+            if name != "weekly" and window.get(LEFT_OUT) is True:
+                out[name][LEFT_OUT] = True
     return out
 
 
 def settle(windows: dict, now: float) -> dict:
     """The windows as the page gets them: whole percents from 0 to 100, and 0
-    for a window whose reset time has passed."""
+    for a window whose reset time has passed. A window other than the weekly
+    one that is marked left out and whose reset time has passed is not there
+    at all."""
     out = {}
-    for name in ("five_hour", "weekly"):
+    for name in SHOWN:
         window = windows.get(name)
         if not window:
             continue
         resets = window.get("resets")
-        used = 0 if resets is not None and resets <= now else window["used"]
+        over = resets is not None and resets <= now
+        if over and name != "weekly" and window.get(LEFT_OUT) is True:
+            continue
+        used = 0 if over else window["used"]
         out[name] = {"used": int(round(min(max(used, 0), 100))),
                      "resets": int(resets) if resets is not None else None}
     return out
@@ -118,8 +158,42 @@ def stamp(times: dict, fallback):
     return max(every) if every else fallback
 
 
-def find_codex(path: str | None = None) -> str | None:
-    return shutil.which("codex", path=path)
+def uses_codex(operator) -> bool:
+    """Whether the person uses Codex: they said yes at setup
+    (agents/chosen.json in the operator folder), or no answer is recorded."""
+    try:
+        said = json.loads((Path(operator) / "agents" / "chosen.json").read_text())
+    except (OSError, ValueError):
+        return True
+    if not isinstance(said, dict) or not all(isinstance(said.get(n), bool) for n in ("claude", "codex")):
+        return True
+    return said["codex"]
+
+
+def find_codex(operator) -> str | None:
+    """Codex's own program in Facilitator's copy in the operator folder, when the
+    person uses Codex and the copy of the pinned lockfile is installed there and
+    can be run; None otherwise. It only looks: nothing is installed."""
+    if operator is None or not uses_codex(operator):
+        return None
+    try:
+        wanted = hashlib.sha256(CODEX_LOCK.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    pin = Path(operator) / "agents" / "codex" / wanted[:PIN_CHARS]
+    try:
+        if (pin / STAMP).read_text().strip() != wanted or not (pin / CODEX_ADAPTER).is_file():
+            return None
+    except OSError:
+        return None
+    system = {"darwin": "darwin", "linux": "linux"}.get(sys.platform, sys.platform)
+    chip = os.uname().machine
+    platform = "%s-%s" % (system, CHIPS.get(chip, chip))
+    triple = TRIPLES.get(platform)
+    if triple is None:
+        return None
+    program = pin / CODEX_NATIVE.format(platform=platform, triple=triple)
+    return str(program) if program.is_file() and os.access(str(program), os.X_OK) else None
 
 
 def _snapshot(result) -> dict | None:
@@ -221,18 +295,19 @@ def ask_codex(command: str, timeout: float = TIMEOUT) -> dict:
 class Limits:
     """What the page's limits box shows. claude_file is where the operator
     writes Claude's windows, logged() answers with the newest limits found in Codex's
-    session logs (or None), and path is where `codex` is looked for (the
-    environment's PATH when None). note(old, new, why), when given, is called
+    session logs (or None), and operator is the operator's folder, where
+    Facilitator's own copy of Codex is looked for (find_codex; none is asked
+    when it is None). note(old, new, why), when given, is called
     each time the source changes, among "none", "log", "app-server" (codex
     answered) and "kept" (codex did not, so its last answer stands), with why
     codex gave nothing: "not started", "error", "no limits" or "timeout"."""
 
-    def __init__(self, claude_file, logged=None, path: str | None = None,
+    def __init__(self, claude_file, logged=None, operator=None,
                  every: float = EVERY, timeout: float = TIMEOUT, clock=time.time,
                  note=None):
         self.claude_file = Path(claude_file)
         self.logged = logged
-        self.path = path
+        self.operator = operator
         self.every = every
         self.timeout = timeout
         self.clock = clock
@@ -249,7 +324,7 @@ class Limits:
     def _ask(self):
         """(windows, source, taken, why): taken is the time of a reading from
         the logs, which can be days old, and None for one taken now."""
-        command = find_codex(self.path)
+        command = find_codex(self.operator)
         why = "not started"
         if command:
             got, why = read_codex(command, self.timeout)
@@ -324,8 +399,9 @@ class Limits:
         return out, stamp(times, fetched), busy, now
 
     def read(self) -> dict:
-        """{"claude": {"five_hour": {"used", "resets"}, "weekly": ...}, "codex":
-        {...}}, holding only the tools that have a window to show."""
+        """{"claude": {"five_hour": {"used", "resets"}, "weekly": ..., "fable":
+        ...}, "codex": {...}}, holding only the tools that have a window to show,
+        and of each only the windows it has."""
         return self._view()[0]
 
     def answer(self) -> dict:

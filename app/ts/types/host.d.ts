@@ -148,10 +148,17 @@ interface CardParts {
   // opened to show (drawSent)
   sentWarned?: string;
   // card-logic.js's: whether the card's agent is writing words for it, as the page's
-  // last reading said, and the three dots that stand under the newest sent bubble then
-  // (sentTyping)
+  // last reading said, the answer it is writing (typingAnswer, which its sign's word is
+  // worked out from), and the sign that stands under the newest sent bubble then, a
+  // turning symbol and a word (sentTyping); whether the card's lane holds it (the
+  // reading's writing), which keeps a sign standing until the answer; whether the answer
+  // the sign stood for has landed since; and the sign's motion as it comes or goes
   agentTyping?: boolean;
-  sentDots?: HTMLElement | null;
+  typingFor?: string;
+  sentSign?: HTMLElement | null;
+  agentHolds?: boolean;
+  signAnswered?: boolean;
+  signRun?: SignRun | null;
 }
 
 // one face's measures as the canvas reports them (waitAir, the Mac board): its ascent and

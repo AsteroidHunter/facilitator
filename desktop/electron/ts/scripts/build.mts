@@ -85,6 +85,10 @@ const VERSION = (() => {
 // pages read by chromium's own file loader, beside the archive (deviation 15)
 const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
 const PAGE_NAMES = PAGES.map(([, name]) => name);
+// the first-open screen's page, its sheet, script and the board's mark, in a folder of their own
+// beside the archive (Resources/setup/), where the page finds xterm's files at ../terminal/vendor
+const SETUP_FILES = ["setup.html", "setup.css", "setup.js", "mark.png"];
+const SETUP_STAGE = path.join(OUT, "staging", "setup");
 // the terminal's page, the shared folder whole (terminal/ beside the archive), and
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
 // executable and whose pty.node is loaded by the main process
@@ -105,7 +109,8 @@ const PYTHON_IMPORTS = ["uvicorn", "starlette", "anyio", "cryptography.hazmat.pr
 // and the board's folder picker listing the person's protected folders (the server
 // the app starts asks in the app's name)
 const USAGE_KEYS = ["NSAppleEventsUsageDescription", "NSDesktopFolderUsageDescription",
-                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription"];
+                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
+                    "NSMicrophoneUsageDescription"];
 const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnvironmentVariable",
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];
@@ -220,7 +225,9 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   const entries = listPackage(asar, {} as import("@electron/asar").ListOptions);
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
                  !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
+                 !entries.some(e => SETUP_FILES.some(name => e === `/src/setup/${name}`)) &&
                  entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
+                 entries.includes("/src/setup/setup-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/terminal/shade-preload.js") &&
                  entries.includes("/src/board/board-preload.js") &&
                  // the agent host and its utility process's entry: main-process code, run from here
@@ -244,8 +251,13 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   say("carried beside the archive", { wanted: carried(kind), present: folders });
   const beside = ["board_guard.py", "usable.js", ...PAGE_NAMES, ...TRAY.map(file => path.basename(file))];
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
-  results.resources = Object.values(present).every(Boolean);
-  say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present });
+  // the setup page, byte for byte the source's, beside the archive
+  const setupSame = Object.fromEntries(SETUP_FILES.map(name => {
+    const inApp = path.join(resources, "setup", name);
+    return [`setup/${name}`, fs.existsSync(inApp) && sha256(fs.readFileSync(inApp)) === sha256(fs.readFileSync(path.join(PROJECT, "src", "setup", name)))];
+  }));
+  results.resources = Object.values(present).every(Boolean) && Object.values(setupSame).every(Boolean);
+  say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present, ...setupSame });
   // the terminal's page byte for byte the shared folder's; node-pty's files there,
   // with spawn-helper executable
   const terminalSame = Object.fromEntries(TERMINAL_FILES.map(name => {
@@ -408,6 +420,9 @@ function makeImages() {
 // first; returns the .app inside it
 async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: string, out: string) {
   fs.rmSync(out, { recursive: true, force: true });
+  fs.rmSync(SETUP_STAGE, { recursive: true, force: true });
+  fs.mkdirSync(SETUP_STAGE, { recursive: true });
+  for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(SETUP_STAGE, name));
   const [appDir] = await packager({
     dir: PROJECT,
     name: kind.name,
@@ -423,7 +438,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // extra privileges fused off (E1), file:// pages are read by chromium's own file
     // loader, which cannot look inside app.asar
     extraResource: [path.join(SHARED, "board_guard.py"), path.join(SHARED, "probes", "usable.js"), bakedFile,
-                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, ptyStage, ...TRAY],
+                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, SETUP_STAGE, ptyStage, ...TRAY],
     extendInfo: path.join(PROJECT, "scripts", "Info.extra.plist"),
     asar: true,
     prune: true,
@@ -434,7 +449,8 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // the typescript that src/ is erased from, which the app never runs. .npmrc is
     // npm's setting for this folder, which the app never reads either
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
-             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
+             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/,
+             /^\/src\/setup\/(setup\.(html|css|js)|mark\.png)$/],
     download: electronDownload(),
     out,
   });

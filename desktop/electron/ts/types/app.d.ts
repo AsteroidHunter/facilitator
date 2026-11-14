@@ -29,7 +29,7 @@ interface ChannelCommand {
   verb?: string;
   file?: string;
   path?: string;
-  view?: "find" | "terminal" | "window";
+  view?: "find" | "terminal" | "window" | "setup";
   on?: boolean;
   text?: string;
   op?: string;
@@ -284,4 +284,11 @@ interface ProjectMessage {
   name: string;
   folder: string;
   server?: string;
+}
+
+// what decides whether a release build moves itself into Applications (pure/setup.js)
+interface MoveFacts {
+  layout: string | null;
+  testRun: boolean;
+  inApplications: boolean;
 }
