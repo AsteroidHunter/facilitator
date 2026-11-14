@@ -1777,19 +1777,22 @@ class Client:
     """What the safe moment asks of an agent's client: nothing open, unless set."""
 
     def __init__(self):
-        self.turns = self.calls = self.asks = self.processes = 0
+        self.turns = self.calls = self.asks = self.processes = self.cycles = 0
 
     def turns_open(self):
         return self.turns
 
-    def open_calls(self):
+    def open_calls(self, workers=True):
         return self.calls
 
     def asking(self):
         return self.asks
 
-    def new_processes(self):
+    def new_processes(self, workers=True):
         return self.processes
+
+    def cycle_open(self):
+        return self.cycles
 
 
 class Owner:
@@ -1902,6 +1905,8 @@ class Moment(unittest.TestCase):
             "blocked steps being gathered": lambda m: setattr(m, "_gathering", True),
             "late work ended": lambda m: m._late_work.append(("m1", "a build", "completed")),
             "late work being gathered": lambda m: setattr(m, "_late_gathering", True),
+            "a cycle of the agent's own open": lambda m: setattr(m.client, "cycles", 1),
+            "a worker's result waiting to be posted": lambda m: m._results.append(lanes._Result("m1")),
         }
         for name, start in work.items():
             with self.subTest(name):

@@ -13020,6 +13020,35 @@ def _post_reply(q: Query, text: str):
             rec = (_state.get("ack") or {}).get(ow) or {}
             if _state["busy"].get(ow) != bid or rec.get("box") != bid or rec.get("token") != claim:
                 return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        # a reply the lane's operator posts with no claim, for work its agent
+        # started that ended after the card's turn (agent_operator/cards.py,
+        # post_result), names three conditions, each checked before anything is
+        # stored. An operation id (op): a reply sent again under the same id,
+        # after its answer was lost, answers as the first did and stores
+        # nothing. The card's last reply as the operator last read it (last,
+        # "" for none): another reply since, such as one the agent posted
+        # itself, refuses it. idle=1: words of the person's, a widget message
+        # or a reminder waiting on the card, or the lane holding it, refuse it,
+        # since the reply never saw them. A reply under an operation id is
+        # answered with the id of the reply it made (replyId) and of the card's
+        # last reply before it (after, "" for none), a replay as the first was,
+        # so the operator tells its own posts on the card from anyone else's
+        # (agent_operator/lanes.py, _own_ref)
+        op = q.one("op")
+        if op and not _op_id_ok(op):
+            return 400, {"error": "bad operation id"}
+        fp = _fingerprint("reply", bid, text) if op else ""
+        if op:
+            found, _rec = _op_lookup(op, fp)
+            if found == "mismatch":
+                return 409, {"error": "operation id reused with a different payload"}
+            if found == "same":
+                return 200, {**((_rec or {}).get("result") or {"ok": True}), "replayed": True}
+        last_values = parse_qs(q.raw, keep_blank_values=True).get("last")
+        if last_values is not None and box.get("reply_id", "") != last_values[0]:
+            return 409, {"error": "the card has had another reply since", "answered": True}
+        if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(ow) == bid):
+            return 409, {"error": "words wait on the card for its agent", "waiting": True}
         # The compact version is data, not punctuation inside the full
         # prose. keep_blank_values distinguishes an intentionally empty
         # small card from an omitted version, which mirrors the full one.
@@ -13104,6 +13133,7 @@ def _post_reply(q: Query, text: str):
         # this board has no record of records null here, which says unknown and
         # is not the same as a reply that was handed nothing.
         box["answered"] = _take_answered(box)
+        followed = box.get("reply_id", "")
         box["reply_id"] = _next_reply_id(bid)
         # when this reply was completed. agent_ts above cannot mean that: on a
         # card saved with a note over its answer that stamp is the note's, and
@@ -13137,8 +13167,11 @@ def _post_reply(q: Query, text: str):
         # made now, when no working flag keeps the card green
         _move_after(box)
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
+        if op:
+            _op_commit(op, fp, "reply", bid, answer)
         _save()
-        return 200, {"ok": True}
+        return 200, answer
 
 
 def _to_doing(box: dict) -> None:
@@ -14338,7 +14371,7 @@ def _remote_box_lane(bid: str) -> str | None:
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
 # lanes.py and cards.py read them off /state on this Mac, and nothing more
 LANE_CARD_FIELDS = ("id", "owner", "title", "pendingTexts", "pendingBy", "pendingStates", "queuePos",
-                    "done", "docked", "parked")
+                    "done", "docked", "parked", "replyId")
 
 
 def _remote_lane_cards(lane: str) -> dict:

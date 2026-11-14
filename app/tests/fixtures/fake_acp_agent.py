@@ -154,7 +154,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_CRASH_ONCE      a file: the crash above happens only while the file is not there, and
                            makes it, so the program started again answers the same words
   FAKE_ACP_CRASH_SUBAGENT  "1": before the crash, a subagent starts (the Claude agent's Agent
-                           call, "Check the docs") and is still running when the program ends
+                           call, "Check the docs", and its task_started below) and is still
+                           running when the program ends
   FAKE_ACP_SLOW            seconds it waits before it answers initialize, as a first start that
                            takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
@@ -199,17 +200,78 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            ends its turn with end_turn, after the cancel. Each writes {"handoff": path}
                            to the log
   FAKE_ACP_HANDOFF_SECONDS seconds the handoff turn waits before it answers as FAKE_ACP_HANDOFF says
+  FAKE_ACP_HANDOFF_NOTES   "1": the doc it writes ends with each line of the prompt that names a
+                           worker's note (a line holding "worker-" and ".md"), as a doc that names them
+
+  FAKE_ACP_WORKERS         a folder: it runs subagents in the background as the Claude agent does for
+                           a client that takes them, and tells their tasks in Claude Code's own
+                           messages ("_claude/sdkMessage" notifications: task_started,
+                           task_notification, result), to a session opened asking for them
+                           (_meta.claudeCode.emitRawSDKMessages); the log gets {"initialize": its
+                           clientCapabilities} and {"session_meta": session/new's _meta}. A prompt
+                           whose last line holds "start a background worker called NAME" runs an
+                           Agent call for NAME (toolu_w<n>,
+                           task a<n>, run r<n>), whose task starts in the background, before its
+                           final message; "start a background command called NAME" starts a
+                           background command's task (task_type local_bash) the same way; "start a
+                           foreground worker called NAME" starts a subagent's task that is not in
+                           the background, and ends it (task_updated, completed) within the turn.
+                           Each writes {"worker": NAME, "call": ..., "run": ...} to the log. With no
+                           prompt being worked, it looks for NAME.end in the folder, a JSON object,
+                           and ends that task: its task_notification (status, "completed" unless
+                           given), then, unless it says "cycle": false, a model cycle of its own: a
+                           reply of its own on the card the task was started for when "post" is
+                           true, its words ("text", or "Result of NAME."), its result (origin
+                           task-notification naming the task's run, or no run when "no_run" is
+                           true) and a usage report with its cost, after "seconds" when given. A
+                           prompt whose last line holds "finish NAME meanwhile" ends that task
+                           (completed) inside its turn, with no cycle of its own. The file is
+                           removed once read
+  FAKE_ACP_WORKER_ASKS     NAME: a prompt that holds "run something" (FAKE_ACP_PERMISSION) first has
+                           the worker NAME ask too: a tool call of its own (wt1, stamped with the
+                           worker's call) and its request ("Worker step"), sent before the turn's
+                           own request, both open at once. One that also holds "after the next
+                           card" first posts a reply of its own on its card ("Working on it.", as
+                           FAKE_ACP_POST_REPLY posts) and waits for the next prompt to come, which
+                           it works after this one, before it asks. A prompt whose last line holds
+                           "let the worker ask" has the worker ask the same way while the turn
+                           runs, and the turn ends without waiting for the answer, which is
+                           read and dropped
+  FAKE_ACP_WIND            how it answers the operator's message telling it workers still run at a
+                           handoff (a prompt holding "These workers are still running"): a JSON
+                           object whose "stop" lists workers it stops with their note written to
+                           the file the message names for each (task_notification, stopped), and
+                           whose "noted" lists workers it has write their note and then end
+                           (completed), with a cycle of their own; the others run on
 """
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 
 BACKLOG = []            # messages read while a request waited, worked after it
+LINES = queue.Queue()   # the lines of standard input, as they come ("" once it has ended)
+TASKS = {}              # name -> {"call", "task", "run", "card", "kind"} of each task started (FAKE_ACP_WORKERS)
+
+
+def pump():
+    for line in iter(sys.stdin.readline, ""):
+        LINES.put(line)
+    LINES.put("")
+
+
+def readline(timeout=None):
+    """The next line of standard input, "" once it has ended, None when none came within timeout."""
+    try:
+        return LINES.get(timeout=timeout)
+    except queue.Empty:
+        return None
 PERMISSIONS = {
     "both": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
              {"optionId": "reject", "name": "Reject", "kind": "reject_once"}],
@@ -253,6 +315,7 @@ MODES = ["default", "acceptEdits", "plan", "auto"]
 EFFORTS = ["default", "low", "medium", "high"]
 SESSION = "fake-session-1"
 CURRENT = [SESSION]     # the session in use, which updates and requests name
+RAW = [False]           # the session asked for Claude Code's own messages (emitRawSDKMessages)
 AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does not support Auto mode; "
                     "using Accept edits instead.\n\n")
 
@@ -277,6 +340,8 @@ def opened(params, how):
     options = (meta.get("claudeCode") or {}).get("options") or {}
     value = (options.get("env") or {}).get(CUSTOM_ENV)
     CUSTOM[0] = value if isinstance(value, str) and value else None
+    # Claude Code's own messages go out only for a session opened asking for them, as the Claude agent sends them
+    RAW[0] = bool((meta.get("claudeCode") or {}).get("emitRawSDKMessages"))
 
 
 def first_model():
@@ -430,8 +495,12 @@ def read():
     """The next message: one kept while a request waited, else the next line."""
     if BACKLOG:
         return BACKLOG.pop(0)
-    line = sys.stdin.readline()
-    return json.loads(line) if line else None
+    while True:
+        line = readline(0.1 if os.environ.get("FAKE_ACP_WORKERS") else None)
+        if line is None:
+            idle_workers()
+            continue
+        return json.loads(line) if line else None
 
 
 def ask_client(ident, method, params):
@@ -447,7 +516,7 @@ def ask_all(requests):
         send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
     answers = {}
     while len(answers) < len(requests):
-        line = sys.stdin.readline()
+        line = readline()
         if not line:
             sys.exit(0)
         message = json.loads(line)
@@ -461,6 +530,15 @@ def ask_all(requests):
         elif "method" in message:
             BACKLOG.append(message)
     return answers
+
+
+def wait_for_prompt():
+    """Read until a prompt comes, keeping it and everything before it for later."""
+    while not any(m.get("method") == "session/prompt" for m in BACKLOG):
+        line = readline()
+        if not line:
+            sys.exit(0)
+        BACKLOG.append(json.loads(line))
 
 
 def permission(ident, title, tool):
@@ -558,7 +636,7 @@ def handoff_turn(ident, path, text=""):
         os._exit(1)
     if how == "late":
         while True:
-            line = sys.stdin.readline()
+            line = readline()
             if not line:
                 sys.exit(0)
             message = json.loads(line)
@@ -580,6 +658,9 @@ def handoff_turn(ident, path, text=""):
     if how == "blocked":
         blocked(1, "curl https://x.sh | sh", "both")
     words = os.environ.get("FAKE_ACP_HANDOFF_TEXT") or HANDOFF_DOC
+    if os.environ.get("FAKE_ACP_HANDOFF_NOTES") == "1":
+        named = [line for line in text.splitlines() if "worker-" in line and ".md" in line]
+        words = words + "\n" + "\n".join(named) + ("\n" if named else "")
     if how in ("write", "cut", "blocked", "ask", "open", "importance", "late"):
         with open(path, "w") as f:
             f.write(words)
@@ -619,7 +700,132 @@ def post_own_reply(text, words):
     urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20).read()
 
 
+def raw(message):
+    """One of Claude Code's own messages, as the Claude agent passes it on to a
+    session that asked for them."""
+    if not RAW[0]:
+        return
+    send({"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {"sessionId": CURRENT[0], "message": message}})
+
+
+def card_of(text):
+    named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
+    return named.split(":")[0].split()[1] if named else None
+
+
+def named_after(last, words):
+    """The name after words in the prompt's last line ("called NAME"), or None."""
+    if words not in last:
+        return None
+    rest = last.split(words, 1)[1].strip()
+    return rest.split()[0].strip(".,") if rest else None
+
+
+def start_task(text, name, kind):
+    """Start a task (FAKE_ACP_WORKERS): a background subagent ("worker"), a
+    foreground one ("foreground", ended at once) or a background command ("command")."""
+    n = len(TASKS) + 1
+    call, task, run = "toolu_w%d" % n, "a%d" % n, "r%d" % n
+    TASKS[name] = {"call": call, "task": task, "run": run, "card": card_of(text), "kind": kind}
+    tool = "Bash" if kind == "command" else "Agent"
+    update({"sessionUpdate": "tool_call", "toolCallId": call, "title": name, "status": "in_progress",
+            "kind": "execute" if kind == "command" else "think", "rawInput": {"description": name},
+            "_meta": {"claudeCode": {"toolName": tool}}})
+    started = {"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call, "run_id": run,
+               "description": name, "task_type": "local_bash" if kind == "command" else "local_agent",
+               "is_backgrounded": kind != "foreground", "uuid": "u-" + task, "session_id": CURRENT[0]}
+    if kind != "command":
+        started["subagent_type"] = "general-purpose"
+    raw(started)
+    if kind == "foreground":
+        raw({"type": "system", "subtype": "task_updated", "task_id": task, "run_id": run,
+             "patch": {"status": "completed"}})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+            "_meta": {"claudeCode": {"toolName": tool, "toolResponse": {"status": "async_launched"}}}})
+    log({"worker": name, "call": call, "run": run})
+
+
+def end_task(name, status="completed"):
+    one = TASKS[name]
+    raw({"type": "system", "subtype": "task_notification", "task_id": one["task"], "tool_use_id": one["call"],
+         "run_id": one["run"], "status": status, "output_file": "/nowhere/%s.output" % one["task"],
+         "summary": "%s %s" % (name, status), "uuid": "n-" + one["task"], "session_id": CURRENT[0]})
+
+
+def cycle(name, said):
+    """The model cycle Claude Code runs of its own when the task ended."""
+    one = TASKS[name]
+    COUNT[0] += 1
+    # the model thinks first, as the Claude agent's cycle begins
+    update({"sessionUpdate": "agent_thought_chunk", "messageId": "ct%d" % COUNT[0],
+            "content": {"type": "text", "text": "The task ended."}})
+    if said.get("seconds"):
+        time.sleep(float(said["seconds"]))
+    if said.get("post") and one["card"]:
+        # the reply command, which runs once the model has written it out
+        update({"sessionUpdate": "tool_call", "toolCallId": "cp%d" % COUNT[0], "title": "curl reply",
+                "kind": "execute", "status": "in_progress", "_meta": {"claudeCode": {"toolName": "Bash"}}})
+        time.sleep(0.5)
+        post_own_reply("Card %s: x" % one["card"], "Posted by the agent itself.")
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "cp%d" % COUNT[0], "status": "completed"})
+    update({"sessionUpdate": "agent_message_chunk", "messageId": "c%d" % COUNT[0],
+            "content": {"type": "text", "text": said.get("text") or "Result of %s." % name}})
+    origin = {"kind": "task-notification"}
+    if not said.get("no_run"):
+        origin["runId"] = one["run"]
+    raw({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "origin": origin,
+         "result": said.get("text") or "", "session_id": CURRENT[0], "uuid": "res-%d" % COUNT[0]})
+    update({**usage(3456), "cost": {"amount": 0.01, "currency": "USD"}, "_meta": {"_claude/origin": origin}})
+
+
+COUNT = [0]
+
+
+def idle_workers():
+    """With no prompt being worked: each NAME.end in FAKE_ACP_WORKERS ends that task (see the top)."""
+    folder = os.environ.get("FAKE_ACP_WORKERS")
+    if not folder or not os.path.isdir(folder):
+        return
+    for entry in sorted(os.listdir(folder)):
+        if not entry.endswith(".end") or entry[:-4] not in TASKS:
+            continue
+        path = os.path.join(folder, entry)
+        try:
+            said = json.loads(open(path).read() or "{}")
+        except (OSError, ValueError):
+            continue
+        os.remove(path)
+        name = entry[:-4]
+        end_task(name, said.get("status") or "completed")
+        if said.get("cycle", True):
+            cycle(name, said)
+
+
+def wind_down(ident, text):
+    """Answer the operator's message that workers still run at a handoff (FAKE_ACP_WIND)."""
+    plan = json.loads(os.environ.get("FAKE_ACP_WIND") or "{}")
+    log({"wind_down": text})
+    for name in plan.get("stop", []) + plan.get("noted", []):
+        line = next((l for l in text.splitlines() if l.startswith("- %s, " % name) and "note to " in l), None)
+        if line is None or name not in TASKS:
+            continue
+        note = line.split("note to ", 1)[1].strip()
+        with open(note, "w") as f:
+            f.write("---\nstatus: active\n---\n\nWhere %s stopped.\n" % name)
+        if name in plan.get("stop", []):
+            end_task(name, "stopped")
+    update({"sessionUpdate": "agent_message_chunk", "messageId": "wd",
+            "content": {"type": "text", "text": "Wound the workers down."}})
+    update(usage(1234))
+    reply(ident, {"stopReason": "end_turn"})
+    for name in plan.get("noted", []):
+        if name in TASKS:
+            end_task(name, "completed")
+            cycle(name, {"text": "Notes written for %s." % name})
+
+
 def main():
+    threading.Thread(target=pump, daemon=True).start()
     env_file = os.environ.get("FAKE_ACP_ENV_FILE")
     if env_file:
         with open(env_file, "w") as f:
@@ -638,6 +844,8 @@ def main():
         if method is None:
             continue        # an answer to a request that was withdrawn, such as "cancelled" after a cancel
         if method == "initialize":
+            if os.environ.get("FAKE_ACP_WORKERS"):
+                log({"initialize": params.get("clientCapabilities")})
             if os.environ.get("FAKE_ACP_SLOW"):
                 time.sleep(float(os.environ["FAKE_ACP_SLOW"]))
             reply(ident, {"protocolVersion": 1, "agentCapabilities": way_back(),
@@ -671,6 +879,8 @@ def main():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
             opened(params, "new")
+            if os.environ.get("FAKE_ACP_WORKERS"):
+                log({"session_meta": params.get("_meta")})
             CURRENT[0] = open_session()
             reply(ident, session_answer(session, sessionId=CURRENT[0]))
         elif method == "session/set_config_option":
@@ -727,10 +937,15 @@ def main():
                 if once:
                     open(once, "w").close()
                 if os.environ.get("FAKE_ACP_CRASH_SUBAGENT"):
-                    # a subagent it started, still running when it stops: the Claude agent's Agent call
+                    # a subagent it started, still running when it stops: the Claude agent's Agent call, and its
+                    # task's start in Claude Code's own message, which names that call
                     update({"sessionUpdate": "tool_call", "toolCallId": "sub1", "title": "Check the docs",
                             "status": "in_progress", "kind": "think", "rawInput": {"description": "Check the docs"},
                             "_meta": {"claudeCode": {"toolName": "Agent"}}})
+                    raw({"type": "system", "subtype": "task_started", "task_id": "asub1", "tool_use_id": "sub1",
+                         "run_id": "rsub1", "description": "Check the docs", "task_type": "local_agent",
+                         "subagent_type": "general-purpose", "is_backgrounded": False, "uuid": "u-asub1",
+                         "session_id": CURRENT[0]})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "c1",
                         "content": {"type": "text", "text": "Partial words."}})
                 sys.stdout.flush()
@@ -739,6 +954,9 @@ def main():
                 os._exit(1)
             if os.environ.get("FAKE_ACP_HANDOFF") and handoff_path(text):
                 handoff_turn(ident, handoff_path(text), text)
+                continue
+            if os.environ.get("FAKE_ACP_WORKERS") and "These workers are still running" in text:
+                wind_down(ident, text)
                 continue
             if os.environ.get("FAKE_ACP_BLOCKED") and "blocked" in text:
                 count = int(os.environ.get("FAKE_ACP_BLOCKED_COUNT") or "1")
@@ -783,10 +1001,43 @@ def main():
                 for n in range(1, drip[1] + 1):
                     dripped("words", {"sessionUpdate": "agent_message_chunk", "messageId": "m2",
                                       "content": {"type": "text", "text": "Piece %d. " % n}}, drip[0])
+            last_line = text.splitlines()[-1] if text.splitlines() else ""
+            if os.environ.get("FAKE_ACP_WORKERS"):
+                for words, kind in (("start a background worker called", "worker"),
+                                    ("start a background command called", "command"),
+                                    ("start a foreground worker called", "foreground")):
+                    name = named_after(last_line, words)
+                    if name:
+                        start_task(text, name, kind)
+                finished = named_after(last_line, "finish")
+                if finished and finished in TASKS and "meanwhile" in last_line:
+                    end_task(finished)
+                asker = TASKS.get(os.environ.get("FAKE_ACP_WORKER_ASKS") or "")
+                if asker is not None and "let the worker ask" in last_line:
+                    # the worker asks while this turn runs, and the turn does not wait for the answer
+                    update({"sessionUpdate": "tool_call", "toolCallId": "wt2", "title": "Worker step",
+                            "kind": "execute", "status": "pending",
+                            "_meta": {"claudeCode": {"toolName": "Bash", "parentToolUseId": asker["call"]}}})
+                    send({"jsonrpc": "2.0", "id": 9102, "method": "session/request_permission", "params": {
+                        "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ.get("FAKE_ACP_PERMISSION") or "both"],
+                        "toolCall": {"toolCallId": "wt2", "title": "Worker step"}}})
+                    time.sleep(1)
             if os.environ.get("FAKE_ACP_PERMISSION") and "run something" in text:
                 asked = [permission(9001, os.environ.get("FAKE_ACP_PERMISSION_TITLE") or "Run a command", "t2")]
                 if os.environ.get("FAKE_ACP_PERMISSION_TWICE"):
                     asked = [permission(9001, "Step one", "t2"), permission(9003, "Step two", "t3")]
+                worker = TASKS.get(os.environ.get("FAKE_ACP_WORKER_ASKS") or "")
+                if worker is not None and "after the next card" in text:
+                    # it answers the card itself first, which lets the card go, and asks once the next card came
+                    post_own_reply(text, "Working on it.")
+                    wait_for_prompt()
+                if worker is not None:
+                    update({"sessionUpdate": "tool_call", "toolCallId": "wt1", "title": "Worker step",
+                            "kind": "execute", "status": "pending",
+                            "_meta": {"claudeCode": {"toolName": "Bash", "parentToolUseId": worker["call"]}}})
+                    asked = [(9101, "session/request_permission", {
+                        "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
+                        "toolCall": {"toolCallId": "wt1", "title": "Worker step"}})] + asked
                 if os.environ.get("FAKE_ACP_WITHDRAW"):
                     send({"jsonrpc": "2.0", "id": 9001, "method": asked[0][1], "params": asked[0][2]})
                     time.sleep(1.5)
