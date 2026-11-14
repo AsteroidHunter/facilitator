@@ -428,7 +428,7 @@ interface MagicHooks {
   atBox?: () => boolean;
   // the kind of each key typed in a box page and the modifier keys held, for the phone's input trail
   trail?: (kind: string, mods: string) => void;
-  // the person touched, pressed a key or scrolled in the box's page (MagicBox.inputWord), for the active minutes
+  // the person clicked, tapped or pressed a key in the box's page (the window's user activation, which no page can make), for the active minutes
   input?: () => void;
 }
 // a magic box's view (magicView): its parts, what it shows, and its moves

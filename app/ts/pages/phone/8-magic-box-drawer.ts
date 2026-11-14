@@ -30,7 +30,7 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   escape: () => { if (!cardPictureShown) phoneMagicSmall(true); },
   // each key typed in a box page, by its kind, for the input trail
   trail: (kind, mods) => trailPhone("frameKey", kind, mods),
-  // a touch, key or scroll in the box's page counts toward the active minutes
+  // a tap or key in the box's page counts toward the active minutes
   input: () => activityTouch(),
   expand: from => { phoneMagicBig(from); return PB.view.big; },
   moving: () => !!PB.move,

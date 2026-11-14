@@ -11504,9 +11504,6 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       return;
     }
     if (typeof e.data !== "string") return;
-    // the person's input in the page shown, which the board never hears from a
-    // sealed frame, counts toward the active minutes (hooks.input)
-    if (hooks.input && run === view.page && MagicBox.inputWord(run.word, e.data)) hooks.input();
     // a kept page that has loaded is told to go quiet, which it could not hear
     // before it had loaded, and is said to the board, which makes the next one
     // ahead (hooks.made)
@@ -11555,8 +11552,6 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       const [kind, mods] = e.data.slice(run.word.length + 7).split(" ");
       if (hooks.trail) hooks.trail(kind, mods || "");
     }
-    // a touch, scroll gesture or wheel in the page, for the active minutes alone
-    else if (e.data === run.word + " touch"){}
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
       // a height said while the box is expanded is for that width alone, which
@@ -11838,6 +11833,20 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     if (words && !was) view.solo!(null);
     return false;
   };
+  // the person's input in the page shown, which the board never hears from a
+  // sealed frame, counts toward the active minutes (hooks.input). No word the
+  // page says counts: its script reads the word it was given and may say any
+  // word as often as it likes, which would keep the minutes counting with
+  // nobody there. What it cannot make is the window's user activation, which a
+  // real click, tap or key of the person's in the frame gives every window above
+  // it (widgetNote asks it too). It lasts a few seconds, so it is looked at
+  // each second, for the page shown and while the person is at the box
+  // (hooks.atBox, when the board has one). A scroll alone gives none
+  const input = hooks.input;
+  if (input) setInterval(() => {
+    const ua = navigator.userActivation;
+    if (view.page && ua && ua.isActive && (!hooks.atBox || hooks.atBox())) input();
+  }, 1000);
   return view as MagicViewMade;
 }
 
@@ -13017,8 +13026,9 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
 // Mac app, in the app's focused window (the app says so with facilitator-window-focus
 // and facilitator-window-blur, which matters while the terminal panel, a view of its
 // own, holds the keys). An input is a trusted key press, pointer press, touch start or
-// wheel on the page itself; a key, touch or scroll word from a box's frame
-// (MagicBox.pageDoc, below); a piece of audio speech to text posted while it listens
+// wheel on the page itself; a real click, tap or key in a box's frame, which the board
+// sees as the window's user activation and never as a word the frame says (magicView,
+// below); a piece of audio speech to text posted while it listens
 // (dictation.js); and, in the Mac app, an input in its terminal panel or find bar
 // (facilitator-app-input). Pointer moves and scroll events are not input: a page
 // scrolls itself. While in front with fresh input the page reports at most every 30

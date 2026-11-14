@@ -193,13 +193,6 @@
     " : /^\\p{Nd}$/u.test(k) ? 'digit' : 'other';" +
     "const m = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'meta'].filter(Boolean).join('+');" +
     "parent.postMessage(W + ' trail ' + kind + (m ? ' ' + m : ''), '*'); }, true);";
-  // a touch, a press or a scroll gesture in the page, said for the active minutes
-  // (MagicBox.inputWord, and the page's hooks.input): the word, a space and "touch", no coordinates
-  // and nothing else, at most one every two seconds, and only for a real one (a
-  // script cannot make it say so)
-  const PAGE_TOUCH = "(() => { let at = 0; const say = e => { if (!e.isTrusted) return; const t = Date.now(); if (t - at < 2000) return;" +
-    "at = t; parent.postMessage(W + ' touch', '*'); };" +
-    "for (const k of ['pointerdown', 'touchstart', 'wheel']) addEventListener(k, say, { capture: true, passive: true }); })();";
   // command+T, the board's key for a new card, typed in the page would never
   // reach the board either, and Chrome would open a tab for it: the page stops
   // it and says it to the board, the word, a space and "create". Command alone,
@@ -359,29 +352,21 @@
   // saying it, and the board puts the page back.
   // sized: the page says its own height too (PAGE_HEIGHT), and relays the
   // board's keys a sealed frame keeps (PAGE_BACK, PAGE_CREATE, PAGE_ESCAPE) and
-  // scrolls and says its keys for control+S (PAGE_SCROLL) and says a touch
-  // (PAGE_TOUCH); the Mac's box asks
-  // for it. tall: the page says its height, Escape, the kind of each key
-  // (PAGE_TRAIL) and a touch (PAGE_TOUCH) and nothing more, for the phone's drawer, which lays the page
+  // scrolls and says its keys for control+S (PAGE_SCROLL); the Mac's box asks
+  // for it. tall: the page says its height, Escape and the kind of each key
+  // (PAGE_TRAIL) and nothing more, for the phone's drawer, which lays the page
   // out that tall and scrolls the box, and keeps a second tap from zooming
   // (TAPS). widget: the page is a widget and is given its way to talk with the
   // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
   // keeps it out of sight (PAGE_HUSH)
   function pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
-    const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL + PAGE_TOUCH : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL + PAGE_TOUCH : "");
+    const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
       '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello +
       String(html == null ? "" : html);
-  }
-  // whether a word the frame posted (word is the frame's own, W above) is the person's
-  // input, for the active minutes: a touch, the kind of a key (PAGE_TRAIL) or a key pressed
-  // down (PAGE_SCROLL's), never one let go, a height or where the page has scrolled to
-  function inputWord(word: string, data: unknown) {
-    if (typeof data !== "string") return false;
-    return data === word + " touch" || data.startsWith(word + " trail ") || data.startsWith(word + ' key ["down"');
   }
   // the page may still send its own frame to another address, carrying
   // anything in the address: a sandbox lets a frame move itself, no policy in
@@ -417,5 +402,5 @@
   // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, inputWord, SITE_SANDBOX };
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, SITE_SANDBOX };
 })(globalThis);
