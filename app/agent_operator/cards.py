@@ -128,7 +128,9 @@ from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
 
-VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken"}
+VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
+             "dictation": "dictated with speech to text",
+             "mini-dictation": "typed in the small card, dictated with speech to text"}
 # a reminder's fields that are not among its details: the mark, its words and its
 # line, which have places of their own, and when it went off, which due and late say
 REMINDER_SHOWN = ("from", "text", "line", "ts")

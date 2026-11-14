@@ -2959,8 +2959,10 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // command here, so only shift enter is a new line for the list to carry.
     // the row is held: it wears the editor once its card has been shown
     // (wearShownEditor), as the phone's rows do
+    // the words speech to text has heard so far take room in the row as typed
+    // words do, so the row is measured again each time they change (tick)
     const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
-      placeholder: () => composeLine(b.id) });
+      placeholder: () => composeLine(b.id), heard: () => tick() });
     // [[ in the row offers the cards' titles (card-logic.js)
     cardLinkPicker(ta, () => b.id);
 
@@ -2983,8 +2985,10 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // it is the visible surface that is checked and not the hidden textarea,
       // and offsetParent catches a display:none anywhere above it.
       if (!ta.offsetParent || !ta.clientHeight) return;
+      // the words heard so far stand faint on a layer over the plain field and
+      // are not in its scroll height, so the layer's own height is asked too
       ta.style.height = "auto";
-      ta.style.height = ta.scrollHeight + "px";
+      ta.style.height = Math.max(ta.scrollHeight, ComposeFormat.heardHeight(ta)) + "px";
       pageStep("pipeStep", () => pipeStep(b.id));   // past the cap, the row's second step and the response piped out
       // past the cap, words written at the end bring the row's foot with them,
       // as the phone's row does (revealCaret in m.html). the field's own reveal
@@ -3341,6 +3345,9 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (trayBusy(el)){ trayHoldSend(id, opts); return; }
   const text = deskMessage(el, typed);
   if (!text) return;
+  // words speech to text put in the box still in it at the press: the board
+  // keeps the message as dictated, and its bubble wears the microphone
+  const dictated = ComposeFormat.dictated(el.ta);
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
@@ -3361,7 +3368,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   // faded until the board has saved it, which is what would be lost if the
   // page closed now. it goes under an operation id of its own, so the arrow on
   // a failed one sends it again without it ever landing twice
-  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id));
+  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated);
   motion?.play();
   sentItem.landed = () => {
     if (followView()) renderCarousel(lastState!);
@@ -8163,17 +8170,26 @@ function renderMiniCards(state: BoardReading){
       ta.placeholder = composeLine(b.id);
       const send = h("button", "msend", "Send");
       compose.append(ta, send);
+      // the row's own autosize, as the large card's tick does it: the words
+      // heard so far stand on a layer over the plain field, out of its scroll height
+      const fit = () => {
+        ta.style.height = "auto";
+        ta.style.height = Math.max(ta.scrollHeight, ComposeFormat.heardHeight(ta)) + "px";
+      };
       // the small card's row carries the same typed formatting the big one
       // does, with the same two keys: enter sends and shift enter breaks. held,
-      // as the big one's rows are: a small card wears the editor once it is shown
+      // as the big one's rows are: a small card wears the editor once it is shown.
+      // it is measured again each time the words heard so far change, when it is
+      // on show (one put away has no box to measure)
       const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,
-        placeholder: () => composeLine(b.id) });
+        placeholder: () => composeLine(b.id), heard: () => { if (ta.offsetParent) fit(); } });
       cardLinkPicker(ta, () => b.id);
       // answers true once the board has the message, false when it did not
       // arrive, and null when there was nothing to send
       const fire = async () => {
         const text = ComposeFormat.outgoing(ta.value);
         if (!text) return null;
+        const dictated = ComposeFormat.dictated(ta);
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview
         // and faded until the board has saved it, the way it does on the large
@@ -8184,8 +8200,11 @@ function renderMiniCards(state: BoardReading){
         const motion = armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
-        // server can hold a small card answer to a small card's worth of room
-        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) + "&via=mini");
+        // server can hold a small card answer to a small card's worth of room.
+        // with dictated words still in it, it is mini-dictation, which keeps
+        // that room and wears the microphone
+        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) +
+          "&via=" + (dictated ? "mini-dictation" : "mini"), dictated);
         ta.value = ""; own.tick();
         composeTurn(b.id, own);   // and so does a send from the small card
         motion?.play();
@@ -8220,7 +8239,7 @@ function renderMiniCards(state: BoardReading){
         }
       });
       ta.addEventListener("keyup", e => e.stopPropagation());
-      ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; });
+      ta.addEventListener("input", fit);
       // reading and typing here count for the card as they do on the large one
       readOnCompose(ta, b.id);
       watchTyping(ta, b.id);
@@ -8228,7 +8247,7 @@ function renderMiniCards(state: BoardReading){
       el = miniEls[b.id] = { box, title, reply, ta, sun, dock, arc, x, field,
                              answwrap, answ: null, answId: null,
                              sentwrap, sent: null, sentKey: "", sentItems: [],
-                             tick: () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; } };
+                             tick: fit };
       list.appendChild(box);
     }
     // one card at a time; the rest stay built so their half-typed messages

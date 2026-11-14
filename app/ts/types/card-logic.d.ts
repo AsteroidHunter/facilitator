@@ -123,6 +123,9 @@ interface SentItem {
   asking?: boolean;
   // who sent it, where it was not the reader (sentFrom, pendingBy)
   by?: "agent";
+  // how it came, where its bubble shows it: sent with dictated words in it (sentFrom,
+  // pendingVia, and sentLaunch for a send of this page's)
+  via?: "dictation";
   // the words the board will save for it, where they are not the words typed
   // (sentCurseFree), which its bubble shows
   saved?: string;

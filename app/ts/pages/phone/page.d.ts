@@ -141,6 +141,9 @@ interface PhoneSendOp extends PhoneOpBase {
   saved?: string;
   // the cards its words name by [[title]], as the page found them at the press (sentRefsFor)
   refs?: CardRefs;
+  // sent with words speech to text put in the box still in it (ComposeFormat.dictated),
+  // which every try says to the board and its row shows
+  via?: "dictation";
   reopen?: boolean;
   followView?: () => boolean;
   owner?: undefined;

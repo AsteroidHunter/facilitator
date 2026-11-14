@@ -38,7 +38,7 @@ function lines(text: string, width: number) {
 // the row, its twin and the bar, as the page builds them; width 0 while hidden
 function card(value: string): PhoneDraftRowCard {
   const room = { width: 0 };
-  const ta: PhoneDraftRowField = { value, style: {}, get clientWidth() { return room.width; } };
+  const ta: PhoneDraftRowField = { value, style: {}, get clientWidth() { return room.width; }, get offsetWidth() { return room.width; } };
   const twin: PhoneDraftRowField = { value: "", style: {},
     get scrollHeight() { return lines(this.value, parseFloat(this.style.width) || 0) * LH + 2 * PAD; } };
   return { room, ta, twin, bottombar: { name: "bar" }, ticks: 0 };
@@ -63,10 +63,11 @@ function sandbox({ observer = true } = {}) {
     window: observer ? { ResizeObserver } : {},
     ResizeObserver,
     Math, parseFloat,
-    getComputedStyle: () => ({ lineHeight: LH + "px", paddingTop: PAD + "px", paddingBottom: PAD + "px" }),
-    ComposeFormat: { fieldOf: () => null },
+    getComputedStyle: (el: PhoneDraftRowField) => ({ lineHeight: LH + "px", paddingTop: PAD + "px", paddingBottom: PAD + "px",
+      width: (el.clientWidth || 0) + "px" }),
+    ComposeFormat: { fieldOf: () => null, shownText: (ta: PhoneDraftRowField) => ta.value },
   });
-  for (const name of ["rowMetrics", "twinLines", "fitRow", "watchShown"]) vm.runInContext(fn(name), ctx);
+  for (const name of ["rowMetrics", "twinLines", "twinWidth", "fitRow", "watchShown"]) vm.runInContext(fn(name), ctx);
   return { ctx, observers };
 }
 

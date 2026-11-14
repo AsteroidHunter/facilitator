@@ -461,6 +461,8 @@ function makeBox(b: PhoneBox){
     newline: e => e.shiftKey || document.body.classList.contains("kb"),
     enterTrace: (step, e, branch) => notePhoneEnter(step, e, branch, ta),
     placeholder: () => composeLine(b.id),
+    // the words heard so far take room in the row as typed words do (fitRow)
+    heard: () => tick(),
   });
   // [[ in the row offers the cards' titles (card-logic.js)
   cardLinkPicker(ta, () => b.id);
@@ -873,12 +875,20 @@ function boxHasSelection(el: Node){
 // read, the board's own record), and after them this phone's own that the board
 // has not confirmed yet, faded like any message the board has not saved, and
 // with a badge in its row only when the sending is not getting through.
+// a send the board's list already holds under its id is drawn from that list
+// alone: a reading asked before the press can reach the board after the send,
+// over a link that holds requests back, and bring the message while its answer
+// is still on the way, and the phone's own copy beside it drew the message twice.
 // arrive is what tells a send from a reading, as it does on the desktop
 function sentOf(el: CardParts, id: string){
   const batch = el.sentItems.slice();
-  for (const op of localSends(id))
+  const onBoard = new Set(batch.map(m => m.op).filter(Boolean));
+  for (const op of localSends(id)){
+    if (onBoard.has(op.id)) continue;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
-      badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}) });
+      badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
+      ...(op.via === "dictation" ? { via: op.via } : {}) });
+  }
   return batch;
 }
 function drawSent(el: CardParts, id: string, arrive?: boolean){
@@ -1196,7 +1206,7 @@ async function tryOp(op: PhoneOp){
   op.tries++;
   drawOpState(op);
   const url = op.kind === "send"
-    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id)
+    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
     : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
@@ -1354,9 +1364,11 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // saved by the board now: sent, which reads Delivered, until a reading says
   // more. it keeps its operation id, so the reading that brings the words as
   // saved, which can differ from the typed ones (_curse_free), finds it in the
-  // bubble it flew into (sentGroups)
-  el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-    op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}) }];
+  // bubble it flew into (sentGroups). a reading that already brought it under
+  // that id (sentOf) has it where the board has it, and it is not added again
+  if (!el.sentItems.some(m => m.op === op.id))
+    el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -1458,7 +1470,11 @@ function doSend(id: string, opts?: { advance?: boolean }){
   // the cards its words name, as the page finds them before the board has the message, so the
   // bubble draws them as links from the press (sentRefsFor)
   const refs = sentRefsFor(saved !== null ? saved : text, id);
-  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}) });
+  // words speech to text put in the box still in it at the press: the board
+  // keeps the message as dictated, and its row wears the microphone from the press
+  const dictated = ComposeFormat.dictated(el.ta);
+  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
+    ...(dictated ? { via: "dictation" as const } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
@@ -4652,6 +4668,18 @@ function rowMetrics(ta: HTMLTextAreaElement){
 function twinLines(twin: HTMLTextAreaElement, m: ReturnType<typeof rowMetrics>){
   return Math.max(1, Math.round((twin.scrollHeight - m.pt - m.pb) / m.lh));
 }
+// the width the twin wraps at: the row's own, to the fraction of a pixel it is
+// laid out at, less the room a scrollbar takes from its words. clientWidth is
+// a whole pixel, and a twin up to half a pixel wider than the row keeps on its
+// line a word the row has already carried to the next, so it counts a line
+// fewer and the row grows a letter or a word late; one narrower counts a line
+// early
+function twinWidth(ta: HTMLTextAreaElement){
+  const cs = getComputedStyle(ta);
+  const gutter = Math.max(0, ta.offsetWidth - ta.clientWidth -
+    (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0));
+  return Math.max(0, (parseFloat(cs.width) || 0) - gutter);
+}
 // the row's height from its text; whether it grew, for the blink. a row not on
 // screen has no width to wrap at and keeps the height it had, and is fitted on
 // the frame its card is shown (watchShown)
@@ -4666,8 +4694,11 @@ function fitRow(ta: HTMLTextAreaElement, twin: HTMLTextAreaElement){
   if (field && field.formatted()){
     want = field.contentHeight();
   } else {
-    twin.style.width = ta.clientWidth + "px";
-    twin.value = ta.value;
+    twin.style.width = twinWidth(ta) + "px";
+    // the words as the row draws them: while it listens, with the words heard
+    // so far at the caret, so the row grows the moment they need a new line
+    // and not only once the phrase lands
+    twin.value = ComposeFormat.shownText(ta);
     want = Math.ceil(twinLines(twin, m) * m.lh + m.pt + m.pb);
   }
   const was = parseFloat(ta.style.height) || 0;

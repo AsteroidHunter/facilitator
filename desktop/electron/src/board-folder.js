@@ -3,7 +3,9 @@
 // environment of that copy in data/.venv, and the check that the person's setup has run.
 // the bundle is never written and never run from, since the board's files and the
 // agents' key live in a folder that looks like a cloned one (desktop/electron/README.md).
-// called before the board is started, for the release layout only
+// called before the board is started, for the release layout and for Facilitator Uno's,
+// whose board folder holds its program already (copied in from a cloned folder) and gets
+// everything else as a release's does
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
@@ -12,6 +14,7 @@ const { execFile } = require("node:child_process");
 const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvMadeFrom, parsePythonList, samePython, PYTHON_LIST } =
   require("./pure/board-folder");
 const { parseAnswer, decideMoveAction } = require("./pure/move-check");
+const { UNO_RECORD, unoCheckoutOf } = require("./pure/uno");
 
 // the file the setup writes when it has run, which the first-open screen fills
 const SETUP_MARKER = path.join("data", ".facilitator-app-setup.json");
@@ -191,17 +194,32 @@ function installPython(copy, source, list, listText) {
   fs.rmSync(aside, { recursive: true, force: true });
 }
 
+// what a Facilitator Uno board folder lacks before it is set up, the first of: its program
+// (program.json, which facilitator _uno-program writes last), the record naming the cloned
+// folder it comes from (uno.json), and the setup marker (which the move into it writes);
+// null when it has all three
+function unoMissing(folder) {
+  if (!parseManifest(readOr(path.join(folder, "program.json")))) return "program.json";
+  if (!unoCheckoutOf(readOr(path.join(folder, UNO_RECORD)))) return UNO_RECORD;
+  if (!fs.existsSync(path.join(folder, SETUP_MARKER))) return SETUP_MARKER;
+  return null;
+}
+
 // lays the folder out and leaves it ready to start the board from; never starts it.
+//  - program "present" (Facilitator Uno): the folder must already hold its program, the
+//    record naming its cloned folder and the setup marker; while one is missing nothing is
+//    made, nothing is stopped and setupNeeded is true. the program is never copied, so no
+//    board is stopped for it, and the bundle's own program list is never read
 //  - the folder and its data/ (mode 0700) are made
-//  - when the folder's program differs from the bundle's, or the Python copy's list from
-//    the bundle's, a board answering on the port is stopped with the folder's own
-//    command, and what differs is copied in
+//  - when the folder's program differs from the bundle's (program "bundle", a release's),
+//    or the Python copy's list from the bundle's, a board answering on the port is stopped
+//    with the folder's own command, and what differs is copied in
 //  - data/.venv is made again unless it is a virtual environment of the Python copy, and
 //    whenever the copy was replaced: the environment sees the copy's packages
 //    (--system-site-packages) and its pyvenv.cfg names the same folder before and after,
 //    so a newer Python in the same place would otherwise go unnoticed
 //  - setupNeeded tells whether the setup has not run yet (its marker is missing)
-async function prepareBoardFolder({ folder, resources, python, port, log, env = process.env, probe = answers }) {
+async function prepareBoardFolder({ folder, resources, python, port, log, program = "bundle", env = process.env, probe = answers }) {
   const fail = (step, detail) => {
     log({ kind: "board-folder", event: "failed", step, folder, detail, level: "error" });
     return { ok: false, step, text: `${WORDS[step]} ${detail}` };
@@ -212,6 +230,14 @@ async function prepareBoardFolder({ folder, resources, python, port, log, env = 
   };
   const said = (done) => lastLine(done.stderr) || lastLine(done.stdout);
   const reason = (error) => (error instanceof Error ? error.message : String(error));
+  const bundled = program === "bundle";
+  if (!bundled) {
+    const missing = unoMissing(folder);
+    if (missing) {
+      log({ kind: "board-folder", event: "not-set-up", folder, missing });
+      return { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: true };
+    }
+  }
   try {
     fs.mkdirSync(folder, { recursive: true });
     const data = path.join(folder, "data");
@@ -221,14 +247,14 @@ async function prepareBoardFolder({ folder, resources, python, port, log, env = 
   }
 
   const source = path.join(resources, "board");
-  const manifestText = readOr(path.join(source, "program.json"));
-  const manifest = parseManifest(manifestText);
-  if (!manifest || manifestText === null) return fail("damaged", "Its list of program files is missing or unreadable.");
+  const present = parseManifest(readOr(path.join(folder, "program.json")));
+  const manifestText = bundled ? readOr(path.join(source, "program.json")) : null;
+  const manifest = bundled ? parseManifest(manifestText) : present;
+  if (!manifest || (bundled && manifestText === null)) return fail("damaged", "Its list of program files is missing or unreadable.");
   const pythonListText = readOr(path.join(resources, PYTHON_LIST));
   const pythonListed = parsePythonList(pythonListText);
   if (!pythonListed || pythonListText === null) return fail("damaged", "Its list of Python files is missing or unreadable.");
-  const present = parseManifest(readOr(path.join(folder, "program.json")));
-  const programChanged = !sameProgram(manifest, present);
+  const programChanged = bundled && !sameProgram(manifest, present);
   const pythonChanged = !samePython(pythonListed, parsePythonList(readOr(path.join(python, PYTHON_LIST))));
   let copied = false;
   let pythonCopied = false;

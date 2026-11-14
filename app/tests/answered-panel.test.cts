@@ -2137,7 +2137,7 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
   }
   // the sends: both pages draw the message faded as an arrival when it is sent,
   // and the desktop saves it as sent once the board has answered
-  assert.match(DESKTOP, /const sentItem = sentLaunch\(el, text, "\/send\?box=" \+ encodeURIComponent\(id\)\);/);
+  assert.match(DESKTOP, /const sentItem = sentLaunch\(el, text, "\/send\?box=" \+ encodeURIComponent\(id\) \+ \(dictated \? "&via=dictation" : ""\), dictated\);/);
   assert.match(DESKTOP, /sentLanded\(el, sentItem\);/);
   assert.match(DESKTOP, /sentFailed\(el, sentItem, result === "refused"\);/);
   assert.match(DESKTOP, /const sentItem = sentLaunch\(own, text, /);
@@ -2509,9 +2509,9 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   // the pages draw from it on every reading, and a send lands as sent
   assert.match(DESKTOP, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);
-  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\) \}\];/,
+  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\), \.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\) \}\];/,
     "the phone's landed send does not keep the id the reading finds it by, or the saved words worked out at its press");
-  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\) \}\);/,
+  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\),\s*\.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\) \}\);/,
     "the phone's own messages are not marked as not yet on the board");
   // and the sheet draws the stages: faded words and grey, the one quiet mark in its room
   assert.match(rule(TOKENS, ".answered.undelivered"), /--answ-fill:color-mix\(in srgb, var\(--bubble-fill\) 50%, var\(--card, #fff\)\)/);
@@ -4345,4 +4345,89 @@ test("the sheet draws the robot before an agent's message's first word, at the d
   assert.match(body, /%3Crect x='4\.5' y='7' width='15' height='12\.5' rx='3\.2'\/%3E/);
   // the mark is the message's alone: no rule marks a bubble or its word
   assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.agent|\.agent[^{,]*::after/);
+});
+
+// ---- the messages the reader sent with dictated words in them -------------------------
+// a message sent with words speech to text put in the box still in it is
+// dictated (via=dictation on /send), and the board says so beside it:
+// pendingVia on a reading, via on a batch's message, and the page's own send
+// says it from the press (sentLaunch). its row wears .dictated, which the sheet
+// draws as a small microphone before its first word, at the robot's size and
+// ink; a voice call's message, a typed one and an agent's wear none of it, an
+// agent's wearing the robot whatever it says, and a dictated message shares a
+// bubble with the reader's typed ones, since both are the reader's
+test("a dictated message wears the microphone in the sent panel, over the answer, in the history and from the press", async () => {
+  const { context, run } = sandbox();
+  const el = fullCard("c1");
+  const reading = {
+    pendingTexts: ["Invented typed first.", "Invented dictated.", "Invented spoken on a call.", "Invented by an agent."],
+    pendingStates: ["sent", "sent", "sent", "sent"], pendingBy: [null, null, null, "agent"],
+    pendingVia: ["", "dictation", null, "dictation"],
+  };
+  el.sentItems = context.sentFrom(reading);
+  context.syncSent(el, el.sentItems);
+  assert.deepEqual(Array.from(context.sentPanels(el)).map(panel => blocks(panel).map(b => b.cls)),
+    [["answmsg cardmd", "answmsg cardmd dictated", "answmsg cardmd"], ["answmsg cardmd agent"]],
+    "a dictated message does not wear the microphone, keeps a bubble of its own, or an agent's wears both marks");
+  // a board without the field marks nothing
+  const older = fullCard("c2");
+  older.sentItems = context.sentFrom({ pendingTexts: reading.pendingTexts, pendingStates: reading.pendingStates });
+  context.syncSent(older, older.sentItems);
+  assert.ok(context.sentPanels(older).every(panel => blocks(panel).every(b => b.cls === "answmsg cardmd")));
+
+  // the panel over the answer, each message marked on its own
+  const batch: AnsweredMessage[] = [
+    { text: "Invented typed.", ts: 1760000000 },
+    { text: "Invented dictated.", ts: 1760000010, via: "dictation" },
+    { text: "Invented sent by the assistant.", ts: 1760000020, by: "agent", agent: "voice-assistant", via: "dictation" },
+  ];
+  const live = liveBox(batch);
+  context.syncAnswered(el, context.liveAnswered(live));
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd dictated", "answmsg cardmd agent"]);
+
+  // an older page of the history carries its own batch's marks
+  el.reply.dataset.raw = "The invented live answer.";
+  context.els = { c1: el };
+  context.selectedId = "c1";
+  context.lastState = { boxes: [live] };
+  const pages = [{ id: "reply-first", ts: 1750000000, answered: [
+    { text: "Invented typed before the first answer.", ts: 1749999980 },
+    { text: "Invented dictated before the first answer.", ts: 1749999990, via: "dictation" },
+  ] }];
+  run(`histCache.c1 = Promise.resolve(Object.assign(["The invented first answer."], { meta: ${JSON.stringify(pages)} }))`);
+  await context.histStep("c1", 1);
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd dictated"]);
+  await context.histStep("c1", -1);
+  assert.deepEqual(blocks(el.answ!).map(b => b.cls), ["answmsg cardmd", "answmsg cardmd dictated", "answmsg cardmd agent"]);
+
+  // the page's own send wears it from the press, and keeps it once the board has it
+  const own = fullCard("c3");
+  const item = context.sentLaunch(own, "Invented dictated and sent.", "/send?box=c3&via=dictation", true);
+  const typedItem = context.sentLaunch(own, "Invented typed and sent.", "/send?box=c3");
+  assert.equal(item.via, "dictation");
+  assert.equal(typedItem.via, undefined);
+  const rows = () => Array.from(context.sentPanels(own)).flatMap(panel => blocks(panel).map(b => b.cls));
+  assert.deepEqual(rows(), ["answmsg cardmd undelivered dictated", "answmsg cardmd undelivered"]);
+  context.sentLanded(own, item);
+  context.sentLanded(own, typedItem);
+  assert.deepEqual(rows(), ["answmsg cardmd dictated", "answmsg cardmd"]);
+});
+
+test("the sheet draws the microphone before a dictated message's first word, at the robot's size and ink", () => {
+  const rule = TOKENS.match(/\.answmsg\.dictated > :first-child::before\{([^}]*)\}/);
+  assert.ok(rule, "the sheet draws nothing before a dictated message");
+  const body = rule[1];
+  const robot = TOKENS.match(/\.answmsg\.agent > :first-child::before\{([^}]*)\}/)![1];
+  // the robot's box, room and drop, word for word
+  const box = (text: string) => text.replace(/background:[^;]*;/, "").replace(/\s+/g, " ").trim();
+  assert.equal(box(body), box(robot), "the microphone does not stand where the robot does, at its size");
+  assert.match(body, /viewBox='0 0 24 24'/);
+  // drawn at the robot's own line weight, whatever it is
+  const weight = robot.match(/stroke-width='([\d.]+)'/)![1];
+  assert.ok(body.includes(`stroke='%2375695A' stroke-width='${weight}' stroke-linecap='round' stroke-linejoin='round'`),
+    "the microphone is not drawn at the robot's line weight");
+  assert.match(body, /%3Crect x='8\.5' y='2\.8' width='7' height='11\.5' rx='3\.5'\/%3E/);
+  assert.match(body, /%3Cpath d='M5\.2 11a6\.8 6\.8 0 0 0 13\.6 0'\/%3E%3Cpath d='M12 17\.8v3\.4'\/%3E/);
+  // the mark is the message's alone, and a voice call's message has none
+  assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.dictated|\.dictated[^{,]*::after|\.voice\b/);
 });
