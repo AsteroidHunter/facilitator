@@ -23,11 +23,12 @@ A provider is one entry in PROVIDERS, with
   open(key)         a Stream, its connection already being made
 
 A Stream takes audio (send) from the moment it is made, holding what comes
-before its connection is open; it is told when no more is coming (finish: its
-"finish now", which a release and a stall both use, and after which it sends its
-last words and ends) or dropped (close), and puts its events on its queue: ("update", text), the
-phrase heard so far, which replaces the one before it; ("final", text), a
-finished phrase; ("error", kind); and ("done", None) once it has ended.
+before its connection is open; it is told when no more is coming (finish, its
+"finish now": it then sends its last words and ends, and a release and a stall
+both use it) or dropped (close), and puts its events on its queue: ("update",
+text), the phrase heard so far, which replaces the one before it; ("final",
+text), a finished phrase; ("error", kind); and ("done", None) once it has
+ended.
 
 The kinds a provider's failure is answered as, which the pages turn into their
 own words: refused (the provider does not take the key), no-credit (the
