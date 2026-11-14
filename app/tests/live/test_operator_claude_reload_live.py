@@ -99,7 +99,7 @@ class ReloadLive(unittest.TestCase):
         signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
         started = time.monotonic()
 
-        # -- the scratch place: letters, digits and hyphens only, for the owner alone
+        # -- the scratch place: letters, digits and hyphens only, for this account alone
         unique = secrets.token_hex(4)
         root = Path("/tmp") / ("acp-proof-" + unique)
         self.assertRegex(root.name, r"^[A-Za-z0-9-]+$")

@@ -158,7 +158,7 @@ class MagicFromAServer(unittest.TestCase):
 
     @classmethod
     def on_server(cls, argv, stdin="", **extra):
-        """A program run as the owner's account on the server: its own home,
+        """A program run as the person's account on the server: its own home,
         no terminal, and the board only through the relay."""
         env = {**cls.env, "HOME": str(cls.home), **extra}
         for name in ("FACILITATOR_TEST_PORT", "FACILITATOR_TEST_AGENT_PORT", "FACILITATOR_LOG_DIR"):

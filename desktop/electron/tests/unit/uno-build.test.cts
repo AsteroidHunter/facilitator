@@ -26,7 +26,7 @@ function functionText(script: string, name: string): string {
   return found[0];
 }
 
-test("the uno row: its own name and app ID, signed as the owner build is, the inspect fuse off", async () => {
+test("the uno row: its own name and app ID, signed as the personal build is, the inspect fuse off", async () => {
   const { KINDS } = await import(KINDS_MODULE);
   assert.deepEqual(KINDS.uno, { kind: "uno", name: "Facilitator Uno", appId: "com.theonetrueakash.facilitator.uno",
                                 signing: "plain", inspect: false, baked: "uno" });
@@ -50,7 +50,7 @@ test("Uno bakes its layout and no checkout, and the check accepts only that shap
   for (const other of ["test", "owner", "release"]) assert.equal(bakedMatches(KINDS[other], baked), false, other);
 });
 
-test("Uno carries the board's Python and no program; the release both; test and owner neither", async () => {
+test("Uno carries the board's Python and no program; the release both; test and personal builds neither", async () => {
   const { KINDS, carried } = await import(KINDS_MODULE);
   assert.deepEqual(carried(KINDS.uno), ["python"]);
   assert.deepEqual(carried(KINDS.release), ["python", "board"]);
@@ -111,7 +111,7 @@ test("Uno carries the Python's list beside it, written before its one signature 
   }
 });
 
-test("an install puts each kind under its own name, and the standalone halves install the owner's unless told", async () => {
+test("an install puts each kind under its own name, and the standalone halves install the personal build's unless told", async () => {
   const { KINDS, installedIn, stagedIn, installKindFrom } = await import(KINDS_MODULE);
   assert.equal(installedIn("/Applications", KINDS.uno), "/Applications/Facilitator Uno.app");
   assert.equal(stagedIn("/Applications", KINDS.uno), "/Applications/.Facilitator Uno.app.new");
@@ -124,7 +124,7 @@ test("an install puts each kind under its own name, and the standalone halves in
     assert.throws(() => installKindFrom(["/some/folder", ...odd]), /--kind must be owner or uno/);
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT, "package.json"), "utf8"));
   assert.equal(pkg.scripts["build:uno"], "node scripts/build.mjs uno");
-  // the owner's build and install are as they were
+  // the personal build and install are as they were
   assert.equal(pkg.scripts["build:owner"], "node scripts/build.mjs owner");
   assert.match(fs.readFileSync(BUILD, "utf8"), /await install\(options\.install, OWNER\)/);
 });

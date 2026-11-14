@@ -1,5 +1,5 @@
 // the release build script (scripts/release.mjs) and the kinds table it shares with
-// build.mjs (scripts/kinds.mjs): test and owner unchanged and release under its own ID
+// build.mjs (scripts/kinds.mjs): test and personal builds unchanged and release under its own ID
 // and the hardened runtime, the entitlements, the file names and update file per chip
 // from app/release-feed.json, the order of the steps with stand-in commands, the disk
 // image's window and background, and the pinned tools. nothing here signs, builds or
@@ -25,7 +25,7 @@ type Notary = { key: string; keyId: string; issuer: string };
 type Step = { step: string; run: boolean; skipped?: string };
 type Line = { step: string; [field: string]: unknown };
 
-test("test and owner keep their name, app ID and signing; release has its own ID and the hardened runtime", async () => {
+test("the test and personal builds keep their name, app ID and signing; release has its own ID and the hardened runtime", async () => {
   const { KINDS } = await import(KINDS_MODULE);
   // uno's row is tests/unit/uno-build.test.cts's
   assert.deepEqual(Object.keys(KINDS).sort(), ["owner", "release", "test", "uno"]);

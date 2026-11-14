@@ -1,4 +1,4 @@
-// An invented board the size of the owner's, for the phone's reading: about
+// An invented board the size of the person's, for the phone's reading: about
 // 700 cards over five lanes, most of them done, each with a reply and the
 // messages that reply was given, and a server started on it on a free port
 // pair. Every word on a card is drawn one at a time from this repo's own docs,

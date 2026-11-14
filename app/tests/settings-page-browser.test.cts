@@ -16,7 +16,7 @@
 // turn off mark at the drawer's foot asks in the system's alert before signing out.
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
-// real board, the owner's browser or port 8877.
+// real board, the person's browser or port 8877.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -328,7 +328,7 @@ test("wide: the gear opens one page, centred at about 70% of the window, in the 
     await openMac(page);
     assert.equal(await page.evaluate(() => document.querySelectorAll(".sp-page").length), 1,
       "there is not exactly one settings page");
-    assertSeventhTenths(await share(page), "at the owner's window");
+    assertSeventhTenths(await share(page), "at the person's window");
     const glass = await dress(".sp-page");
     assert.match(glass.filter, /blur\(15px\)/, "the page is not blurred like the note: " + glass.filter);
     assert.match(glass.filter, /saturate\((1\.8|180%)\)/, "the page is not saturated like the note: " + glass.filter);

@@ -9,7 +9,7 @@ could once carry some.
             and a path nobody serves as "other"
   push      a signing failure is written as its exception's type
   lanes     a project's line holds neither its name nor its folder, and a
-            project lane is "project" wherever an owner is written
+            project lane is "project" wherever a lane is written
   magic     a website box's line has no host
 
 Each case plants an email, a path under /Users/, a message and a title, has the

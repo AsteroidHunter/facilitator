@@ -27,6 +27,14 @@ No bin link is made and no script is run.
 registry is the address a package must resolve under. Production never sets it,
 so only the npm registry is used; a test passes the address of its own server.
 
+How far an install is: install_pin's progress, when given, is called with the
+bytes of tarballs it has downloaded so far, as they arrive. pin_size says, before
+anything is downloaded, how many bytes install_pin is to download: each tarball's
+size as the registry answers a HEAD request for it (its Content-Length), and none
+at all when one cannot be told, so a size is never guessed. A FetchError's why says
+which kind of trouble stopped it, for the words a page shows: "network", "server",
+"checksum", "disk", or None.
+
 A server also downloads Node (install_node): the pinned release in node.json, only
 from https://nodejs.org/dist/v<version>/node-v<version>-<system>-<chip>.tar.gz for
 this machine, with a size cap and a time limit. Its SHA-256, which node.json
@@ -41,12 +49,16 @@ Node already on the machine. No fallback: no other address, no other version.
 Runs on python3 3.7 and newer, standard library only."""
 
 import base64
+import concurrent.futures
+import errno
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tarfile
 import tempfile
@@ -69,10 +81,26 @@ MAX_NODE_UNPACKED = 900 * 1024 * 1024    # bytes of files it unpacks to
 NODE_VERSION = re.compile(r"22\.\d+\.\d+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+SIZE_SECONDS = 20                   # for the registry's answer to one HEAD request
+SIZE_AT_ONCE = 8                    # HEAD requests in flight at once
+FULL = (errno.ENOSPC, errno.EDQUOT)  # a disk with no room left, or past its quota
 
 
 class FetchError(Exception):
-    """A package could not be installed; the message says why, in plain words."""
+    """A package could not be installed; the message says why, in plain words. why
+    says which kind of trouble it was: "network" (nothing answered, or the
+    connection broke or was too slow), "server" (the registry answered with an
+    error), "checksum" (a tarball did not match its integrity), "disk" (no room
+    left to write), or None for anything else."""
+
+    def __init__(self, message, why=None):
+        super().__init__(message)
+        self.why = why
+
+
+def disk_full(problem):
+    """"disk" for an OSError of a disk with no room left, else None."""
+    return "disk" if getattr(problem, "errno", None) in FULL else None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -80,9 +108,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def install_pin(source, target, machine=None, registry=None, seconds=SECONDS):
+def install_pin(source, target, machine=None, registry=None, seconds=SECONDS, progress=None):
     """Install the lockfile's packages into target/node_modules. machine is
-    (system, chip) as npm names them, this machine's by default."""
+    (system, chip) as npm names them, this machine's by default. progress, when
+    given, is called with the bytes downloaded so far, as they arrive."""
     source, target = Path(source), Path(target)
     system, chip = machine or this_machine()
     prefix = registry or REGISTRY
@@ -95,10 +124,13 @@ def install_pin(source, target, machine=None, registry=None, seconds=SECONDS):
         shutil.rmtree(str(room), ignore_errors=True)    # a cut-off earlier try is started again whole
         tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=str(target.parent)))
     except OSError as problem:
-        raise FetchError("%s cannot be written (%s)" % (target, problem.strerror or type(problem).__name__))
+        raise FetchError("%s cannot be written (%s)" % (target, problem.strerror or type(problem).__name__),
+                         disk_full(problem))
     try:
+        brought = 0     # bytes of the tarballs before this one
         for key, entry in packages:
-            _one(key, entry, target, tmp, seconds)
+            told = None if progress is None else (lambda got, past=brought: progress(past + got))
+            brought += _one(key, entry, target, tmp, seconds, told)
     except BaseException:
         shutil.rmtree(str(room), ignore_errors=True)
         raise
@@ -173,25 +205,28 @@ def _integrity(text):
 
 # ---- one package ----------------------------------------------------------------------
 
-def _one(key, entry, target, tmp, seconds):
+def _one(key, entry, target, tmp, seconds, progress=None):
+    """One package downloaded, checked and unpacked; the bytes its tarball held."""
     digest = _integrity(entry["integrity"])
     tarball = tmp / "package.tgz"
-    got = _download(key, entry["resolved"], tarball, seconds)
+    got, size = _download(key, entry["resolved"], tarball, seconds, progress)
     if got != digest:
         try:
             tarball.unlink()
         except OSError:
             pass
-        raise FetchError("%s did not match its checksum, so nothing from it was unpacked" % key)
+        raise FetchError("%s did not match its checksum, so nothing from it was unpacked" % key, "checksum")
     _unpack(key, tarball, target / key, target)
     try:
         tarball.unlink()
     except OSError:
         pass
+    return size
 
 
-def _download(key, url, path, seconds):
-    """The tarball saved at path; its sha512 digest."""
+def _download(key, url, path, seconds, progress=None):
+    """The tarball saved at path: (its sha512 digest, its bytes). progress, when
+    given, is called with the bytes so far after each piece."""
     ends = time.monotonic() + seconds
     opener = urllib.request.build_opener(_NoRedirect)
     sha = hashlib.sha512()
@@ -207,17 +242,62 @@ def _download(key, url, path, seconds):
                 if size > MAX_TARBALL:
                     raise FetchError("%s is larger than the %d MB allowed" % (key, MAX_TARBALL // (1024 * 1024)))
                 if time.monotonic() > ends:
-                    raise FetchError("%s did not finish downloading within %d seconds" % (key, seconds))
+                    raise FetchError("%s did not finish downloading within %d seconds" % (key, seconds), "network")
                 sha.update(chunk)
                 out.write(chunk)
+                if progress is not None:
+                    progress(size)
     except urllib.error.HTTPError as problem:
         problem.close()
-        raise FetchError("%s could not be downloaded (the server said %s)" % (key, problem.code))
-    except (urllib.error.URLError, OSError, ValueError) as problem:
+        raise FetchError("%s could not be downloaded (the server said %s)" % (key, problem.code), "server")
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
         reason = getattr(problem, "reason", problem)
+        lost = isinstance(problem, (urllib.error.URLError, ConnectionError, socket.timeout, http.client.HTTPException))
         raise FetchError("%s could not be downloaded (%s)" % (key, getattr(reason, "strerror", None)
-                                                              or type(reason).__name__))
-    return sha.digest()
+                                                              or type(reason).__name__),
+                         disk_full(reason) or ("network" if lost else None))
+    return sha.digest(), size
+
+
+# ---- what an install is to download -----------------------------------------------------
+
+def pin_size(source, machine=None, registry=None, seconds=SIZE_SECONDS):
+    """The bytes install_pin is to download for the lockfile in source: the sum of
+    each tarball's size as the registry answers a HEAD request for it (its
+    Content-Length), SIZE_AT_ONCE asked at a time, all within seconds. None when
+    any one cannot be told in that time (no answer, an error, no Content-Length,
+    or a lockfile install_pin refuses), so a size is never guessed. Nothing is
+    written."""
+    system, chip = machine or this_machine()
+    try:
+        packages = _plan(Path(source), system, chip, registry or REGISTRY)
+    except FetchError:
+        return None
+    urls = [entry["resolved"] for _, entry in packages]
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(SIZE_AT_ONCE, len(urls)))
+    try:
+        asked = [pool.submit(_size, url, seconds) for url in urls]
+        done, left = concurrent.futures.wait(asked, timeout=seconds)
+    finally:
+        pool.shutdown(wait=False)
+    sizes = [f.result() for f in done]
+    return None if left or any(size is None for size in sizes) else sum(sizes)
+
+
+def _size(url, seconds):
+    """A tarball's bytes, as the registry's answer to a HEAD request for it says, or None."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(urllib.request.Request(url, method="HEAD", headers={"User-Agent": "facilitator-fetch"}),
+                         timeout=seconds) as answer:
+            said = answer.headers.get("Content-Length") or ""
+    except urllib.error.HTTPError as problem:
+        problem.close()
+        return None
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    said = said.strip()
+    return int(said) if said.isdigit() and int(said) <= MAX_TARBALL else None
 
 
 def _inside(path, root):
@@ -278,7 +358,7 @@ def _unpack(key, tarball, where, target):
                     raise FetchError("%s holds something that is not a file or a link: %s" % (key, member.name[:80]))
     except (tarfile.TarError, EOFError, OSError, UnicodeError) as problem:
         raise FetchError("%s could not be unpacked (%s)" % (key, getattr(problem, "strerror", None)
-                                                            or type(problem).__name__))
+                                                            or type(problem).__name__), disk_full(problem))
 
 
 def _clear(path):

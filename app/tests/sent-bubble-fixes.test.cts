@@ -1,4 +1,4 @@
-// The owner's fixes to the sent bubbles,
+// The person's fixes to the sent bubbles,
 // one group of checks for each, every one of them failing on the code before
 // the fix. No browser and no board runs: card-logic.js is loaded into a bare
 // context and given synthetic boxes, and the sheets are read as text, so
@@ -24,7 +24,7 @@ function load(extra: SentBubbleFixesFakes = {}) {
 // the phone's one-line example: the typing box, and the bubble the send lands on
 const FROM = { left: 17.5, top: 500, width: 317.6, height: 43.3 };
 const TO = { left: 199.7, top: 422.1, width: 160, height: 52.5 };
-// the compress in the owner's reference recording (the reference app's
+// the compress in the person's reference recording (the reference app's
 // send): 400ms on cubic-bezier(.22, 1, .36, 1)
 function compress(ms: number) {
   const at = (a: number, b: number, t: number) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;

@@ -173,6 +173,29 @@ interface UpdateReading {
   quiet?: boolean;
 }
 
+// one copy a run of the downloads the agents wait on brings (operator_link.setup_of)
+interface SetupItem {
+  agent: string;
+  state: "waiting" | "downloading" | "ready" | "failed";
+}
+// the downloads the agents wait on, on every reading while this Mac's operator says
+// there are some (_setup_reading): the operator's own mark and the run, how it stands, the copy downloading now,
+// every copy it brings, the bytes brought and to bring (total null when that cannot
+// be told), and for a failed run the first copy that failed and why; again while the
+// person's ask to try again waits for the operator
+interface SetupReading {
+  by?: string;
+  run: number;
+  state: "running" | "ready" | "failed";
+  now: string | null;
+  items: SetupItem[];
+  done: number;
+  total: number | null;
+  failed?: string;
+  why?: "network" | "server" | "checksum" | "disk" | "other";
+  again?: boolean;
+}
+
 // a quick note without its words (_quicknote_meta)
 interface QuickNoteMeta {
   id: string;
@@ -240,6 +263,7 @@ interface BoardState {
   crashes?: CrashNotice[];
   onboarding?: boolean;
   update?: UpdateReading;
+  setup?: SetupReading;
   // speech to text in the reply box: the provider whose key the board keeps, on
   // every reading while one is kept, and absent otherwise
   speech?: SpeechFlag;
@@ -343,6 +367,7 @@ interface PhoneLive {
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
   agentTyping?: Record<string, string>;
+  setup?: SetupReading | null;
   crashes?: CrashNotice[];
 }
 

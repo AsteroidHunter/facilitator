@@ -1,5 +1,5 @@
 // Where a card's magic box stands, worked out without a browser: at full size
-// the size the owner set in the layout mock, 125/133 of the card's height tall
+// the size set in the layout mock, 125/133 of the card's height tall
 // and 67/133 of it wide, smaller when the room right of the card is
 // short, in the middle of that room so the gap to the card and the gap to the
 // workspace's edge are equal, level with the card's middle, and not shown at
@@ -653,7 +653,7 @@ test("the box's edge line fades in and out on the rise with everything else on t
   assert.ok(!/#mbface[^{]*\.rising|#mbface[^{]*\{[^}]*--rise/.test(phone), "the phone's box has a rise of its own");
 });
 
-test("the box rises out of the page as it first comes, its line with it, and faster once the owner is at it", () => {
+test("the box rises out of the page as it first comes, its line with it, and faster once the person is at it", () => {
   const html = read("index.html");
   assert.match(html, /const RISE_MS = 1000, RISE_FAST = 3;/);
   // what it holds follows the rise, and the line's strength too, shadow and all
@@ -876,7 +876,7 @@ test("a site that will not be framed comes square, with its name and a new-page 
   assert.match(draw, /open\.setAttribute\("aria-label", "Open " \+ name \+ " in a new page"\);/);
   assert.match(draw, /open\.insertAdjacentHTML\("beforeend", MAGIC_NEW_PAGE\);/);
   assert.match(draw, /open\.addEventListener\("click", \(\) => \{ if \(view\.url && hooks\.openSite\) hooks\.openSite\(view\.url\); \}\);/);
-  // the board opens it in the owner's browser on the Mac, the phone in a new page
+  // the board opens it in the person's browser on the Mac, the phone in a new page
   assert.match(read("index.html"), /function magicOpenSite\(url\)\{/);
   assert.match(read("m.html"), /openSite: url => window\.open\(url, "_blank", "noopener,noreferrer"\)/);
   const sheet = boxSheet();
@@ -1121,8 +1121,8 @@ test("clicking or focusing into the box holds it, and a page in it never takes t
   assert.equal(held(), false, "a click anywhere else");
   fire("focusin", { target: cover }); assert.equal(held(), true, "the focus moved into the box");
   fire("focusin", { target: card }); assert.equal(held(), false, "the focus moved into the card, to type");
-  assert.equal(MB.back, card, "and the board knows where the owner was");
-  // the owner types in the card, the pointer elsewhere: a page in the box takes
+  assert.equal(MB.back, card, "and the board knows where the person was");
+  // the person types in the card, the pointer elsewhere: a page in the box takes
   // the keys, and they go straight back
   fire("pointermove", { target: board });
   assert.equal(MB.over, false);
@@ -1130,14 +1130,14 @@ test("clicking or focusing into the box holds it, and a page in it never takes t
   assert.equal(doc.activeElement, card, "the keys are back in the card");
   assert.equal(card.focused, 1);
   assert.equal(held(), false, "and the box is not held for it");
-  // the owner's own click: the pointer lands on the frame's cover first
+  // the person's own click: the pointer lands on the frame's cover first
   fire("pointerover", { target: cover });
   assert.equal(MB.over, true);
   assert.ok(classes.has("over"), "the cover comes off");
   doc.activeElement = frame; fire("blur", {});
   assert.equal(doc.activeElement, frame, "the keys stay in the frame");
   assert.equal(held(), true);
-  // a Tab into the frame is the owner's too, for a second
+  // a Tab into the frame is the person's too, for a second
   fire("pointerdown", { target: card }); fire("pointermove", { target: board });
   fire("keydown", { key: "Tab" });
   doc.activeElement = frame; fire("blur", {});
@@ -1164,7 +1164,7 @@ test("clicking or focusing into the box holds it, and a page in it never takes t
   assert.match(boxSheet(), /\.magicbox\.over \.mbcover\{display:none\}/);
 });
 
-test("an agent's page cannot focus anything until the owner has just clicked or typed in it", () => {
+test("an agent's page cannot focus anything until the person has just clicked or typed in it", () => {
   const { KEYS_GUARD, pageDoc } = api();
   const doc = pageDoc("<p>x</p>", "w");
   assert.ok(doc.indexOf(KEYS_GUARD) > 0 && doc.indexOf(KEYS_GUARD) < doc.indexOf("postMessage") &&
@@ -1180,10 +1180,10 @@ test("an agent's page cannot focus anything until the owner has just clicked or 
   const drawing = Object.create(ctx.SVGElement.prototype);
   drawing.name = "drawing";
   field.focus(); drawing.focus(); ctx.window.focus();
-  assert.deepEqual(calls, [], "nothing taken while the owner is elsewhere");
+  assert.deepEqual(calls, [], "nothing taken while the person is elsewhere");
   ctx.navigator.userActivation.isActive = true;
   field.focus(); drawing.focus(); ctx.window.focus();
-  assert.deepEqual(calls, ["field", "drawing", "window"], "taken right after the owner's own click or key");
+  assert.deepEqual(calls, ["field", "drawing", "window"], "taken right after the person's own click or key");
 });
 
 test("an agent's page clicked into cannot zoom the whole board: a pinch or command with = - 0 in it is stopped as on the board", () => {
@@ -3165,7 +3165,7 @@ test("on the Mac the button expands the box and Escape puts it back, the focus b
   // and before the box sets off (here the quick fade of reduced motion), so the keys are where they
   // will be as it lands, and it eases toward that strength, faint or not, from its first frame
   assert.deepEqual(calls.slice(-4), ["place", "focus typing box", "caret back", "fade"]);
-  // the owner's focus put somewhere else on the board meanwhile stays there
+  // the person's focus put somewhere else on the board meanwhile stays there
   const other = field("title");
   ctx.magicBig(typing); doc.activeElement = other; ctx.magicSmall();
   assert.equal(doc.activeElement, other);
@@ -3516,7 +3516,7 @@ test("on the Mac the lines to the card fade out as the box expands and back in a
 
 test("on the Mac the keys moving while the box is on its way take it to its new strength from where it is, over the box's own .2s", () => {
   const html = read("index.html");
-  const src = html.slice(html.indexOf("function magicHold("), html.indexOf("// where the owner is on the card as the box takes the keys"));
+  const src = html.slice(html.indexOf("function magicHold("), html.indexOf("// where the person is on the card as the box takes the keys"));
   const classes = new Set(["on"]), anims: { keys: unknown; opts: unknown }[] = [];
   const MB: MagicBoxUnitMacKeysMB = { el: { classList: { contains: c => classes.has(c), toggle: (c, yes) => (yes ? classes.add(c) : classes.delete(c)) },
     animate: (keys, opts) => anims.push({ keys: flat(keys), opts: flat(opts) }) }, move: null, came: null };

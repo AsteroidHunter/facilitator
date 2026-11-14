@@ -214,12 +214,12 @@ class MacOperator(unittest.TestCase):
         first = self.this_mac()
         self.assertIs(first["operator"]["connected"], False)
         # the agent key's poll does not count as the operator's
-        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "29"}), key=self.key())
+        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "30"}), key=self.key())
         self.assertIs(self.this_mac()["operator"]["connected"], False)
-        self.assertEqual(self.proven({"answers": [], "version": "29"})[0], 200)
+        self.assertEqual(self.proven({"answers": [], "version": "30"})[0], 200)
         later = self.this_mac()
         self.assertIs(later["operator"]["connected"], True)
-        self.assertEqual(later["operator"]["version"], "29")
+        self.assertEqual(later["operator"]["version"], "30")
 
     def test_4_started_stays_one_survives_the_board_and_is_stopped(self):
         # a whole run of the real operator, started as the command starts it

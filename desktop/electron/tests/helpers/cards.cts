@@ -9,7 +9,7 @@ function lines(what?, n?) {
   return Array.from({ length: n }, (_, i) => `${what}, line ${i + 1}, long enough that the bubble folds.`).join("\n");
 }
 
-// a card in owner's lane whose message was claimed and answered with reply. a send
+// a card in the given lane whose message was claimed and answered with reply. a send
 // holds its card from agents for the board's typing hold (TYPING_HOLD, 7 s, in
 // app/server.py), so the claim waits past it
 async function answered(info?, owner?, title?, message?, reply?) {

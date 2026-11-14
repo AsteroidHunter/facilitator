@@ -90,7 +90,7 @@ test("the capsule takes its tap from the click alone, a key's press included, an
 });
 
 // ---- the markup and the sheet -----------------------------------------------------------
-test("the row holds four glass buttons in the owner's order, a name-only project pill, two inline icons and the settings logo", () => {
+test("the row holds four glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
   const dock = /<nav id="dock"[^>]*>([\s\S]*?)<\/nav>/.exec(PHONE);
   assert.ok(dock, "the row of buttons is not in the page");
   const buttons = [...dock[1].matchAll(/<button id="(\w+)" class="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g)];

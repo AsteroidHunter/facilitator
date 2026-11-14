@@ -1,4 +1,4 @@
-// The board's folder picker (folder-picker.js) with one of the owner's servers
+// The board's folder picker (folder-picker.js) with one of the person's servers
 // beside this Mac, without a page: a server under Machines opens at its home,
 // listed there through /dirs with its machine named; a folder chosen on it
 // names that machine; a new folder is made there; the listings kept for this

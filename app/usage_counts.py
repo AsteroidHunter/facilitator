@@ -37,7 +37,7 @@ the server too), to the day counted. It is left out while there is no such
 row.
 
 A day is sent when it was used or when an agent spent tokens in it: one of the
-owner's own actions is in the transcript that day, the phone app was opened,
+person's own actions is in the transcript that day, the phone app was opened,
 or Claude Code or Codex logged tokens that day, with the board open or not. A
 day of tokens alone carries zeros for the board's own counts. Minutes used are
 rough: every five-minute stretch of the day holding one of those actions or
@@ -58,7 +58,7 @@ when the send fails, so the baseline never goes twice.
 
 Every message carries the same distinct_id: a random install id (a uuid4)
 made the first time one is needed and kept in usage-install.json beside
-state.json, owner-only, never in the repo and never in a log line. A file that
+state.json, readable only by this account, never in the repo and never in a log line. A file that
 is missing or unreadable is made again, with a new id. The message tells
 PostHog to make no person profile and to work out no location, and it holds
 only numbers, yes or no, the version and the macOS major version: never a word
@@ -179,7 +179,7 @@ SLACK = 3600              # seconds of transcript read past the oldest day, for 
 PHONE_KEEP = (BACKLOG_DAYS + 2) * 86400   # seconds of phone openings kept: every day a look can still send
 READ_CHUNK = 65536        # bytes the transcript is read backwards in
 
-# the transcript kinds that are the owner's own doing: a message sent, a card
+# the transcript kinds that are the person's own doing: a message sent, a card
 # made, closed, reopened or removed, a project or a page added or taken away,
 # or a message typed in a card's widget ("widget"; the widget's answers are not)
 OWNER_KINDS = frozenset(("user", "widget", "create", "done", "undone", "delete", "project", "page+", "page-"))
@@ -288,7 +288,7 @@ def _row(line: bytes):
 
 class PhoneUse:
     """When the phone app opened or came back, for the counts alone, in one
-    owner-only file: {"opened": [...]}, the start of each five-minute stretch
+    file readable only by this account: {"opened": [...]}, the start of each five-minute stretch
     (epoch seconds) that held an opening. The server notes one when it takes
     the phone's notifycheck report, whatever the log level, so a board logging
     errors only still counts phone use. Only the last PHONE_KEEP seconds are
@@ -681,7 +681,7 @@ def pending(rec: dict) -> tuple[dict, list]:
 
 class Install:
     """The install id, and the email and the answers that go with it when the
-    person said yes to being emailed for feedback, in one owner-only file:
+    person said yes to being emailed for feedback, in one file readable only by this account:
 
       install_id     a uuid4, made the first time it is asked for
       feedback_yes   true only with a saved email: the yes

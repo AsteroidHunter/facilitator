@@ -270,11 +270,11 @@ after(async () => {
 });
 
 // a card the board already holds several final replies for, the shape the
-// report was written about: two answers with an owner message between them
+// report was written about: two answers with a person message between them
 async function cardWithHistory(title: string, replies: number, owner = "facilitator") {
   const id = await create(title, owner);
   for (let i = 0; i < replies; i++) {
-    assert.equal((await api(`/send?box=${id}`, `Owner message ${i + 1} on ${title}.`)).status, 200);
+    assert.equal((await api(`/send?box=${id}`, `Person message ${i + 1} on ${title}.`)).status, 200);
     assert.equal((await api(`/reply?box=${id}`, `Reply ${i + 1} on ${title}.`)).status, 200);
   }
   return id;
@@ -286,7 +286,7 @@ test("the board counts final replies apart from progress notes", async () => {
   assert.deepEqual(await boardBox(id).then(box => ({ replies: box.replies, older: box.olderReplies })),
     { replies: 0, older: 0 }, "a card with nothing said on it claimed an older reply");
 
-  await api(`/send?box=${id}`, "The opening owner message.");
+  await api(`/send?box=${id}`, "The opening person message.");
   await savedNotes(id, ["Still reading the notes.", "Halfway through."]);
   await api(`/reply?box=${id}`, "The first final reply.");
   assert.deepEqual(await boardBox(id).then(box => ({ replies: box.replies, older: box.olderReplies })),
@@ -297,7 +297,7 @@ test("the board counts final replies apart from progress notes", async () => {
   assert.deepEqual(await boardBox(id).then(box => box.olderReplies), 1,
     "a note over a final reply hid the reply underneath it");
 
-  await api(`/send?box=${id}`, "A second owner message.");
+  await api(`/send?box=${id}`, "A second person message.");
   await api(`/reply?box=${id}`, "The second final reply.");
   assert.deepEqual(await boardBox(id).then(box => box.olderReplies), 1,
     "a card with two final replies did not offer exactly one older page");
@@ -336,7 +336,7 @@ test("stepping to another card and another project brings the arrows with them",
   await clearLane();
   await clearLane("pastureland");
   const plain = await create("One answer only");
-  await api(`/send?box=${plain}`, "The only owner message.");
+  await api(`/send?box=${plain}`, "The only person message.");
   await api(`/reply?box=${plain}`, "The only reply.");
   const deep = await cardWithHistory("Three answers deep", 3);
   const other = await cardWithHistory("Another lane entirely", 2, "pastureland");
@@ -418,7 +418,7 @@ test("a slow history answer never delays the arrows of a card that has history",
 test("progress notes written before the card's only answer leave no arrows", async () => {
   await clearLane();
   const id = await create("Working on it");
-  await api(`/send?box=${id}`, "The owner's question.");
+  await api(`/send?box=${id}`, "The person's question.");
   await savedNotes(id, ["Reading the first half.", "Reading the second half."]);
   await api(`/reply?box=${id}`, "The only final reply.");
   assert.equal((await boardBox(id)).olderReplies, 0);
@@ -438,7 +438,7 @@ test("progress notes written before the card's only answer leave no arrows", asy
 test("a progress note written after the only answer makes that answer an older page", async () => {
   await clearLane();
   const id = await create("Back on it");
-  await api(`/send?box=${id}`, "The owner's question.");
+  await api(`/send?box=${id}`, "The person's question.");
   await api(`/reply?box=${id}`, "The answer, later stepped back to.");
   await api(`/send?box=${id}`, "A follow-up question.");
   await savedNotes(id, ["Started on the follow-up."]);
@@ -531,10 +531,10 @@ test("a progress note repeating the answer word for word keeps the arrows", asyn
   }
 });
 
-test("history that is genuinely new fades in on the card the owner is looking at", async () => {
+test("history that is genuinely new fades in on the card the person is looking at", async () => {
   await clearLane();
   const id = await create("Watching it arrive");
-  await api(`/send?box=${id}`, "The first owner message.");
+  await api(`/send?box=${id}`, "The first person message.");
   await api(`/reply?box=${id}`, "The first reply, alone for now.");
   const { page, problems } = await openDesktop({ selbox: id, activeproj: "facilitator" });
   try {
@@ -543,7 +543,7 @@ test("history that is genuinely new fades in on the card the owner is looking at
     assertHiddenThroughout(await sampled(page, id), "before the second reply landed");
 
     const beforeReply = await sampleCount(page);
-    await api(`/send?box=${id}`, "A second owner message.");
+    await api(`/send?box=${id}`, "A second person message.");
     await api(`/reply?box=${id}`, "The second reply, which makes a history.");
     await page.evaluate(() => poll());
     await page.waitForFunction(cardId => els[cardId].box.classList.contains("hashist"),

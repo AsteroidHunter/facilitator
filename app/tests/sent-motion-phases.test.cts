@@ -1,10 +1,10 @@
-// The send flight's phases, frame by frame, in the owner's order:
+// The send flight's phases, frame by frame, in the person's order:
 // the box moves sideways, then up, and
-// compresses from the typing box into the bubble the way the owner's reference
+// compresses from the typing box into the bubble the way the person's reference
 // recording does (a reference app's send: 400ms on cubic-bezier(.22, 1, .36, 1)),
 // with no zoom in and out, nothing past the bubble's size, and no edge passing
 // its landing. The six
-// sends of the owner's two iPhone recordings
+// sends of the person's two iPhone recordings
 // (tests/fixtures/iphone-send-readings.json)
 // are flown here on their own bars and landed
 // boxes, one line and two, short and long, and the glide of what stood before
@@ -13,7 +13,7 @@
 // is seen. One copy of the words stays dark the whole way, shrinking from the
 // typing size to the bubble's, and no tail. The whole flight is handed to the
 // browser before the first frame as transform keyframes, which it runs by
-// itself, so a page too busy to draw holds nothing still (the owner's Mac
+// itself, so a page too busy to draw holds nothing still (the person's Mac
 // recording); what is checked
 // here is those keyframes, read back as the browser joins them. Boxes are
 // synthetic viewport rectangles; no layout engine and no browser runs, so
@@ -576,7 +576,7 @@ test("the bubbles that stood before make room on the iPhone's glide, quicker tha
 });
 
 test("a later send flies into a bubble of its own the way the first send flies, frame for frame", () => {
-  // the owner liked the first send's flight: a later one is that flight to the
+  // the person liked the first send's flight: a later one is that flight to the
   // letter, its only change the seat, which is now the later message's own
   // bubble under the one standing rather than a row inside it
   const first = flyFirst(), later = flyLater();
@@ -708,7 +708,7 @@ test("the flight lands on the seat's edges on whole device pixels, where the bub
 });
 
 test("a page too busy to run its frames holds nothing still: the box the browser draws goes on between them", () => {
-  // the owner's Mac recording: the page ran no frame of its own for two to
+  // the person's Mac recording: the page ran no frame of its own for two to
   // four frames between about 50 and 125ms, and the box stood still and then
   // jumped while the bubbles' glide went on. here the page runs its first
   // frame and then none until 125ms: the box drawn at each 1/60s in between is

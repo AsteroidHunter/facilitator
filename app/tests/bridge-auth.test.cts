@@ -127,7 +127,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal((await request(port+1,'/auth/login','POST',JSON.stringify({password:PASS}),
       { Origin:'https://other.tailnet.example' })).status,403);
     assert.equal((await request(port+1,'/state','GET',null,
-      { 'X-Forwarded-Host':'127.0.0.1', 'Tailscale-User-Login':'owner@example.test' })).status,401);
+      { 'X-Forwarded-Host':'127.0.0.1', 'Tailscale-User-Login':'person@example.test' })).status,401);
     const setup = await run(PYTHON,['-c',[
       'import getpass, sys',
       'from importlib.machinery import SourceFileLoader',

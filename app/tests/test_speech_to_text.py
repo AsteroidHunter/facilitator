@@ -6,7 +6,7 @@ Cartesia, and the key is an obviously fake one made for the run.
 
   key        a key is checked with the provider (an access token for the stt
              grant, Cartesia-Version 2026-08-14) and kept in settings.json,
-             owner-only; a refused key and a check that cannot reach the
+             readable only by this account; a refused key and a check that cannot reach the
              provider keep nothing; removal takes the section out whole
   secret     the key is in no answer of any test, no reading (/state, /m/state,
              /settings, /board-settings.js, GET /speech), no log line, not on

@@ -2,7 +2,7 @@
 // and spawn by the launch helper, scripts/dev.mjs and the hook's launch: a fixture
 // port, a fixture board in the system temporary folder, every fixture variable set
 // and pointing inside the fixture, the fixture's fake home, and an executable inside
-// this worktree that is neither under /Applications nor the owner build
+// this worktree that is neither under /Applications nor the personal build
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
@@ -12,7 +12,7 @@ const WORKTREE = path.resolve(PROJECT, "..", "..");
 const LIVE_PORTS = new Set(["8877", "8878"]);
 const INSIDE_FIXTURE = ["FACILITATOR_APP_PROFILE", "FACILITATOR_APP_OPEN_LOG", "FACILITATOR_LOG_DIR",
   "FACILITATOR_APP_PATH_PREFIX"];
-// the owner build's own profile folder, under the real home as the system reports
+// the personal build's own profile folder, under the real home as the system reports
 // it (os.userInfo, unlike os.homedir, ignores HOME)
 const OWNER_PROFILE = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator");
 
@@ -69,7 +69,7 @@ function checkLaunch({ env, executable, allowNoProfile = false }) {
   if (!env.HOME || !within(real(env.HOME), fixture)) fail("HOME must be the fixture's fake home");
   const exe = real(executable);
   if (!within(exe, real(WORKTREE))) fail("the executable must lie inside this worktree");
-  if (exe.startsWith("/Applications/") || exe.includes("/out/owner/")) fail("never /Applications, never the owner build");
+  if (exe.startsWith("/Applications/") || exe.includes("/out/owner/")) fail("never /Applications, never the personal build");
   return fixture;
 }
 

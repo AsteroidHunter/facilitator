@@ -400,7 +400,7 @@
   #loading .globe{
     position:absolute; left:50%; top:50%;
     box-sizing:border-box;
-    /* half the phone's globe, rim and line with it (the owner's ask): still the
+    /* half the phone's globe, rim and line with it (as asked): still the
        middle of the window. the circle is as thick as the coastline where the
        ball's face draws it thinnest, beside the rim: 0.44 of its 0.1vmin */
     width:7vmin; height:7vmin; margin:-3.5vmin 0 0 -3.5vmin;
@@ -516,7 +516,7 @@
        heights are whole cells, so opposite edges both land on stars. */
     /* the arrangement a browser with nothing saved starts from: the clock, the
        ticket list and the card, and nothing else (see DEFAULT_HIDDEN_REGIONS).
-       the places and sizes the owner set in the layout mock (m1330): whole edit
+       the places and sizes set in the layout mock: whole edit
        steps with every edge on a star line, so a drag from here snaps like any
        other */
     --clock-x:calc(var(--ox) + var(--cw)*0.02);    --clock-y:0.032;
@@ -1103,7 +1103,7 @@
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .answwrap:empty{display:none}
-  /* the measures, read off the owner's drawing of this card: the title's face
+  /* the measures, read off the drawing of this card: the title's face
      at 15 on a 20 line, a size under the answer's 18, and about a line of air
      round the words. how much of a long batch shows before it is opened is
      counted in the 20 line by the sheet (card-tokens.css), the same for this
@@ -1694,8 +1694,8 @@
     box-shadow:0 calc(2px * var(--rise)) calc(18px * var(--rise)) rgba(60,45,20,calc(.18 * var(--rise))),
       0 calc(1px * var(--rise)) calc(3px * var(--rise)) rgba(60,45,20,calc(.10 * var(--rise)))}
   #magicbox.rising > *{opacity:var(--rise)}
-  /* the one line that ties the box to its card, as the owner chose it in
-     m1497 (magicLine): the card's own edge colour, solid, 4/3 px, straight
+  /* the one line that ties the box to its card, as the person chose it
+     (magicLine): the card's own edge colour, solid, 4/3 px, straight
      across the gap at the middle of the box's height, from the card's right
      edge to the box's left edge, and no further, so none of it is ever under
      a faded card or box. it lies beneath the card and the box (#mbline,
@@ -2990,7 +2990,7 @@
   .ccard.you{background:#FBF3D9; border-color:var(--line)}   /* agent addressed: yours */
   .ccard.wait{background:var(--green-bg); border-color:var(--line)}  /* answered: theirs */
   .ccard.donec{background:var(--green-bg); border-color:var(--line); opacity:.7}
-  /* the working shimmer, kept identical to the owner's iterated version: a
+  /* the working shimmer, kept identical to the iterated version: a
      full width soft wash crossing the row, transform driven, only while green */
   .trow.working::after{
     content:""; position:absolute; inset:0;
@@ -3439,7 +3439,7 @@
   body.focus #projpill:disabled{cursor:default}
   /* the suggestions: a few open projects after the pill, in the names' type
      and fainter. glass stands about 10px from glass as drawn (7px read as far
-     too close, 23px as too far, the owner, 20261010): the glass rings draw
+     too close, 23px as too far): the glass rings draw
      0.4px outside their boxes, so the house's gap to the pill is 11px of box
      (#tabrow's gap). every project name stands one distance from the next,
      the pill's word to the first faint word and a faint word to the next:
@@ -3622,7 +3622,7 @@
   #searchlist mark{background:none; color:var(--ink); font-weight:600}
   #searchlist .snote{padding:12px 12px 6px; font:400 13px/18px var(--sans); color:var(--sub)}
   #searchlist .srow + .snote, #searchlist .sgroup + .snote{padding-top:8px}
-  /* ---- new-project tab: the owner's landing ------------------------------ */
+  /* ---- new-project tab: its landing ------------------------------ */
   /* one centered screen, the dotted grid off: the wordmark over a sunken
      white well listing the open folders, the current one bold, then the
      raised start button that opens the board's folder picker. All landing
@@ -3758,7 +3758,7 @@
      of projects in the narrow part at the right, --home-split of the frame
      wide (a third), and the logo over the two charts in the wide part at the
      left. the sizes in both parts are set by homeFit in the script, from the
-     window: each is the owner's own at his full-screen window times the share
+     window: each is the size set for a full-screen window times the share
      of it this window is, so the page keeps its look as the window changes.
      the values here stand until the script has measured. the parts take no
      clicks; only what stands in them does */
@@ -4082,6 +4082,11 @@
   #onboard.gone{opacity:0; pointer-events:none}
   /* one step under the startup curtain while the curtain stands over it */
   #onboard.under{z-index:2147483646}
+  /* the cover over the downloads the agents wait on (setupView in card-logic.js):
+     over every layer the board draws, its menus, pictures and questions included,
+     and under the phone view, the startup curtain, the offline line and the
+     onboarding */
+  #setupcover{z-index:99999}
   /* the New layout switch shows only in developer mode (MAC_DEVELOPER_KEY in
      the script) */
   body:not(.mac-developer-mode) #setlayoutrow{display:none}
@@ -4725,7 +4730,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.117</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.118</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -4806,7 +4811,7 @@ textSizeStart(document.getElementById("settextsize"));
 const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
                   ["now", "Now"], ["done", "Done"], ["later", "Later"]];
 // the two meta sections: the tool's own lane on top, the active project lane
-// below. the project section's owner is whichever tab is open, so no project id
+// below. the project section's lane is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
 function metaOwnerOf(key){
@@ -4833,7 +4838,7 @@ const secEls = {}, tocGroups = {};
 let lastState = null;
 
 // focus mode: one discussion fills the page. Cards form a grid: each project
-// (owner) is a row, its conversations the columns; arrows walk it, the left
+// (lane) is a row, its conversations the columns; arrows walk it, the left
 // bar jumps anywhere directly.
 const FOCUS = document.body.classList.contains("focus");
 // developer mode belongs to this browser, not the board's shared settings, the
@@ -4857,9 +4862,9 @@ let selectedId = localStorage.getItem("selbox") || null;
 let shownId = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
 let browsing = false; // the card on screen is only browsed to, not selected: see setBrowsing
-const lastSel = keptLastCards();   // owner -> the card you were on when you left its row, kept across loads
+const lastSel = keptLastCards();   // lane -> the card you were on when you left its row, kept across loads
 
-// project tabs: one owner shown at a time; ?project=owner locks a pulled-out
+// project tabs: one lane shown at a time; ?project=LANE locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
 let activeOwner = LOCKED || localStorage.getItem("activeproj") || "facilitator";
@@ -5228,8 +5233,8 @@ window.addEventListener("pageshow", e => { if (e.persisted) pageNoteStart(); });
 // a git process on the server several times a second. the cached map is read
 // synchronously by the redraw and filled by the promise behind it, so a lane
 // whose answer has not landed yet simply shows no name for a poll or two
-const wtLanes = {};      // owner -> {current, names}, once it has landed
-const wtPending = {};    // owner -> the promise in flight, so one fetch serves all askers
+const wtLanes = {};      // lane -> {current, names}, once it has landed
+const wtPending = {};    // lane -> the promise in flight, so one fetch serves all askers
 function laneWorktrees(owner){
   if (!ownerReady || !knownOwnerIds.has(owner))
     return Promise.resolve({ current: "", names: [] });
@@ -5937,7 +5942,7 @@ async function pickFolder(slot){
     if (!r?.path) return;  // closed without a choice: nothing to say
     // the server names the folder and writes its path, so nothing here takes
     // a path apart, whatever system the board runs on; r.machine is this Mac
-    // or one of the owner's servers. a folder already behind a tab, the same
+    // or one of the person's servers. a folder already behind a tab, the same
     // path on the same machine (folderProject, card-logic.js): name that tab
     // instead of refusing. a folder whose tab was closed is the reopening
     // itself, not a refusal: the lane is still the server's, and picking its
@@ -7330,7 +7335,7 @@ function snapCard(){
   fitTitle(el.titleEl);
   // the sent bubbles at the foot are not counted at all: the answer is snapped
   // against the bar under them as though their seat stood empty, so a send, a
-  // merge or a bubble opened never moves it (the owner's word:
+  // merge or a bubble opened never moves it (the person's word:
   // the answer is a thing of its own, and nothing the
   // bubbles do is a reason for it to move). the fade at its foot still ends
   // over the bubbles (--boxband, with waitAir's white), which is a mask and
@@ -9356,12 +9361,12 @@ panelPoll(); setInterval(panelPoll, 4000);
 // and drawing nothing, for a few cards (MAGIC_KEEP, below). the
 // card's magic field says whether it has one, whether it is open, which
 // revision and which line joins it to its card; what it holds is read from
-// /magic/body when that revision moves, ahead of the owner coming to the card
+// /magic/body when that revision moves, ahead of the person coming to the card
 // (magicFetch), so flipping to a card shows its box in the same frame as the
 // card. MagicBox.place (magic-box.js) works out where it stands. the box shows what it
 // holds under its own top bar and nothing else: its title is kept by the board
 // and not drawn here. it never takes the keys or moves the board when it comes:
-// it waits on its card, and only a click or a Tab puts the owner in it. the
+// it waits on its card, and only a click or a Tab puts the person in it. the
 // green button at its bar's left expands it over the dimmed board (magicBig).
 // bodies: card id -> {rev, box, wait}, what each open box holds; pictures and
 // heights: "id:rev" -> a picture fetched and read, {src, natural}, and a page's
@@ -9396,7 +9401,7 @@ if (MB.el){
     // pages kept once their cards are left, and made ahead for the project on
     // screen, the next as each one loads (magicPrepare)
     keep: MAGIC_KEEP, made: () => magicPrepare(),
-    // the owner is at the box, for a widget's message: the keys are in it (its
+    // the person is at the box, for a widget's message: the keys are in it (its
     // page's frame has the focus), or the pointer is over it (magicPointer)
     // and nothing else on the board has the keys, so keys typed on the card
     // with the pointer resting on the box never count
@@ -9439,7 +9444,7 @@ function magicSync(){
   if (!MB.el) return;
   // which cards' boxes are open, at this reading of the board and the one
   // before it. a box that opened between the two on the card on screen is
-  // new, and rises in; one that was open already (the owner coming back to
+  // new, and rises in; one that was open already (the person coming back to
   // its card, or to the board) is simply there. what every open box holds is
   // fetched now, whichever card is on screen
   const was = MB.known;
@@ -9638,7 +9643,7 @@ function magicDraw(box){
   MB.el.classList.add("on");
   magicPlace();
 }
-// a site that will not be framed, in the owner's own browser, where the owner
+// a site that will not be framed, in the person's own browser, where the person
 // is signed in: Chrome on the Mac, as the card's link menu opens it, and a new
 // tab anywhere else
 function magicOpenSite(url){
@@ -9704,7 +9709,7 @@ function magicRiseStop(box = MB){
   cancelAnimationFrame(r.raf);
   r.raf = 0; r.dir = 0; r.then = null;
 }
-// the owner at the box while it rises: the rest plays out faster
+// the person at the box while it rises: the rest plays out faster
 function magicHurry(e){
   if (MB.el && MB.rise.dir > 0 && MB.el.contains(e.target)) MB.rise.fast = RISE_FAST;
 }
@@ -9870,7 +9875,7 @@ function magicLineStop(){
   return now;
 }
 // the green button: the box expanded, nine tenths of the window, as the
-// owner works in it. it grows out of its place beside the card (magicMove)
+// person works in it. it grows out of its place beside the card (magicMove)
 // as the shade fades in, risen and in its held look, and the stage stands
 // over the bar until the shade has faded out again (body.mbup). from: what
 // held the focus as it was asked for, which has it again as the box goes back,
@@ -9908,10 +9913,10 @@ function magicSmall(){
   if (!MB.move) MB.view.solo(null);
 }
 // the keys back to where they were as the box was expanded. a box that held
-// them then keeps them, wherever in it they are, unless the owner has given
+// them then keeps them, wherever in it they are, unless the person has given
 // them back to the card meanwhile. one that did not gives them back: the focus
 // to what held it, the typing box with its caret and selection as they were,
-// unless the owner has put it somewhere else on the board meanwhile, and the
+// unless the person has put it somewhere else on the board meanwhile, and the
 // box lets go of them if a click in it or the keys handed them over since
 function magicFocusBack(){
   const back = MB.bigFrom, held = MB.bigHeld, now = document.activeElement;
@@ -9954,7 +9959,7 @@ function magicRoom(){
   if (side) fit.left = lim.left - FRAME_CLEAR;
   return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
 }
-// the line from the card to its box, the one every box draws, as the owner
+// the line from the card to its box, the one every box draws, as the person
 // chose it in m1497 (views.html, view 5: one middle line). one level solid
 // line across the gap at exactly the middle of the box's height, from the
 // card's right edge to the box's left edge and no further, so nothing of it is
@@ -10027,7 +10032,7 @@ function magicHold(inside){
   MB.el.classList.toggle("held", held);
   if (!inside) MB.came = null;
 }
-// where the owner is on the card as the box takes the keys, kept while the box
+// where the person is on the card as the box takes the keys, kept while the box
 // holds them: the typing box with its selection, or none for the card itself.
 // a click in the box and the key both come here, before the focus has moved
 function magicRemember(){
@@ -10035,7 +10040,7 @@ function magicRemember(){
   MB.came = keysCame(MB.id);
 }
 // the card's typing box as the keys leave it for the box or for the response
-// piped out beside it (pipeRemember): its selection, or null when the owner
+// piped out beside it (pipeRemember): its selection, or null when the person
 // was not typing in it
 function keysCame(id){
   const el = id != null && els[id];
@@ -10057,7 +10062,7 @@ function keysBack(came){
 // the box takes the keys as a click in it takes them: the card's typing box or
 // button lets go of the focus and the box is the held one. a page or a site in
 // the box is not handed the focus (the board does not let a page take it, see
-// magicFocusCame); the owner's click or Tab puts the keys in it
+// magicFocusCame); the person's click or Tab puts the keys in it
 function magicEnter(){
   magicRemember();
   const live = document.activeElement;
@@ -10091,17 +10096,17 @@ addEventListener("pointerdown", e => {
 addEventListener("focusin", e => {
   if (MB.el?.contains(e.target)) magicHold(true);
   else {
-    MB.back = e.target;   // where the owner was, for a page that takes the keys
+    MB.back = e.target;   // where the person was, for a page that takes the keys
     if (e.target.closest?.("main")) magicHold(false);
   }
 }, true);
 // a page or a site in the box never takes the keys by itself: one that focuses
-// its own field as it loads, or at any time after, would pull the owner out of
+// its own field as it loads, or at any time after, would pull the person out of
 // whatever they are typing. a click inside the frame never reaches the board
 // and no focusin comes either: the board's window only loses the focus, to the
-// frame. the owner's own way in is a click with the pointer over the box, or a
+// frame. the person's own way in is a click with the pointer over the box, or a
 // Tab; the focus arriving any other way is the page's doing, and it goes
-// straight back to where the owner was. that is read once the board's window
+// straight back to where the person was. that is read once the board's window
 // has let go, a moment after it hears of it: a focus put back while the frame
 // is still taking it is taken by the board's page alone, and every key typed
 // after it still goes to the frame. an agent's own page is also stopped from
@@ -10606,7 +10611,7 @@ function pipeShown(){
   return !!PIPE.el && PIPE.id !== null && PIPE.id === shownId && PIPE.el.classList.contains("on") &&
     PIPE.el.style.visibility !== "hidden" && !PIPE.rise.then;
 }
-// where the owner is on the card as it takes the keys (magicRemember)
+// where the person is on the card as it takes the keys (magicRemember)
 function pipeRemember(){
   if (PIPE.el && !pipeHeld()) PIPE.came = keysCame(shownId);
 }
@@ -10657,7 +10662,7 @@ if (PIPE.el){
     if (PIPE.el.contains(e.target)) pipeHold(true);
     else if (e.target.closest?.("main")) pipeHold(false);
   }, true);
-  // the owner at it while it rises: the rest plays out faster (magicHurry)
+  // the person at it while it rises: the rest plays out faster (magicHurry)
   for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, e => {
     if (PIPE.rise.dir > 0 && PIPE.el.contains(e.target)) PIPE.rise.fast = RISE_FAST;
   }, { capture: true, passive: true });
@@ -14151,10 +14156,13 @@ async function poll(timed = false){
     try { updateWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { setupWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+    try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
@@ -14175,13 +14183,18 @@ async function poll(timed = false){
   try { updateWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
+  // and whether the downloads the agents wait on cover the board
+  try { setupWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
-  // card-logic.js), on its own try for the same reason
-  try { crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+  // card-logic.js), on its own try for the same reason; while the downloads the
+  // agents wait on cover the board it waits for them, one screen at a time
+  try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -14268,7 +14281,7 @@ function boardResponseCard(){
       el.wtmenu?.classList.contains("open")) return null;
   return { id: selectedId, owner: activeOwner, el };
 }
-// the magic box in place of the card's response, while the owner has clicked
+// the magic box in place of the card's response, while the person has clicked
 // into it (#magicbox.held; a click on the card gives the keys back): its words
 // scroll by the same motion. The same guards as the response's apply, and the
 // motion stops the moment the box is not held or not showing. An agent's page
@@ -14797,7 +14810,7 @@ function fitStage(){
 }
 
 // ---- the new layout ----------------------------------------------------------
-// the three boxes as the owner sized them, each as percent of the window, its
+// the three boxes as the person sized them, each as percent of the window, its
 // outer edges: the card, the ticket list's holder and the typing box. their
 // places are rough. the fit keeps their sizes and the gaps between them, puts
 // the list's centre line on the typing box's, and then moves the three as one
@@ -15375,10 +15388,25 @@ const updates = updateView(document.body, {
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp.restartForUpdate() } : {}),
 });
 function updateWatch(state){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame);
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
   // the update's progress coming up over a cover that was up puts the cover away:
   // one screen at a time
   restart.recheck();
+}
+
+// ---- the downloads the agents wait on ----------------------------------------
+// the cover over the whole board while the operator downloads a copy of an agent
+// that no agent of its kind can start without (setupView in card-logic.js), put
+// up by the board's readings (setup) and gone by itself once the copies are
+// there. it never stands over the onboarding, nor while the update's pop-up or
+// progress is up or the phone view, whose own page puts it up, holds the window
+const setupCover = setupView(document.body, {
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
+function setupWatch(state){
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+    document.body.classList.contains("phoneview-active"));
 }
 
 // ---- speech to text --------------------------------------------------------

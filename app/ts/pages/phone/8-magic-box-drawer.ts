@@ -38,7 +38,7 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   // (magicView's keep). none are made ahead here, as the Mac's are: the
   // phone's frames run on the page's own thread, beside its swipes
   keep: 3,
-  // the owner is at the box, for a widget's message: it is out, in the drawer
+  // the person is at the box, for a widget's message: it is out, in the drawer
   // or expanded over the page, and nothing else on the page has the keys, so
   // keys typed on the card below it never count
   atBox: () => {
@@ -464,7 +464,7 @@ function phoneMagicSmall(glide?: boolean){
   phoneMagicFit();
   if (glide) phoneMagicMove(was);
   if (!PB.move) PB.view.solo(null);
-  // the shade fading out takes no tap: the page under it is the owner's again
+  // the shade fading out takes no tap: the page under it is the person's again
   const shade = PB.shade!, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
   shade.getAnimations().forEach(a => a.cancel());

@@ -66,7 +66,7 @@ import tokens  # noqa: E402
 import usage_counts as uc  # noqa: E402
 
 DAY = dt.date(2026, 10, 4)           # the day the fixture board was used
-BEFORE = DAY - dt.timedelta(days=1)  # one owner message on this day too
+BEFORE = DAY - dt.timedelta(days=1)  # one person message on this day too
 AFTER = DAY + dt.timedelta(days=1)   # nothing happened on this day
 SECRETS = ("SECRET", "Falcon", "/Users/", "alex", "Untitled plan", "hello agent")
 INSTALL = "11111111-1111-4111-8111-111111111111"   # an install id, for the tests that hand one in

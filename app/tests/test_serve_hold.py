@@ -66,7 +66,7 @@ LEGACY = ("Old Tailscale Serve rule targets the unguarded board port. Run `facil
           "then restart the board and run `facilitator bridge on`.")
 # each mark alone, as Serve sets them (ipn/ipnlocal/serve.go)
 MARKS = ({"X-Forwarded-For": "100.101.102.103"}, {"X-Forwarded-Host": "board.fixture.ts.net"},
-         {"X-Forwarded-Proto": "https"}, {"Tailscale-User-Login": "owner@example.test"},
+         {"X-Forwarded-Proto": "https"}, {"Tailscale-User-Login": "person@example.test"},
          {"Tailscale-Funnel-Request": "?1"})
 
 
@@ -110,7 +110,7 @@ class Sandbox:
         (self.bin / "tailscale").write_text(FAKE)
         os.chmod(self.bin / "tailscale", 0o755)
         (self.data / "profile.json").write_text(json.dumps(
-            {"name": "Sandbox Owner", "email": None, "email_yes": False, "work": None, "time_zone": None}))
+            {"name": "Sandbox Person", "email": None, "email_yes": False, "work": None, "time_zone": None}))
         (self.data / "seed.json").write_text(json.dumps({"title": "sandbox board", "items": [
             {"id": "1", "bucket": "meta", "title": "Seeded card", "owner": "facilitator"}]}))
         self.port = _free_pair()

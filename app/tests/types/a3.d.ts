@@ -44,7 +44,7 @@ interface RemoteFadeDocument {
   getElementById(id: string): RemoteFadeElement | null;
   createElement(): RemoteFadeElement;
 }
-// one of the owner's servers as remote-fade-unit.test.cts's board state names it: its
+// one of the person's servers as remote-fade-unit.test.cts's board state names it: its
 // name, whether its link is up, and whether it has been down long enough to fade
 interface RemoteFadeServer {
   name: string;

@@ -1,4 +1,4 @@
-// A project on one of the owner's servers, as the pages read it: faded only
+// A project on one of the person's servers, as the pages read it: faded only
 // once the board says its server's link has been down long enough (the board
 // keeps the 30 seconds, operator_link.FADE_AFTER), never for a project on this
 // Mac, and at once for a server the board no longer knows; its folder shown as

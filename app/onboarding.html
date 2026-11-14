@@ -658,8 +658,8 @@
   #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}
   #magicbox .mbbar::after{display:none}
   #magicbox .mbbody{overflow:hidden}
-  /* the one line that ties the box to its card, as the owner chose it in
-     m1497 (magicLine): the card's own edge colour, solid, 4/3 px, straight
+  /* the one line that ties the box to its card, as the person chose it
+     (magicLine): the card's own edge colour, solid, 4/3 px, straight
      across the gap at the middle of the box's height, from the card's right
      edge to the box's left edge, and no further. it lies beneath the card and
      the box (#mbline, before the card, under the box's z-index), and wears
@@ -1377,7 +1377,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
   BOX.photo.addEventListener("load", placeBox);
   addEventListener("resize", placeBox);
   // copied from index.html, where these live inline: the line from the card
-  // to its box, the one every box draws, as the owner chose it in m1497
+  // to its box, the one every box draws, as the person chose it
   // (views.html, view 5: one middle line). one level solid line across the
   // gap at exactly the middle of the box's height, from the card's right edge
   // to the box's left edge and no further, 4/3 wide, with flat ends, in the

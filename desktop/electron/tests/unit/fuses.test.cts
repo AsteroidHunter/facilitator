@@ -30,7 +30,7 @@ test("RunAsNode is off for every build, inspect on or off", () => {
 
 test("every flipFuses in the build script takes fuseConfig, and nothing else names RunAsNode", () => {
   const flips = SCRIPT.match(/flipFuses\([^\n;]*;/g) || [];
-  assert.ok(flips.length >= 3, "the test, release and owner builds each flip their fuses");
+  assert.ok(flips.length >= 3, "the test, release and personal builds each flip their fuses");
   for (const flip of flips) assert.match(flip, /^flipFuses\([A-Za-z_]+, fuseConfig\((true|false|[A-Z]+\.inspect)\)\);$/);
   const named = SCRIPT.split("\n").filter(line => line.includes("RunAsNode") && !line.includes("FUSE_NAMES"));
   assert.deepEqual(named.map(line => line.trim()), ["[FuseV1Options.RunAsNode]: false,"]);
