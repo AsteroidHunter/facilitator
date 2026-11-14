@@ -903,16 +903,26 @@ Endpoints:
                                before; a final is a finished phrase; n numbers
                                them in the order heard. A piece ahead of one
                                still on its way is held (two at most); a
-                               session with no audio for 5 s, or open 5 min 10
-                               s, is ended; 410 {kind: ended} for a session
-                               that is gone. The kinds: refused, no-credit,
+                               session open 5 min 10 s is ended; one with no
+                               audio for 5 s is ended as the end ends it
+                               (below) and its provider's last words are
+                               kept 30 s in memory; 410 {kind: ended} for a
+                               session that is gone, with {words}, the whole
+                               phrase to put in place of the faint words,
+                               when the board ended it for want of audio and
+                               its provider had words not yet handed out
+                               (answered to the next post on that session,
+                               piece or end, and to each after it until the
+                               30 s are up). The kinds: refused, no-credit,
                                unreachable, failed
   POST /speech/end?session=S&seq=N -> body = the last piece, or nothing: the
                                provider is told no more audio comes and its
                                last words are waited for, up to 3 s: {events,
-                               error, done: true}. Nothing heard is kept: the
-                               log lines say the provider, the card, how long,
-                               how many bytes and how the session ended
+                               error, done: true}; for a session the board
+                               ended for want of audio, the 410 above. Nothing
+                               heard is written down: the log lines say the
+                               provider, the card, how long, how many bytes
+                               and how the session ended
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
                                profile.json beside state.json, readable only by this account, and
@@ -15560,7 +15570,7 @@ async def _post_speech_audio(q: Query, body: bytes):
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
-    return _speech.audio(*piece, body)
+    return await _speech.audio(*piece, body)
 
 
 async def _post_speech_end(q: Query, body: bytes):
