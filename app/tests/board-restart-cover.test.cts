@@ -227,7 +227,8 @@ test("the board's reload waits for the caret, the narrow view and unsaved files,
 
 test("the board hands its reply box's listening to the cover and tries a waiting reload when the board is back on show", () => {
   const wire = between(BOARD, "const dictation = typeof Dictation === \"object\" && Dictation ? Dictation.wire({", "}) : null;");
-  assert.match(wire, /listens: on => restart\.listens\(on\),/);
+  // the cover is handed it, and so is the update's ready box, which waits for speech to text to end
+  assert.match(wire, /listens: on => \{ handsNote\(on\); restart\.listens\(on\); \},/);
   const host = between(BOARD, "window.macPhoneHost = view.createHost({", "window.macPhoneHost.request(phoneWanted);");
   assert.match(host, /changed\(\) \{ fitStage\(\); restart\.retry\(\); \}/);
   // the leave question and the reload read one test for unsaved file work

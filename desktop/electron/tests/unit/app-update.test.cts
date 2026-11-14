@@ -4,8 +4,10 @@
 // version compare; the updater pointed only at the release feed's own address, or in a
 // test run only at the loopback address the test names; Squirrel.Mac asked once per
 // version found, again after a failure only once a later look has run; each step told to
-// the board, again when the board forgot it; and nothing ever quits: update-downloaded is
-// told to the board and the app goes on
+// the board, again when the board forgot it; and nothing quits by itself: update-downloaded is
+// told to the board and the app goes on, and only install, which the person's Restart now
+// reaches (update-restart.test.cts), asks the updater to restart the app; the plan it follows
+// is read from the board's word on whether anything runs now
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -155,9 +157,36 @@ test("a newer version found by the board is downloaded by itself, each step told
   update.stop();
   assert.deepEqual(lines.map(l => l.event), ["check", "downloading", "downloaded"]);
   assert.ok(lines.every(l => l.kind === "update"));
-  // and no code of the app's calls it
-  for (const file of ["src/app-update.js", "src/main.js"])
-    assert.doesNotMatch(fs.readFileSync(path.join(PROJECT, file), "utf8"), /quitAndInstall\s*\(/, file);
+  // and no code of the app's calls it but Restart now's: one call, in the update's install, which only the
+  // person's press reaches (update-restart.js), and none in main.js
+  const calls = (file: string) => (fs.readFileSync(path.join(PROJECT, file), "utf8").match(/quitAndInstall\s*\(/g) || []).length;
+  assert.equal(calls("src/app-update.js"), 1);
+  assert.equal(calls("src/main.js"), 0);
+});
+
+test("Restart now's plan reads the board's own word on whether anything runs, and only install asks the updater to restart", async () => {
+  const updater = fakeUpdater();
+  const { board, fetcher } = fakeBoard();
+  board.answer = { app: true, feed: ARM, latest: "v0.5.0", checked: 100, download: null, quiet: false };
+  const { update, lines } = made({ updater, fetch: fetcher });
+  assert.deepEqual(await update.restartPlan(), { go: false, ask: false }, "nothing is downloaded yet");
+  update.start();
+  await settle();
+  updater.emit("update-available");
+  updater.emit("update-downloaded", {}, "", "v0.5.0", new Date(), ARM);
+  await settle();
+  board.headers.length = 0;
+  assert.deepEqual(await update.restartPlan(), { go: true, ask: true }, "something runs: Quit's question is asked");
+  assert.ok(board.headers.length === 1 && JSON.stringify(board.headers[0]) === JSON.stringify(KEY), "the plan was asked without the agent key");
+  board.answer = { ...board.answer, quiet: true };
+  assert.deepEqual(await update.restartPlan(), { go: true, ask: false }, "nothing runs");
+  board.answer = null;
+  assert.deepEqual(await update.restartPlan(), { go: true, ask: true }, "the board did not answer");
+  assert.ok(!updater.calls.includes("quitAndInstall"), "asking the plan restarted the app");
+  update.install();
+  assert.equal(updater.calls.filter(c => c === "quitAndInstall").length, 1);
+  assert.deepEqual(lines.at(-1), { kind: "update", event: "restart", version: "v0.5.0" });
+  update.stop();
 });
 
 test("a download that failed is tried again only once a later look has run, and the error is told and logged", async () => {

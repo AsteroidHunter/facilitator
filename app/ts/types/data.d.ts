@@ -169,6 +169,8 @@ interface UpdateReading {
   app?: boolean;
   ready?: string;
   failed?: string;
+  // with the ready line: nothing of any agent runs now (server.py, _agents_quiet)
+  quiet?: boolean;
 }
 
 // a quick note without its words (_quicknote_meta)

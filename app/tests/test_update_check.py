@@ -556,8 +556,10 @@ class AppLayout(Case):
         S._update_layout = (None, None)
         return S._update_app_feed()
 
-    def call(self, method, path, query="", port=None):
+    def call(self, method, path, query="", port=None, origin=False):
         head = {"host": f"127.0.0.1:{S.PORT}"}
+        if origin:
+            head["origin"] = f"http://127.0.0.1:{S.PORT}"
         scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(),
                  "http_version": "1.1", "scheme": "http", "client": ("127.0.0.1", 50000),
                  "server": ("127.0.0.1", port or S.PORT),
@@ -662,7 +664,8 @@ class AppLayout(Case):
         S._update_app = {"state": "downloading", "version": "v0.2.516"}
         self.assertIsNone(S._update_reading())
         S._update_app = {"state": "downloaded", "version": "v0.2.516"}
-        self.assertEqual(S._update_reading(), {"app": True, "ready": "v0.2.516", "version": "v0.2.513"})
+        with mock.patch.object(S, "_agents_quiet", lambda: True):
+            self.assertEqual(S._update_reading(), {"app": True, "ready": "v0.2.516", "quiet": True, "version": "v0.2.513"})
         S._update_app = {"state": "failed", "version": "v0.2.516"}
         self.assertEqual(S._update_reading(), {"app": True, "failed": "v0.2.516", "version": "v0.2.513"})
         self.wanted = False
@@ -737,6 +740,114 @@ class AppLayout(Case):
         self.assertEqual(self.call("POST", "/update/look", port=S.BRIDGE_PORT)[0], 404)
         import bridge_gate
         self.assertTrue({"/update/look", "/update/app"} <= bridge_gate.LOCAL_ONLY)
+
+    def downloaded(self):
+        S._update_fit = None
+        with S._update_lock:
+            S._update_write(checked=time.time(), latest="v0.2.516", failures=0, retry=None)
+        S._update_app = {"state": "downloaded", "version": "v0.2.516"}
+
+    def test_the_ready_line_says_whether_nothing_of_any_agent_runs_and_the_error_line_does_not(self):
+        self.downloaded()
+        with mock.patch.object(S, "_agents_quiet", lambda: False):
+            self.assertEqual(S._update_reading(), {"app": True, "ready": "v0.2.516", "quiet": False, "version": "v0.2.513"},
+                             "due, but agents work: the page must wait")
+        with mock.patch.object(S, "_agents_quiet", lambda: True):
+            self.assertEqual(S._update_reading(), {"app": True, "ready": "v0.2.516", "quiet": True, "version": "v0.2.513"},
+                             "hours later, with nothing running: the page may show it")
+        S._update_app = {"state": "failed", "version": "v0.2.516"}
+        with mock.patch.object(S, "_agents_quiet", lambda: self.fail("the error line waited for the agents")):
+            self.assertEqual(S._update_reading(), {"app": True, "failed": "v0.2.516", "version": "v0.2.513"})
+
+    def test_get_update_says_whether_nothing_runs_for_the_app_to_ask_before_it_restarts(self):
+        with mock.patch.object(S, "_agents_quiet", lambda: False):
+            self.assertIs(self.call("GET", "/update")[1]["quiet"], False)
+        with mock.patch.object(S, "_agents_quiet", lambda: True):
+            self.assertIs(self.call("GET", "/update")[1]["quiet"], True)
+        with mock.patch.object(S, "CLONE", self.dir / "user" / "facilitator"):
+            self.assertNotIn("quiet", self.call("GET", "/update")[1], "a cloned folder's answer is as it was")
+
+    def test_later_on_the_ready_line_is_due_again_24_hours_on_and_never_restarts_anything(self):
+        self.downloaded()
+        now = 5_000_000.0
+        with mock.patch.object(S.time, "time", lambda: now), mock.patch.object(S, "_agents_quiet", lambda: True):
+            status, answer = self.call("POST", "/update/later", origin=True)
+            self.assertEqual((status, answer["until"]), (200, now + S.UPDATE_DAY))
+            self.assertEqual(self.kept()["later"], now + S.UPDATE_DAY)
+            self.assertIsNone(S._update_reading())
+        with mock.patch.object(S.time, "time", lambda: now + S.UPDATE_DAY - 1), mock.patch.object(S, "_agents_quiet", lambda: True):
+            self.assertIsNone(S._update_reading(), "it came back before the day was out")
+        with mock.patch.object(S.time, "time", lambda: now + S.UPDATE_DAY + 1), mock.patch.object(S, "_agents_quiet", lambda: False):
+            self.assertEqual(S._update_reading()["quiet"], False, "due again, and again waiting for a quiet moment")
+        with mock.patch.object(S.time, "time", lambda: now + S.UPDATE_DAY + 1), mock.patch.object(S, "_agents_quiet", lambda: True):
+            self.assertEqual(S._update_reading()["ready"], "v0.2.516")
+        self.assertEqual(S._update_app, {"state": "downloaded", "version": "v0.2.516"}, "the download is kept")
+
+    def test_later_on_the_error_line_keeps_waiting_for_the_next_days_look_as_before(self):
+        S._update_fit = None
+        S._update_app = {"state": "failed", "version": "v0.2.516"}
+        with S._update_lock:
+            S._update_write(checked=time.time(), latest="v0.2.516", failures=0, retry=None)
+        now = 5_000_000.0
+        S._update_due = now + 20 * 3600
+        with mock.patch.object(S.time, "time", lambda: now):
+            self.assertEqual(self.call("POST", "/update/later", origin=True)[0], 200)
+            self.assertEqual(self.kept()["later"], now + 20 * 3600, "the next look, not a day from now")
+            self.assertIsNone(S._update_reading())
+
+
+class Quiet(Case):
+    """The board's word that nothing of any agent runs on this Mac: the operator's own test (the one
+    going off and a handoff's safe moment use), which it writes every few seconds, and the board's own claims."""
+
+    def setUp(self):
+        super().setUp()
+        self.file = self.dir / "quiet.json"
+        self.operator_up = True
+        self.more = [mock.patch.object(S, "OPERATOR_QUIET", self.file),
+                     mock.patch.object(S, "_operator_connected", lambda: self.operator_up),
+                     mock.patch.dict(S._state, {"busy": {}})]
+        for p in self.more:
+            p.start()
+
+    def tearDown(self):
+        for p in self.more:
+            p.stop()
+        super().tearDown()
+
+    def said(self, quiet, age=0.0):
+        self.file.write_text(json.dumps({"t": time.time() - age, "quiet": quiet, "pid": 1}))
+
+    def test_the_operators_word_decides_while_it_is_fresh(self):
+        self.said(True)
+        self.assertTrue(S._agents_quiet())
+        self.said(False)
+        self.assertFalse(S._agents_quiet())
+        self.said(True, age=S.QUIET_FRESH - 5)
+        self.assertTrue(S._agents_quiet())
+
+    def test_a_card_a_lane_holds_is_work_whatever_the_operator_last_said(self):
+        self.said(True)
+        S._state["busy"] = {"facilitator": "b7"}
+        self.assertFalse(S._agents_quiet())
+        S._state["busy"] = {"facilitator": None}
+        self.assertTrue(S._agents_quiet())
+
+    def test_a_word_gone_stale_from_an_operator_still_connected_is_never_a_quiet_moment(self):
+        self.said(True, age=S.QUIET_FRESH + 5)
+        self.assertFalse(S._agents_quiet())
+        self.file.unlink()
+        self.assertFalse(S._agents_quiet(), "an operator that says nothing is not known to be quiet")
+        self.file.write_text("not json")
+        self.assertFalse(S._agents_quiet())
+
+    def test_with_no_operator_connected_no_agent_runs(self):
+        self.operator_up = False
+        self.assertTrue(S._agents_quiet())
+        self.said(False, age=S.QUIET_FRESH + 5)
+        self.assertTrue(S._agents_quiet(), "an operator that ended left its last word behind")
+        self.said(False)
+        self.assertFalse(S._agents_quiet(), "a fresh word that says it works is believed")
 
 
 if __name__ == "__main__":

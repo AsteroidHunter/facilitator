@@ -42,6 +42,9 @@ interface Window {
   // to (index.html)
   macPhoneHost?: PhoneViewHost;
   macPhoneProject?: string | null;
+  // the Facilitator app's bridge into its board window (board-preload.js): Restart now, for the
+  // downloaded update's ready box, answers "restarting", "kept" or "none" (see updateView)
+  facilitatorApp?: { restartForUpdate(): Promise<string | null> };
   // the onboarding's answers, held until they are saved (onboarding.html)
   onboardingProfile?: { name: string | null; email: string | null; work: string | null; timeZone: string | null };
   // safari's own name for the audio context, before it had the standard one

@@ -16042,6 +16042,18 @@ def _post_startup_sound(q: Query, text: str):
 # the readings carry the line that it is ready, or that it could not be
 # downloaded, for the pop-up. POST /update/look, which `facilitator update`
 # calls, looks at once and clears Remind me later.
+#
+# The ready line is offered at a quiet moment. The reading that carries it says
+# whether nothing of any agent runs on this Mac (quiet, _agents_quiet): no card
+# a lane holds, and the Mac operator's own word, written to quiet.json every few
+# seconds, that none of its agents has a turn, subagent, command or request for
+# the person's OK going (the test going off and a handoff's safe moment use, in
+# app/agent_operator/lanes.py). The page shows the pop-up only while that is so
+# and the person has pressed no key and is not talking to speech to text for a
+# few seconds; while it is not, it waits and looks again with each reading. Later
+# on it keeps it down for 24 hours, then it is due again at the next quiet moment.
+# GET /update says the same word (quiet) to the app, which asks Quit's question
+# before Restart now when something runs. Nothing here restarts anything.
 UPDATE_MAIN = "https://raw.githubusercontent.com/AsteroidHunter/facilitator/main"
 # where main keeps index.html: in app/ since the program moved there, and at
 # the top before that, which is where main has it until the move is pushed
@@ -16070,6 +16082,8 @@ UPDATE_FEED = HERE / "release-feed.json"
 UPDATE_CHIPS = {"arm64": "arm64", "x86_64": "x64"}   # os.uname().machine to the update file's {arch}
 UPDATE_FEED_MAX = 64 * 1024        # bytes of the update file read before it is refused as too large
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
+OPERATOR_QUIET = DATA / "operator" / "quiet.json"   # the Mac operator's word that none of its agents runs
+QUIET_FRESH = 30.0                 # seconds the operator's word counts, written every few seconds
 # what the app says of its download: asked Squirrel.Mac, downloading, downloaded
 # (applied the next time the app starts), failed, or told there was nothing newer
 UPDATE_APP_STATES = ("checking", "downloading", "downloaded", "failed", "current")
@@ -16427,6 +16441,31 @@ def _get_app_hello(q: Query, _):
     return 200, {"version": _reading_version(), "api": APP_API, "title": title}
 
 
+def _operator_quiet() -> bool:
+    """The Mac operator's word that nothing of its agents runs (OPERATOR_QUIET),
+    believed while it is fresh. An operator that is connected and has said
+    nothing fresh, or that left no word, is not known to be quiet; one that is
+    not connected has no agent running, since its agents end with it."""
+    try:
+        said = json.loads(OPERATOR_QUIET.read_text())
+    except (OSError, ValueError):
+        said = None
+    when = said.get("t") if isinstance(said, dict) else None
+    if isinstance(when, (int, float)) and not isinstance(when, bool) and 0 <= time.time() - when <= QUIET_FRESH:
+        return said.get("quiet") is True
+    return not _operator_connected()
+
+
+def _agents_quiet() -> bool:
+    """Whether nothing of any agent runs on this Mac: no card is held by a lane
+    (an agent started by hand included), and the operator says none of its
+    agents has a turn, subagent, command or request for the person's OK going."""
+    with _lock:
+        if any(_state.get("busy", {}).values()):
+            return False
+    return _operator_quiet()
+
+
 def _update_reading() -> dict | None:
     """What /state says of the update: {running: true} while one runs, {offer,
     version} while a newer version waits for the person's yes, None otherwise:
@@ -16434,7 +16473,8 @@ def _update_reading() -> dict | None:
     put the offer off until the next day's look. In the downloaded app's board
     folder nothing is offered: {app: true, ready, version} once the app has
     downloaded a newer version, {app: true, failed, version} once it could not,
-    and None otherwise, put off the same way."""
+    and None otherwise, put off the same way. The ready line also says whether
+    nothing of any agent runs now (quiet), which the page waits for."""
     if _update_running():
         return {"running": True}
     if _update_fit is not None or not _update_wanted():
@@ -16450,6 +16490,8 @@ def _update_reading() -> dict | None:
             return None
         if isinstance(later, (int, float)) and time.time() < later:
             return None
+        if word == "ready":
+            return {"app": True, "ready": said["version"], "quiet": _agents_quiet(), "version": version}
         return {"app": True, word: said["version"], "version": version}
     if not _newer(kept.get("latest"), version):
         return None
@@ -16489,13 +16531,15 @@ def _update_app_reading() -> dict:
     (download, or null), and, while a newer version than the board's is known
     and the setting is on or a look asked for by hand found it, that version
     (latest) and when the look that found it ran (checked), so the app can try
-    again after a download that failed once a later look has run."""
+    again after a download that failed once a later look has run. It also says
+    whether nothing of any agent runs now (quiet), which the app asks before
+    Restart now."""
     feed = _update_app_feed()
     if not feed:
         return {}
     with _update_lock:
         kept = dict(_update_read())
-    out = {"app": True, "feed": feed, "download": dict(_update_app) if _update_app else None}
+    out = {"app": True, "feed": feed, "download": dict(_update_app) if _update_app else None, "quiet": _agents_quiet()}
     latest = kept.get("latest")
     if _newer(latest, _board_version()) and (_update_wanted() or latest == _update_asked):
         out.update(latest=latest, checked=kept.get("checked"))
@@ -16570,12 +16614,19 @@ def _post_update(q: Query, _):
 
 
 def _post_update_later(q: Query, _):
+    """Remind me later, and Later on the downloaded app's ready line, which keeps
+    that line down for 24 hours exactly; every other one keeps its offer or
+    error line down until the next day's look."""
     if not q.local:
         return 404, {"error": "not found"}
     if not q.same_origin:
         return 403, {"error": "origin refused"}
     with _update_lock:
-        until = _update_put_off()
+        if _update_app_feed() and (_update_app or {}).get("state") == "downloaded":
+            until = time.time() + UPDATE_DAY
+            _update_write(later=until)
+        else:
+            until = _update_put_off()
     _info("update", outcome="later")
     return 200, {"ok": True, "until": until}
 

@@ -9272,7 +9272,7 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
 // while a file in the panel has work not saved, which a reload would ask about
 // (fileNavUnsaved). A box holding the caret in a frame of the board's own (the
 // onboarding) holds it as one on the board does. While the update's progress, or
-// how it ended, is up (updateView), that is the one screen: the cover stays back
+// how it ended, or the downloaded app's ready or error box, is up (updateView), that is the one screen: the cover stays back
 // and the page leaves its reload to it (updateWatch). The mark it reloads for is
 // kept under a key of its own, since the narrow view's page shares this tab's
 const BOARD_RELOAD_MARK = "facilitator-board-reload";
@@ -9285,7 +9285,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
-  back: () => updates.mode() === "work" || updates.mode() === "told",
+  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note",
   reload: () => location.reload(),
 });
 
@@ -9365,7 +9365,7 @@ async function poll(timed = false){
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { crashNotices(clock.crashes); } catch (e) {
+    try { crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
@@ -9392,7 +9392,7 @@ async function poll(timed = false){
   }
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
   // card-logic.js), on its own try for the same reason
-  try { crashNotices(state.crashes); } catch (e) {
+  try { crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -10551,7 +10551,19 @@ function setEditMode(on: boolean){
 // (updateView in card-logic.js), put up by the board's readings: update.offer
 // while a newer version waits for a yes, update.running while an update runs,
 // started here or in another window. nothing goes up while the onboarding
-// covers the board
+// covers the board. in the Facilitator app, whose window has the app's bridge
+// (board-preload.js), the readings also put up the downloaded update's "Update
+// ready" box, with Restart now and Later, at a quiet moment: the board says nothing
+// of any agent runs, the person's hands have been still (below) and no other
+// screen of the page is up
+// the person's hands, for the downloaded app's ready box: when a key was last pressed,
+// any key in any box, and speech to text, which counts as pressing for as long as a
+// reply box listens and from the moment it lets go
+let handsAt = 0;
+document.addEventListener("keydown", () => { handsAt = Date.now(); }, true);
+function handsNote(on: boolean){
+  if (!on) handsAt = Date.now();
+}
 const updates = updateView(document.body, {
   ask: () => fetch("/update", { cache: "no-store", signal: AbortSignal.timeout(2000) })
     .then(r => (r.ok ? r.json() : null)).catch<null>(() => null),
@@ -10562,6 +10574,14 @@ const updates = updateView(document.body, {
     .catch<null>(() => null),
   later: () => fetch("/update/later", { method: "POST" }).catch(() => {}),
   reload: () => location.reload(),
+  // ms since the last key pressed or speech to text; 0 while a reply box listens
+  hands: () => (restart.listening() ? 0 : Date.now() - handsAt),
+  // the restart cover, a reload onto new files, or another pop-up of the page (the settings,
+  // a report, a crash notice) is up; the update's own veil is not another
+  covered: () => restart.root.classList.contains("on") || restart.reloading()
+    || !!document.querySelector(".qn-veil.open:not(.up-veil)"),
+  // Restart now is the app's: only its window has the bridge
+  ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });
 function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
@@ -10619,7 +10639,7 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
     }, SPEECH_NOTE_MS);
   },
   // the page reloading itself onto new files waits while a reply box listens
-  listens: on => restart.listens(on),
+  listens: on => { handsNote(on); restart.listens(on); },
 }) : null;
 function speechWatch(state: BoardReading){
   if (dictation) dictation.setOn(!!state.speech);

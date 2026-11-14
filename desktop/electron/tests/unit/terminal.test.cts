@@ -385,7 +385,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // and the pages' web fonts are plain files under app/fonts. app/release-feed.json is
   // data the release build and the board's update look read (the release files' names),
   // no route and no page; app/bridge_gate.py lists the board's local routes the phone's
-  // door turns away (the update's among them)
+  // door turns away (the update's among them); and the operator's two files that say, in
+  // quiet.json, whether nothing of its agents runs, which the board reads to pick the
+  // moment the downloaded update's pop-up comes up (agent_operator.py, lanes.py)
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -395,7 +397,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name.startsWith("app/tests/") ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name === "app/agent_operator/agent_operator.py" || name === "app/agent_operator/lanes.py" || name.startsWith("app/tests/") ||
       name.startsWith("app/ts/") || name.startsWith("app/fonts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");

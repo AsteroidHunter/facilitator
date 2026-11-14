@@ -4310,6 +4310,20 @@ class Lanes:
         with self._lock:
             return sorted(self._running)
 
+    def nothing_running(self):
+        """Whether nothing of any of this operator's agents runs, by the test going off and a handoff's safe moment
+        use (Orchestrator._nothing_running, only looking: no agent is held off from cards): no turn open, no
+        subagent, command or request for the person's OK, nothing handed over or owed. An agent being started or
+        brought back is about to work, so it counts as running; one that is ending runs nothing. The operator
+        writes this every few seconds (agent_operator.write_quiet) for the board, which uses it to pick the moment
+        a downloaded update's pop-up may come up."""
+        with self._lock:
+            mine = list(self._running.values())
+            starting = bool(self._loading or self._starting)
+        if starting:
+            return False
+        return all(o.stopping.is_set() or o._nothing_running(hold=False) for o in mine)
+
 
 def _control(text):
     return any(not c.isprintable() for c in text)

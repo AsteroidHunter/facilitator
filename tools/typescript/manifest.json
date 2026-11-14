@@ -377,6 +377,10 @@
       "output": "desktop/electron/src/tray.js"
     },
     {
+      "source": "desktop/electron/ts/update-restart.ts",
+      "output": "desktop/electron/src/update-restart.js"
+    },
+    {
       "source": "desktop/electron/ts/usable.ts",
       "output": "desktop/electron/src/usable.js"
     },

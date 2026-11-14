@@ -7,7 +7,10 @@
 // to the app, which opens the share menu with them (share.js). as in Chrome, share
 // needs a press it is answering, takes one share at a time, and gives no answer
 // until the menu is put away. it also draws the terminal's glass under the panel
-// (below)
+// (below), and gives the page the one call of the downloaded update's "Update ready"
+// pop-up: facilitatorApp.restartForUpdate(), Restart now, which the app answers only
+// for the board's own page (update-restart.js) and which tells the page that the app
+// is the Facilitator app
 const { contextBridge, ipcRenderer }: typeof import("electron/renderer") = require("electron");
 
 // the terminal's glass (terminal-panel.js). the terminal is a page of its own on a
@@ -53,6 +56,9 @@ function terminalGlass(at: TerminalGlass | null) {
     piece.style.opacity = String(at.opacity);
   }
 }
+contextBridge.exposeInMainWorld("facilitatorApp", {
+  restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
+});
 ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
   if (document.documentElement) terminalGlass(at);
 });

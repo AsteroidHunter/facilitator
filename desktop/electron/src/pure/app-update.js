@@ -91,4 +91,13 @@ function reportDue(answer, state) {
   return !said || typeof said !== "object" || said.state !== state.state || said.version !== state.version;
 }
 
-module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue };
+// what Restart now does, given the board's answer to GET /update and where the updater stands: go
+// only with a downloaded update; ask (leave Quit's own question to the quit that follows) unless the
+// board says, for the app's own board, that nothing of any agent runs now. An answer that says
+// nothing, or none, is not read as a quiet moment
+function restartPlan(answer, state) {
+  if (state.state !== "downloaded") return { go: false, ask: false };
+  return { go: true, ask: !(answer && answer.app === true && answer.quiet === true) };
+}
+
+module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, restartPlan };

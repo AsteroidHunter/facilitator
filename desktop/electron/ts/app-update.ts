@@ -8,11 +8,13 @@
 // that it is signed as the running app is (its designated requirement, so the same app
 // ID and the same team). each step is told to the board (POST /update/app), which shows
 // the pop-up's ready line or error line and answers facilitator update. nothing here ever
-// quits the app or calls quitAndInstall: a downloaded update is applied the next time the
-// person quits and opens Facilitator, so an agent's turn is never cut short by an update.
+// quits the app on its own: a downloaded update is applied the next time the person
+// quits and opens Facilitator, so an agent's turn is never cut short by an update. only
+// the person's Restart now on the "Update ready" pop-up asks the updater to restart the
+// app (restartPlan, install), after the quit it starts is done (update-restart.js).
 // the updater is pointed only at the release feed's own address for this chip, and in a
 // test run only at a loopback address the test names (pure/app-update.js, feedToUse)
-const { nextStep, reportDue, feedToUse }: import("./pure/app-update").Api = require("./pure/app-update");
+const { nextStep, reportDue, feedToUse, restartPlan }: import("./pure/app-update").Api = require("./pure/app-update");
 
 const POLL_MS = 60 * 1000;
 const ASK_MS = 3000;     // one request to the board
@@ -106,6 +108,30 @@ class AppUpdate {
       return;
     }
     this.report().catch(() => {});
+  }
+
+  // Restart now: whether to go ahead (an update is downloaded) and whether Quit's agents question must
+  // be asked first, from the board's own word on whether anything of any agent runs now
+  async restartPlan() {
+    const origin = this.origin();
+    let answer: UncheckedJson | null = null;
+    if (origin) {
+      try {
+        const got = await this.fetch(origin + "/update", { headers: this.headers(), signal: AbortSignal.timeout(ASK_MS) });
+        answer = got.ok ? await got.json() as UncheckedJson : null;
+      } catch (e) {
+        answer = null;
+      }
+    }
+    return restartPlan(answer, this.state);
+  }
+
+  // the updater restarts the app onto the version it downloaded: the caller has quit everything
+  // (the quit's questions answered, the board and agents ended) and calls this in place of the
+  // last app.quit(), which the updater makes itself once its windows are closed
+  install() {
+    this.log({ kind: "update", event: "restart", version: this.state.version });
+    this.updater.quitAndInstall();
   }
 
   // where the updater stands, told to the board

@@ -54,7 +54,7 @@ function fakeDocument() {
 
 // card-logic.js with that document, a clock turned by hand and the view's
 // four calls answered by the test
-function harness(): UpdateViewHarness {
+function harness(inApp = true): UpdateViewHarness {
   const document = fakeDocument();
   const timers: UpdateViewTimer[] = [];
   let now = 1000;
@@ -70,14 +70,20 @@ function harness(): UpdateViewHarness {
   } satisfies UpdateViewSandbox);
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const host = document.createElement("body");
-  const calls = { ask: 0, start: 0, later: 0, reload: 0 };
+  const calls = { ask: 0, start: 0, later: 0, reload: 0, restart: 0 };
   const answers: unknown[] = [];
+  // the person's hands and the page's other screens, the test's own: ms since a key or speech to text
+  // (0 while one talks), whether the restart cover or another pop-up is up, and what the app answers to Restart now
+  const page = { hands: 60000, covered: false, restart: "restarting" as string | null };
   let startWith: ((answer: unknown) => void) | null = null;
   const view = vm.runInContext("updateView", context)(host, {
     ask: async () => { calls.ask++; return answers.length ? answers.shift() : null; },
     start: () => { calls.start++; return new Promise(done => { startWith = done; }); },
     later: () => { calls.later++; },
     reload: () => { calls.reload++; },
+    hands: () => page.hands,
+    covered: () => page.covered,
+    ...(inApp ? { restart: async () => { calls.restart++; return page.restart; } } : {}),
   });
   const veil = host.kids[0];
   const [box, work] = veil.kids;
@@ -86,7 +92,7 @@ function harness(): UpdateViewHarness {
   const words = work.kids[0].kids[1];
   const settle = () => new Promise(done => setImmediate(done));
   return {
-    context, document, view, calls, answers, veil, box, work, title, line, code, later, yes, words,
+    context, document, view, calls, answers, page, veil, box, work, title, line, code, later, yes, words,
     answerStart: async answer => { startWith!(answer); await settle(); },
     // the clock on by ms, running every timer that falls due, each one settled
     async pass(ms) {
@@ -291,34 +297,174 @@ test("on the downloaded app's board nothing is offered, and a clone's offer and 
   assert.equal(h.calls.start, 1, "a clone's Yes did not start the update");
 });
 
-test("the downloaded app's ready line, once, with one button that puts it away until the next day's look", () => {
+const READY = (extra: object = {}) => ({ app: true, ready: "v0.5.0", quiet: true, version: "v0.4.102", ...extra });
+
+test("the downloaded app's ready line comes up in its approved words, with Restart now and Later", () => {
   const h = harness();
-  const ready = { app: true, ready: "v0.5.0", version: "v0.4.102" };
-  h.view.see(ready, true);
+  h.view.see(READY(), true);
   assert.equal(h.view.mode(), "shut", "it went up over the onboarding");
-  h.view.see(ready, false);
+  h.view.see(READY(), false);
   assert.equal(h.view.mode(), "note");
   assert.ok(h.veil.classList.contains("open"));
   assert.equal(h.veil.classList.contains("frost"), false);
   assert.equal(h.title.textContent, "Update ready");
-  assert.equal(h.line.textContent, "v0.5.0 is downloaded. It is used the next time you quit and open Facilitator.");
-  assert.equal(h.yes.textContent, "OK");
-  assert.equal(h.later.hidden, true, "a second button");
+  assert.equal(h.line.textContent, "v0.5.0 is downloaded. Restart Facilitator to start using it.");
+  assert.equal(h.yes.textContent, "Restart now");
+  assert.equal(h.later.textContent, "Later");
+  assert.equal(h.later.hidden, false, "no Later beside it");
   assert.equal(h.code.hidden, true);
-  assert.equal(h.document.activeElement, h.box);
-  h.yes.click();
-  assert.equal(h.view.mode(), "shut");
-  assert.equal(h.calls.later, 1, "the board was not told to keep it down");
-  assert.equal(h.calls.start, 0, "an update was started");
-  assert.equal(h.calls.reload, 0, "the page reloaded");
-  h.view.see(ready, false);
-  assert.equal(h.view.mode(), "shut", "the same line came back on the next reading");
-  // Escape puts it away too
-  h.view.see({ app: true, ready: "v0.5.1", version: "v0.4.102" }, false);
+  assert.equal(h.document.activeElement, h.box, "a button holds the focus, so a stray Enter would restart the app");
+  assert.ok(h.yes.classList.contains("qn-glass"), "Restart now is not the glass pill");
+  assert.equal(h.calls.restart, 0);
+});
+
+test("the ready line waits for a quiet moment: agents busy at the due time, quiet hours later", async () => {
+  const h = harness();
+  // due at 9, the board says an agent works
+  h.view.see(READY({ quiet: false }), false);
+  assert.equal(h.view.mode(), "shut", "it came up while agents worked");
+  // each reading says the same for hours; the pop-up never comes
+  for (let i = 0; i < 6; i++) {
+    await h.pass(60 * 60 * 1000);
+    h.view.see(READY({ quiet: false }), false);
+    assert.equal(h.view.mode(), "shut");
+  }
+  // 3 PM: nothing runs now, and the pop-up comes up with that reading
+  h.view.see(READY({ quiet: true }), false);
+  assert.equal(h.view.mode(), "note", "it did not come up at the first quiet moment");
+});
+
+test("a quiet moment that comes between two readings is found by the page's own look", async () => {
+  const h = harness();
+  h.view.see(READY(), false);
   assert.equal(h.view.mode(), "note");
+  const g = harness();
+  g.page.hands = 0;
+  g.view.see(READY(), false);
+  g.page.hands = 60000;   // nothing else says anything: the page looks again by itself
+  await g.pass(1000);
+  assert.equal(g.view.mode(), "note");
+});
+
+test("never while keys or speech to text are active: the person must have been still for 5 seconds", async () => {
+  const h = harness();
+  h.page.hands = 1200;   // a key pressed a moment ago
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "shut", "it came up over typing");
+  h.page.hands = 4999;
+  await h.pass(1000);
+  assert.equal(h.view.mode(), "shut", "it came up one millisecond early");
+  h.page.hands = 0;      // talking into a reply box: hands is 0 for as long as it listens
+  await h.pass(3000);
+  assert.equal(h.view.mode(), "shut", "it came up over speech to text");
+  h.page.hands = 5000;
+  await h.pass(1000);
+  assert.equal(h.view.mode(), "note", "it did not come up once the hands were still");
+  assert.equal(h.calls.restart + h.calls.later + h.calls.start, 0, "something was done for the person");
+});
+
+test("once up it stays up: a reading that says something runs now, or keys pressed, do not take it away", async () => {
+  const h = harness();
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "note");
+  h.page.hands = 0;
+  h.view.see(READY({ quiet: false }), false);
+  await h.pass(5000);
+  assert.equal(h.view.mode(), "note");
+  assert.equal(h.title.textContent, "Update ready");
+  h.view.see(null, false);
+  assert.equal(h.view.mode(), "note", "a reading with nothing in it closed it");
+});
+
+test("Later puts it away, tells the board, restarts nothing, and the board's next day brings it back", async () => {
+  const h = harness();
+  h.view.see(READY(), false);
+  h.later.click();
+  assert.equal(h.view.mode(), "shut");
+  assert.equal(h.veil.classList.contains("open"), false);
+  assert.equal(h.calls.later, 1, "the board was not told to keep it down");
+  assert.equal(h.calls.restart + h.calls.start + h.calls.reload, 0, "Later restarted, updated or reloaded");
+  // a reading made before the board took the Later in does not bring it back
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "shut", "the same line came back on a reading still on its way");
+  await h.pass(3000);
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "shut");
+  // the board keeps it down for 24 hours, so no reading carries it; then readings carry it again
+  await h.pass(24 * 60 * 60 * 1000);
+  h.view.see(READY({ quiet: false }), false);
+  assert.equal(h.view.mode(), "shut", "due again, but agents work");
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "note", "it never came back");
+  assert.equal(h.line.textContent, "v0.5.0 is downloaded. Restart Facilitator to start using it.");
+  // Escape is Later too
   h.veil.on.keydown({ key: "Escape", stopPropagation() {}, preventDefault() {} });
   assert.equal(h.view.mode(), "shut");
   assert.equal(h.calls.later, 2);
+});
+
+test("Restart now hands the restart to the app, which asks first when something runs; the box stays until it goes", async () => {
+  const h = harness();
+  h.view.see(READY(), false);
+  h.yes.click();
+  await h.settle();
+  assert.equal(h.calls.restart, 1);
+  assert.equal(h.calls.later + h.calls.start + h.calls.reload, 0);
+  assert.equal(h.view.mode(), "note", "the box went before the app restarted");
+  // the app asked Quit's question, and the answer was Cancel: nothing ended, the box is as it was
+  h.page.restart = "kept";
+  h.yes.click();
+  await h.settle();
+  assert.equal(h.calls.restart, 2, "Restart now was not answered again after a Cancel");
+  assert.equal(h.view.mode(), "note");
+  // the app holds no download after all: the box goes and the board is told, as Later does
+  h.page.restart = "none";
+  h.yes.click();
+  await h.settle();
+  assert.equal(h.view.mode(), "shut");
+  assert.equal(h.calls.later, 1);
+});
+
+test("a second press while the app is asking is not a second restart", async () => {
+  const h = harness();
+  h.view.see(READY(), false);
+  h.yes.click();
+  h.yes.click();
+  await h.settle();
+  assert.equal(h.calls.restart, 1);
+});
+
+test("never stacked: not over the restart cover or another pop-up, and not while another screen of the update is up", async () => {
+  const h = harness();
+  h.page.covered = true;
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "shut", "it came up over the restart cover or another pop-up");
+  await h.pass(5000);
+  assert.equal(h.view.mode(), "shut");
+  h.page.covered = false;
+  await h.pass(1000);
+  assert.equal(h.view.mode(), "note", "it did not come up once the other screen had gone");
+  // one box at a time: a clone's offer or the error line meanwhile builds nothing over it
+  h.view.see({ offer: "v0.5.1", version: "v0.4.102" }, false);
+  h.view.see({ app: true, failed: "v0.5.1", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "note");
+  assert.equal(h.title.textContent, "Update ready");
+  // a window that only watches an update that runs shows the progress, never the ready line
+  const g = harness();
+  g.answers.push(RUN("E0", "setting-up"));
+  g.view.see({ running: true, app: true, ready: "v0.5.0", quiet: true }, false);
+  assert.equal(g.view.mode(), "work");
+});
+
+test("outside the app a board page has nothing to restart with, so the ready line is not shown", async () => {
+  const h = harness(false);
+  h.view.see(READY(), false);
+  assert.equal(h.view.mode(), "shut");
+  await h.pass(5000);
+  assert.equal(h.view.mode(), "shut");
+  // the error line is shown anywhere, as it was
+  h.view.see({ app: true, failed: "v0.5.0", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "note");
 });
 
 test("the downloaded app's error line, with the refusal's title and Close", () => {
@@ -333,9 +479,21 @@ test("the downloaded app's error line, with the refusal's title and Close", () =
   assert.equal(h.view.mode(), "shut");
   assert.equal(h.calls.later, 1);
   assert.equal(h.calls.start, 0);
-  // once downloaded after all, the ready line still says so
-  h.view.see({ app: true, ready: "v0.5.0", version: "v0.4.102" }, false);
+  // once downloaded after all, the ready line still says so, with Restart now and Later
+  h.view.see(READY(), false);
   assert.equal(h.title.textContent, "Update ready");
+  assert.equal(h.later.hidden, false);
+  assert.equal(h.yes.textContent, "Restart now");
+});
+
+test("the update that did not come back says to quit and reopen where the app shows it, and keeps the command elsewhere", () => {
+  const { context } = harness();
+  const next = (app: boolean) => plain(vm.runInContext("updateNext", context)("E0", null, 90000, app));
+  assert.deepEqual(next(true), { do: "fail", message: "The board did not come back after the update. Quit and reopen Facilitator." });
+  assert.deepEqual(next(false), { do: "fail", message: "The board did not come back after the update. Start it with: facilitator run" });
+  assert.deepEqual(plain(vm.runInContext("updateNext", context)("E0", null, 90000)),
+    { do: "fail", message: "The board did not come back after the update. Start it with: facilitator run" },
+    "the line a terminal-only route shows changed");
 });
 
 test("the phone reloads onto a new version, once, and not while a box holds the caret", () => {

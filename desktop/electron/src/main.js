@@ -99,11 +99,13 @@ function run() {
   const { refusalWords } = require("./pure/refusal");
   const { keyHeaders, readState } = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS } = require("./window-pass");
+  const { UpdateRestart } = require("./update-restart");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
   const SHOW_AFTER_MS = 1000;
   const STATE_ASK_MS = 1500;        // the agents question's read of /state; a board that is slower asks nothing
+  const RESTART_WAIT_MS = 10000;    // how long the updater has to restart the app after Restart now's quit is done
   // the activate macOS may send as it opens the app at login is not a person's
   // click, so the window it would show stays closed this long after launch
   const LOGIN_ACTIVATE_MS = 3000;
@@ -168,6 +170,7 @@ function run() {
   let guard = null;
   let agentHost = null;   // runs the board's agents (agent-host.js)
   let appUpdate = null;   // a release build's own update (app-update.js)
+  let updateRestart = null;   // the person's Restart now on the "Update ready" pop-up (update-restart.js)
   let windowPass = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
   let lockRetries = 0;              // new passes tried since the board last loaded
@@ -514,7 +517,8 @@ function run() {
 
   // a release build's own update (app-update.js; the start steps' updates), once its board
   // is first ready: it asks the board what its look found and has electron's updater
-  // download a newer version, applied the next time the app opens; it never quits the app.
+  // download a newer version, applied the next time the app opens; it never quits the app
+  // by itself (only the person's Restart now does, update-restart.js).
   // a test run starts it only when FACILITATOR_APP_UPDATE_FEED names a loopback address
   // for the updater
   function startAppUpdate() {
@@ -619,6 +623,19 @@ function run() {
     agentsConfirmed = false;
     quitStart = "menu";
     log({ kind: "quit", stage: "kept", why });
+    if (updateRestart) updateRestart.kept();   // a Restart now that was taken back: the pop-up stays, answered "kept"
+  }
+
+  // the quit is done: when the person pressed Restart now it is the updater that restarts the app onto
+  // the version it downloaded (it closes the windows and quits by itself), else the app quits as any quit
+  // the updater says nothing when it has no update to restart onto, so the app quits by itself if it
+  // is still here RESTART_WAIT_MS after it was asked; the downloaded update is then applied as the app exits
+  function finishQuit() {
+    if (updateRestart && updateRestart.finish()) {
+      setTimeout(() => { log({ kind: "update", event: "restart-stalled", level: "error" }); app.quit(); }, RESTART_WAIT_MS);
+      return;
+    }
+    app.quit();
   }
 
   // "Quit Facilitator?" while an agent listens on a project or holds a card of it:
@@ -713,11 +730,11 @@ function run() {
       }
       quitState = "done";
       if (boardWindow) boardWindow.allowClose = true;
-      app.quit();
+      finishQuit();
     }, () => {
       quitState = "done";
       if (boardWindow) boardWindow.allowClose = true;
-      app.quit();
+      finishQuit();
     });
   });
 
@@ -930,6 +947,18 @@ function run() {
     // run never pops it up
     share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
                            show: !testRun });
+    // the downloaded update's "Update ready" pop-up asks the app to restart (board/board-preload.js): the
+    // quit it starts asks Quit's agents question only when something runs now (update-restart.js), and
+    // the updater restarts the app onto the new version once the quit is done (finishQuit)
+    updateRestart = new UpdateRestart({
+      update: () => appUpdate,
+      running: () => quitState === "running" && !quitAsking,
+      startQuit: skipAgents => { quitStart = "menu"; agentsConfirmed = skipAgents; app.quit(); },
+      log,
+    });
+    const { ipcMain } = require("electron");
+    ipcMain.handle("facilitator-update-restart", event =>
+      (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
     terminal = new TerminalPanel(w, {
       origin: () => origin || "http://127.0.0.1:0",
       keyHeaders: () => keyHeaders(config.folder),

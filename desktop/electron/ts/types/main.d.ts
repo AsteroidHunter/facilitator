@@ -349,10 +349,12 @@ interface AppUpdateOptions {
   everyMs?: number;
   fetch?: typeof fetch;
 }
-// what of electron's autoUpdater the update uses: never quitAndInstall
+// what of electron's autoUpdater the update uses: quitAndInstall only for the person's Restart now
+// (update-restart.js)
 interface UpdaterLike {
   setFeedURL(options: { url: string; serverType: "json" }): void;
   checkForUpdates(): void;
+  quitAndInstall(): void;
   on(event: "checking-for-update", listener: () => void): unknown;
   on(event: "update-available", listener: () => void): unknown;
   on(event: "update-not-available", listener: () => void): unknown;
@@ -373,3 +375,17 @@ interface AppReportsOptions {
   newId?: () => string;
 }
 type ReportSent = { ok: true; report: ReportProperties } | { ok: false; error: string; report: ReportProperties };
+
+// what Restart now is given (update-restart.js): the app's update now, whether the app runs as
+// usual, how its own Quit is started (with its agents question skipped or not), and the log. the
+// update's part: the plan Restart now follows, and the updater's restart
+interface UpdateRestartUpdate {
+  restartPlan(): Promise<{ go: boolean; ask: boolean }>;
+  install(): void;
+}
+interface UpdateRestartOptions {
+  update: () => UpdateRestartUpdate | null;
+  running: () => boolean;
+  startQuit: (skipAgents: boolean) => void;
+  log: Logger;
+}

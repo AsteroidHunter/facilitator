@@ -10898,13 +10898,14 @@ function replyReportRow(el, b, text){
   el.reply.appendChild(row);
 }
 // the agents that stopped unexpectedly (crashes, on every reading, oldest first): the oldest
-// the page has not shown opens as a notice, the moment it comes; OK on it, here or on the other screen,
+// the page has not shown opens as a notice, the moment it comes (wait: not while another pop-up is up); OK on it, here or on the other screen,
 // takes it off both (POST /crash/seen). one taken off elsewhere closes here
 const crashShown = new Set();
-function crashNotices(list){
+function crashNotices(list, wait = false){
   const live = new Set((list || []).map(c => c.id));
   if (reportSheet && reportSheet.id.startsWith("crash:") && !live.has(Number(reportSheet.id.slice(6)))) reportSheet.close();
-  if (reportSheet) return;
+  // one pop-up at a time: while the update's ready box is up the notice waits for the next reading
+  if (reportSheet || wait) return;
   const next = (list || []).find(c => !crashShown.has(c.id));
   if (!next) return;
   crashShown.add(next.id);
@@ -12122,21 +12123,37 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // line, on a line of its own, as code. another window whose readings say an
 // update is running shows the same progress and reloads the same way. on the
 // downloaded app's board (update.app) nothing is offered: the app downloads the
-// new version by itself, and the same box says once it is ready, to be used the
-// next time Facilitator opens, or that it could not be downloaded, each with one
-// button that puts the box away until the board's next day's look (POST
-// /update/later), as Remind me later does
+// new version by itself, and the same box says once it is ready, with Restart
+// now and Later, or that it could not be downloaded, with Close. The ready box
+// comes up only at a quiet moment: the board's reading says nothing of any agent
+// runs (update.quiet), the person has pressed no key and is not talking to speech
+// to text for UPDATE_HANDS_MS (opts.hands), and neither the restart cover nor
+// another pop-up is up (opts.covered); until then the page waits and looks again
+// every UPDATE_LOOK_MS, and it never comes up outside the Facilitator app, which
+// alone can restart (opts.restart). Once up it stays up whatever the readings say
+// next. Later puts it away and tells the board (POST /update/later), which keeps
+// it down for 24 hours; the page forgets it after UPDATE_SETTLE_MS, so the board's
+// word decides when it is due again, and it is again at the next quiet moment.
+// Restart now hands the restart to the app, which asks Quit's own question first
+// when something runs and restarts onto the new version; the box goes only when
+// the app does, and stays if the answer was Cancel. The error box has Close alone,
+// which keeps it down until the board's next day's look, as Remind me later does
 const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
 const UPDATE_FILL = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
 const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
+const UPDATE_HANDS_MS = 5000;    // no key pressed and no speech to text for this long: the person's hands are still
+const UPDATE_LOOK_MS = 1000;     // a ready box that is due but not at a quiet moment is looked at again this often
+const UPDATE_SETTLE_MS = 5000;   // after Later, readings made before the board took it in are not read as it coming back
+// the terminal-only route's line, which names the command
 const UPDATE_LOST = "The board did not come back after the update. Start it with: facilitator run";
-// DRAFT-WORDS: the downloaded app's ready box (title, line, button) and its
-// error box (its title and button are the refusal's)
-const UPDATE_READY = { title: "Update ready", button: "OK",
-                       line: (v) => v + " is downloaded. It is used the next time you quit and open Facilitator." };
+// DRAFT-WORDS: the same line where the Facilitator app shows it, which names no terminal command
+const UPDATE_LOST_APP = "The board did not come back after the update. Quit and reopen Facilitator.";
+// the downloaded app's ready box and its error box, in their approved words
+const UPDATE_READY = { title: "Update ready", button: "Restart now",
+                       line: (v) => v + " is downloaded. Restart Facilitator to start using it." };
 const UPDATE_FAILED = { title: "The update stopped", button: "Close",
                         line: (v) => v + " could not be downloaded. Facilitator will try again tomorrow." };
 
@@ -12145,10 +12162,11 @@ const UPDATE_FAILED = { title: "The update stopped", button: "Close",
 // window that learned of the update from a reading), answer is null when
 // nothing answered, quietMs how long nothing has. the answer is one of:
 // {do: "reload"}, {do: "fail", message, command?}, {do: "stage", stage, epoch} (epoch: the
-// run to wait on from now), or {do: "wait", stage} while the board is down
-function updateNext(epoch, answer, quietMs){
+// run to wait on from now), or {do: "wait", stage} while the board is down. inApp: the
+// Facilitator app shows it, so the line that the board did not come back names no command
+function updateNext(epoch, answer, quietMs, inApp = false){
   if (!answer || typeof answer !== "object" || typeof answer.epoch !== "string"){
-    if (quietMs >= UPDATE_QUIET_MS) return { do: "fail", message: UPDATE_LOST };
+    if (quietMs >= UPDATE_QUIET_MS) return { do: "fail", message: inApp ? UPDATE_LOST_APP : UPDATE_LOST };
     // nothing answers while the board restarts, or is stopped to rebuild its
     // Python: either way the next answer comes from the board starting again
     return { do: "wait", stage: "restarting" };
@@ -12172,10 +12190,11 @@ function updateNext(epoch, answer, quietMs){
 // the pop-up and the progress view, built once into host. opts: ask() for one
 // answer to GET /update (null when nothing answered), start() for POST /update
 // ({ok, epoch} or {ok: false, error}), later() for POST /update/later and
-// reload(). see(update, held) is handed each reading's update and whether
-// something else covers the board (the onboarding): it puts the pop-up up for
-// an offer this page has not put away, or the progress view for an update that
-// runs, and does nothing while either is up
+// reload(); and, for the downloaded app's ready box, hands(), covered() and
+// restart() (UpdateViewOptions). see(update, held) is handed each reading's update
+// and whether something else covers the board (the onboarding): it puts the pop-up
+// up for an offer this page has not put away, or the progress view for an update
+// that runs, and does nothing while either is up
 function updateView(host, opts){
   const veil = h("div", "qn-veil sp-veil up-veil");
   veil.setAttribute("aria-hidden", "true");
@@ -12220,6 +12239,11 @@ function updateView(host, opts){
   // note (the downloaded app's ready or error box)
   let mode = "shut", noted = "", offer = null, epoch = null, heard = 0, timer = 0, spinner = 0, turn = 0, back = null;
   const putAway = new Set();   // the offers this page was told no more about
+  // the downloaded app's box that is due, from the last reading, and the timer that looks again; the ready
+  // box (ready) waits for a quiet moment. laterAt: when Later was last pressed, restarting: Restart now
+  // is with the app, which may be asking Quit's question
+  let due = null;
+  let looking = 0, laterAt = -Infinity, restarting = false;
   function show(){
     back = document.activeElement;
     veil.classList.add("open");
@@ -12243,6 +12267,7 @@ function updateView(host, opts){
     line.textContent = update.offer + " is ready. You have " + (update.version || "an older version") + ".";
     code.hidden = true;
     later.hidden = false;
+    later.textContent = "Remind me later";
     yes.textContent = "Yes";
     show();
   }
@@ -12269,9 +12294,26 @@ function updateView(host, opts){
     title.textContent = words.title;
     line.textContent = words.line(version);
     code.hidden = true;
-    later.hidden = true;
+    later.hidden = words !== UPDATE_READY;   // the ready box has Later beside Restart now
+    later.textContent = "Later";
     yes.textContent = words.button;
     show();
+  }
+  // the due box comes up when nothing keeps it: no onboarding (see), no cover or other pop-up,
+  // and for the ready box a quiet moment, nothing of any agent running and the hands still for
+  // UPDATE_HANDS_MS. when something does, it is looked at again every UPDATE_LOOK_MS
+  function consider(){
+    clearTimeout(looking);
+    looking = 0;
+    if (mode !== "shut" || !due) return;
+    const calm = !due.ready || (due.quiet && (!opts.hands || opts.hands() >= UPDATE_HANDS_MS));
+    if (calm && !(opts.covered && opts.covered())){
+      const shown = due;
+      due = null;
+      note(shown.words, shown.version, shown.key);
+      return;
+    }
+    looking = setTimeout(consider, UPDATE_LOOK_MS);
   }
   function stage(name){
     words.textContent = UPDATE_WORDS[name];
@@ -12298,7 +12340,7 @@ function updateView(host, opts){
     const answer = await opts.ask();
     if (mode !== "work" || mine !== turn) return;
     if (answer && typeof answer.epoch === "string") heard = Date.now();
-    const next = updateNext(epoch, answer, Date.now() - heard);
+    const next = updateNext(epoch, answer, Date.now() - heard, !!opts.restart);
     if (next.do === "reload"){
       // the last stretch of the bar, then the new page
       fill.style.transform = "scaleX(1)";
@@ -12315,6 +12357,18 @@ function updateView(host, opts){
   // before the update started is read as one about it
   yes.addEventListener("click", async () => {
     if (mode === "told"){ shut(); return; }
+    if (mode === "note" && noted.startsWith("ready ")){
+      // Restart now: the app asks Quit's own question first when something runs, and goes
+      // when it is answered Quit; this box stays until it does, and after a Cancel
+      if (restarting || !opts.restart) return;
+      restarting = true;
+      let answer = null;
+      try { answer = await opts.restart() || null; } catch (e) { answer = null; }
+      restarting = false;
+      if (mode !== "note") return;
+      if (answer === "none") later.click();
+      return;
+    }
     if (mode === "note"){
       putAway.add(noted);
       opts.later();
@@ -12334,6 +12388,14 @@ function updateView(host, opts){
     watch();
   });
   later.addEventListener("click", () => {
+    if (mode === "note" && noted.startsWith("ready ")){
+      // the board keeps the ready box down for 24 hours; readings made before it took that in are
+      // not read as the box coming back, and after that the board's word alone decides
+      laterAt = Date.now();
+      opts.later();
+      shut();
+      return;
+    }
     if (mode !== "ask") return;
     putAway.add(offer);
     opts.later();
@@ -12345,7 +12407,7 @@ function updateView(host, opts){
     e.stopPropagation();
     if (e.key !== "Escape" || imeKey(e)) return;
     e.preventDefault();
-    if (mode === "ask") later.click();
+    if (mode === "ask" || (mode === "note" && !later.hidden)) later.click();
     else if (mode === "told" || mode === "note") yes.click();
   });
   // and focus cannot wander onto the board behind it
@@ -12355,13 +12417,16 @@ function updateView(host, opts){
   });
   return {
     see(update, held){
-      if (mode !== "shut" || held || !update || typeof update !== "object") return;
+      if (mode !== "shut") return;
+      due = null;   // worked out afresh from each reading
+      if (held || !update || typeof update !== "object"){ clearTimeout(looking); looking = 0; return; }
       if (update.running){ startWork(); watch(); return; }
       if (update.app){
-        if (typeof update.ready === "string" && !putAway.has("ready " + update.ready))
-          note(UPDATE_READY, update.ready, "ready " + update.ready);
+        if (typeof update.ready === "string" && opts.restart && Date.now() - laterAt >= UPDATE_SETTLE_MS)
+          due = { words: UPDATE_READY, version: update.ready, key: "ready " + update.ready, ready: true, quiet: update.quiet === true };
         else if (typeof update.failed === "string" && !putAway.has("failed " + update.failed))
-          note(UPDATE_FAILED, update.failed, "failed " + update.failed);
+          due = { words: UPDATE_FAILED, version: update.failed, key: "failed " + update.failed, ready: false, quiet: true };
+        consider();
         return;
       }
       if (typeof update.offer === "string" && !putAway.has(update.offer)) ask(update);
