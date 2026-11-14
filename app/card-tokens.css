@@ -1839,7 +1839,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    a reply that says a failure, after a note's words), is a small quiet pill in the
    board's own ink. a message the board turned down wears it in its red mark, as an
    exclamation mark in the arrow's place */
-.rpt-veil.open{z-index:120; padding:16px}
+.rpt-veil.open{z-index:120; padding:16px; place-items:center}
 .rpt-sheet{position:relative; box-sizing:border-box; display:flex; flex-direction:column; gap:12px;
   width:min(520px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); padding:18px 20px; outline:none;
   font:14px/1.5 var(--sans); color:var(--ink); --qn-tint:.92}
