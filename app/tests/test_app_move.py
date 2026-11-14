@@ -538,6 +538,19 @@ class StepsTest(unittest.TestCase):
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.assertEqual(cli.code_block("facilitator stop ended with 1."), "facilitator stop ended with 1.")
 
+    def test_a_stop_that_runs_too_long_or_cannot_start_gives_the_plain_reason_and_a_raw_line(self):
+        # the raw line is what happened to the command, never the name of a Python error
+        for error, raw in ((subprocess.TimeoutExpired(["facilitator", "stop"], app_move.STOP_SECONDS),
+                            f"facilitator stop did not end in {app_move.STOP_SECONDS} seconds."),
+                           (PermissionError(13, "Permission denied", "/old/facilitator"),
+                            "[Errno 13] Permission denied: '/old/facilitator'")):
+            with mock.patch.object(app_move.subprocess, "run", side_effect=error):
+                with self.assertRaises(app_move.Refused) as caught:
+                    app_move._stop_old_board(self.f.old)
+            self.assertEqual((caught.exception.headline, caught.exception.raw, caught.exception.code),
+                             ("Could not stop your old board.", raw, 1))
+            self.assertNotIn("Expired", caught.exception.raw)
+
     def test_only_the_steps_word_is_taken(self):
         f = self.f
         done = self.steps("--more")

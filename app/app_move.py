@@ -157,8 +157,11 @@ def _stop_old_board(old):
     command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "stop"]
     try:
         done = subprocess.run(command, cwd=str(old), capture_output=True, text=True, timeout=STOP_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(STOP_FAILED, raw=f"facilitator stop: {type(error).__name__}")
+    except subprocess.TimeoutExpired:
+        raise Refused(STOP_FAILED, raw=f"facilitator stop did not end in {STOP_SECONDS} seconds.")
+    except OSError as error:
+        # the system's own line, such as [Errno 13] Permission denied: '...'
+        raise Refused(STOP_FAILED, raw=str(error))
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
         if lines:

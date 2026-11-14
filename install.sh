@@ -84,10 +84,11 @@ code_block() {
 CLAUDE_CODE_URL='https://code.claude.com/docs/en/setup'
 CODEX_URL='https://learn.chatgpt.com/docs/codex/cli'
 
-# web_link <address>: the address as a link (OSC 8), which the app's box opens in the
-# default browser when it is clicked, when standard error is a terminal; else plain.
+# web_link <address>: the address shown without its https://, so each fits one line of the
+# app's box, as a link (OSC 8) to the whole address, which the box opens in the default
+# browser when it is clicked, when standard error is a terminal; else plain.
 web_link() {
-  if [ -t 2 ]; then printf '\033]8;;%s\007%s\033]8;;\007' "$1" "$1"; else printf '%s' "$1"; fi
+  if [ -t 2 ]; then printf '\033]8;;%s\007%s\033]8;;\007' "$1" "${1#https://}"; else printf '%s' "${1#https://}"; fi
 }
 
 # held <who> <output>: the output a failed step held back, cut to its last
@@ -308,19 +309,21 @@ fi
 # carries (FACILITATOR_APP_PYTHON, set by the app), as the app makes it at every
 # start, and checked to use that Python. Nothing is printed unless it fails.
 remake_app_venv() {
-  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var raw=''
-  local why="The app did not say where its Python is."
-  if [ -n "$app_py" ]; then why="$app_py is not there."; fi
+  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var raw='' status=0 why=''
+  # the app's Python is not there: the detail goes in a code block under the line
+  local missing="The app did not say where its Python is."
+  if [ -n "$app_py" ]; then missing="$app_py is not there."; fi
   if [ -n "$app_py" ] && [ -x "$app_py" ]; then
     rm -rf "$venv"
-    why=''
+    missing=''
     # the app's own Python alone: none of the person's Python settings
-    if ! out="$(cd "$CLONE" && env -u PYTHONHOME -u PYTHONPATH -u PYTHONSTARTUP -u VIRTUAL_ENV -u __PYVENV_LAUNCHER__ \
+    out="$(cd "$CLONE" && env -u PYTHONHOME -u PYTHONPATH -u PYTHONSTARTUP -u VIRTUAL_ENV -u __PYVENV_LAUNCHER__ \
         PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-        "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)"; then
+        "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)" || status=$?
+    if [ "$status" -ne 0 ]; then
       why="$(printf '%s\n' "$out" | sed -e '/^[[:space:]]*$/d' | tail -n 1)"
-      # it said nothing: a plain reason, and its raw line in a code block under it
-      if [ -z "$why" ]; then raw='python3 -m venv failed.'; fi
+      # it said nothing: a plain reason, and the command and its exit code in a code block under it
+      if [ -z "$why" ]; then raw="python3 -m venv ended with $status."; fi
     else
       home="$(sed -n 's/^home[[:space:]]*=[[:space:]]*//p' "$venv/pyvenv.cfg" 2>/dev/null | head -n 1)"
       if [ -z "$home" ] || [ ! "$(cd -P "$home" 2>/dev/null && pwd -P)" = "$(cd -P "$(dirname "$app_py")" && pwd -P)" ] \
@@ -330,6 +333,7 @@ remake_app_venv() {
     fi
   fi
   if [ -n "$raw" ]; then stop "Could not set up the board's Python." "$(code_block "$raw")"; fi
+  if [ -n "$missing" ]; then stop "Facilitator could not set up the board's Python." "$(code_block "$missing")"; fi
   if [ -n "$why" ]; then stop "Facilitator could not set up the board's Python." "$why"; fi
 }
 
@@ -341,9 +345,14 @@ if [ "$APP_MODE" -eq 1 ]; then
   # a board set up earlier, in an older cloned Facilitator this Mac's command
   # and skill links lead to (a developer install and a folder with no cards are
   # passed over), is moved in with its own steps; with none, the setup goes on
-  if ! old="$("$PY" "$REPO/facilitator" _old-board)"; then
-    stop 'Facilitator could not look for a board you set up before.'
+  # when the look fails, its own last line goes in a code block under the stop line
+  said="$(mktemp 2>/dev/null)" || said=''
+  if ! old="$("$PY" "$REPO/facilitator" _old-board 2>"${said:-/dev/null}")"; then
+    line=''
+    if [ -n "$said" ]; then line="$(sed -e '/^[[:space:]]*$/d' "$said" | tail -n 1)"; rm -f "$said"; fi
+    stop 'Facilitator could not look for a board you set up before.' ${line:+"$(code_block "$line")"}
   fi
+  if [ -n "$said" ]; then rm -f "$said"; fi
   if [ -n "$old" ]; then move_steps "$old"; fi
 fi
 

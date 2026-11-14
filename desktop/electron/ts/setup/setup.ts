@@ -155,7 +155,8 @@
     bridge.on(message => {
       if (message.type === "data") wrap.write(message.text);
       else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; term.focus(); }
-      else if (message.type === "stopped") { again.textContent = message.button; action.hidden = false; again.disabled = false; }
+      // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
+      else if (message.type === "stopped") { term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; }
     });
     press = () => {
       refit();

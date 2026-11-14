@@ -183,6 +183,14 @@ test("the box opens the two official install pages outside the app and nothing e
   assert.ok(install.includes(`CLAUDE_CODE_URL='${LINKS[0]}'`) && install.includes(`CODEX_URL='${LINKS[1]}'`));
   // the box hands a link it is clicked on to the app, which opens it outside
   assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => bridge\.open\(uri\) \}/);
+  // it shows each address without its https://, so each fits one line of the box
+  assert.ok(install.includes(`printf '\\033]8;;%s\\007%s\\033]8;;\\007' "$1" "\${1#https://}"`), "the shown address");
+});
+
+test("once the installer has stopped, the box hides its cursor; the next run's clear shows it again", () => {
+  const page = fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8");
+  assert.match(page, /message\.type === "stopped"\) \{ term\.write\("\\x1b\[\?25l"\);/);
+  assert.match(page, /message\.type === "clear"\) \{ wrap\.reset\(\); term\.reset\(\);/);
 });
 
 // status.js with the query a step's failure gives it
@@ -208,10 +216,14 @@ test("a step that failed without saying why shows its plain reason, and its raw 
     assert.equal(page.code.hidden, true, query.text);
     assert.equal(page.code.textContent, "");
   }
-  // the code block is monospace, in a box of the page's own white, edge and corners, between the words and the button
+  // the code block is monospace, between the words and the button, drawn as the setup box draws
+  // one: a flat tint a step darker than the paper, no edge, square corners; never the button's look
   const html = fs.readFileSync(path.join(SRC, "status", "status.html"), "utf8");
   assert.match(html, /<p id="words"><\/p>\s*<pre id="code" hidden><\/pre>\s*<button id="retry"/);
-  assert.match(html, /#code \{[^}]*ui-monospace[^}]*border: 1px solid #cbc7bf; background: #fff;/);
+  const block = html.match(/#code \{([^}]*)\}/)![1];
+  assert.match(block, /ui-monospace/);
+  assert.match(block, /border: 0; border-radius: 0; background: #EBE9E3;/);
+  assert.doesNotMatch(block, /#fff|#cbc7bf|8px/i);
 });
 
 test("the status view hands the raw line to its page, and main hands it a step's", async () => {

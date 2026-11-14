@@ -753,8 +753,9 @@ test("in the app, the two questions are read from the keys the box passes on, wi
 });
 
 // in the app, a person who uses neither: the line names the window's Check again, and the
-// official install pages follow it, each a link (OSC 8) the box opens in the browser
-const link = (url: string) => `\x1b]8;;${url}\x07${url}\x1b]8;;\x07`;
+// official install pages follow it, each shown without its https:// so it fits one line of
+// the box, and each a link (OSC 8) to the whole address, which the box opens in the browser
+const link = (url: string) => `\x1b]8;;${url}\x07${url.replace(/^https:\/\//, "")}\x1b]8;;\x07`;
 const NEEDS_APP = "⚠ Facilitator needs Claude Code or Codex. Press Check again once you use one of them.\n\n"
   + `Claude Code: ${link("https://code.claude.com/docs/en/setup")}\n`
   + `Codex: ${link("https://learn.chatgpt.com/docs/codex/cli")}\n\n`;
@@ -781,7 +782,7 @@ test("in the app, a yes whose agent is not signed in stops with the check's line
     await inApp(f);
     const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
     assert.equal(code, 3, text);
-    assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then run setup again.\n"), text);
+    assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then press Check again.\n"), text);
     assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
   });
   await using({ download: "unsigned" }, async f => {
@@ -844,7 +845,7 @@ test("in the app, a remake that fails without saying why stops with the plain re
     const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
     assert.equal(code, 1, text);
     // the raw line on the paper colour, a space at each end, under the reason
-    assert.ok(text.includes("⚠ Could not set up the board's Python.\n  \x1b[48;2;245;244;241m python3 -m venv failed. \x1b[0m\n"), JSON.stringify(text));
+    assert.ok(text.includes("⚠ Could not set up the board's Python.\n  \x1b[48;2;245;244;241m python3 -m venv ended with 1. \x1b[0m\n"), JSON.stringify(text));
     assert.doesNotMatch(text, /Facilitator could not set up|2\. Python/);
   });
 });
@@ -866,13 +867,25 @@ test("in the app, a stop's line says to press Try again; on the terminal it says
   }
 });
 
-test("in the app, a missing venv and no Python from the app stops with the same line and a reason", async () => {
+test("in the app, a missing venv and no Python from the app stops with the same line and the reason in a code block", async () => {
   await using({}, async f => {
     await inApp(f);
     await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
-    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n  The app did not say where its Python is.\n"), text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n"
+      + "  \x1b[48;2;245;244;241m The app did not say where its Python is. \x1b[0m\n"), JSON.stringify(text));
+  });
+  // the app names a Python that is not there
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const gone = path.join(f.home, "no-such-python");
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = gone;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n"
+      + `  \x1b[48;2;245;244;241m ${gone} is not there. \x1b[0m\n`), JSON.stringify(text));
   });
 });
 
@@ -975,12 +988,14 @@ test("in the app, a refused move is shown under the step that found the board, a
   });
   await using({}, async f => {
     await inApp(f);
-    // the look itself fails (here: the folder is not laid out as the app's): its words, then the stop
+    // the look itself fails (here: the folder is not laid out as the app's): the stop, then its
+    // own line under it in a code block
     await fs.writeFile(path.join(f.repo, "program.json"), JSON.stringify({ layout: "clone" }));
-    const failed = await moving(f);
+    const failed = await f.terminal([], [], { answers: "", color: true });
     assert.equal(failed.code, 1, failed.text);
-    assert.ok(failed.text.endsWith("facilitator _old-board runs only in the Facilitator app's board folder.\n\n"
-      + "⚠ Facilitator could not look for a board you set up before.\n"), failed.text);
+    assert.ok(failed.text.endsWith("\n⚠ Facilitator could not look for a board you set up before.\n"
+      + "  \x1b[48;2;245;244;241m facilitator _old-board runs only in the Facilitator app's board folder. \x1b[0m\n"), JSON.stringify(failed.text));
+    assert.equal(count(failed.text, "_old-board runs only"), 1, failed.text);
     assert.doesNotMatch(failed.text, /1\. /);
   });
 });

@@ -132,8 +132,11 @@ words = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 mode = ${JSON.stringify(download)}
 names = {"--claude": "Claude Code", "--codex": "Codex"}
 if mode == "unsigned":
+    # as the real one: in the app's setup window, its Check again
+    import os
+    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
     print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
-          + " is not signed in on this machine. Sign in to it, then run setup again.")
+          + " is not signed in on this machine. Sign in to it, then " + again + ".")
     sys.exit(3)
 for word, name in names.items():
     if words[word] != "y":

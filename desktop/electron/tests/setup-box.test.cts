@@ -28,7 +28,7 @@ if (!fs.existsSync(h.RELEASE_APP))
 const USE_CLAUDE = "Do you use Claude Code? (y / n)";
 const USE_CODEX = "Do you use Codex? (y / n)";
 const NEEDS = "Facilitator needs Claude Code or Codex. Press Check again once you use one of them.";
-const INSTALL_PAGES = "Claude Code: https://code.claude.com/docs/en/setup Codex: https://learn.chatgpt.com/docs/codex/cli";
+const INSTALL_PAGES = "Claude Code: code.claude.com/docs/en/setup Codex: learn.chatgpt.com/docs/codex/cli";
 const PHONE = "Would you like to use the phone client? (y / n)";
 const BOTH = "Is Tailscale installed on both your devices? (y / n)";
 const SHOTS = process.env.SETUP_SHOTS || "";

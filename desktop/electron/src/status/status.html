@@ -12,11 +12,13 @@
   }
   main { max-width: 34em; padding: 2em; text-align: center; }
   #words { margin: 0; line-height: 1.5; white-space: pre-wrap; }
-  /* a raw line, under the words: a code block in the button's own white, edge and corners */
+  /* a raw line, under the words: a code block as the setup box draws one, a flat tint one
+     step darker than what it sits on (there the paper on white, here this on the paper),
+     with no edge and square corners, and a space at each end */
   #code {
-    display: table; max-width: 100%; margin: 0.9em auto 0; padding: 0.5em 0.9em; text-align: left;
+    display: table; max-width: 100%; margin: 0.6em auto 0; padding: 0.1em 1ch; text-align: left;
     font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
-    border-radius: 8px; border: 1px solid #cbc7bf; background: #fff;
+    border: 0; border-radius: 0; background: #EBE9E3; color: inherit;
   }
   #code[hidden] { display: none; }
   button {

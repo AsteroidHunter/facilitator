@@ -945,6 +945,17 @@ class Command(Scratch):
             "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in to Codex, then run setup again."]))
         self.assertEqual(self.install_calls(), [])
 
+    def test_in_the_apps_setup_window_each_line_says_to_press_check_again(self):
+        self.signed_in = {"claude": (False, None),
+                          "codex": (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")}
+        with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
+            code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
+        self.assertEqual((code, lines), (3, [
+            "\N{WARNING SIGN} Claude Code is not signed in on this machine. Sign in to Claude Code, then press Check again.",
+            "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: run codex login. "
+            "Then press Check again."]))
+        self.assertEqual(self.install_calls(), [])
+
     def test_only_the_agents_answered_yes_are_checked(self):
         self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
         code, lines = self.run_command("--claude", "y", "--codex", "n", "--folder", str(self.operator))
