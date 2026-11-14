@@ -6,7 +6,7 @@
 // for the same answer.
 //
 //   placed    it stands in a row of its own under the newest bubble, whose
-//             word (Delivered, Read) stays, in the owner's measures: its top 22
+//             word (Delivered, Read) stays, in the chosen measures: its top 22
 //             under the bubble's foot, its foot over the typing row's line by
 //             11.9625 on the Mac and 17 on the phone, and 7 in from the seat's
 //             left on the Mac, 5 on the phone, each in the page's own pixel
@@ -50,7 +50,7 @@ const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-
 
 const { DESKTOP, PHONE, settle, until, clearLane, open, shot, pickDesktopCard, pickPhoneCard, lay, origin } = fixture;
 const LANE = "facilitator";
-// the owner's measures, in the page's own pixel: under the bubble, over the typing row's line, in from the seat's left
+// the chosen measures, in the page's own pixel: under the bubble, over the typing row's line, in from the seat's left
 const MEASURES = { mac: { under: 22, over: 11.9625, inset: 7 }, phone: { under: 22, over: 17, inset: 5 } };
 const WORDS = ["Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
   "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating", "Sanity-checking",

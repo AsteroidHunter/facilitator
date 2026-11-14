@@ -1,6 +1,6 @@
 // the Facilitator Uno build (out/uno) running a Uno board, and a release build stepping aside
 // for it: (a) with no board set up, W2 and no board started; (b) with a board set up as the
-// owner's move leaves it (this worktree's program, uno.json, the setup marker, a small data/
+// a move leaves it (this worktree's program, uno.json, the setup marker, a small data/
 // and the record of a move from an old folder), the board started on the app's own Python,
 // the agent host listening on the socket named after that board's data/operator, no Trash
 // call, and no folder for the downloaded copy beside Uno's; (c) a release build started with

@@ -7043,7 +7043,7 @@ function sentMergeLand(el: Partial<CardParts>){
 
 // ---- a column falling together -----------------------------------------------------------
 // three or more bubbles side by side standing in one place do not join two at
-// a time (the owner's word): once the word under each has gone they all let go
+// a time (by design): once the word under each has gone they all let go
 // at the same moment and fall the way stacked blocks dropped together fall.
 // each falls from rest on the same steady pull (COLUMN_PULL), so while they all
 // fall they keep the room between them; the bubble at the foot stands where it
@@ -7563,7 +7563,7 @@ function sentGooPath(U: EdgeBox, L: EdgeBox, r: number, k: number, bow: number, 
 // again on every frame of the run; but then the fade stood under the seat for
 // the whole of an opening and went up in one frame once the bubble stood open,
 // the white over it growing upward all at once, and came down in one frame as
-// a cut back set off (the owner's recording).
+// a cut back set off (seen on a recording).
 // following the bubble, the fade rides its top edge the whole way
 // and nothing changes once it has stopped. band is what the page measured;
 // what comes back is what it should write. while one bubble falls into the

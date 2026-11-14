@@ -5,7 +5,7 @@
 // app/uno.py names the same folder and record). what each kind of build does as it
 // starts is one table here (startSteps), which every start step in main.js asks; a
 // downloaded copy on an account that has Uno's folder steps aside before anything else
-// (releaseBlocked, W1). W1 and W2 are the owner's own words, used exactly
+// (releaseBlocked, W1). W1 and W2 are fixed words, used exactly
 const path: typeof import("node:path") = require("node:path");
 
 const UNO_NAME = "Facilitator Uno";
@@ -24,9 +24,9 @@ const NOT_SET_UP = "Facilitator Uno isn't set up yet. Set it up from your cloned
 // data/.venv beside it, shows the setup screen while its setup has not run (the screen also
 // moves in a board set up earlier), checks an old folder moved in for 7 days and then sends
 // it to the Trash, moves itself into Applications and updates itself. Uno is a release
-// build but where the owner's decisions say otherwise: its own settings folder, the program
+// build but where its design says otherwise: its own settings folder, the program
 // already in its board folder, W2 in place of the setup screen, and never the 7-day check
-// with its Trash (the old folder is the owner's cloned folder), the move into Applications
+// with its Trash (the old folder is the person's cloned folder), the move into Applications
 // or updates. every build runs the agents through its agent host
 const TEST: StartSteps = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
                            moveCheck: false, selfMove: false, updates: false, agentHost: true };

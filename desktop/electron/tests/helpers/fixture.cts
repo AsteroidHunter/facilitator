@@ -76,7 +76,7 @@ function makeReleaseFixture({ setup = true }: { setup?: boolean } = {}) {
 // Support/Facilitator Uno is the test profile (standing in for Uno's settings folder, which
 // a test profile takes the place of) and its board/ the board folder (FACILITATOR_APP_BOARD,
 // honoured only beside a test profile). when setUp is true the board is set up as the
-// owner's move leaves it: this worktree's program copied in by the copy facilitator
+// a move leaves it: this worktree's program copied in by the copy facilitator
 // _uno-program runs (scripts/uno-program.mjs, on this node), uno.json naming this worktree,
 // and data/ with the fixture's run.config.json, seed.json and profile.json and the setup
 // marker. when setUp is false the folder holds no board at all

@@ -71,7 +71,7 @@ sys.path.insert(0, str(HERE))
 import scratch_board  # noqa: E402
 import uno  # noqa: E402
 
-# the owner's words (W3, W5), exactly
+# the specified words (W3, W5), exactly
 W3 = "Facilitator Uno: the program was not copied ({}). facilitator restart tries again."
 W5 = "This is Facilitator Uno: its program comes from {} after each merge, so there is nothing to update."
 STAND_INS = ("claude", "codex", "node", "npm", "npx")

@@ -1,5 +1,5 @@
 // the root's floor, in points, which are css pixels at 100% zoom (root S7); the
-// width is the owner's call (root Q2). each number is capped to what the window's
+// width is a chosen value (root Q2). each number is capped to what the window's
 // display can hold: the work area's width, and its height less the title bar
 const FLOOR_W = 1000;
 const FLOOR_H = 964;
