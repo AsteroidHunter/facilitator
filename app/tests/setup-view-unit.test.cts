@@ -6,10 +6,12 @@
 // run start included, and a Try again the board answers 409 has the page read the
 // board again and follow it. One line names the copy downloading now and changes as
 // the next one starts, a product's name never split; one bar fills by the bytes of
-// all of them and never moves back. It has no close: Escape does nothing, no key
-// reaches the board under it, a press keeps the focus on the cover, and a Command
-// key keeps its default for the app. A failed run says why in plain words, with Try
-// again, and SETUP_MAY_CLOSE is the one switch that would let the person close it.
+// all of them and never moves back. While the copies download it has no close:
+// Escape does nothing, no key reaches the board under it, a press keeps the focus
+// on the cover, and a Command key keeps its default for the app. A failed run says
+// why in plain words, with Close beside Try again: Close and Escape put that run
+// away, the board usable under it, and a new run covers the board again.
+// SETUP_MAY_CLOSE is the one switch for that Close; off, the failure has none.
 // Run in a vm with a few fake elements and a hand-turned clock; nothing here asks
 // a real board.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -23,7 +25,7 @@ const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const TOKENS = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-const SWITCH = "const SETUP_MAY_CLOSE = false;";
+const SWITCH = "const SETUP_MAY_CLOSE = true;";
 const NBSP = "\u00a0";
 // the words as a person reads them: the no-break space that holds a name together is a space
 const plain = (text: string) => text.split(NBSP).join(" ");
@@ -294,7 +296,7 @@ test("a Try again answered 409 reads the board again and follows it", async () =
   assert.equal(g.view.mode(), "done");
 });
 
-test("a failed run says why, with Try again and no close, and a refused Try again says it again", async () => {
+test("a failed run says why, with Close beside Try again, and a refused Try again says it again", async () => {
   const h = harness();
   h.view.see(failed(), false);
   assert.equal(h.view.mode(), "told");
@@ -302,15 +304,20 @@ test("a failed run says why, with Try again and no close, and a refused Try agai
   assert.equal(plain(h.why.textContent), NETWORK);
   assert.equal(h.again.textContent, "Try again");
   assert.ok(h.again.classList.contains("qn-glass"), "Try again is not the glass pill");
-  assert.equal(h.close.hidden, true, "the failure can be closed");
+  assert.equal(h.close.hidden, false, "the failure has no Close");
+  assert.equal(h.close.textContent, "Close");
+  assert.deepEqual(h.box.kids[2].kids, [h.close, h.again], "Close does not stand beside Try again");
   assert.equal(h.document.activeElement, h.again);
-  const escape = fakeEvent({ key: "Escape", target: h.again });
-  h.veil.on.keydown(escape);
-  assert.equal(h.view.mode(), "told", "Escape closed the failure");
+  // Tab and Shift-Tab go between the two buttons and never leave the cover
   const tab = fakeEvent({ key: "Tab", target: h.again });
   h.veil.on.keydown(tab);
   assert.ok(tab.prevented);
+  assert.equal(h.document.activeElement, h.close, "Tab did not reach Close");
+  h.veil.on.keydown(fakeEvent({ key: "Tab", target: h.close }));
   assert.equal(h.document.activeElement, h.again, "Tab left the cover");
+  h.veil.on.keydown(fakeEvent({ key: "Tab", shiftKey: true, target: h.again }));
+  assert.equal(h.document.activeElement, h.close);
+  h.document.activeElement = h.again;
   h.again.click();
   assert.equal(h.words.textContent, "Trying again.");
   await h.answerAgain(0);         // nothing answered
@@ -423,18 +430,55 @@ test("one opaque surface in both views, one bar width for the run, and nothing g
     "the bar glides for reduced motion");
 });
 
-test("the one switch: on, the failure has Close, Escape closes it, and that run covers the board no more", () => {
-  assert.ok(LOGIC.includes(SWITCH), "the switch is not where the cover says it is");
-  const h = harness(LOGIC.replace(SWITCH, "const SETUP_MAY_CLOSE = true;"));
+test("Close puts a failed run away, the board usable under it, and a new run covers the board again", () => {
+  assert.ok(LOGIC.includes(SWITCH), "the switch is not on where the cover says it is");
+  const h = harness();
+  const main = h.host.appendChild(h.document.createElement("main"));
+  const draft = h.document.createElement("textarea");
+  h.document.activeElement = draft;
   h.view.see(failed(), false);
-  assert.equal(h.close.hidden, false);
-  assert.equal(h.close.textContent, "Close");
-  h.veil.on.keydown(fakeEvent({ key: "Escape", target: h.again }));
-  assert.equal(h.view.mode(), "shut");
+  assert.equal(main.inert, true);
+  h.close.click();
+  assert.equal(h.view.mode(), "shut", "Close left the failure up");
+  assert.equal(h.veil.classList.contains("open"), false);
+  assert.equal(h.veil.attrs["aria-hidden"], "true");
+  assert.equal(main.inert, false, "the board stayed inert after Close");
+  assert.equal(h.document.activeElement, draft, "the focus did not go back to the board");
+  const key = fakeEvent({ key: "j", target: main });
+  h.windowListeners.keydown(key);
+  assert.ok(!key.stopped && !key.prevented, "a key was kept from the board after Close");
+  // the same run, as every reading names it, and a Try again asked for on another page
   h.view.see(failed(), false);
+  h.view.see(failed({ again: true }), false);
   assert.equal(h.view.mode(), "shut", "the closed failure came back on the next reading");
+  // the operator's next run covers the board again, and its own failure has Close
   h.view.see(running({ run: 5 }), false);
   assert.equal(h.view.mode(), "work", "a new run did not cover the board");
+  assert.equal(main.inert, true);
+  h.veil.on.keydown(fakeEvent({ key: "Escape", target: h.work }));
+  assert.equal(h.view.mode(), "work", "Escape closed the downloads");
+  h.view.see(failed({ run: 5, why: "disk" }), false);
+  assert.equal(h.view.mode(), "told");
+  const escape = fakeEvent({ key: "Escape", target: h.again });
+  h.veil.on.keydown(escape);
+  assert.ok(escape.prevented);
+  assert.equal(h.view.mode(), "shut", "Escape did not close the failure");
+  h.view.see(failed({ run: 5, why: "disk" }), false);
+  assert.equal(h.view.mode(), "shut");
+  // a run of an operator that replaced this one is a new run too
+  h.view.see(failed({ by: "cccccccc", run: 5 }), false);
+  assert.equal(h.view.mode(), "told", "a new operator's failed run stayed put away");
+});
+
+test("the one switch: off, the failure has no Close and Escape keeps it", () => {
+  const h = harness(LOGIC.replace(SWITCH, "const SETUP_MAY_CLOSE = false;"));
+  h.view.see(failed(), false);
+  assert.equal(h.close.hidden, true, "the failure can be closed");
+  h.veil.on.keydown(fakeEvent({ key: "Escape", target: h.again }));
+  assert.equal(h.view.mode(), "told", "Escape closed the failure");
+  const tab = fakeEvent({ key: "Tab", target: h.again });
+  h.veil.on.keydown(tab);
+  assert.equal(h.document.activeElement, h.again, "Tab left the cover");
 });
 
 test("both pages hand the cover every reading, and keep it from the onboarding, the update and the phone view", () => {

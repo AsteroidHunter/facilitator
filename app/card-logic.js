@@ -11653,9 +11653,10 @@ function updateView(host, opts){
 // middle one line naming the copy downloading now, which changes as the next one
 // starts, with one bar under it as wide as the line, for all of them, filled by the
 // bytes brought of all there are to bring (by the copies done while their size
-// cannot be told), and never moving back within a run. it has no close: Escape does
-// nothing, and no press, touch or key reaches the board under it, while the app's
-// own Command keys (quit, hide, the menu) still reach the app. each reading is
+// cannot be told), and never moving back within a run. while the copies download it
+// has no close: Escape does nothing, and no press, touch or key reaches the board
+// under it, while the app's own Command keys (quit, hide, the menu) still reach the
+// app. each reading is
 // settled by what the board says now, whatever this page saw before: a run the
 // board reports ready takes the cover down on any page, after the full bar and
 // the ready line, a page that never saw that run start included; a running run
@@ -11665,10 +11666,12 @@ function updateView(host, opts){
 // 409, a run going or done already, has the page read the board again
 // (opts.refresh) and follow it. it goes at once when the readings stop naming a
 // run (an operator that went away). SETUP_MAY_CLOSE is the one switch for whether
-// the person may close a failure and use the board without agents: on, the box has
-// Close beside Try again, Escape closes it too, and that run never covers the board
-// again here. the line is read out as it changes; with reduced motion nothing glides
-const SETUP_MAY_CLOSE = false;
+// the person may close a failure and use the board, whose agents wait until the
+// download works: on, as it is, the box has Close beside Try again, Escape closes it
+// too, and that run never covers the board again here, while a new run, asked for
+// on any page or started by the operator, covers it as before. the line is read out
+// as it changes; with reduced motion nothing glides
+const SETUP_MAY_CLOSE = true;
 // a product's name is never split over two lines: its words are held by a no-break space
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
