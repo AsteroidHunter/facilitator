@@ -4233,8 +4233,9 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
 // A NEW VERSION OF THE BOARD. Every reading names the version the board shows
 // (#npversion in index.html), and a phone open across an update (server.py, the
 // update) reloads itself onto the new one once the board answers again: at
-// once, or, while a box here holds the caret, as soon as none does, so nothing
-// being typed is cut off. the first version heard is the one this page loaded
+// once, or, while a box here holds the caret or a reply box listens
+// (pageListens, below), as soon as none does, so nothing being typed or said is
+// cut off. the first version heard is the one this page loaded
 // with. the heading's kept copy of the version (brandStart) goes too, so the
 // new page shows the new one
 let boardVersion: string | null = null, versionReload = false;
@@ -4245,7 +4246,7 @@ function typingHere(){
 function versionReloadNow(){
   // a reload for the page's own new code (pageCodeSeen, below) is the same
   // reload, said first, so this one leaves it to that
-  if (!typingHere() && pageWanted === null) location.reload();
+  if (!typingHere() && !pageListening && pageWanted === null) location.reload();
 }
 function versionSeen(version: string){
   if (typeof version !== "string" || !version) return;
@@ -4280,8 +4281,10 @@ function versionSeen(version: string){
 // restart. The first mark heard is the one this page loaded with. When another
 // comes, the page reloads onto the new files, which the worker never answers
 // from a copy and the board sends with no-store, as reopening the app would:
-// once no box holds the caret and no input method is composing (the words in
-// a box are kept as they are typed, draftSave in card-logic.js), with
+// once no box holds the caret, no input method is composing and no reply box
+// listens (the words in a box are kept as they are typed, draftSave in
+// card-logic.js; a hold that talks into a box puts no caret in it, and the words
+// it heard land when it ends, pageListens), with
 // "Facilitator was updated. Reloading…" on the cover for RELOAD_SAY_MS first.
 // The mark it reloads for is kept for the tab (PAGE_RELOAD_MARK), and a page
 // told that mark again does not reload for it a second time, so a page that
@@ -4297,6 +4300,7 @@ let awayReads = 0, boardRun: string | null = null;
 let coverWords = "", coverAt = 0, coverTimer: number | null = null;
 let coverSpin: HTMLElement | null = null, coverTurn: number | null = null, coverFaded: number | null = null;
 let pageMark: string | null = null, pageWanted: string | null = null, pageReloading = false, pageComposing = false;
+let pageListening = false;
 // the words, a sentence to a line, the spinner beside the last
 function coverWrite(cover: HTMLElement, words: string){
   const say = cover.firstElementChild!;
@@ -4360,7 +4364,7 @@ function pageCodeSeen(mark: string | null | undefined){
   pageReloadNow();
 }
 function pageReloadNow(){
-  if (pageWanted === null || pageReloading || pageComposing || typingHere()) return;
+  if (pageWanted === null || pageReloading || pageComposing || pageListening || typingHere()) return;
   pageReloading = true;
   try { sessionStorage.setItem(PAGE_RELOAD_MARK, pageWanted); } catch (_) {}
   // a page a notification opened by its address reloads onto the card it is on,
@@ -4370,6 +4374,15 @@ function pageReloadNow(){
   } catch (_) {}
   coverShow(UPDATED_WORDS);
   setTimeout(() => location.reload(), RELOAD_SAY_MS);
+}
+// a reply box listening (dictation.js) holds both reloads back, from its start until
+// the words it heard have landed in the box and the faint ones have gone; then a
+// reload that waited goes ahead
+function pageListens(on: boolean){
+  pageListening = on;
+  if (on) return;
+  setTimeout(pageReloadNow, 0);
+  if (versionReload) setTimeout(versionReloadNow, 0);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is
@@ -5984,6 +5997,8 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
                                                          error: "speech problem kind: " + report } : null),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+  // the page reloading itself onto new files waits while a reply box listens
+  listens: pageListens,
 }) : null;
 function speechWatch(data: PhoneState){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);

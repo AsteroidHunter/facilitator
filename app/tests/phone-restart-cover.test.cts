@@ -3,16 +3,18 @@
 // says "Your board is restarting…" after two readings in a row the board did not
 // answer, never after one, and when an answered reading names another run of
 // the board; it goes when a reading is answered, once it has stood a second. A
-// new mark of the page's files reloads the page once nothing is being typed and
-// no input method is composing, after "Facilitator was updated. Reloading…", and
-// only once for each new mark. Its words stand a sentence to a line with the
-// card's spinner beside the last, turning while the screen is up and until it
-// has faded; in the Mac's narrow view it stays in the card, on one line with no
-// spinner. The first tests run the page's functions and its listeners on their
-// own; the last runs its reading code (the block from "reading the board" up to
-// resume()) against answers this test writes, so what is checked is what a
-// reading does. Every clock is the test's own. No browser and no server, and
-// port 8877 is never touched.
+// new mark of the page's files reloads the page once nothing is being typed, no
+// input method is composing and no reply box listens, after "Facilitator was
+// updated. Reloading…", and only once for each new mark; a new version waits for
+// a listening too, and both go ahead once its words have landed. Its words stand
+// a sentence to a line with the card's spinner beside the last, turning while the
+// screen is up and until it has faded; in the Mac's narrow view it stays in the
+// card, on one line with no spinner. The first tests run the page's functions and
+// its listeners on their own; one runs its reading code (the block from "reading
+// the board" up to resume()) against answers this test writes, so what is
+// checked is what a reading does; the last two run the reloads with the page's
+// speech to text wiring on dictation.js itself. Every clock is the test's own.
+// No browser and no server, and port 8877 is never touched.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -131,6 +133,8 @@ function fakes(kept = new Map<string, string>()){
       getElementById: (id: string) => id === "restarting" ? cover : id === "pane" ? pane : id === "home" ? home : null,
     },
     fire(type: string){ for (const fn of listeners[type] || []) fn(event(type)); },
+    // an event of the test's own making, to every listener of its type
+    emit(type: string, e: unknown){ for (const fn of listeners[type] || []) fn(e as FakeEvent); },
     typing(on: boolean){ page.document.activeElement = { tagName: on ? "TEXTAREA" : "BODY", isContentEditable: false }; },
   };
   return page;
@@ -462,4 +466,121 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   await read(reading("E2", "B"));
   page.clock.advance(5000);
   assert.equal(page.reloads, 1);
+});
+
+// ---- a reply box listening ---------------------------------------------------------
+
+// the page's reload code and its speech to text wiring, as m.html has them, on
+// dictation.js itself, with a made-up microphone and board: the board answers the
+// first audio post with faint words and the end with the finished phrase. A long press
+// on the reply box listens without putting the caret in it, so nothing is typed
+const D: DictationApi = require(path.join(ROOT, "dictation.js"));
+async function listeningPhone(){
+  const page = fakes();
+  const doc = page.document as typeof page.document & { body: unknown };
+  doc.body = { classList: { contains: () => false, toggle(){} } };
+  const winListeners: Record<string, ((e: unknown) => void)[]> = {};
+  const calls: [string, string | null][] = [];
+  const compose = {
+    focused: () => false, fieldOf: () => null, unType: () => true,
+    listening: (_ta: unknown, state: { words: string } | null) => { calls.push(["faint", state ? state.words : null]); },
+    insertWords: (_ta: unknown, text: string) => { calls.push(["text", text]); return true; },
+  };
+  const nodes: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; postMessage(): void } }[] = [];
+  class Context {
+    state = "suspended"; sampleRate = 48000; destination = {};
+    audioWorklet = { addModule: async () => {} };
+    resume(){ this.state = "running"; return Promise.resolve(); }
+    suspend(){ this.state = "suspended"; return Promise.resolve(); }
+    createMediaStreamSource(){ return { connect(){}, disconnect(){} }; }
+  }
+  class WorkletNode {
+    port = { onmessage: null, postMessage(){} };
+    constructor(){ nodes.push(this); }
+    connect(){}
+    disconnect(){}
+  }
+  const asked: string[] = [];
+  const win = {
+    addEventListener(type: string, fn: (e: unknown) => void){ (winListeners[type] ||= []).push(fn); },
+    removeEventListener(){},
+    performance: { now: page.clock.now },
+    setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
+    ComposeFormat: compose, AudioContext: Context, AudioWorkletNode: WorkletNode,
+    navigator: {
+      permissions: { query: async () => ({ state: "granted" }) },
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop(){} }] }) },
+    },
+    async fetch(url: string){
+      asked.push(url);
+      const data = url.startsWith("/speech/start") ? { session: "s1" }
+        : url.startsWith("/speech/end") ? { events: [{ kind: "final", text: "So the build is green and the tests pass.", n: 2 }], done: true }
+        : url.endsWith("seq=0") ? { events: [{ kind: "update", text: "So the build is green and the", n: 1 }] } : { events: [] };
+      return { ok: true, status: 200, json: async () => data };
+    },
+  };
+  class TextArea { readOnly = false; }
+  const ta = new TextArea();
+  const field = { closest: (sel: string) => (sel.includes("textarea") ? field : null) };
+  const clip = { classList: { add(){}, remove(){} }, getAttribute: () => null, setAttribute(){}, removeAttribute(){} };
+  const notes: string[] = [];
+  const ctx = vm.createContext({
+    ...sandbox(page),
+    Dictation: { ...D, wire: (wired: DictationPage) => D.wire(wired, { doc: doc as unknown as Document, win: win as unknown as Window & typeof globalThis }) },
+    ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
+    els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
+    toastNote: (text: string) => { notes.push(text); },
+  });
+  vm.runInContext(between(HTML, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get") + "\n" +
+    between(HTML, "// ---- speech to text ---", "// Editor, Speech to text:") + "\n" + listenerBlock() + "\n" +
+    "globalThis.probe = { pageCodeSeen, versionSeen, speechWatch };", ctx, { filename: "m.html" });
+  const p = ctx.probe as { pageCodeSeen(mark: string): void; versionSeen(version: string): void; speechWatch(data: { speech: boolean }): void };
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const finger = { pointerType: "touch", pointerId: 1, button: 0, isPrimary: true, clientX: 5, clientY: 5 };
+  p.speechWatch({ speech: true });
+  // a finger held on the reply box: a hold, with no caret in the box
+  page.emit("pointerdown", { ...finger, target: field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  for (const node of nodes) node.port.onmessage?.({ data: new Float32Array(4800) });
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(calls.at(-1), ["faint", "So the build is green and the"], "the words stand faint at the caret");
+  const letGo = async () => {
+    page.emit("pointerup", { pointerId: 1 });
+    await settle();
+  };
+  return { page, p, calls, asked, notes, letGo, words: () => calls.filter(c => c[0] === "text").map(c => c[1]) };
+}
+
+test("a new mark of the page's files heard while a reply box listens waits until its words have landed", async () => {
+  const { page, p, calls, letGo, words, notes } = await listeningPhone();
+  p.pageCodeSeen("A");
+  p.pageCodeSeen("B");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the page reloaded while a reply box listened");
+  assert.equal(page.on(), false, "the line covered the card while a reply box listened");
+  await letGo();
+  assert.deepEqual(words(), ["So the build is green and the tests pass."], "the finished phrase is in the box");
+  assert.deepEqual(calls.at(-1), ["faint", null]);
+  assert.equal(page.reloads, 0);
+  page.clock.advance(0);
+  assert.equal(page.on(), true, "the line did not come once the listening was over");
+  assert.equal(page.words(), UPDATED);
+  page.clock.advance(1000);
+  assert.equal(page.reloads, 1, "the page did not reload once the listening was over");
+  assert.deepEqual(notes, []);
+});
+
+test("a new version heard while a reply box listens reloads the page only once its words have landed", async () => {
+  const { page, p, letGo, words } = await listeningPhone();
+  p.pageCodeSeen("A");
+  p.versionSeen("v0.4.1");
+  p.versionSeen("v0.4.2");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the page reloaded while a reply box listened");
+  await letGo();
+  assert.deepEqual(words(), ["So the build is green and the tests pass."]);
+  page.clock.advance(0);
+  assert.equal(page.reloads, 1, "the page did not reload once the listening was over");
 });

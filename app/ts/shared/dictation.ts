@@ -402,7 +402,10 @@
   // end the microphone is closed at once, the rest of the audio goes with the
   // end, and the listening lasts until the board has answered the end and
   // every post before it, or END_MS has passed. Every way out goes through
-  // close, once, which puts in every final that has come.
+  // close, once, which puts in every final that has come, and then the words
+  // heard so far in a phrase the provider did not finish, so no way of ending
+  // takes away words that stood faint. The page is told a listening is open
+  // (listens) from its start until close has put its words in.
   function session(o: DictationSessionOptions): DictationSession {
     let cur: DictationRun | null = null;
 
@@ -451,17 +454,27 @@
         show(r);
       }
     }
-    // the one way out: every final that has come goes in, in the board's order
-    // and past a number that never came, the box is left with the words that
-    // landed, and the board is told the session is over unless it has said so
-    // itself
+    // the one way out: every word that has come is applied, in the board's
+    // order and past a number that never came, and the words heard so far in a
+    // phrase the provider did not finish go in as a phrase does. Words past a
+    // missing number are newer than the faint ones, so the newest heard stand
+    // for the phrase, and nothing heard is put in twice: whatever comes for
+    // this listening after it is over is dropped. The box is left with the
+    // words that landed, the board is told the session is over unless it has
+    // said so itself, and the page that its listening is over
     function close(r: DictationRun, kind: string) {
       if (cur !== r) return;
       for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
         const event = r.ahead.get(n)!;
-        if (event.kind === "final") o.compose.insertWords(r.target.ta, String(event.text || ""));
+        if (event.kind === "update") r.words = String(event.text || "");
+        else if (event.kind === "final") {
+          o.compose.insertWords(r.target.ta, String(event.text || ""));
+          r.words = "";
+        }
       }
       r.ahead.clear();
+      if (r.words) o.compose.insertWords(r.target.ta, r.words);
+      r.words = "";
       cur = null;
       clear(r);
       closeMic(r);
@@ -472,6 +485,7 @@
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
       if (said) o.note(r.target, said, reported(said, kind));
+      if (o.listens) o.listens(false);
     }
 
     function start(to: DictationTarget) {
@@ -484,6 +498,7 @@
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
       };
       cur = r;
+      if (o.listens) o.listens(true);
       // whether the browser will ask the person first, read beside the opening
       // and never waited for
       if (o.permission) {
@@ -819,6 +834,7 @@
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
       recording: (to, rec) => record(to, rec),
+      listens: page.listens,
     });
     const space = spaceHold({
       clock,

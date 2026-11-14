@@ -247,6 +247,10 @@ function fakePage(over: any = {}) {
   const state = { focused: true, titleEdited: false, shown: "b1", kb: false };
   // the page's own step while a finger holds the reply box, each call written down
   const holds: boolean[] = [];
+  // the page's own step while a listening is open, each call written down with the
+  // words in the box and the faint words at the caret as it came
+  const listens: { on: boolean; words: string[]; faint: (string | null)[] }[] = [];
+  const listensStep = (on: boolean) => { listens.push({ on, words: compose.words(), faint: compose.faint() }); };
   const to = { box: "b1", ta: ta as any };
   // the Mac holds its paperclip, the phone its reply box while its keyboard is down
   const page: DictationPage = (over.platform || "mac") === "phone" ? {
@@ -257,6 +261,7 @@ function fakePage(over: any = {}) {
     recordButton: () => clip,
     shown: () => state.shown,
     note: (target, text) => notes.push(text),
+    listens: listensStep,
   } : {
     platform: "mac",
     focusedBox: () => (state.focused && !state.kb ? to : null),
@@ -264,11 +269,12 @@ function fakePage(over: any = {}) {
     recordButton: () => clip,
     shown: () => state.shown,
     note: (target, text) => notes.push(text),
+    listens: listensStep,
   };
   const wiring = D.wire(over.page || page, { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
-  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, wiring, frame, classes,
+  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes,
     keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
     listeners: () => doc.kept.length + win.kept.length };
 }
@@ -881,13 +887,14 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
-    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {}, pageListens() {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
   const page: DictationPage = context.page;
   const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
   assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
+  assert.equal(page.listens, context.pageListens, "a listening is told to the page's reload, which waits for it");
   for (const [id, el] of [["a1", first], ["a2", second]] as const) {
     focused = el.ta;
     assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
@@ -936,7 +943,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   const context: any = vm.createContext({
     els: { a1: card }, pickPhase: "", macHost: {},
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
-    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {},
+    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {}, pageListens() {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
@@ -1193,6 +1200,170 @@ test("words arriving after END_MS are dropped", async () => {
   end.resolve({ status: 200, data: { events: [{ kind: "final", text: "too late" }], done: true } });
   await settle();
   assert.deepEqual(s.compose.words(), []);
+});
+
+// ---- the words heard so far, when a listening ends early ---------------------------
+
+// a listening whose first post brings faint words, and whose second post the board
+// answers with `answer`
+async function heardThenAnswered(answer: any, over: any = {}) {
+  const s = oneSession({ ...over, reply: (url: string) => {
+    if (url === "/speech/audio?session=s1&seq=0")
+      return { status: 200, data: { events: [{ kind: "update", text: "So the build is green and the", n: 1 }] } };
+    if (url === "/speech/audio?session=s1&seq=1") return answer;
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.compose.faint().at(-1), "So the build is green and the", "the words stand faint");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  return s;
+}
+
+test("when the board ends a listening early, the words heard so far go into the box instead of going away", async () => {
+  const cases: [string, any, string, string[]][] = [
+    // the board ended the session as idle after the audio stalled: the next post is told so
+    ["the session ended as idle", { status: 410, data: { kind: "ended" } }, "So the build is green and the", [DRAFTS.dropped]],
+    ["Cartesia failed", { status: 200, data: { events: [], error: "failed" } }, "So the build is green and the", [DRAFTS.failed]],
+    ["Cartesia unreachable, with newer words", { status: 200, data: {
+      events: [{ kind: "update", text: "So the build is green and the tests", n: 2 }], error: "unreachable" } },
+     "So the build is green and the tests", [DRAFTS.unreachable]],
+    ["the board out of reach", "network", "So the build is green and the", [DRAFTS.offlineMac]],
+  ];
+  for (const [name, answer, landed, lines] of cases) {
+    const s = await heardThenAnswered(answer);
+    assert.equal(s.talk.state(), "idle", name);
+    assert.deepEqual(s.compose.words(), [landed], name + ": the words heard so far are in the box");
+    assert.equal(s.compose.faint().at(-1), null, name + ": and no longer faint");
+    const order = s.compose.calls.map((c: any[]) => c[0]);
+    assert.ok(order.lastIndexOf("insert") < order.lastIndexOf("listening"), name + ": they land before the faint words go");
+    assert.deepEqual(s.notes, lines, name);
+  }
+});
+
+test("the words heard so far land however a listening ends with no finished phrase for them", async () => {
+  for (const why of ["release", "stop", "hidden", "blur", "card", "key", "off"]) {
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [], done: true } };
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end(why);
+    await settle();
+    assert.equal(s.talk.state(), "idle", why);
+    assert.deepEqual(s.compose.words(), ["the plan"], why + ": the faint words land");
+    assert.equal(s.compose.faint().at(-1), null, why);
+  }
+  // the end's answer brings newer words, still not a finished phrase: those land
+  const newer = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 2 }], done: true } };
+    return undefined;
+  } });
+  newer.start();
+  await settle();
+  newer.push(3200);
+  newer.clock.advance(D.PIECE_MS);
+  await settle();
+  newer.talk.end("release");
+  await settle();
+  assert.deepEqual(newer.compose.words(), ["the plan works"]);
+  // the end's answer never comes: past END_MS the faint words land
+  const end = deferred();
+  const stalled = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return end.promise;
+    return undefined;
+  } });
+  stalled.start();
+  await settle();
+  stalled.push(3200);
+  stalled.clock.advance(D.PIECE_MS);
+  await settle();
+  stalled.talk.end("release");
+  await settle();
+  stalled.clock.advance(D.END_MS - 1);
+  assert.deepEqual(stalled.compose.words(), [], "nothing lands while the end's answer may still bring the phrase");
+  stalled.clock.advance(1);
+  assert.deepEqual(stalled.compose.words(), ["the plan"]);
+  assert.equal(stalled.compose.faint().at(-1), null);
+  // never twice: the phrase the provider finishes after that is not put in again
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
+  await settle();
+  assert.deepEqual(stalled.compose.words(), ["the plan"], "the phrase finished later was put in again");
+});
+
+test("faint words never land beside the phrase they became, and past a missing number the newest words stand for it", async () => {
+  // the end's answer finishes the phrase: only the finished phrase goes in
+  const s = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [
+      { kind: "update", text: "the plan works", n: 2 }, { kind: "final", text: "The plan works.", n: 3 }], done: true } };
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.talk.end("release");
+  await settle();
+  assert.deepEqual(s.compose.words(), ["The plan works."]);
+  // the answer to the second post never comes, and the third brought newer words of
+  // the same phrase: those land, once, and the older ones do not land beside them
+  const { s: gap, held } = await heldPosts(3);
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the", n: 1 }] } });
+  await settle();
+  assert.ok(held["2"], "the third piece went once a slot came free");
+  held["2"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 3 }] } });
+  await settle();
+  assert.equal(gap.compose.faint().at(-1), "the", "words past the missing number wait for it");
+  gap.talk.end("release");
+  await settle();
+  gap.clock.advance(D.END_MS);
+  assert.equal(gap.talk.state(), "idle");
+  assert.deepEqual(gap.compose.words(), ["the plan works"]);
+});
+
+test("the page is told a listening is open from its hold until its words have landed and the faint words have gone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const page = fakePage({ platform, reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return { status: 410, data: { kind: "ended" } };
+      return undefined;
+    } });
+    page.wiring.setOn(true);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    assert.deepEqual(page.listens.map(l => l.on), [true], platform + ": told at the hold");
+    await settle();
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.keyup(key(" "));
+    await settle();
+    assert.deepEqual(page.listens.map(l => l.on), [true, false], platform);
+    const over = page.listens[1];
+    assert.deepEqual(over.words, ["the plan"], platform + ": the words had landed when the page was told");
+    assert.equal(over.faint.at(-1), null, platform + ": and the faint words had gone");
+    // a hold that listened for nothing is told too
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    page.keyup(key(" "));
+    await settle();
+    page.clock.advance(D.OPEN_MS);
+    assert.deepEqual(page.listens.map(l => l.on), [true, false, true, false], platform);
+  }
 });
 
 test("the phrase goes in a space apart from a word before it, through the field, as the reader's own change", () => {
