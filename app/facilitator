@@ -1106,14 +1106,12 @@ def open_desktop_app(bundle, dry, background=False):
     background (-g), the app is not made the active one. False when macOS would
     not open it (said in one line), True otherwise."""
     if dry:
-        # DRAFT-WORDS uno-4 (on a Uno board: the Facilitator Uno app)
         print(f"app: would open the {APP_TITLE} app at {bundle}")
         return True
     command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]
     opened = subprocess.run(command, capture_output=True, text=True, check=False)
     if opened.returncode != 0:
         said = (opened.stderr or "").strip().splitlines()
-        # DRAFT-WORDS uno-4 (on a Uno board: the Facilitator Uno app)
         print(f"could not open the {APP_TITLE} app{' (' + said[0] + ')' if said else ''}")
         return False
     return True
@@ -1340,18 +1338,15 @@ def bring_in_new_copy(app, port, dry, always=False):
         if always:
             sys.exit(f"app restart: {packages}, so nothing was done.")
         if APP_PROJECT.is_dir():
-            # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
             print(f"app: could not tell whether {APP_TITLE} changed ({packages}); it was left as it is.")
         return app
     if not changed and not always:
         if dry:
-            # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno, and the cloned folder)
             print(f"app: {APP_TITLE} is up to date with {UNO_CHECKOUT or 'this folder'}; nothing to rebuild")
         return app
     bundle = Path(app["bundle"])
     folder = bundle.parent
     if dry:
-        # DRAFT-WORDS uno-4 (both, on a Uno board: Facilitator Uno)
         if changed:
             print(f"app: {APP_TITLE}'s code changed since it was built; would build it again, "
                   f"stage it beside {bundle}, close the running copy with the board left running, "
@@ -1362,7 +1357,6 @@ def bring_in_new_copy(app, port, dry, always=False):
         return app
     # from the app's own terminal, closing the app would end this very command
     if app["running"] and os.environ.get("TERM_PROGRAM") == "Facilitator":
-        # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
         said = (f"This is {APP_TITLE}'s own terminal, which closing the app would end: run facilitator "
                 "app restart in another terminal" + (" to bring in its new code." if changed else "."))
         if always:
@@ -1371,7 +1365,6 @@ def bring_in_new_copy(app, port, dry, always=False):
         return app
     if changed:
         stage("updating-app")
-        # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
         print(f"app: {APP_TITLE}'s code changed since it was built; building the new copy.")
         failed = build_new_copy(packages) or app_install_step("stage", folder)
         if failed:
@@ -1379,7 +1372,6 @@ def bring_in_new_copy(app, port, dry, always=False):
                 # the update says it in its own words, after the board's restart
                 app_rebuild_failed = list(failed)
                 return app
-            # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
             print(problem(f"{APP_TITLE} was not rebuilt, so the copy you have was left as it is.", *failed))
             if always:
                 sys.exit(1)
@@ -1391,12 +1383,10 @@ def bring_in_new_copy(app, port, dry, always=False):
         if failed:
             print(problem("The new copy could not be put in place, so the old one stays.", *failed))
         else:
-            # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
             print(f"app: {APP_TITLE} rebuilt; the next time it opens, it is the new copy.")
         return desktop_app()
     old_pid = app["app_pid"] if app["running"] else None
     if app["running"]:
-        # DRAFT-WORDS uno-4 (both, on a Uno board: Facilitator Uno)
         print(f"app: closing {APP_TITLE}; the board keeps running.")
         if not close_for_new_copy(app):
             sys.exit(f"{APP_TITLE} is still open: it may be asking something before it closes; answer it "
@@ -1409,10 +1399,8 @@ def bring_in_new_copy(app, port, dry, always=False):
     now = wait_for_new_copy(old_pid, port)
     board = "the board keeps running" if this_board(board_state(port)) else "the board is not running"
     if now is None:
-        # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno, twice)
         sys.exit(f"The new {APP_TITLE} did not open within {APP_WAIT:.0f} s, so no app shows the board; "
                  f"{board} on port {port}. Open {APP_TITLE} ({bundle}) to try again.")
-    # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
     print(f"app: {APP_TITLE} " + ("rebuilt and " if changed else "") + "opened again; it took the running board over.")
     return now
 
@@ -3977,7 +3965,7 @@ built, close the running copy with the board left running, put the new copy in
 place and open it in the background, where it takes the board over. With no
 change it is opened again as it is. facilitator restart does the same, only when
 the app changed, before it restarts the board."""
-# on a Facilitator Uno board. DRAFT-WORDS uno-4 (all of it)
+# on a Facilitator Uno board
 UNO_APP_HELP = """usage: facilitator app install
        facilitator app restart [--dry-run]
 
@@ -4010,7 +3998,6 @@ def cmd_app(args):
     if args[1:2] == ["restart"] and all(a == "--dry-run" for a in args[2:]):
         app = desktop_app()
         if not app["installed"]:
-            # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno)
             sys.exit(f"{APP_TITLE} is not installed for this folder; run facilitator app install first.")
         bring_in_new_copy(app, int(load_config()["port"]), "--dry-run" in args, always=True)
         return
@@ -4026,7 +4013,6 @@ def cmd_app(args):
     project = APP_PROJECT
     if not (project / "package.json").is_file():
         if UNO_CHECKOUT:
-            # DRAFT-WORDS uno-4
             sys.exit(problem(f"{UNO_CHECKOUT} has no desktop/electron to build Facilitator Uno from."))
         sys.exit(problem("This checkout has no desktop/electron to build the app from.",
                          "Run facilitator update, then try again."))
@@ -4064,7 +4050,6 @@ def cmd_app(args):
     if UNO_CHECKOUT:
         make_data()
     write_desktop_app(bundle, {k: v for k, v in tools.items() if v})
-    # DRAFT-WORDS uno-4 (on a Uno board: Facilitator Uno is in /Applications.)
     ok(f"{APP_TITLE} is in {APP_FOLDER}.")
     print("Open it once: it takes over the board that runs now, and facilitator run opens it from now on.")
     left = [name for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if os.environ.get(name)]
@@ -5350,11 +5335,9 @@ def uno_copy_first(dry):
     whatever the copy's status."""
     command = UNO_CHECKOUT / "facilitator"
     if dry:
-        # DRAFT-WORDS uno-4
         print(f"program: would copy the program in from {UNO_CHECKOUT} if it changed")
         return
     if not command.is_file():
-        # DRAFT-WORDS uno-4 (the reason inside W3)
         print(UNO_NOT_COPIED.format(reason=f"{command} is not there"), file=sys.stderr)
         return
     sys.stdout.flush()
@@ -5362,7 +5345,6 @@ def uno_copy_first(dry):
         subprocess.run([sys.executable, str(command), "_uno-program"], cwd=str(UNO_CHECKOUT),
                        stdin=subprocess.DEVNULL, check=False)
     except OSError as error:
-        # DRAFT-WORDS uno-4 (the reason inside W3)
         print(UNO_NOT_COPIED.format(reason=f"the cloned folder's command could not be started: "
                                            f"{error.strerror or error}"), file=sys.stderr)
 

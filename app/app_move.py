@@ -67,8 +67,7 @@ class Refused(Exception):
 # the person to approve
 STOP_FAILED = "Could not stop your old board."
 # a Facilitator Uno board (uno.py) is never moved anywhere, and takes cards only from
-# the cloned folder its uno.json names. The first line is the owner's own; the second
-# is a draft (DRAFT-WORDS uno-4)
+# the cloned folder its uno.json names
 UNO_NOT_MOVED = "{folder} is a Facilitator Uno board, so it was not moved."
 UNO_ONLY_FROM = "Facilitator Uno is set up for {checkout}, so {folder} was not moved."
 
