@@ -4410,3 +4410,15 @@ test("a note that says a failure keeps its words for its timer and carries the b
   context.reportNote(note, "", null);
   assert.equal(note.dataset.said, undefined);
 });
+
+test("the pop-ups for stopped agents show oldest first, one at a time, each once", () => {
+  const { context } = sandbox();
+  const opened: string[] = [];
+  context.openReport = (_fields: unknown, opts: { notice: string }) => { opened.push(opts.notice); return null; };
+  const list = [{ id: 1, text: "Invented older notice.", report: { step: "a" } }, { id: 2, text: "Invented newer notice.", report: { step: "b" } }];
+  context.crashNotices(list);
+  assert.deepEqual(opened, ["Invented older notice."]);
+  context.crashNotices(list);
+  context.crashNotices(list);
+  assert.deepEqual(opened, ["Invented older notice.", "Invented newer notice."]);
+});

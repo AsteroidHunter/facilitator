@@ -13082,8 +13082,9 @@ def _post_release(q: Query, text: str):
 # The lane's operator tells the board the moment it has confirmed that its agent's
 # program stopped on its own while working on a card (its program exited, or its
 # connection closed; a slow turn or a long silence never counts): POST /crash, by the
-# card. The board keeps the newest notices for CRASH_SHOWN, and the Mac board and the
-# phone each show the newest one they have not shown as a pop-up with OK and "Report
+# card. The board keeps each agent's newest notice for CRASH_SHOWN (a later one for the
+# same agent replaces the earlier, which it makes untrue), and the Mac board and the
+# phone each show the oldest one they have not shown as a pop-up with OK and "Report
 # to developer" (crashes on every reading). OK on either takes it off both (POST
 # /crash/seen). Kept in memory only: a board restart drops them, and with it what
 # it was about. The words are the board's: restartable says Facilitator is
@@ -13123,11 +13124,11 @@ CRASH_WHY = {
 
 
 def _lane_name(ow: str) -> str:
-    """The project's name as the board shows it, or the lane's own. Callers hold _lock."""
-    for p in _state.get("projects", []):
-        if isinstance(p, dict) and p.get("id") == ow and isinstance(p.get("name"), str) and p["name"].strip():
-            return p["name"].strip()
-    return ow
+    """The project's name as the board shows it on the project's pill (labelOf in
+    the pages): the last name of its folder, or the lane's own when it has none.
+    Callers hold _lock."""
+    parts = [part for part in (_lane_pwds().get(ow) or "").split("/") if part]
+    return parts[-1] if parts else ow
 
 
 def _crash_words(restartable: bool, why: str, agent: str, project: str, title: str) -> str:
@@ -13164,6 +13165,7 @@ def _post_crash(q: Query, text: str):
         title = (box.get("title") or "").strip() or "…"
         words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
         _crash_count += 1
+        _crashes[:] = [c for c in _crashes if c["owner"] != ow]    # a later notice for the same agent replaces the earlier
         # DRAFT-WORDS: the step its report's preview shows
         step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
         _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "owner": ow,

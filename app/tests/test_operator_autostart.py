@@ -947,11 +947,12 @@ class Autostart(unittest.TestCase):
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["failures"]), ("failed", {"card": card, "count": 2}))
         self.assertTrue([n for n in self.notes if "failed 2 times on the same card (lane %s)" % lane in n])
-        notices = self.crashes(card)
-        self.assertEqual([c["restartable"] for c in notices], [True, False])
-        self.assertEqual(notices[1]["text"], "Your agent for crashing stopped and couldn't be restarted: it stopped a "
-                                             'second time while working on "Breaks it". Send a new message on the '
-                                             "card, and Facilitator will start it again.")
+        # the later notice replaced the first one, which "restarting" it made untrue
+        [notice] = self.crashes(card)
+        self.assertFalse(notice["restartable"])
+        self.assertEqual(notice["text"], "Your agent for crashing stopped and couldn't be restarted: it stopped a "
+                                         'second time while working on "Breaks it". Send a new message on the '
+                                         "card, and Facilitator will start it again.")
 
         def starts(how):
             return len([n for n in self.notes if "lane %s" % lane in n and how in n])
@@ -978,11 +979,11 @@ class Autostart(unittest.TestCase):
         self.assertEqual(reply, cards.plain(said))
         self.assertEqual(self.board.card(card).get("replyReport"), {"step": "agent start: other", "error": said})
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
-        notices = self.crashes(card)
-        self.assertEqual([c["restartable"] for c in notices], [True, False])
-        self.assertEqual(notices[1]["text"], "Your agent for crash-for-good stopped and couldn't be restarted: the "
-                                             "agent's program won't start. Send a new message on the card, and "
-                                             "Facilitator will try to start it again.")
+        [notice] = self.crashes(card)      # replacing the "restarting" notice that came first
+        self.assertFalse(notice["restartable"])
+        self.assertEqual(notice["text"], "Your agent for crash-for-good stopped and couldn't be restarted: the "
+                                         "agent's program won't start. Send a new message on the card, and "
+                                         "Facilitator will try to start it again.")
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry.get("working"), entry.get("crash")), ("failed", [], None))
 

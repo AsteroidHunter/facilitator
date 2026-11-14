@@ -10819,15 +10819,15 @@ function replyReportRow(el, b, text){
   row.appendChild(reportButton(() => ({ step: report.step, reason: String(text || ""), error: report.error })));
   el.reply.appendChild(row);
 }
-// the agents that stopped unexpectedly (crashes, on every reading): the newest the page has
-// not shown opens as a notice, the moment it comes; OK on it, here or on the other screen,
+// the agents that stopped unexpectedly (crashes, on every reading, oldest first): the oldest
+// the page has not shown opens as a notice, the moment it comes; OK on it, here or on the other screen,
 // takes it off both (POST /crash/seen). one taken off elsewhere closes here
 const crashShown = new Set();
 function crashNotices(list){
   const live = new Set((list || []).map(c => c.id));
   if (reportSheet && reportSheet.id.startsWith("crash:") && !live.has(Number(reportSheet.id.slice(6)))) reportSheet.close();
   if (reportSheet) return;
-  const next = (list || []).filter(c => !crashShown.has(c.id)).pop();
+  const next = (list || []).find(c => !crashShown.has(c.id));
   if (!next) return;
   crashShown.add(next.id);
   openReport(next.report, {

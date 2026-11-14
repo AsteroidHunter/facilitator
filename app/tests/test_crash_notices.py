@@ -9,7 +9,8 @@ that need no board.
             restarting it; otherwise, why it could not be restarted and the one
             step that fixes it, by the operator's kind and the agent; with the
             report "Report to developer" sends; it rings the pages at once with
-            nothing saved
+            nothing saved; a later notice for the same agent replaces its earlier
+            one, so a page never shows what is no longer true
   seen      OK on either page (POST /crash/seen) takes it off both; a page on
             another site cannot; a notice older than CRASH_SHOWN is not shown
   reply     a reply the operator posts with report= and error= (an agent that
@@ -65,6 +66,10 @@ class Board(E.Board):
         super().setUp()
         S._crashes.clear()
         self.addCleanup(S._crashes.clear)
+        # the lane's folder is the one the pill's name comes from
+        patch = mock.patch.dict(S._LANE_DIRS, {"facilitator": "/Users/fixture/facilitator"})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     async def crash(self, body, box="m1", page=False):
         ask = self.page if page else self.agent
@@ -101,6 +106,19 @@ class Board(E.Board):
                                                 "error": "the agent's program ended (exit 1)", "lines": "Error: boom"})
         self.run_(go())
 
+    def test_the_pop_up_names_the_project_as_its_pill_does_by_its_folder(self):
+        with S._lock:
+            S._box("m3")["owner"] = "scratchy"
+            self.assertEqual(S._lane_name("scratchy"), "scratchy", "a lane with no folder is named by its id")
+            S._state["projects"] = [{"id": "scratchy", "name": "Not what the pill reads", "dir": "/Users/fixture/scratch/"}]
+            self.assertEqual(S._lane_name("scratchy"), "scratch")
+        async def go():
+            await self.crash({"restartable": True, "agent": "claude"}, box="m3")
+            [notice] = await self.readings()
+            self.assertTrue(notice["text"].startswith('Your agent for scratch stopped unexpectedly while working on "Third card".'),
+                            notice["text"])
+        self.run_(go())
+
     def test_not_restartable_names_the_reason_and_the_one_step_that_fixes_it(self):
         async def go():
             cases = [
@@ -122,19 +140,35 @@ class Board(E.Board):
                 ("what", "", "Your agent for facilitator stopped and couldn't be restarted: the agent couldn't be "
                              "started again. Send a new message on the card, and Facilitator will try to start it again."),
             ]
-            for why, agent, words in cases:
+            for n, (why, agent, words) in enumerate(cases):
                 await self.crash({"restartable": False, "why": why, "agent": agent})
+                [notice] = await self.readings()        # the agent's later notice replaces its earlier
+                self.assertEqual(notice["text"], words)
+                self.assertFalse(notice["restartable"])
+                if n == 0:
+                    self.assertEqual(notice["report"]["step"], "agent could not be restarted (sign-in): claude")
+                # none of the app's words mention the terminal or a command
+                self.assertNotRegex(notice["text"], r"terminal|install\.sh|run |auth login")
+        self.run_(go())
+
+    def test_a_later_notice_for_the_same_agent_replaces_the_earlier_and_another_agents_stays(self):
+        async def go():
+            with S._lock:
+                S._box("m3")["owner"] = "other"      # a second project's agent
+            await self.crash({"restartable": True, "agent": "claude"})
+            await self.crash({"restartable": True, "agent": "claude"}, box="m3")
+            # the agent could not be restarted after all: the earlier "is restarting it" is no longer true
+            _, said = await self.crash({"restartable": False, "why": "sign-in", "agent": "claude"}, box="m1")
             shown = await self.readings()
-            self.assertEqual([c["text"] for c in shown], [w for _, _, w in cases])
-            self.assertTrue(all(not c["restartable"] for c in shown))
-            self.assertEqual(shown[0]["report"]["step"], "agent could not be restarted (sign-in): claude")
-            # none of the app's words mention the terminal or a command
-            for c in shown:
-                self.assertNotRegex(c["text"], r"terminal|install\.sh|run |auth login")
+            self.assertEqual([(c["owner"], c["restartable"]) for c in shown], [("other", True), ("facilitator", False)])
+            self.assertEqual(shown[1]["id"], said["id"])
+            self.assertEqual(shown[1]["text"], SIGNED_OUT)
         self.run_(go())
 
     def test_ok_on_either_page_takes_it_off_both_and_an_old_one_is_not_shown(self):
         async def go():
+            with S._lock:
+                S._box("m2")["owner"] = "other"      # two projects' agents keep a notice each
             await self.crash({"restartable": True})
             _, said = await self.crash({"restartable": True}, box="m2")
             first, second = await self.readings()
