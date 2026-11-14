@@ -233,6 +233,10 @@
       "output": "desktop/electron/src/pure/tray-menu.js"
     },
     {
+      "source": "desktop/electron/ts/pure/uno.ts",
+      "output": "desktop/electron/src/pure/uno.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/window-options.ts",
       "output": "desktop/electron/src/pure/window-options.js"
     },
