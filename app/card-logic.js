@@ -8150,6 +8150,15 @@ function flagShown(id, kind){
 
 function toggleFlag(id, kind){ return setFlag(id, kind, !flagShown(id, kind)); }
 
+// the section the person has put a card in, as the page shows it this moment: a tap
+// still travelling counts, since flagShown reads it before the board has answered.
+// done outranks deferred and deferred outranks docked, as cardSection has them. A send
+// that waits for the last spoken words reads it at the press (late.place) and again
+// when the words are in, to tell whether the card was moved meanwhile
+function sectionShown(id){
+  return flagShown(id, "done") ? "done" : flagShown(id, "park") ? "deferred" : flagShown(id, "dock") ? "docked" : "doing";
+}
+
 // a green card stays in Doing, which the board holds to (server.py
 // _green_move): work is under way on it, so a move to Docked, Deferred or
 // Done is neither drawn nor asked for, and the card stays where it stands. A

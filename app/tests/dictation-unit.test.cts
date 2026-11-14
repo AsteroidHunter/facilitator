@@ -1689,10 +1689,10 @@ test("both pages ask the box at the press and tell the board, the small card kee
   };
   // the large card
   before(desk, "async function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
-    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated)');
+    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "")');
   // the small card, which keeps its own mark
   before(desk, "const fire = async (", "const dictated = said ? said.dictated : ComposeFormat.dictated(ta);", 'ta.value = "";',
-    '"&via=" + (dictated ? "mini-dictation" : "mini"), dictated)');
+    '"&via=" + (dictated ? "mini-dictation" : "mini")');
   // the phone, on the operation every try sends
   before(phone, "function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
     '...(dictated ? { via: "dictation" } : {})');
@@ -2557,10 +2557,17 @@ async function fadingPage(box: any, faint: string, platform = "phone") {
   return { page, compose, end, let: async () => { page.keyup(key(" ")); await settle(); } };
 }
 
+// where the reader has put a card, as the page shows it (flagShown, which reads a tap still
+// travelling before the board has answered it): the sections a card can stand in
+type Shelf = { place: string };
+const SHELF_KIND: Record<string, string> = { done: "done", deferred: "park", docked: "dock" };
+const shown = (shelf: Shelf) => (_id: string, kind: string) => SHELF_KIND[shelf.place] === kind;
+
 // the phone's doSend, cut out of m.html, around stand-ins for the card, the operation
 // store and the drawing; what it does to them is written down
 function phoneSender(box: any, page: any, compose: any, over: any = {}) {
   const ops: any[] = [], log: string[] = [];
+  const shelf: Shelf = over.shelf || { place: "doing" };
   const els: any = { b1: { ta: box, meta: { textContent: "" }, trayItems: over.files || [],
     tick: () => log.push("tick") }, b2: { ta: {}, meta: { textContent: "" }, trayItems: [], tick() {} } };
   const ctx: any = vm.createContext({
@@ -2572,7 +2579,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     trayHoldSend: (id: string) => log.push("tray held " + id),
     trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
     composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
-    boxDone: () => false, sentCurseFree: () => null, sentRefsFor: () => null,
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null,
     mintOp: (kind: string, fields: any) => {
       if (over.full) return null;
       const op = { kind, id: "op" + (ops.length + 1), ...fields };
@@ -2585,8 +2592,8 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     runOps: (lane: string) => log.push("run " + lane), laneOf: (op: any) => "send:" + op.box,
   });
   vm.runInContext(wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
-    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(PHONE_PAGE, "function speechHeard(") +
-    wholeFunction(PHONE_PAGE, "function doSend("), ctx);
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+    wholeFunction(PHONE_PAGE, "function speechHeard(") + wholeFunction(PHONE_PAGE, "function doSend("), ctx);
   return { ops, log, els, ctx, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
 }
 
@@ -2841,7 +2848,7 @@ test("a live listening with faint words ends when the send takes them, and the r
 
 // ---- the Mac's large card ----------------------------------------------------------
 
-function deskSender(box: any, page: any, compose: any) {
+function deskSender(box: any, page: any, compose: any, shelf: Shelf = { place: "doing" }) {
   const sent: any[] = [], log: string[] = [];
   const els: any = { b1: { ta: box, send: { disabled: false }, trayItems: [], tick: () => log.push("tick") } };
   const ctx: any = vm.createContext({
@@ -2849,15 +2856,15 @@ function deskSender(box: any, page: any, compose: any) {
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake: () => log.push("tray taken"), composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     queueFatCaret: () => log.push("caret laid"),
-    boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf), captureSentView: () => () => false, holdListOrder() {},
     armSentMotion: () => ({ play: () => log.push("motion") }),
     sentLaunch: (el: any, text: string, route: string, dictated: boolean) => { const item: any = { text, route, dictated }; sent.push(item); return item; },
     sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
-    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone() {}, poll() {},
+    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone: (id: string) => log.push("undone " + id), poll() {},
   });
   vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
-    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(MAC_PAGE, "function speechHeard(") +
-    wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+    wholeFunction(MAC_PAGE, "function speechHeard(") + wholeFunction(MAC_PAGE, "async function doSend("), ctx);
   return { sent, log, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as Promise<void> };
 }
 
@@ -2896,7 +2903,7 @@ test("the Mac's small card takes the same wait, and its click and keys call it w
   // the words are taken before the row empties, then waited for, then sent as the small card's own dictated message
   const took = source.indexOf("wordsHeldTake(ta"), emptied = source.indexOf('ta.value = "";', took), waited = source.indexOf("dictation.wait(to", emptied);
   assert.ok(took > 0 && emptied > took && waited > emptied, "the small card does not take, empty, then wait");
-  assert.match(source, /resolve\(fire\(\{ held, words \}\)\)/, "it does not send the held message once the words are in");
+  assert.match(source, /resolve\(fire\(\{ held, words, place \}\)\)/, "it does not send the held message once the words are in");
   assert.match(source, /"&via=" \+ \(dictated \? "mini-dictation" : "mini"\)/, "it loses its own mark");
   // the click is not the late send's argument
   assert.ok(MAC_PAGE.includes('send.addEventListener("click", () => { fire(); });'));
@@ -3075,7 +3082,7 @@ test("a send waiting for the last words goes at once, with the words as they sta
 
 // the small card's send, cut out of the Mac's page, with the large card's own doSend
 // beside it, around stand-ins for both cards
-function miniSender(miniBox: any, page: any, compose: any) {
+function miniSender(miniBox: any, page: any, compose: any, shelf: Shelf = { place: "doing" }) {
   const sent: any[] = [], log: string[] = [];
   const els: any = { b1: { ta: { value: "" }, send: { disabled: false }, trayItems: [], tick() {} } };
   const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick") } };
@@ -3084,7 +3091,7 @@ function miniSender(miniBox: any, page: any, compose: any) {
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
     queueFatCaret: () => log.push("caret laid"),
-    boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf), captureSentView: () => () => false, holdListOrder() {},
     armSentMotion: () => ({ play: () => log.push("motion") }),
     sentLaunch: (el: any, text: string, route: string, dictated: boolean) => {
       const item: any = { card: el === els.b1 ? "large" : "small", text, route, dictated };
@@ -3092,11 +3099,11 @@ function miniSender(miniBox: any, page: any, compose: any) {
       return item;
     },
     sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
-    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone() {}, poll() {},
+    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone: (id: string) => log.push("undone " + id), poll() {},
   });
   vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
-    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(MAC_PAGE, "function speechHeard(") +
-    wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+    wholeFunction(MAC_PAGE, "function speechHeard(") + wholeFunction(MAC_PAGE, "async function doSend("), ctx);
   const fire = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
   const made = vm.runInContext("(function (b, ta, send) {\n" + fire + "\nreturn fire;\n})", ctx);
   return { sent, log, miniEls, fire: made({ id: "b1" }, miniBox, { disabled: false }) as (late?: any) => Promise<boolean | null> };
@@ -3247,3 +3254,252 @@ test("on the phone and the Mac's narrow window, the second press of a waiting se
       "the tap sent the new words");
   });
 });
+
+// ---- a send held for its last words leaves the card where the reader put it ---------
+// A send pressed with words still faint empties the box and lands only once the last words
+// are in. The reader may mark the card Done, Docked or Deferred in that wait, and the message
+// landing after the move must not send the card back to Doing: the page does not reopen a
+// done card, and says stay=1 so the board does not undo a Docked or Deferred one. A card put
+// in one of them before the press is reopened by the send as ever, and every send pressed
+// after a move is the ordinary send.
+
+const PUT_AWAY = ["done", "docked", "deferred"];
+const LAST_WORDS = { status: 200, data: { events: [{ kind: "final", text: "Thanks for all of it.", n: 2 }], done: true } };
+
+test("the section the page shows a card in is read off the taps it holds, done first, then deferred, then docked", () => {
+  const shelf: any = {};
+  const ctx: any = vm.createContext({ flagShown: (_id: string, kind: string) => !!shelf[kind] });
+  vm.runInContext(wholeFunction(LOGIC, "function sectionShown("), ctx);
+  const at = (flags: Record<string, boolean>) => { for (const k of ["done", "park", "dock"]) shelf[k] = !!flags[k]; return ctx.sectionShown("b1"); };
+  assert.equal(at({}), "doing");
+  assert.equal(at({ dock: true }), "docked");
+  assert.equal(at({ park: true }), "deferred");
+  assert.equal(at({ done: true }), "done");
+  assert.equal(at({ done: true, park: true, dock: true }), "done", "done outranks the rest, as the board's sections do");
+  assert.equal(at({ park: true, dock: true }), "deferred");
+});
+
+test("on the Mac's large card a card put away while its send waits for the last words stays there", async () => {
+  for (const place of PUT_AWAY) {
+    await plainBox(async box => {
+      box.type("closing this one off ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it", "mac");
+      const shelf: Shelf = { place: "doing" };
+      const desk = deskSender(box, page, compose, shelf);
+      await letGo();
+      page.clock.advance(1000);
+      await desk.doSend("b1", { advance: false });
+      assert.equal(desk.sent.length, 0, place + ": the message waits");
+      shelf.place = place;   // the reader puts the card away while the last words are awaited
+      end.resolve(LAST_WORDS);
+      await settle();
+      assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]),
+        [["closing this one off Thanks for all of it.", "/send?box=b1&via=dictation&stay=1", true]],
+        place + ": one message, and the board is told to leave the card where it is");
+      assert.ok(!desk.log.includes("undone b1"), place + ": and nothing reopens it");
+    });
+  }
+});
+
+test("on the Mac's large card a send held for the last words, with the card not moved, goes as it always went", async () => {
+  // pressed on a card in Doing, and left there
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay on a card nobody moved");
+    assert.ok(!desk.log.includes("undone b1"));
+  });
+  // pressed on a card in Done, and left there: the message reopens it, as any send to a done card does
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it", "mac");
+    const desk = deskSender(box, page, compose, { place: "done" });
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay: the send is meant to reopen it");
+    assert.ok(desk.log.includes("undone b1"), "the done card is reopened once the message is in");
+  });
+  // pressed on a card in Done and put in Docked in the wait: it stays where it was last put
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it", "mac");
+    const shelf: Shelf = { place: "done" };
+    const desk = deskSender(box, page, compose, shelf);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    shelf.place = "docked";
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation&stay=1"]);
+    assert.ok(!desk.log.includes("undone b1"));
+  });
+});
+
+test("a send pressed after the card was put away is the ordinary send: a done card reopens, the board brings a docked one back", async () => {
+  for (const place of PUT_AWAY) {
+    // typed, with no speech pending
+    await plainBox(async box => {
+      box.type("a typed message");
+      const compose = realCompose();
+      const page = fakePage({ platform: "mac", compose, ta: box });
+      page.wiring.setOn(true);
+      const desk = deskSender(box, page, compose, { place });
+      await desk.doSend("b1", { advance: false });
+      assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1"], place + ": no stay");
+      assert.equal(desk.log.includes("undone b1"), place === "done", place + ": a done card reopens, the others are the board's to bring back");
+    });
+    // dictated, the last words already in at the press
+    await plainBox(async box => {
+      box.type("a dictated message");
+      const compose = realCompose();
+      const page = fakePage({ platform: "mac", compose, ta: box });
+      page.wiring.setOn(true);
+      const desk = deskSender(box, page, compose, { place });
+      await desk.doSend("b1", { advance: false });
+      assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1"], place + ": no stay");
+    });
+  }
+});
+
+test("the small card's send held for the last words leaves a card put away where it is, from the small card or the large one", async () => {
+  for (const place of PUT_AWAY) {
+    // the small card is still there when the words come
+    await plainBox(async box => {
+      box.type("sent from the small card ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and done", "mac");
+      const shelf: Shelf = { place: "doing" };
+      const mini = miniSender(box, page, compose, shelf);
+      await letGo();
+      const going = mini.fire();
+      shelf.place = place;
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
+      await settle();
+      await going;
+      assert.deepEqual(mini.sent.map(m => [m.card, m.route]),
+        [["small", "/send?box=b1&via=mini-dictation&stay=1"]], place + ": from the small card, with its own mark");
+    });
+    // the small card left its list with the card, and the large card sends it
+    await plainBox(async box => {
+      box.type("sent from the small card ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and done", "mac");
+      const shelf: Shelf = { place: "doing" };
+      const mini = miniSender(box, page, compose, shelf);
+      await letGo();
+      const going = mini.fire();
+      shelf.place = place;
+      delete mini.miniEls.b1;
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
+      await settle();
+      await going;
+      assert.deepEqual(mini.sent.map(m => [m.card, m.route]),
+        [["large", "/send?box=b1&via=dictation&stay=1"]], place + ": from the large card");
+      assert.ok(!mini.log.includes("undone b1"), place + ": and nothing reopens it");
+    });
+  }
+  // the card not moved: the small card sends as it did
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and kept", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
+    await settle();
+    await going;
+    assert.deepEqual(mini.sent.map(m => m.route), ["/send?box=b1&via=mini-dictation"]);
+  });
+});
+
+test("on the phone a card put away while its send waits for the last words stays there, and the try says so", async () => {
+  for (const place of PUT_AWAY) {
+    await plainBox(async box => {
+      box.type("closing this one off ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it");
+      const shelf: Shelf = { place: "doing" };
+      const phone = phoneSender(box, page, compose, { shelf });
+      await letGo();
+      phone.doSend("b1", { advance: false });
+      assert.equal(phone.ops.length, 0, place + ": the message waits");
+      shelf.place = place;
+      end.resolve(LAST_WORDS);
+      await settle();
+      assert.equal(phone.ops.length, 1, place + ": one message goes");
+      assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [false, true], place + ": it reopens nothing and says stay");
+      assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation&stay=1", place + ": every try carries it");
+    });
+  }
+});
+
+test("on the phone a held send with the card not moved, or pressed on a done card, or sent after the move, is the ordinary send", async () => {
+  // pressed in Doing and left there
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [false, undefined]);
+    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation");
+  });
+  // pressed on a done card and left there: it reopens once the message is in
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it");
+    const phone = phoneSender(box, page, compose, { shelf: { place: "done" } });
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [true, undefined]);
+    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation");
+  });
+  // pressed on a done card and put in Docked in the wait: it stays where it was last put
+  await plainBox(async box => {
+    box.type("one more thing ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "thanks for all of it");
+    const shelf: Shelf = { place: "done" };
+    const phone = phoneSender(box, page, compose, { shelf });
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    shelf.place = "docked";
+    end.resolve(LAST_WORDS);
+    await settle();
+    assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [false, true]);
+  });
+  // a typed send pressed after the card was put away
+  for (const place of PUT_AWAY) {
+    await plainBox(async box => {
+      box.type("a typed message");
+      const compose = realCompose();
+      const page = fakePage({ platform: "phone", compose, ta: box });
+      page.wiring.setOn(true);
+      const phone = phoneSender(box, page, compose, { shelf: { place } });
+      const op = phone.doSend("b1", { advance: false });
+      assert.deepEqual([op.reopen, op.stay], [place === "done", undefined], place);
+      assert.equal(await phoneTry(op), "/send?box=b1&op=op1", place);
+    });
+  }
+});
+
+// the phone's own try at a send, cut out of m.html: the address it posts to
+async function phoneTry(op: any) {
+  const posted: string[] = [];
+  const ctx: any = vm.createContext({
+    drawOpState() {}, tracePhone: () => null, endPhoneTrace() {}, macHost: false, OP_TRY_MS: 1000,
+    AbortSignal, fetch: async (url: string) => { posted.push(url); return { ok: false, status: 500 }; },
+  });
+  vm.runInContext(wholeFunction(PHONE_PAGE, "async function tryOp("), ctx);
+  op.state = "pending";
+  op.tries = 0;
+  assert.equal(await ctx.tryOp(op), "retry");
+  return posted[0];
+}

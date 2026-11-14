@@ -209,6 +209,14 @@ interface WordsHeld {
   dictated: boolean;
   build(typed: string): string;
 }
+// a send that waited for the last spoken words, coming back to the page's doSend once they
+// are in: what the press took, the words that came, and the section the card stood in at
+// the press (sectionShown), which says whether the card was moved while the send waited
+interface WordsLate {
+  held: WordsHeld;
+  words: string;
+  place: string;
+}
 
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)
 interface AnsweredMeta {

@@ -101,7 +101,7 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow] -> body = the message text (plain text).
+  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow][&stay=1] -> body = the message text (plain text).
                                via states where it was typed: mini is the small
                                card in the corner, voice is words spoken through
                                the voice layer (app/voice), whose reply is read
@@ -149,7 +149,17 @@ Endpoints:
                                the transcript row, /thread and the pages
                                (pendingBy), whose bubble shows a small robot.
                                Sending to a docked or parked card brings it back to
-                               Doing in the same saved update. op is an
+                               Doing in the same saved update, unless the page
+                               says stay=1: a message that waited on the page
+                               for the last words of speech to text, and
+                               landed after the reader put the card in Docked
+                               or Deferred meanwhile, leaves the card where the
+                               reader put it. Only the literal 1 counts, any
+                               other value and any older caller land exactly
+                               as before. A done card is reopened by the page
+                               once the message is in (/done v=0), never by
+                               this route, and the page does not reopen one
+                               the reader put in Done after pressing send. op is an
                                operation id the caller minted before its first
                                try, 8 to 64 letters, digits, - or _: the result
                                {ok, mid, box, rev} is committed beside the
@@ -10458,6 +10468,10 @@ def _post_send(q: Query, text: str):
     op = q.one("op")
     if op and not _op_id_ok(op):
         return 400, {"error": "bad operation id"}
+    # the reader's page says the card was put in Docked or Deferred after this
+    # message was pressed, while it waited for the last spoken words: the
+    # message must not undo that move. Only the literal 1 says so
+    stay = q.one("stay") == "1"
     # the words to keep: the reader's lose their curse words while the switch
     # is on (_curse_free), an agent's are kept as they came. Read before the
     # board's lock, since the switch is behind the settings' own
@@ -10519,8 +10533,11 @@ def _post_send(q: Query, text: str):
         if refs:
             msg["refs"] = refs
         box["pending"].append(msg)
-        box["docked"] = False
-        box["parked"] = False
+        # a message takes the card back to Doing from Docked and Deferred, unless
+        # the page says the reader put it there after pressing send (stay)
+        if not stay:
+            box["docked"] = False
+            box["parked"] = False
         # a message takes the card back to Doing, so a move its agent asked
         # for while it answered (_green_move) is let go: the card stays in
         # Doing with the message waiting, as it did when the move was made at once
