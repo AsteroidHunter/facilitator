@@ -54,7 +54,7 @@ test("Uno's folder, and where a start looks for it: a test run beside its profil
                "/tmp/f x/Application Support/Facilitator Uno");
 });
 
-test("W1 and W2 are the owner's words exactly", () => {
+test("W1 and W2 are the specified words exactly", () => {
   assert.equal(STEP_ASIDE, "Facilitator Uno is set up on this Mac account, so this copy of Facilitator won't open here.");
   assert.equal(NOT_SET_UP, "Facilitator Uno isn't set up yet. Set it up from your cloned folder, as desktop/electron/README.md says.");
 });

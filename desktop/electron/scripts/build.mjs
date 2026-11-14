@@ -615,8 +615,8 @@ async function buildOwner(argv) {
   // the test build's fingerprints stay: the owner copy is built from the same files
   const fromTest = JSON.parse(fs.readFileSync(path.join(TEST_APP, "Contents", "Resources", "facilitator-app.json"), "utf8"));
   const baked = bakedFor(OWNER, fromTest, options.checkout);
-  // the owner's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
-  // owner's own answer (root Q6), never from this session's environment
+  // the person's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
+  // person's own answer (root Q6), never from this session's environment
   fs.writeFileSync(path.join(OWNER_APP, "Contents", "Resources", "facilitator-app.json"), JSON.stringify(baked) + "\n");
   await flipFuses(OWNER_APP, fuseConfig(OWNER.inspect));
   await sign(OWNER_APP, OWNER);

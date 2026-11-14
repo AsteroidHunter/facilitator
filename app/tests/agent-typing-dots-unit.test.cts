@@ -2,8 +2,8 @@
 // words for it (card-logic.js: agentTypingOn, sentTyping, and the seat syncSent
 // puts each new bubble in): on the Mac board and on the phone alike, a turning
 // symbol, a word of Facilitator's own and an ellipsis, as "✻ Drafting …".
-// Pinned the way the reference app pins its own typing dots (paratrooper's
-// pwa/tests/dots.test.ts): against a stand-in of the few node calls the module
+// Pinned the way the reference app pins its own typing dots (in a unit
+// test of their own): against a stand-in of the few node calls the module
 // makes, with the order of the seat's children as what is checked, so no
 // browser is needed. The device bug that reference was written for: a message
 // sent while the dots showed was added past them and landed below them. Here
@@ -14,7 +14,7 @@
 // alone, so the Mac board and the phone show the same one for one answer and
 // a new answer takes its own pick, its symbol's turn with the word left still,
 // nothing left of the phone's old three dots, the sheet's row of its own in the
-// owner's measures for each page with every length in --u, and both pages
+// chosen measures for each page with every length in --u, and both pages
 // drawing the sign before an answer turns its page. It stays from the first
 // words until the answer while the lane holds the card, the answer landing
 // leaves it standing for the page turn, which carries it up with the message
@@ -710,7 +710,7 @@ function px(expression: string, names: Record<string, number> = {}){
 const PHONE = fs.readFileSync(path.join(APP, "m.html"), "utf8");
 const PHONE_SHEET = PHONE.slice(PHONE.indexOf("<style>"), PHONE.indexOf("</style>"));
 
-test("the sign stands in a row of its own, in the owner's measures: 22 under the bubble, its gap over the typing row's line, and in from the seat's left", () => {
+test("the sign stands in a row of its own, in the chosen measures: 22 under the bubble, its gap over the typing row's line, and in from the seat's left", () => {
   const tag = px(declared(rule(".answered"), "--answ-tag"));
   assert.equal(tag, 17);
   assert.equal(px(declared(rule(".sentsign"), "--answ-tag")), tag, "the sign reads another room than the bubble keeps");
@@ -723,7 +723,7 @@ test("the sign stands in a row of its own, in the owner's measures: 22 under the
   const phoneRule = /\n {2}\.sentwrap > \.sentsign\{([^}]+)\}/.exec(PHONE_SHEET);
   assert.ok(phoneRule, "the phone gives no measures of its own");
   assert.doesNotMatch(fs.readFileSync(path.join(APP, "index.html"), "utf8"), /\.sentsign/, "the Mac board sets the sign's measures again");
-  // the owner's values: the Mac's and the phone's
+  // the chosen values: the Mac's and the phone's
   for (const [name, own, under, over, inset] of [["the Mac board", sign, 22, 11.9625, 7], ["the phone", phoneRule[1], 22, 17, 5]] as const){
     const names: Record<string, number> = { "--answ-tag": tag, "--sp-s": 8.55,
       "--sign-under": px(declared(own, "--sign-under")), "--sign-over": px(declared(own, "--sign-over")),

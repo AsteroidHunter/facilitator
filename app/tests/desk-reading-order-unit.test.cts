@@ -1,7 +1,7 @@
 // The Mac board's readings, side by side. Two can be out at once, a ring of the
 // board's live line and the one a change on the page asks for, and they can come
 // back in either order, the timed one copied in slices between frames after the
-// other was drawn whole. Drawn last, the older one put an edited title back
+// other was drawn whole. Drawn last, the older one put an edited title back.
 // The page's own reading code, the block from "the board's reading,
 // lean" to its end in index.html, runs here in a vm with a fetch answered by
 // hand: an answer below the reading held is no news and leaves it held

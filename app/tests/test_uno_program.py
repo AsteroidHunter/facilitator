@@ -66,7 +66,7 @@ sys.path.insert(0, str(HERE))
 import scratch_board  # noqa: E402
 import uno  # noqa: E402
 
-# the owner's words (W3, W4), exactly
+# the specified words (W3, W4), exactly
 W3 = "Facilitator Uno: the program was not copied ({}). facilitator restart tries again."
 W4_BOARD = "Facilitator Uno already holds a board, so nothing was set up."
 W4_FOLDER = "Facilitator Uno is set up for {}, so nothing was changed."

@@ -968,7 +968,7 @@ def moved_line(old, new, linked, cfg):
 # the app by an executable inside the bundle. A stale record, from a crash or a
 # guard killed outright, counts as the app not running.
 #
-# Facilitator Uno (app/uno.py) is the owner's own build of the app, laid out as a
+# Facilitator Uno (app/uno.py) is a person's own build of the app, laid out as a
 # downloaded app is: the app in /Applications, its board in its own folder in the
 # Library, whose uno.json names the cloned folder the board's program is copied
 # from after each merge (_uno-program) and the app is built from. On that board
@@ -5391,10 +5391,10 @@ def cmd_move_check(args):
     print(app_move.run_move_check(CLONE))
 
 
-# Facilitator Uno (app/uno.py): the owner's own build of the app, whose board's
+# Facilitator Uno (app/uno.py): a person's own build of the app, whose board's
 # program is copied in from this cloned folder by `_uno-program`, which the
-# folder's git hooks run after each merge, commit and checkout on the owner's Mac
-# alone. The words are the owner's own.
+# folder's git hooks run after each merge, commit and checkout on that Mac
+# alone. The words are fixed and used exactly.
 UNO_NOT_COPIED = "Facilitator Uno: the program was not copied ({reason}). facilitator restart tries again."
 UNO_HOLDS_BOARD = "Facilitator Uno already holds a board, so nothing was set up."
 UNO_SET_UP_FOR = "Facilitator Uno is set up for {folder}, so nothing was changed."

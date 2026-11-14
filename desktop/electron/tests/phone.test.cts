@@ -1,7 +1,7 @@
 // step 5.11: the phone side. with the app owning the fixture server, the bridge port
 // answers /auth/check with configured and authenticated (bridge_gate.py:121-124), and
 // one pid listens on both ports, which `facilitator bridge on` checks
-// (facilitator:1398-1402). the real bridge and pushes are the owner's day
+// (facilitator:1398-1402). the real bridge and pushes are the person's day
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
