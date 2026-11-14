@@ -41,9 +41,9 @@ function theSwitch(html: string) {
 
 const VIEWS = {
   mac: { source: MAC, setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
-         sections: ["profile", "appearance", "editor", "improvements", "bin"] },
+         sections: ["profile", "appearance", "editor", "agents", "improvements", "bin"] },
   phone: { source: PHONE, setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["profile", "appearance", "editor", "notifications", "improvements", "diagnostics"] },
+           sections: ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -61,7 +61,7 @@ for (const [name, view] of Object.entries(VIEWS)) {
     assert.ok(improvements.html.indexOf('id="fbbox"') >= 0 && improvements.html.indexOf('id="fbbox"') < improvements.html.indexOf('id="setusage"'),
       "the feedback box is not above the switch");
     // the same words on both pages
-    assert.match(improvements.html, /We collect basic usage counts and daily token counts to gauge the product's retention rate and its effect on token use\. Personal data such as the contents of a card or project names is <em>never<\/em> collected\./);
+    assert.match(improvements.html, /We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
     assert.doesNotMatch(improvements.html, /README/, "the old caption is still there");
   });
 }
@@ -94,6 +94,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
   } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");
