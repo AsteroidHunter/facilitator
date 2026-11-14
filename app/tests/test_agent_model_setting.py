@@ -405,18 +405,23 @@ class SetUp(unittest.TestCase):
         owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(CLAUDE_LIST, "opus"))
         self.assertEqual(agents.KNOWN["claude"]["pick_env"], "ANTHROPIC_CUSTOM_MODEL_OPTION")
         pick = owner.pick_for("claude")
+        # the Claude agent's every session also asks for Claude Code's own messages naming its subagents' tasks
+        raw = {"emitRawSDKMessages": acp.SDK_MESSAGES}
         self.assertEqual(mine._meta(agents.KNOWN["claude"], pick),
-                         {"claudeCode": {"options": {"env": {"ANTHROPIC_CUSTOM_MODEL_OPTION": "claude-fable-5-2"}}}})
+                         {"claudeCode": {**raw, "options": {"env": {"ANTHROPIC_CUSTOM_MODEL_OPTION": "claude-fable-5-2"}}}})
         self.assertEqual(mine._named, "claude-fable-5-2")
         # what the Lanes open every session with is kept, and left as it is
         owner.session_meta = {"claudeCode": {"options": {"settingSources": [], "env": {"KEEP": "1"}}}}
-        self.assertEqual(mine._meta(agents.KNOWN["claude"], pick), {"claudeCode": {"options": {
+        self.assertEqual(mine._meta(agents.KNOWN["claude"], pick), {"claudeCode": {**raw, "options": {
             "settingSources": [], "env": {"KEEP": "1", "ANTHROPIC_CUSTOM_MODEL_OPTION": "claude-fable-5-2"}}}})
         self.assertEqual(owner.session_meta, {"claudeCode": {"options": {"settingSources": [], "env": {"KEEP": "1"}}}})
-        # Default, and an agent with no such variable (Codex), are opened as before
-        for entry, picked in ((agents.KNOWN["claude"], None), (agents.KNOWN["codex"], agent_names.picked("gpt-6.1-sol"))):
-            self.assertIs(mine._meta(entry, picked), owner.session_meta)
-            self.assertIsNone(mine._named)
+        # Default opens the Claude agent's session with those messages alone, and an agent with no such
+        # variable and no subagent messages (Codex) is opened as before
+        self.assertEqual(mine._meta(agents.KNOWN["claude"], None),
+                         {"claudeCode": {**raw, "options": {"settingSources": [], "env": {"KEEP": "1"}}}})
+        self.assertIsNone(mine._named)
+        self.assertIs(mine._meta(agents.KNOWN["codex"], agent_names.picked("gpt-6.1-sol")), owner.session_meta)
+        self.assertIsNone(mine._named)
 
     def test_a_running_agent_whose_list_lacks_the_pick_is_ended_for_the_next_card(self):
         owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(FAKE_AGENT.NO_CATALOG, "opus"))

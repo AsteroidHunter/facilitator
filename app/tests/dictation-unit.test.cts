@@ -809,6 +809,8 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
     shownId: "b1", miniId: "f1", setTimeout: () => 0,
     // the page's restart cover, which waits while a reply box listens
     restart: { listens() {} },
+    // and the update's ready box, which waits for speech to text to end (the update section)
+    handsNote() {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);

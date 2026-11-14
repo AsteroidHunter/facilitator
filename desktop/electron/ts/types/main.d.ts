@@ -255,6 +255,8 @@ interface TerminalPanelOptions {
   present?: () => void;
   contextMenu?: (wc: Electron.WebContents) => void;
   onChange?: (shown: boolean) => void;
+  // a key pressed in the terminal's page (the board's page sees only its own keys)
+  onKey?: () => void;
   still?: boolean;
 }
 // a move of the terminal panel (terminal-panel.js): its kind, whether it sizes the
@@ -332,6 +334,35 @@ interface AgentHostOptions {
   socket?: string;
 }
 
+// what the downloaded app's update is given (app-update.js): electron's updater (or a
+// stand-in), the app's own version, the release feed's address for this chip, whether
+// this is a test run and the loopback address it names, the board's address and the
+// key's header (each read at use), and the log; how often the board is asked and the
+// fetch are the tests' to replace
+interface AppUpdateOptions {
+  updater: UpdaterLike;
+  appVersion: string;
+  expected: string | null;
+  testRun: boolean;
+  named: string;
+  origin: () => string | null;
+  headers: () => Record<string, string>;
+  log: Logger;
+  everyMs?: number;
+  fetch?: typeof fetch;
+}
+// what of electron's autoUpdater the update uses: quitAndInstall only for the person's Restart now
+// (update-restart.js)
+interface UpdaterLike {
+  setFeedURL(options: { url: string; serverType: "json" }): void;
+  checkForUpdates(): void;
+  quitAndInstall(): void;
+  on(event: "checking-for-update", listener: () => void): unknown;
+  on(event: "update-available", listener: () => void): unknown;
+  on(event: "update-not-available", listener: () => void): unknown;
+  on(event: "update-downloaded", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+}
 // what the app's own failure reports are given (failure-report.js): the board folder, the
 // app's version and the Mac's, and the log; the environment, the network and the id made for
 // a report with no install id are the tests' to replace. What a send came to: sent, or not
@@ -346,3 +377,17 @@ interface AppReportsOptions {
   newId?: () => string;
 }
 type ReportSent = { ok: true; report: ReportProperties } | { ok: false; error: string; report: ReportProperties };
+
+// what Restart now is given (update-restart.js): the app's update now, whether the app runs as
+// usual, how its own Quit is started (with its agents question skipped or not), and the log. the
+// update's part: the plan Restart now follows, and the updater's restart
+interface UpdateRestartUpdate {
+  restartPlan(): Promise<{ go: boolean; ask: boolean }>;
+  install(): void;
+}
+interface UpdateRestartOptions {
+  update: () => UpdateRestartUpdate | null;
+  running: () => boolean;
+  startQuit: (skipAgents: boolean) => void;
+  log: Logger;
+}

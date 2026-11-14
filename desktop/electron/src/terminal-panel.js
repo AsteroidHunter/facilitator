@@ -75,14 +75,15 @@ class TerminalPanel {
   // focus: whether showing and hiding move the keyboard focus, which test runs never
   // do; answers: a test run's queue of answers for the question before ending a job,
   // asked of nobody; present: puts the board window up, for a question asked while
-  // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown);
+  // it is closed; contextMenu(wc): the app's right-click menu; onChange(shown); onKey(): a key was
+  // pressed in the panel's page, which the board's update pop-up counts as the person's hands;
   // origin: a function, the board's address now, which a move to another pair changes;
   // keyHeaders: a function, the board's agent key as a header, read fresh at each call,
   // for its /state (the board's lock asks it of anything but its own window);
   // still: a test run's stand-in for the Mac's Reduce motion
   constructor(win, { origin, keyHeaders = () => ({}), log, stateFile, version = "", focus = true, answers = null, present = () => {},
-                     contextMenu = () => {}, onChange = () => {}, still = false }) {
-    Object.assign(this, { win, origin, keyHeaders, log, stateFile, focus, answers, present, contextMenu, onChange });
+                     contextMenu = () => {}, onChange = () => {}, onKey = () => {}, still = false }) {
+    Object.assign(this, { win, origin, keyHeaders, log, stateFile, focus, answers, present, contextMenu, onChange, onKey });
     this.still = () => still || reducedMotion();
     this.view = null;
     this.loaded = null;
@@ -161,6 +162,7 @@ class TerminalPanel {
     wc.on("input-event", (event, input) => { heard(input); });
     wc.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown") return;
+      this.onKey();
       const name = commandFor(input);
       if (!name) return;
       event.preventDefault();

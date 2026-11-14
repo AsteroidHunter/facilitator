@@ -49,12 +49,15 @@ What it does besides is asked for with environment variables:
                            Rationale); with FAKE_CODEX_LIMIT "1" and three or more of them, the
                            turn then ends "cancelled" with no message, as Auto review's denial
                            limit ends it
-A prompt that holds "background" starts a command ("npm test", call_bg<n>), says it runs in
-the background, and ends its turn; a moment later the command's output and then its end
-(completed) come with no prompt open. A prompt that holds "subagent" starts a subagent
-(spawnAgent, naming its thread) and ends its turn; a moment later the subagent's end comes
-with no prompt open ("Complete subagent worker", naming the thread). A prompt that holds
-"say nothing" ends its turn with no message.
+  FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
+                           starts "Work you started") waits before its message, as a turn that
+                           checks the result takes a while
+A prompt whose last line holds "background" starts a command ("npm test", call_bg<n>), says
+it runs in the background, and ends its turn; a moment later the command's output and then
+its end (completed) come with no prompt open. A prompt whose last line holds "subagent"
+starts a subagent (spawnAgent, naming its thread) and ends its turn; a moment later the
+subagent's end comes with no prompt open ("Complete subagent worker", naming the thread). A
+prompt that holds "say nothing" ends its turn with no message.
 """
 
 import json
@@ -236,7 +239,9 @@ def prompt(ident, text, session):
             reply(ident, {"stopReason": "cancelled"})
             return
         prefix = "Declined. " if picked == "decline" else "Picked %s. " % picked
-    if "background" in text:
+    if text.startswith("Work you started") and os.environ.get("FAKE_CODEX_WAKE_SECONDS"):
+        time.sleep(float(os.environ["FAKE_CODEX_WAKE_SECONDS"]))
+    if "background" in last:
         call = "call_bg%d" % n
         update({"sessionUpdate": "tool_call", "toolCallId": call, "kind": "execute", "title": "npm test",
                 "status": "in_progress", "rawInput": {"command": ["npm", "test"]}})
@@ -250,7 +255,7 @@ def prompt(ident, text, session):
             update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed"})
         later(ended)
         return
-    if "subagent" in text:
+    if "subagent" in last:
         thread = "child-thread-%d" % n
         update({"sessionUpdate": "tool_call", "toolCallId": "spawn%d" % n, "title": "spawnAgent",
                 "status": "in_progress", "rawInput": {"receiverThreadIds": [thread], "prompt": "check the docs"}})

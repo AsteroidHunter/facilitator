@@ -164,6 +164,13 @@ interface UpdateReading {
   running?: boolean;
   offer?: string;
   version?: string;
+  // the downloaded app's board: nothing offered, the version the app downloaded, or
+  // could not
+  app?: boolean;
+  ready?: string;
+  failed?: string;
+  // with the ready line: nothing of any agent runs now (server.py, _agents_quiet)
+  quiet?: boolean;
 }
 
 // one copy a run of the downloads the agents wait on brings (operator_link.setup_of)

@@ -35,6 +35,13 @@ of the board on a free port in a /tmp folder, never 8877.
   card      on the scratch board the answer lands on the card, credited to
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
+  workers   a client that takes background subagents keeps each subagent by
+            the exact id of the call that started it, from Claude Code's own
+            task messages: a background command's end ends no subagent, and
+            each worker's end names its own call; a cycle of the agent's own
+            names the runs it answered, the placeholders' with it, and one a
+            prompt took over says so; a worker's request and blocked step name
+            the worker; a client that does not take them keeps no cycle
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -931,6 +938,142 @@ class Prompt(unittest.TestCase):
         claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],
                  "message_agent": [None]}
         self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
+
+
+class Workers(unittest.TestCase):
+    """The client's own bookkeeping of subagents and cycles, fed the messages
+    the Claude agent sends, with no program."""
+
+    def client(self, background=True):
+        self.started, self.ended, self.cycles, self.asked, self.steps = [], [], [], [], []
+        client = acp.Client(["x"], "/", background_subagents=background, on_permission=self.asked.append,
+                            on_blocked=self.steps.append, on_cycle=self.cycles.append,
+                            on_worker=lambda key, info: self.started.append((key, info["name"], info["tag"])),
+                            on_worker_end=lambda key, info, status: self.ended.append((key, info["run"], status)))
+        client.session_id = "s1"
+        client._send = lambda message: None
+        return client
+
+    @staticmethod
+    def raw(client, **message):
+        client._dispatch({"jsonrpc": "2.0", "method": acp.RAW_SDK, "params": {"sessionId": "s1", "message": message}})
+
+    @staticmethod
+    def update(client, **update):
+        client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+                                                                                    "update": update}})
+
+    def start(self, client, call, task, run, name, kind="local_agent", background=True):
+        self.update(client, sessionUpdate="tool_call", toolCallId=call, title=name, status="in_progress",
+                    _meta={"claudeCode": {"toolName": "Bash" if kind == "local_bash" else "Agent"}})
+        extra = {} if kind == "local_bash" else {"subagent_type": "general-purpose"}
+        self.raw(client, type="system", subtype="task_started", task_id=task, tool_use_id=call, run_id=run,
+                 description=name, task_type=kind, is_backgrounded=background, **extra)
+
+    def end(self, client, call, task, run, status="completed"):
+        self.raw(client, type="system", subtype="task_notification", task_id=task, tool_use_id=call, run_id=run,
+                 status=status, output_file="/nowhere", summary="done")
+
+    def result(self, client, run=None, turns=1, error=False):
+        origin = {"kind": "task-notification"}
+        if run is not None:
+            origin["runId"] = run
+        self.raw(client, type="result", subtype="success", is_error=error, num_turns=turns, origin=origin, result="")
+
+    def test_a_commands_end_never_ends_a_subagent_and_each_workers_end_names_its_own_call(self):
+        client = self.client()
+        with client._lock:
+            first = acp.Turn(tag="card one")
+            client._turns.append(first)
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.start(client, "toolu_C", "c1", "r2", "npm test", kind="local_bash")
+        with client._lock:
+            client._turns.remove(first)
+            second = acp.Turn(tag="card two")
+            client._turns.append(second)
+        self.start(client, "toolu_B", "b1", "r3", "Fix the docs")
+        with client._lock:
+            client._turns.remove(second)
+        self.assertEqual(self.started, [("toolu_A", "Build the parser", "card one"),
+                                        ("toolu_B", "Fix the docs", "card two")])
+        # the command ends first: no subagent's entry goes
+        self.end(client, "toolu_C", "c1", "r2")
+        self.assertEqual(self.ended, [])
+        self.assertEqual([name for name, _ in client.subagents()], ["Build the parser", "Fix the docs"])
+        # the second worker ends before the first: each end names its own call, and the card it was started for
+        self.end(client, "toolu_B", "b1", "r3")
+        self.end(client, "toolu_A", "a1", "r1", status="failed")
+        self.assertEqual(self.ended, [("toolu_B", "r3", "completed"), ("toolu_A", "r1", "failed")])
+        self.assertEqual(client.subagents(), [])
+        # an end told twice (its task_updated, then its notification) is told once
+        self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3", patch={"status": "completed"})
+        self.assertEqual(len(self.ended), 2)
+
+    def test_a_cycle_names_the_runs_it_answered_and_one_a_prompt_took_over_says_so(self):
+        client = self.client()
+        for call, task, run in (("toolu_A", "a1", "r1"), ("toolu_B", "b1", "r2"), ("toolu_D", "d1", "r4")):
+            self.start(client, call, task, run, call)
+            self.end(client, call, task, run)
+        # two ends answered by one model call: the first's result is a placeholder that comes before the cycle
+        self.result(client, run="r1", turns=0)
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c1",
+                    content={"type": "text", "text": "Both are done."})
+        self.assertTrue(client.cycle_open())
+        self.result(client, run="r2")
+        self.assertFalse(client.cycle_open())
+        [cycle] = self.cycles
+        self.assertEqual((cycle.runs, cycle.last_message(), cycle.taken), (["r1", "r2"], "Both are done.", None))
+        # a cycle whose result names no run attributes nothing to any run
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c2",
+                    content={"type": "text", "text": "Something ended."})
+        self.result(client)
+        self.assertEqual(self.cycles[-1].runs, [])
+        # a prompt sent while a cycle runs takes it over: what comes after is the turn's, and the result says so
+        self.update(client, sessionUpdate="agent_thought_chunk", messageId="c3", content={"type": "text", "text": "."})
+        turn = client.start_prompt("Card m1: words", tag="m1")
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c4",
+                    content={"type": "text", "text": "The answer."})
+        self.result(client, run="r4")
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r4"], turn, ""))
+        self.assertEqual(turn.last_message(), "The answer.")
+
+    def test_a_workers_request_and_blocked_step_name_the_worker(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.start(client, "toolu_F", "f1", "r2", "Read", background=False)
+        # a step of the worker's own, and one of a subagent below it, stamped with their starters' calls
+        self.update(client, sessionUpdate="tool_call", toolCallId="w1", title="npm install", status="pending",
+                    kind="execute", _meta={"claudeCode": {"toolName": "Bash", "parentToolUseId": "toolu_A"}})
+        self.update(client, sessionUpdate="tool_call", toolCallId="toolu_N", title="Inner", status="in_progress",
+                    _meta={"claudeCode": {"toolName": "Agent", "parentToolUseId": "toolu_A"}})
+        self.update(client, sessionUpdate="tool_call", toolCallId="n1", title="rm -rf build", status="pending",
+                    kind="execute", _meta={"claudeCode": {"toolName": "Bash", "parentToolUseId": "toolu_N"}})
+        self.update(client, sessionUpdate="tool_call", toolCallId="f2", title="ls", status="pending",
+                    kind="execute", _meta={"claudeCode": {"toolName": "Bash", "parentToolUseId": "toolu_F"}})
+        for ident, call in ((1, "w1"), (2, "n1"), (3, "f2")):
+            client._dispatch({"jsonrpc": "2.0", "id": ident, "method": "session/request_permission",
+                              "params": {"sessionId": "s1", "toolCall": {"toolCallId": call, "title": call},
+                                         "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}})
+        self.assertTrue(until(lambda: len(self.asked) == 3, 5))
+        self.assertEqual([request.worker for request in self.asked], ["toolu_A", "toolu_A", None])
+        # a later update of the step comes without the stamp: it is the worker's all the same
+        self.update(client, sessionUpdate="tool_call_update", toolCallId="n1", status="failed",
+                    content=[{"type": "content", "content": {"type": "text", "text": "Permission denied: Risky"}}],
+                    _meta={"claudeCode": {"toolName": "Bash", "toolResponse": {"decisionReasonType": "classifier"}}})
+        self.assertEqual(self.steps, [{"id": "n1", "title": "rm -rf build", "reason": "Risky", "worker": "toolu_A"}])
+        # a worker's words are not the agent's
+        turn = acp.Turn()
+        self.assertFalse(turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"},
+                                   "_meta": {"claudeCode": {"parentToolUseId": "toolu_A"}}}))
+        self.assertEqual(turn.messages, [])
+
+    def test_a_client_that_does_not_take_background_subagents_keeps_no_cycle(self):
+        client = self.client(background=False)
+        self.update(client, sessionUpdate="tool_call", toolCallId="x1", title="Complete subagent worker",
+                    status="in_progress")
+        self.update(client, sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Done."})
+        self.assertFalse(client.cycle_open())
 
 
 if __name__ == "__main__":

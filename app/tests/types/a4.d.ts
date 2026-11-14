@@ -89,8 +89,12 @@ interface UpdateViewHarness {
   context: import("node:vm").Context;
   document: UpdateViewFakeDocument;
   view: any;
-  calls: { ask: number; start: number; later: number; reload: number };
+  calls: { ask: number; start: number; later: number; reload: number; restart: number };
   answers: unknown[];
+  // the person's hands and the page's other screens, which the test sets: ms since a key or speech to
+  // text (0 while one talks), whether the restart cover or another pop-up is up, and the app's answer
+  // to Restart now
+  page: { hands: number; covered: boolean; restart: string | null };
   veil: UpdateViewFakeElement;
   box: UpdateViewFakeElement;
   work: UpdateViewFakeElement;
