@@ -1108,6 +1108,14 @@
   }
   .clipbtn.rec svg{opacity:0}
   .clipbtn.rec::after{opacity:1}
+  /* on the phone the mark that fades in is the microphone drawn for the speech
+     bubble, in the dot's red, at the paperclip's own size and in the same place;
+     the Mac's narrow window (body.machost) keeps the red dot */
+  body:not(.machost) .clipbtn::after{
+    width:calc(17 * var(--u)); height:calc(17 * var(--u));
+    margin:calc(-8.5 * var(--u)) 0 0 calc(-8.5 * var(--u)); border-radius:0;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff3b30' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/%3E%3Cpath d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/%3E%3Cpath d='M12 17.8v3.4'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  }
   @media (prefers-reduced-motion: reduce){ .clipbtn svg, .clipbtn::after{transition:none} }
   /* while speech to text is armed a finger held on a reply box without the caret
      listens (dictation.js). the phone's own long press there, its menu, is kept
@@ -2490,6 +2498,8 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the Mac's narrow window keeps the record button's red dot; the phone has the microphone (css)
+if (macHost) document.body.classList.add("machost");
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes

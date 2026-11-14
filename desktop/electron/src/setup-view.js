@@ -16,6 +16,7 @@
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
+const { pythonCopyOf } = require("./pure/board-folder");
 const { Shells } = require("./shells");
 const { setupOutcome, BUTTONS, LINKS } = require("./pure/setup");
 
@@ -97,8 +98,11 @@ class SetupView {
     this.stopped = null;
     this.send({ type: "clear" });
     try {
+      // the copy of the app's Python beside the board folder, which the app makes data/.venv
+      // from at every start (board-folder.js), and the only Python the installer may make
+      // it again from
       this.running = this.shells.startSetup({ folder: this.folder, cols: size && size.cols, rows: size && size.rows,
-                                               appPython: path.join(process.resourcesPath, "python", "bin", "python3") }).id;
+                                               appPython: path.join(pythonCopyOf(this.folder), "bin", "python3") }).id;
       this.log({ kind: "setup", event: "started" });
     } catch (error) {
       this.running = null;

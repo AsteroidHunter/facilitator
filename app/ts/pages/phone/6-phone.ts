@@ -73,6 +73,8 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the Mac's narrow window keeps the record button's red dot; the phone has the microphone (css)
+if (macHost) document.body.classList.add("machost");
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes

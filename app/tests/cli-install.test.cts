@@ -123,6 +123,8 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     "cli.shutil.which = lambda name: WHICH.get(name)",
     `UVSTATE = {'uv': ${uv ? "UV" : "None"}, 'says': ${JSON.stringify(uvSays + "\n")}}`,
     "cli.find_uv = lambda: UVSTATE['uv']",
+    // /Applications, where uninstall also looks for an app, is a folder of the fake home's
+    "cli.SYSTEM_APPS = cli.Path.home() / 'System Applications'",
     "INSTALLER = b'#!/bin/sh\\ntrue\\n'",
     "cli.UV_INSTALL_SHA256 = hashlib.sha256(INSTALLER).hexdigest()",
     "REAL_RUN = subprocess.run",

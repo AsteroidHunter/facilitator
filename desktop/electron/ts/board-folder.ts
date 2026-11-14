@@ -1,15 +1,15 @@
 // a release build's board folder: the board's program copied out of the bundle into one
-// folder of the app's own, a virtual environment of the bundled Python beside it in
-// data/.venv, and the check that the person's setup has run. the bundle is never written
-// and never run from, since the board's files and the agents' key live in a folder that
-// looks like a cloned one (desktop/electron/README.md). called before the board is
-// started, for the release layout only
+// folder of the app's own, the bundled Python copied beside that folder, a virtual
+// environment of that copy in data/.venv, and the check that the person's setup has run.
+// the bundle is never written and never run from, since the board's files and the
+// agents' key live in a folder that looks like a cloned one (desktop/electron/README.md).
+// called before the board is started, for the release layout only
 const fs: typeof import("node:fs") = require("node:fs");
 const net: typeof import("node:net") = require("node:net");
 const path: typeof import("node:path") = require("node:path");
 const crypto: typeof import("node:crypto") = require("node:crypto");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
-const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvMadeFrom }: import("./pure/board-folder").Api =
+const { parseManifest, sameProgram, topLevelEntries, droppedEntries, venvMadeFrom, parsePythonList, samePython, PYTHON_LIST }: import("./pure/board-folder").Api =
   require("./pure/board-folder");
 const { parseAnswer, decideMoveAction }: import("./pure/move-check").Api = require("./pure/move-check");
 
@@ -28,6 +28,7 @@ const WORDS = {
   damaged: "This copy of Facilitator is damaged. Download it again.",
   stop: "The board that was running could not be stopped.",
   program: "Facilitator could not put the board's program in place.",
+  python: "Facilitator could not set up the board's Python.",
   venv: "Facilitator could not set up the board's Python.",
 };
 // a step whose command fails without saying why: a plain reason in place of the first
@@ -133,13 +134,74 @@ function installProgram(folder: string, source: string, manifest: ProgramManifes
   fs.rmSync(staging, { recursive: true, force: true });
 }
 
+// the copy of the bundle's Python kept beside the board folder
+// (~/Library/Application Support/Facilitator/python). it is kept so the facilitator
+// command, the board and its operator, which all run on data/.venv made from this copy,
+// still work after the app is dragged to the Trash, for facilitator cleanup to run on; it
+// is a stopgap, meant to be simplified later. installed the way the program is: staged
+// beside the copy, every file checked against the bundle's list (the bundle's file before
+// it is written and the copy after) with its executable bits kept, every link made as
+// listed, then swapped in whole and the list written into it last, so a copy that stopped
+// half way has no list and is made again at the next start. nothing in the board folder
+// is touched. throws with the reason, leaving the copy that was there
+function installPython(copy: string, source: string, list: PythonList, listText: string) {
+  const staging = path.join(path.dirname(copy), ".python-new");
+  const aside = path.join(path.dirname(copy), ".python-old");
+  fs.rmSync(staging, { recursive: true, force: true });
+  fs.rmSync(aside, { recursive: true, force: true });
+  try {
+    for (const [rel, hash] of Object.entries(list.files)) {
+      const from = path.join(source, rel);
+      const stat = fs.lstatSync(from);
+      const bytes = stat.isFile() ? fs.readFileSync(from) : null;
+      if (!bytes || sha256(bytes) !== hash) throw new Error(`${rel} in the app is not the file the build listed`);
+      const to = path.join(staging, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(to, bytes);
+      fs.chmodSync(to, (stat.mode & 0o777) | 0o200);
+      if (sha256(fs.readFileSync(to)) !== hash) throw new Error(`${rel} was not copied whole`);
+    }
+    // the links after every file, so no file is ever written through one
+    for (const [rel, target] of Object.entries(list.links)) {
+      let found = null;
+      try { found = fs.readlinkSync(path.join(source, rel)); } catch (e) { found = null; }
+      if (found !== target) throw new Error(`${rel} in the app is not the link the build listed`);
+      const to = path.join(staging, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.symlinkSync(target, to);
+    }
+  } catch (error) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+  try {
+    if (lexists(copy)) fs.renameSync(copy, aside);
+    fs.renameSync(staging, copy);
+    const tmp = path.join(copy, PYTHON_LIST + ".tmp");
+    fs.writeFileSync(tmp, listText);
+    fs.renameSync(tmp, path.join(copy, PYTHON_LIST));
+  } catch (error) {
+    if (lexists(aside)) {
+      fs.rmSync(copy, { recursive: true, force: true });
+      try { fs.renameSync(aside, copy); } catch (e) { /* the next launch copies again */ }
+    }
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+  fs.rmSync(aside, { recursive: true, force: true });
+}
+
 // lays the folder out and leaves it ready to start the board from; never starts it.
 //  - the folder and its data/ (mode 0700) are made
-//  - when the folder's program differs from the bundle's, a board answering on the port
-//    is stopped with the folder's own command, and the program is copied in
-//  - data/.venv is made again unless it is a virtual environment of the bundled Python
+//  - when the folder's program differs from the bundle's, or the Python copy's list from
+//    the bundle's, a board answering on the port is stopped with the folder's own
+//    command, and what differs is copied in
+//  - data/.venv is made again unless it is a virtual environment of the Python copy, and
+//    whenever the copy was replaced: the environment sees the copy's packages
+//    (--system-site-packages) and its pyvenv.cfg names the same folder before and after,
+//    so a newer Python in the same place would otherwise go unnoticed
 //  - setupNeeded tells whether the setup has not run yet (its marker is missing)
-async function prepareBoardFolder({ folder, resources, port, log, env = process.env, probe = answers }: BoardFolderOptions): Promise<BoardFolderResult> {
+async function prepareBoardFolder({ folder, resources, python, port, log, env = process.env, probe = answers }: BoardFolderOptions): Promise<BoardFolderResult> {
   const fail = (step: keyof typeof WORDS, detail: string): BoardFolderResult => {
     log({ kind: "board-folder", event: "failed", step, folder, detail, level: "error" });
     return { ok: false, step, text: `${WORDS[step]} ${detail}` };
@@ -162,10 +224,16 @@ async function prepareBoardFolder({ folder, resources, port, log, env = process.
   const manifestText = readOr(path.join(source, "program.json"));
   const manifest = parseManifest(manifestText);
   if (!manifest || manifestText === null) return fail("damaged", "Its list of program files is missing or unreadable.");
+  const pythonListText = readOr(path.join(resources, PYTHON_LIST));
+  const pythonListed = parsePythonList(pythonListText);
+  if (!pythonListed || pythonListText === null) return fail("damaged", "Its list of Python files is missing or unreadable.");
   const present = parseManifest(readOr(path.join(folder, "program.json")));
+  const programChanged = !sameProgram(manifest, present);
+  const pythonChanged = !samePython(pythonListed, parsePythonList(readOr(path.join(python, PYTHON_LIST))));
   let copied = false;
+  let pythonCopied = false;
   let stopped = false;
-  if (!sameProgram(manifest, present)) {
+  if (programChanged || pythonChanged) {
     const command = path.join(folder, "facilitator-command");
     if (fs.existsSync(command) && await probe(port)) {
       const done = await run(command, ["stop"], { cwd: folder, env, timeout: STOP_WAIT_MS });
@@ -174,6 +242,8 @@ async function prepareBoardFolder({ folder, resources, port, log, env = process.
       }
       stopped = true;
     }
+  }
+  if (programChanged) {
     try {
       installProgram(folder, source, manifest, manifestText, present);
       copied = true;
@@ -181,13 +251,21 @@ async function prepareBoardFolder({ folder, resources, port, log, env = process.
       return fail("program", reason(error));
     }
   }
+  if (pythonChanged) {
+    try {
+      installPython(python, path.join(resources, "python"), pythonListed, pythonListText);
+      pythonCopied = true;
+    } catch (error) {
+      return fail("python", reason(error));
+    }
+  }
 
-  const pythonBin = path.join(resources, "python", "bin");
+  const pythonBin = path.join(python, "bin");
   const venv = path.join(folder, "data", ".venv");
   const venvPython = path.join(venv, "bin", "python3");
   const madeFrom = () => venvMadeFrom(readOr(path.join(venv, "pyvenv.cfg")), pythonBin, samePlace) && samePlace(venvPython, path.join(pythonBin, "python3"));
   let venvMade = false;
-  if (!madeFrom()) {
+  if (pythonCopied || !madeFrom()) {
     fs.rmSync(venv, { recursive: true, force: true });
     const clean: NodeJS.ProcessEnv = { ...env, PYTHONDONTWRITEBYTECODE: "1", PYTHONNOUSERSITE: "1" };
     for (const name of PYTHON_VARS) delete clean[name];
@@ -201,8 +279,9 @@ async function prepareBoardFolder({ folder, resources, port, log, env = process.
   }
 
   const setupNeeded = !fs.existsSync(path.join(folder, SETUP_MARKER));
-  log({ kind: "board-folder", event: "ready", folder, version: manifest.version, copied, stopped, venv_made: venvMade, setup_needed: setupNeeded });
-  return { ok: true, copied, stopped, venvMade, setupNeeded };
+  log({ kind: "board-folder", event: "ready", folder, version: manifest.version, copied, python_copied: pythonCopied, stopped,
+        venv_made: venvMade, setup_needed: setupNeeded });
+  return { ok: true, copied, pythonCopied, stopped, venvMade, setupNeeded };
 }
 
 // the 7 days after an old cloned folder's board was moved in: at each app start, once the

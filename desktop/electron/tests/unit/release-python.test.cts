@@ -1,8 +1,12 @@
 // the release build's Python: the pin table for both chips (scripts/python.mjs), the
-// check on a downloaded file, the Intel copy's libraries against the board's, and the
-// --arch option (scripts/env.mjs). nothing here downloads or builds
+// check on a downloaded file, the Intel copy's libraries against the board's, the
+// --arch option (scripts/env.mjs), and its fingerprint list, written by the signing step
+// (scripts/release.mjs, signPython) from the signed files with a stand-in codesign.
+// nothing here downloads, builds or signs
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { pathToFileURL }: typeof import("node:url") = require("node:url");
 const { test }: typeof import("node:test") = require("node:test");
@@ -91,4 +95,112 @@ test("--arch names arm64 or x64, arm64 when absent, and nothing else", async () 
   assert.equal(parseArch(["--checkout", "/x", "--arch", "arm64"]), "arm64");
   assert.throws(() => parseArch(["--arch", "i386"]), /arm64 or x64/);
   assert.throws(() => parseArch(["--arch"]), /arm64 or x64/);
+});
+
+const RELEASE = pathToFileURL(path.join(SCRIPTS, "release.mjs")).href;
+const MACH_O = Buffer.concat([Buffer.from("cffaedfe", "hex"), Buffer.alloc(60, 1)]);
+const sha = (bytes: Buffer | string) => crypto.createHash("sha256").update(bytes).digest("hex");
+
+// a stand-in app holding a small Python as the release build carries it: its program and
+// library as Mach-O files, a link to the program, a module and its bytecode
+function standInApp(): { dir: string; app: string; python: string } {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "release python list ")));
+  const app = path.join(dir, "Facilitator.app");
+  const python = path.join(app, "Contents", "Resources", "python");
+  fs.mkdirSync(path.join(python, "bin"), { recursive: true });
+  fs.mkdirSync(path.join(python, "lib", "python3.14", "__pycache__"), { recursive: true });
+  fs.writeFileSync(path.join(python, "bin", "python3.14"), MACH_O, { mode: 0o755 });
+  fs.symlinkSync("python3.14", path.join(python, "bin", "python3"));
+  fs.writeFileSync(path.join(python, "lib", "libpython3.14.dylib"), MACH_O);
+  fs.writeFileSync(path.join(python, "lib", "python3.14", "os.py"), "# os\n");
+  fs.writeFileSync(path.join(python, "lib", "python3.14", "__pycache__", "os.cpython-314.pyc"), Buffer.from([0x2b, 0x0e, 0x0d, 0x0a, 0, 1]));
+  return { dir, app, python };
+}
+
+test("the Python's list holds every file's SHA-256 and every link's target, and refuses a link out of it", async () => {
+  const { pythonList, PYTHON_LIST, PYTHON_LIST_VERSION, PYTHON_BUILD, PYTHON_RELEASE } = await import(PYTHON);
+  const { dir, python } = standInApp();
+  try {
+    assert.equal(PYTHON_LIST, "python.json");
+    assert.equal(PYTHON_LIST_VERSION, `${PYTHON_BUILD}+${PYTHON_RELEASE}`);
+    const list = pythonList(python);
+    assert.equal(list.version, PYTHON_LIST_VERSION);
+    assert.deepEqual(list.files, {
+      "bin/python3.14": sha(MACH_O),
+      "lib/libpython3.14.dylib": sha(MACH_O),
+      "lib/python3.14/__pycache__/os.cpython-314.pyc": sha(Buffer.from([0x2b, 0x0e, 0x0d, 0x0a, 0, 1])),
+      "lib/python3.14/os.py": sha("# os\n"),
+    });
+    assert.deepEqual(list.links, { "bin/python3": "python3.14" });
+    for (const [name, target] of [["bin/abs", "/usr/bin/python3"], ["bin/out", "../../elsewhere"]]) {
+      fs.symlinkSync(target, path.join(python, name));
+      assert.throws(() => pythonList(python), /outside the Python/, name);
+      fs.rmSync(path.join(python, name));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Python is signed file by file first, then its list is written from the signed files, which the check reads back", async () => {
+  const { signPython, codesignArgs, pythonListMatches, insidePython, PYTHON_LIST_FILE } = await import(RELEASE);
+  const { dir, app, python } = standInApp();
+  try {
+    const calls: string[][] = [];
+    // signing rewrites a Mach-O file: the stand-in adds bytes to it, as a signature would
+    const codesign = (args: string[]) => {
+      calls.push(args);
+      fs.appendFileSync(args[args.length - 1], "signed");
+      return { status: 0, out: "" };
+    };
+    const said = signPython(app, { identity: "", keychain: "" }, false, { none: "/none.plist", python: "/python.plist" }, codesign);
+    assert.deepEqual(said, { mach_o_files: 2, files: 4, links: 1 });
+    assert.deepEqual(calls.map(args => path.relative(python, args[args.length - 1])).sort(), ["bin/python3.14", "lib/libpython3.14.dylib"]);
+    const program = calls.find(args => args[args.length - 1].endsWith("python3.14"))!;
+    assert.deepEqual(program, codesignArgs(path.join(python, "bin", "python3.14"), { identity: "", keychain: "" }, false, "/python.plist"));
+    assert.deepEqual(program.slice(0, -1), ["--sign", "-", "--force", "--timestamp=none", "--options", "runtime", "--entitlements", "/python.plist"]);
+    const library = calls.find(args => args[args.length - 1].endsWith(".dylib"))!;
+    assert.equal(library[library.indexOf("--entitlements") + 1], "/none.plist");
+    // the list names the files as signed, and lies beside the Python, not in it
+    const list = JSON.parse(fs.readFileSync(path.join(app, PYTHON_LIST_FILE), "utf8"));
+    assert.equal(PYTHON_LIST_FILE, "Contents/Resources/python.json");
+    assert.equal(list.files["bin/python3.14"], sha(Buffer.concat([MACH_O, Buffer.from("signed")])));
+    assert.equal(list.files["lib/python3.14/os.py"], sha("# os\n"));
+    assert.equal(fs.existsSync(path.join(python, "python.json")), false);
+    assert.equal(pythonListMatches(app), true);
+    fs.appendFileSync(path.join(python, "lib", "python3.14", "os.py"), "# changed after signing\n");
+    assert.equal(pythonListMatches(app), false);
+    // osx-sign leaves every file of the Python alone, and signs everything else
+    assert.equal(insidePython(app, path.join(python, "bin", "python3.14")), true);
+    assert.equal(insidePython(app, python), false);
+    assert.equal(insidePython(app, path.join(app, PYTHON_LIST_FILE)), false);
+    assert.equal(insidePython(app, path.join(app, "Contents", "Resources", "python-other", "x")), false);
+    assert.equal(insidePython(app, path.join(app, "Contents", "MacOS", "Facilitator")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a real identity signs with its keychain and a secure timestamp; a failed signature writes no list", async () => {
+  const { signPython, PYTHON_LIST_FILE } = await import(RELEASE);
+  const { dir, app } = standInApp();
+  try {
+    const calls: string[][] = [];
+    signPython(app, { identity: "Developer ID Application: X", keychain: "/k.keychain-db" }, true, { none: "/n", python: "/p" },
+               (args: string[]) => { calls.push(args); return { status: 0, out: "" }; });
+    for (const args of calls) {
+      assert.deepEqual(args.slice(0, 5), ["--sign", "Developer ID Application: X", "--force", "--keychain", "/k.keychain-db"]);
+      assert.ok(args.includes("--timestamp") && !args.includes("--timestamp=none"));
+    }
+    fs.rmSync(path.join(app, PYTHON_LIST_FILE));
+    assert.throws(() => signPython(app, { identity: "", keychain: "" }, false, { none: "/n", python: "/p" },
+                                   () => ({ status: 1, out: "refused" })), /could not be signed: refused/);
+    assert.equal(fs.existsSync(path.join(app, PYTHON_LIST_FILE)), false);
+    // an app with no Python is left as it is
+    fs.rmSync(path.join(app, "Contents", "Resources", "python"), { recursive: true });
+    assert.equal(signPython(app, { identity: "", keychain: "" }, false, { none: "/n", python: "/p" }, () => { throw new Error("signed"); }), null);
+    assert.equal(fs.existsSync(path.join(app, PYTHON_LIST_FILE)), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
