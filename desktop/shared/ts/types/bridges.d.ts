@@ -16,6 +16,24 @@ interface FacilitatorStatus {
   retry: () => void;
 }
 
+// the setup page's bridge (setup/setup-preload.js): the installer's window. start asks
+// the app to run the installer once the page has its size; write sends keys, resize
+// the new size; again runs the installer again after it stopped; on hears the
+// installer's output and how it ended, with the button's words when it stopped
+type SetupMessage =
+  | { type: "data"; text: string }
+  | { type: "clear" }
+  | { type: "stopped"; button: string };
+interface FacilitatorSetup {
+  start: (size: { cols: number; rows: number }) => Promise<boolean>;
+  write: (text: string) => void;
+  resize: (cols: number, rows: number) => void;
+  again: (size: { cols: number; rows: number }) => void;
+  reload: () => void;
+  open: (url: string) => void;
+  on: (listen: (message: SetupMessage) => void) => void;
+}
+
 // a shell as the engine started it for the terminal page
 interface TerminalStarted {
   id: number;
@@ -91,6 +109,7 @@ interface FacilitatorTerminalKeys {
 
 interface Window {
   facilitatorFind: FacilitatorFind;
+  facilitatorSetup: FacilitatorSetup;
   facilitatorStatus: FacilitatorStatus;
   facilitatorTerminal: FacilitatorTerminal;
 }
