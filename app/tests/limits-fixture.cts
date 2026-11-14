@@ -3,6 +3,7 @@
 // its starts), the numbers Codex and Claude Code hand over, and a small runner
 // for the Python module. Nothing here starts a real codex or reads a real log.
 const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
@@ -60,10 +61,38 @@ function installCodex(binDir: string, { reply = codexReply(), mode = "ok" }: Lim
     pids: () => lines("starts.txt").map(Number),
     calls: () => lines("calls.txt"),
     reset() { for (const name of ["starts.txt", "calls.txt"]) fs.rmSync(at(name), { force: true }); },
+    folder: binDir,
   };
   codex.setReply(reply);
   codex.setMode(mode);
   return codex;
+}
+
+// the target triple Codex names its build by, for this system and chip (limits.py, TRIPLES)
+const TRIPLES: Record<string, string> = { "darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin",
+  "linux-arm64": "aarch64-unknown-linux-musl", "linux-x64": "x86_64-unknown-linux-musl" };
+
+// Facilitator's own copy of Codex as the operator installs it, in an operator
+// folder (a board's data/operator): agents/codex/<pin>, pin being the first 16
+// hex digits of the SHA-256 of the pinned lockfile in code's
+// agent_operator/agents/codex (this repo's app folder by default), holding the
+// stamp of that SHA-256, an empty file where the adapter goes, and a fake codex
+// where Codex's own program for this system and chip goes. chosen, when given, is the person's answers at setup
+// (agents/chosen.json); stamp, when given, is written in place of the right one
+function installCopy(operator: string, { code = ROOT, chosen = null, stamp = null, ...options }: LimitsFixtureCopyOptions = {}) {
+  const lock = fs.readFileSync(path.join(code, "agent_operator", "agents", "codex", "package-lock.json"));
+  const sha = crypto.createHash("sha256").update(lock).digest("hex");
+  const pin = path.join(operator, "agents", "codex", sha.slice(0, 16));
+  const chip = process.arch === "arm64" ? "arm64" : "x64";
+  const platform = `${process.platform}-${chip}`;
+  const bin = path.join(pin, "node_modules", "@openai", `codex-${platform}`, "vendor", TRIPLES[platform], "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(pin, "installed-lock.sha256"), (stamp ?? sha) + "\n");
+  const adapter = path.join(pin, "node_modules", "@agentclientprotocol", "codex-acp", "dist");
+  fs.mkdirSync(adapter, { recursive: true });
+  fs.writeFileSync(path.join(adapter, "index.js"), "");
+  if (chosen) fs.writeFileSync(path.join(operator, "agents", "chosen.json"), JSON.stringify(chosen));
+  return installCodex(bin, options);
 }
 
 const snapshot = (limitId: string, primary: LimitsFixtureWindow | null, secondary: LimitsFixtureWindow | null) => ({ limitId, limitName: null, primary, secondary, credits: null, planType: "plus" });
@@ -111,8 +140,10 @@ esac
 exit 0
 `;
 
-// a board of its own on a spare port: its own folder, its own HOME, and a PATH
-// that holds a fake tailscale and, when asked for, a fake codex, and nothing else
+// a board of its own on a spare port: its own folder, its own HOME, a PATH that
+// holds a fake tailscale and nothing else, the pinned Codex lockfile beside its
+// limits.py and, when asked for, a fake codex as Facilitator's own copy in its
+// data/operator (installCopy)
 // every, when given, is the seconds between two asks of Codex in place of five minutes
 async function serve({ codex = null, claude = null, level = "info", every = 0 }: LimitsFixtureServeOptions = {}) {
   const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -138,6 +169,9 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 }:
     if (!text.includes("EVERY = 5 * 60")) throw new Error("the limits ceiling's anchor moved");
     fs.writeFileSync(path.join(dir, "limits.py"), text.replace("EVERY = 5 * 60", "EVERY = " + every));
   }
+  const pinned = path.join(dir, "agent_operator", "agents", "codex");
+  fs.mkdirSync(pinned, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, "agent_operator", "agents", "codex", "package-lock.json"), path.join(pinned, "package-lock.json"));
   fs.writeFileSync(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
@@ -145,7 +179,8 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 }:
   if (claude) fs.writeFileSync(path.join(dataOf(dir), "claude-limits.json"), JSON.stringify(claude));
   const board: LimitsFixtureBoard = {
     dir, home, bin, child: null,
-    codex: codex ? installCodex(bin, codex) : null,
+    operator: path.join(dataOf(dir), "operator"),
+    codex: codex ? installCopy(path.join(dataOf(dir), "operator"), { code: dir, ...codex }) : null,
     origin: `http://127.0.0.1:${await freePortPair()}`,
     claudeFile: path.join(dataOf(dir), "claude-limits.json"),
     cacheFile: path.join(dataOf(dir), "tokens-cache.json"),
@@ -192,5 +227,5 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 }:
   return board;
 }
 
-module.exports = { ROOT, PYTHON, installCodex, codexReply, windowOf, logLine, py, serve } satisfies Api;
-export type Api = { ROOT: typeof ROOT; PYTHON: typeof PYTHON; installCodex: typeof installCodex; codexReply: typeof codexReply; windowOf: typeof windowOf; logLine: typeof logLine; py: typeof py; serve: typeof serve };
+module.exports = { ROOT, PYTHON, installCodex, installCopy, codexReply, windowOf, logLine, py, serve } satisfies Api;
+export type Api = { ROOT: typeof ROOT; PYTHON: typeof PYTHON; installCodex: typeof installCodex; installCopy: typeof installCopy; codexReply: typeof codexReply; windowOf: typeof windowOf; logLine: typeof logLine; py: typeof py; serve: typeof serve };

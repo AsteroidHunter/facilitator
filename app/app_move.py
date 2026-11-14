@@ -28,6 +28,13 @@ from pathlib import Path
 
 import data_folder
 
+# Facilitator Uno's shared names (uno.py). A copy of the program without the file,
+# as some tests' fixtures make, holds no Uno board and refuses none
+try:
+    import uno
+except ImportError:
+    uno = None
+
 RECORD = ".moved-from.json"
 MARKER = data_folder.APP_MARKER
 SETUP = ".facilitator-app-setup.json"
@@ -45,12 +52,24 @@ GONE_KINDS = ("expire", "delete")
 
 class Refused(Exception):
     """The move will not go on. headline is the one line; code is the exit code:
-    1 for a refusal, 3 when the old folder is a developer install, which stays."""
+    1 for a refusal, 3 when the old folder is a developer install, which stays;
+    raw, for a step whose command failed without saying why, is that command's
+    raw line, which is shown under the headline in a code block."""
 
-    def __init__(self, headline, code=1):
+    def __init__(self, headline, code=1, raw=""):
         super().__init__(headline)
         self.headline = headline
         self.code = code
+        self.raw = raw
+
+
+# the plain reason when the old board's stop fails without saying why; a draft for
+# the person to approve
+STOP_FAILED = "Could not stop your old board."
+# a Facilitator Uno board (uno.py) is never moved anywhere, and takes cards only from
+# the cloned folder its uno.json names
+UNO_NOT_MOVED = "{folder} is a Facilitator Uno board, so it was not moved."
+UNO_ONLY_FROM = "Facilitator Uno is set up for {checkout}, so {folder} was not moved."
 
 
 def _skipped(name):
@@ -149,12 +168,16 @@ def _stop_old_board(old):
     command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "stop"]
     try:
         done = subprocess.run(command, cwd=str(old), capture_output=True, text=True, timeout=STOP_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise Refused(f"The old board in {old} could not be stopped ({type(error).__name__}).")
+    except subprocess.TimeoutExpired:
+        raise Refused(STOP_FAILED, raw=f"facilitator stop did not end in {STOP_SECONDS} seconds.")
+    except OSError as error:
+        # the system's own line, such as [Errno 13] Permission denied: '...'
+        raise Refused(STOP_FAILED, raw=str(error))
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
-        raise Refused(f"The old board in {old} could not be stopped"
-                      + (f": {lines[-1]}" if lines else f" (it ended with {done.returncode})."))
+        if lines:
+            raise Refused(f"The old board in {old} could not be stopped: {lines[-1]}")
+        raise Refused(STOP_FAILED, raw=f"facilitator stop ended with {done.returncode}.")
 
 
 def _write_json(path, value):
@@ -164,13 +187,24 @@ def _write_json(path, value):
 
 
 def _refuse_checks(old, clone):
+    """Raises Refused when the move must not start. Every board refuses a
+    folder that is itself a Facilitator Uno board. A Uno board (clone holds
+    uno.json naming a cloned folder) takes only that cloned folder, real paths
+    compared, and takes it although it is a developer install; every other
+    developer install is refused as on every board."""
     old, clone = Path(old), Path(clone)
     if os.path.realpath(old) == os.path.realpath(clone):
         raise Refused("That is this board's own folder, so there is nothing to move.")
+    if uno is not None and os.path.lexists(old / uno.RECORD):
+        raise Refused(UNO_NOT_MOVED.format(folder=old))
+    own = uno.checkout_of(clone) if uno is not None and uno.is_uno_board(clone) else None
+    its_own = own is not None and uno.names(clone, old)
     if not (old / data_folder.DATA_NAME / "state.json").is_file():
         raise Refused(f"{old} is not a finished Facilitator install: it has no data/state.json.")
-    if is_dev_install(old):
+    if is_dev_install(old) and not its_own:
         raise Refused(f"{old} is a developer install, which keeps running from its folder, so it was not moved.", code=3)
+    if own is not None and not its_own:
+        raise Refused(UNO_ONLY_FROM.format(checkout=own, folder=old))
     held = data_folder.unfinished(old)
     if held:
         raise Refused(f"{held[0]} {held[1]}")
@@ -184,7 +218,9 @@ def _refuse_checks(old, clone):
 
 
 def _copy_checked(old, staging, files, folders):
+    """Copies and checks every file; returns their size in bytes, together."""
     base = Path(old) / data_folder.DATA_NAME
+    size = 0
     for rel in folders:
         os.makedirs(staging / rel, mode=0o700, exist_ok=True)
     for rel, digest in files.items():
@@ -193,6 +229,8 @@ def _copy_checked(old, staging, files, folders):
         data_folder.copy_entry(base / rel, target)
         if data_folder.file_hash(target) != digest or data_folder.file_hash(base / rel) != digest:
             raise Refused(f"{rel} did not copy whole, so nothing was moved. The old folder is as it was.")
+        size += os.lstat(target).st_size
+    return size
 
 
 def _merge(source, target, aside):
@@ -252,17 +290,25 @@ def repoint_records(old, clone):
             _write_json(path, swapped)
 
 
-def move_from(old, clone, say=lambda text: None, statusline=None):
+def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
     """Move the old folder's board into clone (the app's board folder). Raises
     Refused with one line when it will not, with nothing changed except that the
     old board may have been stopped. statusline(old, clone) takes out the status
     line entry the old folder's install added, saying nothing (the command owns
     that step); shell_integration re-points the links.
+    say(kind, *words) is told each stage, in order, for a run that shows them:
+    "stopping" and "stopped" around the old board's stop; "copying", then
+    ("copied", files, bytes) once every file is copied and checked; "placed"
+    once they are in data/ and checked again; "linking", then ("linked", lines)
+    with shell_integration's line for each link it changed or kept; "moved".
     Returns the move's record."""
     old, clone = Path(old), Path(clone)
     old = Path(os.path.realpath(old)) if old.exists() else old
     _refuse_checks(old, clone)
+    say("stopping")
     _stop_old_board(old)
+    say("stopped")
+    say("copying")
     data = clone / data_folder.DATA_NAME
     data.mkdir(mode=0o700, exist_ok=True)
     staging = data / STAGING
@@ -270,7 +316,8 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
         shutil.rmtree(staging)
     staging.mkdir(mode=0o700)
     files, folders = data_files(old)
-    _copy_checked(old, staging, files, folders)
+    size = _copy_checked(old, staging, files, folders)
+    say("copied", len(files), size)
     when = time.time()
     record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
               "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
@@ -288,9 +335,11 @@ def move_from(old, clone, say=lambda text: None, statusline=None):
     _put_in_place(staging, data, aside, True)
     os.rmdir(staging)
     _verify_landed(files, data, True)
+    say("placed")
+    say("linking")
     import shell_integration
     shell_integration.QUIET = True
-    shell_integration.repoint_from(old)
+    say("linked", shell_integration.repoint_from(old))
     if statusline:
         statusline(old, clone)
     repoint_records(old, clone)

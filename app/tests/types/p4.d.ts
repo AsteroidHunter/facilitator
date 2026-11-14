@@ -449,7 +449,8 @@ interface PhoneSendKeyboardAdvanceContext {
 
 // a send phone-send-retry-window.test.cts keeps in the phone's storage before the page
 // loads (phone(kept)), as m.html's saveOps writes one: its id, the card and words, when it
-// was pressed, its tries and its state
+// was pressed, its tries and its state; a new card's request also names its project and
+// what made it
 interface PhoneSendRetryKeptOp {
   id: string;
   kind: string;
@@ -460,6 +461,8 @@ interface PhoneSendRetryKeptOp {
   waiting: boolean;
   asked: number;
   state: string;
+  owner?: string;
+  src?: string;
 }
 // an unsent message's row as m.html's sentOf gives it in phone-send-retry-window.test.cts:
 // its words, its operation and the mark it wears
@@ -521,7 +524,7 @@ interface PhoneSentCatchUpProbe {
 }
 // the page phone-sent-catch-up.test.cts's page() hands each test: what each card's sent
 // panel was drawn from, the problems reported, and the hands that build a card, read the
-// card held, send, and hold a reading back
+// card held, send, hold a reading back, and hold a send's answer back
 interface PhoneSentCatchUpPage {
   shown: Record<string, [string, string][]>;
   problems: string[];
@@ -532,6 +535,9 @@ interface PhoneSentCatchUpPage {
   ops(): unknown[];
   hold(): void;
   release(): void;
+  holdSend(): void;
+  releaseSend(): void;
+  sendLanded(): Promise<unknown>;
   poll(): Promise<unknown>;
   read(): Promise<void>;
   settle(): Promise<void>;

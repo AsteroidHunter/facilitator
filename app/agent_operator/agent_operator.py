@@ -90,7 +90,8 @@ the Mac uses (agents.install), into agents/. How far each one is, and why one
 failed, goes in operator.state ("downloads") and is what `status` says. A start
 finds what is done and downloads only what is missing. When the board says, in an
 answer it sealed, that it forgot this server, the agents are ended and then node/,
-agents/ and lanes/ are removed.
+agents/ and lanes/ are removed; the projects' handoff docs (handoffs/, lanes.py)
+are the person's and stay.
 FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
@@ -131,7 +132,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "25"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "30"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
@@ -334,7 +335,7 @@ def server_lanes(rec):
 
 def remove_downloads(folder=None):
     """node/, agents/ and lanes/ of this operator's folder, removed (the server
-    was forgotten)."""
+    was forgotten). The projects' handoff docs (handoffs/) stay."""
     folder = folder or HERE
     FORGOTTEN.set()
     held = []
@@ -580,9 +581,12 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if lanes is not None:
             if mac and said.get("setup") == "again":
                 lanes.finish_installs()     # the person asked for the downloads that failed to be tried again
-            # the agent model setting first, so the starts below take it (lanes.py)
+            # the agent model setting first, so the starts below take it (lanes.py), and the
+            # auto-handoff threshold with it
             if "model" in said:
                 lanes.follow(said.get("model"))
+            if "handoff" in said:
+                lanes.follow_handoff(said.get("handoff"))
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0
@@ -757,8 +761,11 @@ def terminated(signum, frame):
 def unsigned(answers, folder):
     """One line for each agent answered y that the person is not signed in to
     (agents.sign_in_of, the same check a board set up earlier is told by), each
-    saying to sign in and run setup again; none when all are signed in."""
+    saying to sign in and run setup again, or in the app's setup window
+    (FACILITATOR_INSTALL_FROM_APP=1) to press its Check again; none when all are
+    signed in."""
     import agents
+    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
     lines = []
     for name in agents.CHOICE:
         if not answers[name]:
@@ -768,8 +775,8 @@ def unsigned(answers, folder):
         if there and why is None:
             continue
         label = entry["label"]
-        lines.append(why + " Then run setup again." if there else
-                     "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
+        lines.append(why + " Then %s." % again if there else
+                     "%s is not signed in on this machine. Sign in to %s, then %s." % (label, label, again))
     return lines
 
 

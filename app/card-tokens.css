@@ -351,8 +351,18 @@
 .cardmd h1, .cardmd h2, .cardmd h3, .cardmd h4, .cardmd h5, .cardmd h6{
   margin:calc(13 * var(--u)) 0 calc(7 * var(--u)); color:var(--ink); font-family:var(--inter); line-height:calc(1.25 * var(--ln, 1));
 }
-.cardmd h1{font-size:1.55em}.cardmd h2{font-size:1.35em}.cardmd h3{font-size:1.2em}
-.cardmd h4{font-size:1.1em}.cardmd h5{font-size:1em}.cardmd h6{font-size:.92em}
+/* a heading is sized off the card's title, never off the words round it: those
+   are near the title's size on the phone, where a heading in ems reached the
+   title. --title-size is the title's size and --md-h1 to --md-h3 the share of
+   it each level takes; each page that loads this sheet names all four where
+   its card's title is sized, so the Mac and the phone are tuned apart, and a
+   card whose long title is fitted smaller names its fitted size on itself
+   (fitTitle in card-logic.js). a heading is never smaller than its own words
+   (the 1em), and h4 to h6 are those words' size, in bold */
+.cardmd h1{font-size:max(1em, var(--title-size) * var(--md-h1))}
+.cardmd h2{font-size:max(1em, var(--title-size) * var(--md-h2))}
+.cardmd h3{font-size:max(1em, var(--title-size) * var(--md-h3))}
+.cardmd h4, .cardmd h5, .cardmd h6{font-size:1em}
 .cardmd a{color:inherit; text-decoration:underline; text-underline-offset:2px}
 /* a card named by [[title]] in a message or a reply (CardMarkdown): its title in the card-link
    ink, never underlined, hovered or not. cursor:pointer is also what has iOS send the tap on
@@ -370,9 +380,11 @@
 .cardmd .shotgrid[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cardmd .shotgrid[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .cardmd .shotgrid .shot{margin:0 auto}
+/* a code span that wraps carries its tint's padding and round corners onto each of its
+   lines, so no line of it ends in a square cut */
 .cardmd .inlinecode{font-family:var(--mono); font-size:inherit; line-height:inherit;
   color:var(--ink); background:var(--paper); border-radius:var(--sq);
-  padding:1px 0; white-space:pre-wrap}
+  padding:1px 0; white-space:pre-wrap; -webkit-box-decoration-break:clone; box-decoration-break:clone}
 .cardmd .codeblockwrap{position:relative; isolation:isolate; margin:0 0 calc(9 * var(--u))}
 .cardmd .codeblock{margin:0; padding:calc(10 * var(--u)) calc(12 * var(--u)); border-radius:calc(8 * var(--u));
   background:#EFF1F4; border:0; font:calc(12.5 * var(--u))/1.5 var(--mono); color:var(--ink);
@@ -477,8 +489,8 @@
   --answ-fill:var(--bubble-fill); --answ-tag:calc(17 * var(--u));
   --answ-peek:calc(var(--answ-line) * 2); --answ-fade:var(--answ-line);
 }
-/* the room for the word is read by the dots under the newest bubble too (below) */
-.sentdots{--answ-tag:calc(17 * var(--u))}
+/* the room for the word is read by the sign under the newest bubble too (below) */
+.sentsign{--answ-tag:calc(17 * var(--u))}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -584,6 +596,26 @@
   content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
   margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695A' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.6V7M2.3 11.6v3.4M21.7 11.6v3.4'/%3E%3Crect x='4.5' y='7' width='15' height='12.5' rx='3.2'/%3E%3Cg fill='%2375695A' stroke='none'%3E%3Ccircle cx='12' cy='2.6' r='1.6'/%3E%3Ccircle cx='9.3' cy='13.2' r='1.55'/%3E%3Ccircle cx='14.7' cy='13.2' r='1.55'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  pointer-events:none;
+}
+/* a message the reader sent with words speech to text put in the box still in
+   it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
+   small microphone before its first word the same way, at the robot's size,
+   room, drop and ink. it stands before the first of the written words, on the
+   mark card-logic.js puts there (answeredVia), and never before a picture, a
+   player or a document the message starts with, whose line holds the file
+   alone as in any other message; a message with no written words carries
+   none. it is the record button's microphone (index.html,
+   m.html), Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md), one solid
+   shape in the robot's ink, still and with no red, drawn from its own bounds
+   (its 160 by 232 of the 256 it is drawn in) as tall as the line microphone it
+   took over from stood in the box, 20.6 of 24, and centred as that one was. a
+   message spoken on a voice call (via=voice) carries neither, and an agent's
+   wears the robot */
+.answmsg.dictated .answvia::before{
+  content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
+  margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 59.2% 85.83%;
   pointer-events:none;
 }
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
@@ -792,36 +824,40 @@
 }
 
 /* ---- the agent writing ---------------------------------------------------- */
-/* three dots under the reader's last message while the card's agent is writing
-   words for it (card-logic.js: sentTyping), a messaging app's typing dots with no
-   bubble round them: three small rounds in the card's quiet ink, the mark's own
-   --sub, blinking in a wave from faint to whole, each a beat after the one before
-   and lifting a little at its height. they stand in the room the newest bubble
-   keeps under its foot for its word (--answ-tag), at the seat's left where the
-   word stands at the right, level with the word's line, and take no room of their
-   own: the margins give back exactly the room they stand in, so nothing moves when
-   they come or go. nothing can point at them or take the keys from them. a reader
-   who asked for less motion has them stand still, half way up the wave */
-.sentdots{
-  align-self:flex-start; display:flex; align-items:center; gap:calc(4 * var(--u));
-  height:calc(10.5 * 1.35 * var(--u));
-  margin:calc(3 * var(--u) - var(--answ-tag)) 0 calc(var(--answ-tag) - 3 * var(--u) - 10.5 * 1.35 * var(--u));
+/* the sign under the reader's last message while the card's agent is writing
+   words for it (card-logic.js: sentTyping): a symbol, a word and an
+   ellipsis, as "✻ Drafting …", after Claude Code's own, on the desktop and
+   the phone alike. the symbol turns through · ✢ ✳ ✶ ✻ ✽ and back
+   (card-logic.js writes it on each frame) and the word stands still, with no
+   shimmer over it. the measures are those set in the typing sign mock.
+   it stands in a row of its own under the newest bubble: its top
+   --sign-under below the bubble's foot, its foot --sign-over above the line
+   of the row the reader types in, and its left --sign-in in from the seat's
+   left, the reply's left edge. the room the bubble keeps under its foot for
+   its word (Delivered, Read) is given back at its top, and the seat's own
+   step under it (--sp-s) at its foot. so the bubbles move up by the sign's
+   row when it comes and back when it goes, gently, the row opening and
+   closing as the sign fades in and out (card-logic.js: signMove), and the
+   row the reader types in keeps its size and its place. every length is in --u, the page's own
+   pixel, or in the sign's own type, so the desktop's stage draws it at the
+   board's scale and the phone at --rest of its size. nothing can point at
+   it or take the keys from it.
+   here the desktop's: 22 under the bubble, 11.9625 over the line and 7 in;
+   the phone gives its own, 22, 17 and 5 (m.html). 12 type on a 1.25 line in
+   the monospace face of the mock, the symbol, the word and the ellipsis all
+   in #660000. its height is its line's, held, so no frame of the symbol,
+   whose glyphs come from other faces, moves the bubbles over it, and the
+   symbol stands in one letter's width, so the word never moves as it turns */
+.sentsign{
+  --sign-under:calc(22 * var(--u)); --sign-over:calc(11.9625 * var(--u)); --sign-in:calc(7 * var(--u));
+  align-self:flex-start;
+  margin:calc(var(--sign-under) - var(--answ-tag)) 0 calc(var(--sign-over) - var(--sp-s, 0px)) var(--sign-in);
   pointer-events:none;
+  display:block; height:calc(12 * 1.25 * var(--u));
+  font:400 calc(12 * var(--u))/1.25 "SF Mono", ui-monospace, Menlo, monospace; color:#660000;
+  white-space:nowrap;
 }
-.sentdots > span{
-  flex:none; width:calc(7 * var(--u)); height:calc(7 * var(--u)); border-radius:50%;
-  background:var(--sub); opacity:.3;
-  animation:sentdots 1.2s infinite both;
-}
-.sentdots > span:nth-child(2){animation-delay:.2s}
-.sentdots > span:nth-child(3){animation-delay:.4s}
-@keyframes sentdots{
-  0%, 80%, 100%{opacity:.3; transform:none}
-  40%{opacity:1; transform:translate3d(0, calc(-2 * var(--u)), 0)}
-}
-@media (prefers-reduced-motion: reduce){
-  .sentdots > span{animation:none; opacity:.6}
-}
+.sentsign > .sym{display:inline-block; width:1ch}
 
 /* ---- the page turn and the print ----------------------------------------- */
 /* the answer to the sent panel's messages lands on the card on show and the card
@@ -861,6 +897,11 @@
    their foot, and the sheet going takes nothing away */
 @keyframes turnhand{45%{opacity:1} to{opacity:0}}
 .turnpage.gliding > .sentwrap{animation:turnhand var(--turn-glide) var(--gentle) both}
+/* the agent's sign, carried up under the message it stood under, gives way
+   first: it is gone by the time the seat's picture starts to go, so the new
+   answer comes up in the room the sign held with nothing drawn over it */
+@keyframes turnsign{45%, to{opacity:0}}
+.turnpage.gliding > .sentwrap > .sentsign{animation:turnsign var(--turn-glide) var(--gentle) both}
 @keyframes cardprint{from{opacity:0; transform:translate3d(0, var(--print-rise), 0)}}
 .printing > *{animation:cardprint var(--print-move) var(--gentle) backwards}
 .printing > :nth-child(2){animation-delay:50ms}
@@ -1186,6 +1227,13 @@
   border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
+/* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
+   which stand from its left as the other fields' words do, with the % after it in the
+   sub ink. the field's room is in its own type size, so it holds where the phone sets
+   the type larger, and leaves the block caret room after the second digit */
+.sp-pane .setrow .setnum{flex:none; display:flex; align-items:center; gap:6px}
+.sp-pane .setrow .setnum .setfield{flex:none; width:calc(24px + 1.6em); font-variant-numeric:tabular-nums}
+.sp-pane .setnumunit{font:14px/1.35 var(--sans); color:var(--sub)}
 /* a choice from a list (settingsPick in card-logic.js) is that field as a button: its
    white, edge, corner, type and room, with the chosen entry's name and the page's own
    chevron (its next mark, turned down) in the sub ink, as wide as its longest name.
@@ -1207,6 +1255,25 @@
   border-radius:5px; cursor:pointer}
 .setpickitem:hover, .setpickitem:focus-visible, .setpickitem.on{
   background:color-mix(in srgb, var(--ink) 8%, transparent); outline:none}
+/* a list longer than the page scrolls (settingsPick's place), and each edge it can
+   still scroll past (data-up, data-down) fades its entries out into its white over
+   22px, the ticket list's own fade, so a cut entry reads as more to come. the fade
+   stays on the list's edge as it scrolls, inside its border, and takes no press */
+.setpicklist::before, .setpicklist::after{content:""; display:none; position:sticky; height:22px;
+  pointer-events:none}
+.setpicklist[data-up]::before{display:block; top:-4px; margin:-4px 0 -18px;
+  background:linear-gradient(to top, color-mix(in srgb, var(--card) 0%, transparent), var(--card))}
+.setpicklist[data-down]::after{display:block; bottom:-4px; margin:-18px 0 -4px;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card) 0%, transparent), var(--card))}
+/* wide, the picks of one box share one width, the longest name of any of them, so
+   their fields stand as one column: the box lays its
+   rows on two columns, the words and the fields, and a pick row takes both as its own,
+   its field filling the column with its chevron at the right */
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(0, 1fr) auto;
+  column-gap:20px}
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow) > *{grid-column:1 / -1}
+.sp-page:not([data-narrow]) .sp-box > .setrow.setpickrow{display:grid; grid-template-columns:subgrid; align-items:center}
+.sp-page:not([data-narrow]) .sp-box > .setpickrow .setpick{justify-self:stretch; justify-content:space-between}
 /* narrow (the phone's drawer, a small window): the field takes a line of its own
    under the words, the width of the box, as the feedback box does under its own */
 .sp-page[data-narrow] .setrow.setpickrow{flex-direction:column; align-items:stretch; gap:10px}
@@ -1280,6 +1347,17 @@
 .sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
 .sp-btn:disabled{opacity:.6; cursor:default}
 .sp-btn:disabled:hover{background:var(--card)}
+/* the Speech to text item (Dictation.settings in dictation.js), the same on both
+   pages: its words over a line holding the key's field and its button, as the
+   feedback box stands under its own. the buttons wear the field's edge, so they
+   read as buttons on the box's white. once a key is kept the field and Add key are
+   hidden and Remove stands alone; a key refused since shows all three */
+.sp-pane .setrow.setspeech{flex-direction:column; align-items:stretch; gap:10px}
+.setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
+.sp-pane .setspeechkey .setfield{flex:1 1 auto}
+.setspeechkey .sp-btn{flex:none; border:var(--edge) solid var(--line)}
+.sp-mac .setspeechkey .sp-btn{border-color:rgba(0,0,0,.12)}
+.setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}
 .sp-page[data-narrow] .sp-item{padding:15px 20px; border-radius:0; font-size:15px;
@@ -1520,6 +1598,47 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-veil.full .up-fill{transition:none}
 @media (prefers-reduced-motion: reduce){
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
+}
+
+/* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)
+   a white screen over the whole page, or the whole window on the Mac, buttons
+   and all, the phone's and the Mac's alike. each page says how high it stands
+   (its z-index), just under its startup curtain. the words are the server-down
+   screen's (m-sw.js DOWN_PAGE, #serverdown) in their face, size and ink, and
+   laid out as those are: the two lines start at one left edge with no indent,
+   the block is in the middle, and the first line is the middle of the screen,
+   the second standing under it out of the box's height but in its width. the
+   line drawing hangs to the left of the first line and the card's working
+   spinner (.cardspin) to the left of the second, directly under it, both a
+   1em square out of the lines, the box's margin being their width and their
+   .4em gap, so neither moves a letter. the spinner rides the cover's own
+   fades rather than its own.
+   the motion is the cover mock's "White first, then the words": the white
+   fades in over .5s on an ease, and .275s in, a little past half way, the
+   words and the two marks come in together, rising 3px into place over .5s on
+   a soft ease out (.said, put on with .on). the white fades out over .3s, the
+   length the script waits for it (COVER_FADE_MS), with the words standing in
+   it, and .said comes off once it has faded. with less motion asked for it
+   comes and goes at once */
+#restarting{
+  display:flex; position:fixed; left:0; right:0; top:0; height:var(--screen-h, var(--root-h, 100%));
+  align-items:center; justify-content:center; padding:0 24px;
+  background:#FFFFFF; color:var(--ink); font:400 17px/1.4 var(--sans); text-align:center;
+  -webkit-user-select:none; user-select:none;
+  opacity:0; visibility:hidden; pointer-events:none;
+  transition:opacity .3s cubic-bezier(.4,0,.6,1), visibility 0s linear .3s;
+}
+#restarting.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .5s cubic-bezier(.25,.1,.25,1)}
+#restarting .say{position:relative; padding-left:1.4em; text-align:left; opacity:0; transform:translateY(3px)}
+#restarting.said .say{opacity:1; transform:none;
+  transition:opacity .5s cubic-bezier(.2,.8,.2,1) .275s, transform .5s cubic-bezier(.2,.8,.2,1) .275s}
+#restarting p{margin:0; position:relative; white-space:nowrap}
+#restarting p + p{height:0; overflow:visible}
+#restarting .ic, #restarting .cardspin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
+#restarting .ic svg{display:block; width:100%; height:100%}
+#restarting .cardspin{--cardspin-s:1em; transition:none}
+@media (prefers-reduced-motion: reduce){
+  #restarting, #restarting.on, #restarting .say, #restarting.said .say{transition:none !important}
 }
 
 /* ---- a card's magic box -------------------------------------------------- */
@@ -1796,3 +1915,35 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   display:grid; place-items:center; cursor:pointer}
 .tsqx::after{content:""; position:absolute; inset:calc(-8 * var(--u))}
 .tsqx svg{width:calc(8 * var(--u)); height:calc(8 * var(--u))}
+
+/* "Report to developer" (card-logic.js, openReport), the same on the Mac board and the
+   phone: one sheet in the middle of the window, in the board's glass over the note's
+   veil, holding either a notice (an agent that stopped unexpectedly, a card the board
+   turned down) with OK and "Report to developer", or the report as it will go, in a
+   code block, with its seconds to cancel and then whether it went. it stands over
+   everything the board draws. the button that opens it, where a place shows one (under
+   a reply that says a failure, after a note's words), is a small quiet pill in the
+   board's own ink. a message the board turned down wears it in its red mark, as an
+   exclamation mark in the arrow's place */
+.rpt-veil.open{z-index:120; padding:16px; place-items:center}
+.rpt-sheet{position:relative; box-sizing:border-box; display:flex; flex-direction:column; gap:12px;
+  width:min(520px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); padding:18px 20px; outline:none;
+  font:14px/1.5 var(--sans); color:var(--ink); --qn-tint:.92}
+.rpt-sheet [hidden]{display:none !important}
+.rpt-text{margin:0; white-space:pre-wrap}
+.rpt-title{margin:0; font-weight:600}
+.rpt-body{flex:1 1 auto; min-height:0; max-height:50dvh; overflow:auto; margin:0; padding:10px 12px;
+  background:rgba(33,29,23,.05); border-radius:7px; font:12px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space:pre-wrap; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
+.rpt-foot{display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap}
+.rpt-line{color:var(--sub); font-size:13px}
+.rpt-btns{display:flex; gap:8px; margin-left:auto}
+.rpt-b{font:600 13px/1 var(--sans); padding:9px 14px; border-radius:8px; cursor:pointer;
+  border:1px solid rgba(33,29,23,.18); background:#fff; color:var(--ink)}
+.rpt-b.rpt-main{background:var(--ink); border-color:var(--ink); color:#fff}
+.rpt-b:disabled{opacity:.5; cursor:default}
+.rptrow{margin-top:10px}
+.rptbtn{font:600 12px/1 var(--sans); padding:5px 10px; border-radius:999px; cursor:pointer;
+  border:1px solid rgba(33,29,23,.2); background:rgba(255,255,255,.7); color:var(--ink); vertical-align:baseline}
+.rptbtn.rptnote{margin-left:4px; padding:3px 8px; font-size:11px; pointer-events:auto}
+.answmsg[data-badge=refused]{padding-right:calc(46 * var(--u))}

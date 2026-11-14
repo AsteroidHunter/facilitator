@@ -155,7 +155,7 @@ class Teller(unittest.TestCase):
         hand = self.hand("m7")
         started = time.monotonic()
         while time.monotonic() - started < 2.3:
-            mine._words(hand)
+            mine._wrote(hand)
             time.sleep(0.05)
         # the words of the last second are told at the next turn of the teller, and then nothing more
         time.sleep(lanes.TYPING_EVERY + 0.5)
@@ -175,18 +175,18 @@ class Teller(unittest.TestCase):
     def test_words_of_no_hand_over_tell_nothing(self):
         board = FakeBoard()
         mine = self.orchestrator(board)
-        mine._words("a tag that is no hand-over")
-        mine._words(None)
+        mine._wrote("a tag that is no hand-over")
+        mine._wrote(None)
         time.sleep(0.5)
         self.assertEqual(board.calls, [])
 
     def test_a_board_that_cannot_be_reached_or_says_no_changes_nothing(self):
         board = FakeBoard(raises=cards.BoardError("an answer to /agent-typing could not be checked as your board's"))
         mine = self.orchestrator(board)
-        mine._words(self.hand("m7"))
+        mine._wrote(self.hand("m7"))
         self.assertTrue(until(lambda: board.calls, 2))
         time.sleep(lanes.TYPING_EVERY + 0.2)
-        mine._words(self.hand("m8"))
+        mine._wrote(self.hand("m8"))
         self.assertTrue(until(lambda: len(board.calls) == 2, 2), "a failed call stopped the teller")
         self.assertEqual(board.calls[1][3], {"box": "m8", "claim": "a1"})
         self.assertIsNone(mine.failed)
@@ -195,32 +195,32 @@ class Teller(unittest.TestCase):
         board = FakeBoard(409, {"error": "the lane holds no claim on this card", "held": False})
         mine = self.orchestrator(board)
         answered = self.hand("m7")
-        mine._words(answered)
+        mine._wrote(answered)
         self.assertTrue(until(lambda: board.calls, 2))
         for _ in range(3):
-            mine._words(answered)
+            mine._wrote(answered)
             time.sleep(lanes.TYPING_EVERY / 2)
         time.sleep(lanes.TYPING_EVERY + 0.2)
         self.assertEqual(len(board.calls), 1, "the board was asked again for words it will not show")
         board.status, board.said = 200, None
-        mine._words(self.hand("m7"))      # the card handed over again
+        mine._wrote(self.hand("m7"))      # the card handed over again
         self.assertTrue(until(lambda: len(board.calls) == 2, 3), "the next hand-over was not told")
 
     def test_a_call_still_waiting_when_the_turn_ends_is_dropped(self):
         board = FakeBoard()
         mine = self.orchestrator(board)
         hand = self.hand("m7")
-        mine._words(hand)
+        mine._wrote(hand)
         self.assertTrue(until(lambda: board.calls, 2))
-        mine._words(hand)                   # the turn's last words, told at the teller's next turn
+        mine._wrote(hand)                   # the turn's last words, told at the teller's next turn
         hand.turns[0].done.set()            # and the turn ends before it comes: the reply is being posted
         time.sleep(lanes.TYPING_EVERY + 0.5)
         self.assertEqual(len(board.calls), 1, "a call was made for a turn that had ended")
         # and the end of the hand-over drops one too, its turn open or not
         other = self.hand("m8")
-        mine._words(other)
+        mine._wrote(other)
         self.assertTrue(until(lambda: len(board.calls) == 2, 3))
-        mine._words(other)
+        mine._wrote(other)
         mine._finished(other)
         time.sleep(lanes.TYPING_EVERY + 0.5)
         self.assertEqual(len(board.calls), 2, "a call was made for a hand-over that had finished")
@@ -230,7 +230,7 @@ class Teller(unittest.TestCase):
         mine = self.orchestrator(board)
         told = lanes._Hand({"box": "m7"}, None, "a message with no card's claim")
         told.turns.append(acp.Turn(tag=told))
-        mine._words(told)
+        mine._wrote(told)
         time.sleep(0.5)
         self.assertEqual(board.calls, [])
 
@@ -239,11 +239,11 @@ class Teller(unittest.TestCase):
                       FakeBoard(raises=cards.Unsealed("an answer to /agent-typing could not be checked as your "
                                                       "board's", 404))):
             mine = self.orchestrator(board)
-            mine._words(self.hand("m7"))
+            mine._wrote(self.hand("m7"))
             self.assertTrue(until(lambda: board.calls, 2))
             time.sleep(lanes.TYPING_EVERY + 0.2)
             for card in ("m7", "m8", "m9"):
-                mine._words(self.hand(card))
+                mine._wrote(self.hand(card))
                 time.sleep(0.3)
             time.sleep(lanes.TYPING_EVERY)
             self.assertEqual(len(board.calls), 1, "a board with no such call was asked again")

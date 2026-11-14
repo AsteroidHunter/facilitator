@@ -4,7 +4,7 @@
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
-const { WORKTREE }: import("./isolation.cts").Api = require("./isolation.cts");
+const { PROJECT, WORKTREE }: import("./isolation.cts").Api = require("./isolation.cts");
 
 const PYTHON = path.join(WORKTREE, "data", ".venv", "bin", "python3");
 const BUILDER = path.join(WORKTREE, "desktop", "shared", "fixtures", "make_fixture.py");
@@ -71,5 +71,43 @@ function makeReleaseFixture({ setup = true }: { setup?: boolean } = {}) {
   return info;
 }
 
-module.exports = { makeFixture, makeReleaseFixture, removeFixture, PYTHON } satisfies Api;
-export type Api = { makeFixture: typeof makeFixture; makeReleaseFixture: typeof makeReleaseFixture; removeFixture: typeof removeFixture; PYTHON: typeof PYTHON };
+// a fixture for a Facilitator Uno build: the fixture's ports, home, logs and board data, in
+// a folder laid out as Uno's own is, whose path has a space: <fixture>/Application
+// Support/Facilitator Uno is the test profile (standing in for Uno's settings folder, which
+// a test profile takes the place of) and its board/ the board folder (FACILITATOR_APP_BOARD,
+// honoured only beside a test profile). when setUp is true the board is set up as the
+// a move leaves it: this worktree's program copied in by the copy facilitator
+// _uno-program runs (scripts/uno-program.mjs, on this node), uno.json naming this worktree,
+// and data/ with the fixture's run.config.json, seed.json and profile.json and the setup
+// marker. when setUp is false the folder holds no board at all
+function makeUnoFixture({ setUp = true }: { setUp?: boolean } = {}) {
+  const info = makeFixture();
+  const library = path.join(info.fixture, "Application Support", "Facilitator Uno");
+  const board = path.join(library, "board");
+  fs.mkdirSync(library, { recursive: true, mode: 0o700 });
+  if (setUp) {
+    fs.mkdirSync(board, { mode: 0o700 });
+    fs.writeFileSync(path.join(board, "uno.json"), JSON.stringify({ version: 1, checkout: WORKTREE }, null, 2) + "\n");
+    const copy = spawnSync(process.execPath, [path.join(PROJECT, "scripts", "uno-program.mjs"), WORKTREE, board],
+                           { cwd: board, encoding: "utf8", timeout: 120000 });
+    let said = null;
+    try { said = JSON.parse((copy.stdout || "").trim().split("\n").pop()); } catch (e) { said = null; }
+    if (copy.status !== 0 || !said || said.step !== "copied") throw new Error("the program was not copied: " + (copy.stdout || "") + (copy.stderr || ""));
+    const data = path.join(board, "data");
+    fs.mkdirSync(data, { mode: 0o700 });
+    for (const name of ["run.config.json", "seed.json", "profile.json"])
+      fs.copyFileSync(path.join(info.board, "data", name), path.join(data, name));
+    fs.writeFileSync(path.join(data, ".facilitator-app-setup.json"), "{}\n");
+  }
+  fs.rmSync(info.board, { recursive: true, force: true });
+  info.board = board;
+  info.profile = library;
+  delete info.env.FACILITATOR_APP_CHECKOUT;
+  info.env.FACILITATOR_APP_BOARD = board;
+  info.env.FACILITATOR_APP_PROFILE = library;
+  fs.writeFileSync(info.env_file, JSON.stringify(info.env, null, 2) + "\n");
+  return info;
+}
+
+module.exports = { makeFixture, makeReleaseFixture, makeUnoFixture, removeFixture, PYTHON } satisfies Api;
+export type Api = { makeFixture: typeof makeFixture; makeReleaseFixture: typeof makeReleaseFixture; makeUnoFixture: typeof makeUnoFixture; removeFixture: typeof removeFixture; PYTHON: typeof PYTHON };

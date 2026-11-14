@@ -11,9 +11,37 @@ interface FacilitatorFind {
   onOpen: (listen: (opened: { text?: string } | null) => void) => void;
 }
 
-// the status page's bridge (status/status-preload.js)
+// a failure report as a page of the app shows it before it goes, its properties in order,
+// and what its send came to (failure-report.js in the main process)
+type ReportPreview = Record<string, string>;
+type ReportOutcome = { ok: boolean; error?: string };
+
+// the status page's bridge (status/status-preload.js): Try again, and the report of the
+// failure on show, seen first (null when there is none) and sent
 interface FacilitatorStatus {
   retry: () => void;
+  reportPreview: () => Promise<ReportPreview | null>;
+  reportSend: () => Promise<ReportOutcome | null>;
+}
+
+// the setup page's bridge (setup/setup-preload.js): the installer's window. start asks
+// the app to run the installer once the page has its size; write sends keys, resize
+// the new size; again runs the installer again after it stopped; on hears the
+// installer's output and how it ended, with the button's words when it stopped
+type SetupMessage =
+  | { type: "data"; text: string }
+  | { type: "clear" }
+  | { type: "stopped"; button: string; report?: boolean };
+interface FacilitatorSetup {
+  start: (size: { cols: number; rows: number }) => Promise<boolean>;
+  write: (text: string) => void;
+  resize: (cols: number, rows: number) => void;
+  again: (size: { cols: number; rows: number }) => void;
+  reload: () => void;
+  open: (url: string) => void;
+  on: (listen: (message: SetupMessage) => void) => void;
+  reportPreview: () => Promise<ReportPreview | null>;
+  reportSend: () => Promise<ReportOutcome | null>;
 }
 
 // a shell as the engine started it for the terminal page
@@ -91,6 +119,7 @@ interface FacilitatorTerminalKeys {
 
 interface Window {
   facilitatorFind: FacilitatorFind;
+  facilitatorSetup: FacilitatorSetup;
   facilitatorStatus: FacilitatorStatus;
   facilitatorTerminal: FacilitatorTerminal;
 }

@@ -460,15 +460,16 @@ test("the served page carries the curtain before any script, and it fetches noth
   const curtain = served.indexOf('<div id="loading"');
   assert.ok(curtain > 0, "the served page has no curtain");
   assert.ok(curtain < served.indexOf("<script"), "the curtain is drawn after the first script");
-  // the curtain is its own element and the screen-height script right after it.
-  // the shared scripts that follow it are the page's, not the curtain's
+  // the curtain is its own element and its own script right after it, which sets the
+  // screen's height and draws the globe's face. the shared scripts that follow it are
+  // the page's, not the curtain's
   const block = served.slice(curtain, served.indexOf("</script>", curtain) + "</script>".length);
   assert.ok(/<div class="scene">/.test(block) && /<div class="globe">/.test(block), "no globe in the curtain");
-  assert.equal(/\ssrc=/.test(block), false, "the curtain asks for a file");
-  // the only addresses in it are the two references to the shape written beside them
-  // and the sphere filter's map, which is written into the filter as data, not a file
-  assert.deepEqual((block.match(/href="[^"]*"/g) || []).map(address => address.startsWith('href="data:image/png;base64,') ? "data" : address),
-    ["data", 'href="#land"', 'href="#land"']);
+  assert.ok(block.includes("function faceWorker(){"), "the globe's face is not drawn by the curtain's own script");
+  assert.equal(/\ssrc=|importScripts|fetch\(/.test(block), false, "the curtain asks for a file");
+  // the only addresses in it are the two references to the shape written beside them;
+  // the face's worker is handed its code as text, not as a file
+  assert.deepEqual(block.match(/href="[^"]*"/g), ['href="#land"', 'href="#land"']);
   assert.ok(/vector-effect="non-scaling-stroke"/.test(block),
     "the coastline's stroke is not pinned to the screen");
   // the curtain is a child of the body: the page is scaled while a menu is out,
@@ -485,7 +486,7 @@ test("the picture and its timings are the ones taken from the pastureland page",
     ["the fade is 260ms", /transition:opacity 260ms ease/],
     ["the scene arrives over 620ms after 80ms", /animation:ld-appear 620ms ease-out 80ms both/],
     ["the globe is 14vmin across", /width:14vmin; height:14vmin/],
-    ["its border is 0.4vmin of black", /border:0\.4vmin solid #000000/],
+    ["its border is 0.088vmin of black, the coastline's width beside the rim", /border:0\.088vmin solid #000000/],
     ["the strip is four circles wide", /width:400%/],
     ["one turn every 5200ms, linear, forever", /animation:ld-spin 5200ms linear infinite/],
     ["the coastline is 0.2vmin of black", /stroke:#000000; stroke-width:0\.2vmin/],

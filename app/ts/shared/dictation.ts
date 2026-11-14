@@ -1,0 +1,1160 @@
+/*
+ * Speech to text in a card's reply box, the same on the Mac's board page and
+ * the phone page.
+ *
+ * There is no button to start it. On a hardware keyboard a held space bar
+ * listens; on the Mac a held paperclip in the reply box does, and on the phone
+ * a finger held on the reply box itself while the keyboard is down. A press
+ * held for HOLD_MS is a hold; anything shorter is a tap and does what it has
+ * always done. While the board listens, the words heard so far in the phrase
+ * stand faint at the caret (ComposeFormat.listening), and each phrase the
+ * provider finishes goes into the box as ordinary text
+ * (ComposeFormat.insertWords), so it is undone, kept as a draft and holds the
+ * card back from the agents exactly as typed words are. Letting go stops it.
+ * Nothing is ever sent by itself. While the microphone is open the box's
+ * paperclip is the record button, a microphone that fills with red as loud as
+ * the voice is (FILL_BASE), and a tap on it stops the listening (record).
+ *
+ * It is armed only while the board's reading says a speech to text key is
+ * kept (speech, on /state and /m/state). Until then not one listener of this
+ * file is on the page, and the space bar, the paperclip and the reply box
+ * behave exactly as they did before it existed (wire, setOn).
+ *
+ * The microphone opens at each hold and closes at its end. Its audio is turned
+ * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
+ * about every PIECE_MS (/speech/audio); the board streams it on to the
+ * provider with the key it keeps, which never reaches a page. Each answer
+ * carries the words heard since the post before it. The board names a problem
+ * by its kind, and this file turns each kind into one line for the person
+ * (LINES).
+ */
+(function installDictation(root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.Dictation = api;
+})(typeof globalThis === "object" ? globalThis : this, function dictationFactory(): DictationApi {
+  "use strict";
+
+  // a press held this long is a hold; a shorter one is a tap
+  const HOLD_MS = 400;
+  // a finger on the reply box that moves farther than this before HOLD_MS is
+  // a scroll, not a hold
+  const MOVE_PX = 10;
+  // after a hold on the reply box ends, the mouse events the phone makes for
+  // the press come this soon after it, and are kept from the box until then
+  const TAIL_MS = 350;
+  // a listening ends by itself after five minutes, so a key whose release never
+  // arrives cannot keep the provider's meter running
+  const CAP_MS = 5 * 60 * 1000;
+  // once a hold ends, the board's answer to the end, which carries the last
+  // words, is waited for this long. The board itself waits up to 3 seconds for
+  // the provider's last words and then answers, so this runs out only on an
+  // answer that never comes; words arriving after it are dropped
+  const END_MS = 6000;
+  // a hold that ended while the microphone and the board's session were still
+  // opening waits this long for them: one still opening after it is waiting on
+  // the person's answer to the browser's question, or on a board that does not
+  // answer
+  const OPEN_MS = 3000;
+  // how often the audio gathered is posted to the board, the most one post
+  // carries (the board's own limit), and how many posts may be on their way
+  const PIECE_MS = 200;
+  const PIECE_MAX = 64 * 1024;
+  const IN_FLIGHT = 2;
+  // the one audio format every provider takes: 16 kHz, 16-bit, one channel
+  const RATE = 16000;
+  // the audio thread's half (dictation-worklet.js), and the name it registers
+  const WORKLET_URL = "/dictation-worklet.js";
+  const WORKLET_NAME = "dictation-capture";
+
+  // ---- the lines the person sees ---------------------------------------------
+  // One line per kind, shown for a few seconds where each page already shows a
+  // short note. A kind with the page's name after it is that page's own line.
+  // The page's own kinds beside the board's: offline (the board could not be
+  // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
+  // listening the board ended with no kind of its own), blocked and cap.
+  const LINES: Record<string, string> = {
+    "blocked-phone": "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
+    "blocked-mac": "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
+    "offline-phone": "Can't reach your Mac.",
+    "offline-mac": "Can't reach the board.",
+    unreachable: "Can't reach Cartesia.",
+    refused: "Cartesia refused the key. Check it in Settings.",
+    "no-credit": "Your Cartesia credits have run out.",
+    "no-key": "Add a Cartesia key in Settings first.",
+    failed: "Cartesia couldn't transcribe that. Hold again.",
+    busy: "Already listening on another screen.",
+    dropped: "Stopped listening: the connection dropped.",
+    cap: "Listening stops after 5 minutes.",
+  };
+  // The words of the Speech to text item in Settings that change as it is used;
+  // the item's name, its help, its field and its buttons are in each page's
+  // markup.
+  const SETTINGS_WORDS: Record<string, string> = {
+    checking: "Checking the key...",
+    added: "Key added",
+    noCredit: "Key added, but your Cartesia credits have run out.",
+    refused: "Cartesia did not accept this key.",
+    unreachable: "Could not reach Cartesia to check the key. Try again.",
+    refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+  };
+  // The record button's name, for a screen reader; it is never shown.
+  const RECORD_LABEL = "Stop listening";
+
+  // The record button's red. While a reply box listens its record button is
+  // a microphone in black, with red filling it from its lowest point up to a
+  // level, 0 to 1, that the page's css reads as --fill. The level is FILL_BASE
+  // and the voice over it, FILL_BASE + (1 - FILL_BASE) x voice, and each frame
+  // the voice moves FILL_RISE of the way toward how loud the newest piece of
+  // audio is when that is louder, and FILL_FALL of the way when it is quieter.
+  // How loud a piece is comes from the audio speech to text already takes, a
+  // piece of about 100 ms (dictation-worklet.js): its root mean square in
+  // decibels, from QUIET_DB (0) to LOUD_DB (1), so ordinary speech reaches near
+  // the top. No piece for HEARD_MS is no voice, and the red settles to the
+  // base. With reduced motion the red stands still at FILL_STILL.
+  const FILL_BASE = 0;
+  const FILL_RISE = 0.1;
+  const FILL_FALL = 0.1;
+  const FILL_STILL = 0.5;
+  const QUIET_DB = -55;
+  const LOUD_DB = -20;
+  const HEARD_MS = 300;
+  // how loud a piece's root mean square is, 0 to 1
+  function loudness(rms: number) {
+    if (!(rms > 0)) return 0;
+    const db = 20 * Math.log10(rms);
+    return Math.max(0, Math.min(1, (db - QUIET_DB) / (LOUD_DB - QUIET_DB)));
+  }
+  // one frame of the voice, toward how loud the audio is
+  function fillStep(voice: number, target: number) {
+    return voice + (target - voice) * (target > voice ? FILL_RISE : FILL_FALL);
+  }
+  // the red's level for a voice
+  function fillLevel(voice: number) {
+    return FILL_BASE + (1 - FILL_BASE) * voice;
+  }
+
+  // The two lines that go with "Report to developer" (the board's pages,
+  // reportNote in card-logic.js): the provider could not transcribe, and a
+  // listening that ended for a reason the person cannot act on. A note with one
+  // of them names its kind as the third argument, which the page reports
+  const REPORTED = new Set([LINES.failed, LINES.dropped]);
+  function reported(said: string | null, kind: string) {
+    return said && REPORTED.has(said) ? kind || "dropped" : "";
+  }
+
+  // The line for a kind. quiet (a microphone that failed for any reason but a
+  // refusal) shows nothing; a kind with no line of its own (ended, for a
+  // session the board no longer has, or one the board may add later) is a
+  // listening that ended for a reason the person cannot act on, and says so.
+  function line(kind: string, platform: DictationPlatform) {
+    if (!kind || kind === "quiet") return null;
+    return LINES[kind + "-" + platform] || LINES[kind] || LINES.dropped;
+  }
+
+  // ---- the audio --------------------------------------------------------------
+  // A windowed sinc low-pass of n taps cutting at `cut`, in cycles per sample
+  // of the rate it runs at, its taps summing to one.
+  function lowPass(cut: number, n: number) {
+    const taps = new Float32Array(n), mid = (n - 1) / 2;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i - mid;
+      const sinc = t === 0 ? 2 * cut : Math.sin(2 * Math.PI * cut * t) / (Math.PI * t);
+      const blackman = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (n - 1));
+      taps[i] = sinc * blackman;
+      sum += taps[i];
+    }
+    for (let i = 0; i < n; i++) taps[i] /= sum;
+    return taps;
+  }
+
+  // A resampler from the microphone's rate to `to`, fed the audio a piece at a
+  // time: each call takes the next piece and answers the samples it completes.
+  // Going down, the audio is low-passed under the new rate's half first, then
+  // read between its samples on a straight line, which is enough for speech.
+  // Both steps carry what they need across the joins, so the pieces join with
+  // no click and a second of audio gives `to` samples whatever the pieces were.
+  function resampler(from: number, to = RATE) {
+    const step = from / to;
+    if (!(step > 0) || !Number.isFinite(step)) throw new RangeError("a sample rate must be a positive number");
+    const taps = step > 1 ? lowPass(0.45 / step, 47) : null;
+    let history = new Float32Array(taps ? taps.length - 1 : 0);   // the input's last samples
+    let base = 0;      // where the piece being read starts, in samples since the first piece
+    let made = 0;      // samples answered so far
+    let last = 0;      // the filtered sample just before the piece being read
+    const filter = (input: Float32Array) => {
+      if (!taps) return input;
+      const n = taps.length, out = new Float32Array(input.length);
+      for (let i = 0; i < input.length; i++) {
+        let acc = 0;
+        for (let j = 0; j < n; j++) {
+          const at = i - j;
+          acc += taps[j] * (at >= 0 ? input[at] : history[history.length + at]);
+        }
+        out[i] = acc;
+      }
+      const keep = n - 1;
+      if (input.length >= keep) history = input.slice(input.length - keep);
+      else {
+        const next = new Float32Array(keep);
+        next.set(history.subarray(input.length));
+        next.set(input, keep - input.length);
+        history = next;
+      }
+      return out;
+    };
+    return (input: Float32Array) => {
+      if (!input.length) return new Float32Array(0);
+      const y = filter(input), end = base + y.length - 1;
+      const out: number[] = [];
+      for (let at = made * step; at < end; at = made * step) {
+        const whole = Math.floor(at), i = whole - base, frac = at - whole;
+        const a = i < 0 ? last : y[i], b = y[i + 1];
+        out.push(a + (b - a) * frac);
+        made++;
+      }
+      last = y[y.length - 1];
+      base += y.length;
+      return Float32Array.from(out);
+    };
+  }
+
+  // Samples from -1 to 1 as 16-bit integers, a sample past either end held at it.
+  function toPcm16(samples: Float32Array) {
+    const out = new Int16Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      out[i] = s >= 1 ? 32767 : s <= -1 ? -32768 : s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+    }
+    return out;
+  }
+
+  // How loud a piece is: the root of its mean square, 0 to 1.
+  function level(samples: Float32Array) {
+    if (!samples.length) return 0;
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    return Math.min(1, Math.sqrt(sum / samples.length));
+  }
+
+  // ---- the two holds ----------------------------------------------------------
+  // Both are small machines with the clock handed in, so a test runs them
+  // without a page: idle, armed (pressed, not yet a hold) and held.
+  const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "OS"]);
+  function isSpace(event: HoldKey) { return event.key === " " || event.key === "Spacebar"; }
+  // plain Space: no modifier held and no input method composing
+  function plainSpace(event: HoldKey) {
+    return isSpace(event) && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      !event.isComposing && event.keyCode !== 229;
+  }
+
+  // The space hold, on hardware keyboards. The first Space types its space at
+  // once, so typing is never slowed. While it is held its repeats are kept from
+  // typing. Let go before HOLD_MS it was a tap and nothing else happens; another
+  // key before then is fast typing over the space and ends the hold there. At
+  // HOLD_MS it is a hold (onHold, where the page takes the space back); while
+  // held, letting go of Space ends it, and so does any other key, which still
+  // does what it does.
+  function spaceHold(o: SpaceHoldOptions): SpaceHold {
+    let state: HoldState = "idle", timer = 0, target: DictationTarget | null = null;
+    const reset = () => {
+      if (timer) o.clock.cancel(timer);
+      timer = 0;
+      state = "idle";
+      target = null;
+    };
+    return {
+      state: () => state,
+      keydown(event) {
+        if (state === "held") {
+          if (isSpace(event)) { event.preventDefault(); return; }
+          if (MODIFIERS.has(event.key)) return;
+          reset();
+          o.onEnd("key");
+          return;
+        }
+        if (state === "armed") {
+          if (isSpace(event) && event.repeat) { event.preventDefault(); return; }
+          reset();
+        }
+        if (!plainSpace(event) || event.repeat) return;
+        const to = o.armed(event);
+        if (!to) return;
+        state = "armed";
+        target = to;
+        timer = o.clock.wait(HOLD_MS, () => {
+          timer = 0;
+          if (state !== "armed" || !target) return;
+          state = "held";
+          o.onHold(target);
+        });
+      },
+      keyup(event) {
+        if (!isSpace(event)) return;
+        if (state === "armed") { reset(); return; }
+        if (state === "held") { reset(); o.onEnd("release"); }
+      },
+      stop(why) {
+        const held = state === "held";
+        reset();
+        if (held) o.onEnd(why);
+      },
+    };
+  }
+
+  // A press held on something: the Mac's paperclip, with a mouse, or the
+  // phone's reply box, with a finger. A press that stays for HOLD_MS is a
+  // hold, and letting go ends it. Before then, letting go, or moving off what
+  // was pressed (inside) or farther than slop from where it came down, leaves
+  // the press a tap, which does what it has always done: the paperclip's click
+  // opens the file picker, a tap in the reply box puts the caret there. The
+  // click that follows a hold is kept from what was pressed (click answers
+  // true for it), so a hold never opens the picker. onPress and onLetGo
+  // bracket a press that has not become a hold.
+  function pressHold(o: PressHoldOptions): PressHold {
+    let state: HoldState = "idle", timer = 0, target: DictationTarget | null = null;
+    let pressed: Element | null = null, pointer = -1, fromX = 0, fromY = 0, swallow = false;
+    const reset = () => {
+      if (timer) o.clock.cancel(timer);
+      timer = 0;
+      state = "idle";
+      target = null;
+      pressed = null;
+      pointer = -1;
+    };
+    const letGo = () => {
+      const was = target;
+      reset();
+      if (was && o.onLetGo) o.onLetGo(was);
+    };
+    const over = (why: string) => {
+      if (state === "armed") { letGo(); return; }
+      if (state !== "held") return;
+      reset();
+      o.onEnd(why);
+    };
+    return {
+      state: () => state,
+      down(event, on) {
+        swallow = false;   // a new press: a click held back for the last hold is not this press's
+        if (state !== "idle" || event.button !== 0 || event.isPrimary === false) return;
+        const to = o.armed(on, event);
+        if (!to) return;
+        state = "armed";
+        target = to;
+        pressed = on;
+        pointer = event.pointerId;
+        fromX = event.clientX;
+        fromY = event.clientY;
+        if (o.onPress) o.onPress(to);
+        timer = o.clock.wait(HOLD_MS, () => {
+          timer = 0;
+          if (state !== "armed" || !target) return;
+          state = "held";
+          swallow = true;
+          o.onHold(target);
+        });
+      },
+      move(event) {
+        if (state !== "armed" || event.pointerId !== pointer || !pressed) return;
+        const x = event.clientX, y = event.clientY;
+        if ((o.inside && !o.inside(pressed, x, y)) ||
+            (o.slop != null && Math.hypot(x - fromX, y - fromY) > o.slop)) letGo();
+      },
+      up(event) {
+        if (event.pointerId === pointer) over("release");
+      },
+      cancel(event) {
+        if (event.pointerId === pointer) over("release");
+      },
+      click(event) {
+        if (!swallow) return false;
+        swallow = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return true;
+      },
+      stop(why) { over(why); },
+    };
+  }
+
+  // ---- one listening ----------------------------------------------------------
+  // From the hold to the last words: the microphone and the board's session
+  // are asked for together; the words are listened for once both are open. A
+  // hold that brings the browser's question about the microphone waits for
+  // its answer: allowed while the hold is still on, it listens on that hold.
+  // The phone's question takes the window's focus as it comes up, which ends
+  // the hold there, and answering it means lifting the finger, so a hold that
+  // ended while the question was up (the window lost its focus to it, or the
+  // browser had said it would ask) listens from the Allow on, until the
+  // person stops it (latched): a tap on the record button, Space, or any of
+  // the stops a held listening has. A hold that ended while the microphone
+  // opened with no question up listened for nothing and says nothing.
+  // Refused, the line says the microphone is off, however late the answer
+  // came. From the moment it listens until the microphone closes, the page is
+  // told so (recording), which shows the record button. While
+  // listening, the audio is posted in order, at most IN_FLIGHT at
+  // a time. The board numbers the words it hands out (n) in the order it heard
+  // them, and two posts on their way may be answered in either order, so the
+  // words are applied by their numbers, never by the order their answers came
+  // in: an update replaces the faint words, a final goes into the box. At the
+  // end the microphone is closed at once, the rest of the audio goes with the
+  // end, and the listening lasts until the board has answered the end and
+  // every post before it, or END_MS has passed. Every way out goes through
+  // close, once, which puts in every final that has come, and then the words
+  // heard so far in a phrase the provider did not finish, so no way of ending
+  // takes away words that stood faint. The page is told a listening is open
+  // (listens) from its start until close has put its words in.
+  function session(o: DictationSessionOptions): DictationSession {
+    let cur: DictationRun | null = null;
+
+    async function ask(path: string, body: ArrayBuffer | null): Promise<SpeechAnswer | null> {
+      let response: Response;
+      try { response = await o.fetch(path, { method: "POST", body }); }
+      catch (error) { return null; }
+      let data: SpeechReply | null = null;
+      try { data = await response.json(); } catch (error) { data = null; }
+      return { ok: response.ok, status: response.status, data };
+    }
+    // the kind a refusal names; one that names none is a listening the board
+    // ended for a reason it did not give
+    const kindOf = (answer: SpeechAnswer) =>
+      answer.data && typeof answer.data.kind === "string" ? answer.data.kind : "dropped";
+    const route = (r: DictationRun, name: string, seq: number) =>
+      "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
+
+    function show(r: DictationRun) {
+      if (cur === r) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+    }
+    // the microphone closed, and the page's step after it taken, once each
+    function closeMic(r: DictationRun) {
+      if (r.mic) { r.mic.close(); r.mic = null; }
+      if (r.rec) {
+        r.rec = false;
+        if (o.recording) o.recording(r.target, false);
+      }
+      if (r.micDone) return;
+      r.micDone = true;
+      if (o.afterMic) o.afterMic();
+    }
+    function clear(r: DictationRun) {
+      for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
+      r.pump = r.cap = r.tail = 0;
+    }
+    // one of the words the board heard, applied: an update stands faint, a
+    // final goes into the box
+    function put(r: DictationRun, event: SpeechEvent) {
+      if (event.kind === "update") {
+        r.words = String(event.text || "");
+        show(r);
+      } else if (event.kind === "final") {
+        o.compose.insertWords(r.target.ta, String(event.text || ""));
+        r.words = "";
+        show(r);
+      }
+    }
+    // the one way out: every word that has come is applied, in the board's
+    // order and past a number that never came, and the words heard so far in a
+    // phrase the provider did not finish go in as a phrase does. Words past a
+    // missing number are newer than the faint ones, so the newest heard stand
+    // for the phrase, and nothing heard is put in twice: whatever comes for
+    // this listening after it is over is dropped. The box is left with the
+    // words that landed, the board is told the session is over unless it has
+    // said so itself, and the page that its listening is over
+    function close(r: DictationRun, kind: string) {
+      if (cur !== r) return;
+      for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
+        const event = r.ahead.get(n)!;
+        if (event.kind === "update") r.words = String(event.text || "");
+        else if (event.kind === "final") {
+          o.compose.insertWords(r.target.ta, String(event.text || ""));
+          r.words = "";
+        }
+      }
+      r.ahead.clear();
+      if (r.words) o.compose.insertWords(r.target.ta, r.words);
+      r.words = "";
+      cur = null;
+      clear(r);
+      closeMic(r);
+      if (r.id && !r.endSent && kind !== "ended") {
+        r.endSent = true;
+        ask(route(r, "end", r.seq), null);
+      }
+      o.compose.listening(r.target.ta, null);
+      const said = line(kind, o.platform);
+      if (said) o.note(r.target, said, reported(said, kind));
+      if (o.listens) o.listens(false);
+    }
+
+    function start(to: DictationTarget) {
+      if (cur) return;
+      const r: DictationRun = {
+        state: "opening", why: "", target: to, id: "", mic: null, micReady: false,
+        asks: false, lost: false, waits: false, latched: false,
+        shownAt: o.shown ? o.shown(to) : null,
+        queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
+        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
+      };
+      cur = r;
+      if (o.listens) o.listens(true);
+      // whether the browser will ask the person first, read beside the opening
+      // and never waited for
+      if (o.permission) {
+        try { o.permission().then(state => { if (state === "prompt") r.asks = true; }, () => {}); } catch (error) {}
+      }
+      if (o.beforeMic) o.beforeMic();
+      open(r);
+    }
+
+    async function open(r: DictationRun) {
+      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box), null);
+      let heard: DictationMic | null = null, refusal = "";
+      try { heard = await o.mic(); r.micReady = true; }
+      catch (error) {
+        const name = error && (error as Error).name;
+        refusal = name === "NotAllowedError" || name === "SecurityError" ? "blocked" : "quiet";
+      }
+      // the microphone opened after the hold ended: the board's session, if it
+      // has not come, is given OPEN_MS from here, as after a hold that ended
+      // with the microphone open
+      if (heard && cur === r && r.waits && !r.tail)
+        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, "offline"); });
+      const answer = await opened;
+      const id = answer && answer.ok && answer.data && typeof answer.data.session === "string" ? answer.data.session : "";
+      if (cur !== r) {
+        // given up on while opening: what arrived late is put away. A refusal
+        // is still said: the person has just answered the browser's question
+        if (heard) heard.close();
+        if (id) ask("/speech/end?session=" + encodeURIComponent(id) + "&seq=0", null);
+        const said = refusal === "blocked" ? line(refusal, o.platform) : null;
+        if (said) o.note(r.target, said);
+        return;
+      }
+      r.mic = heard;
+      r.id = id;
+      if (refusal) { close(r, refusal); return; }
+      if (r.state !== "opening") {
+        // the hold ended while the microphone and the session opened. With no
+        // question up nothing was listened for, and there is nothing to say;
+        // with the question up, its Allow listens from now on
+        if (!r.waits || !(r.lost || r.asks)) { close(r, ""); return; }
+        r.latched = true;
+      }
+      if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
+      // still held, or allowed after a hold the question ended: this listens
+      clear(r);
+      r.state = "listening";
+      show(r);
+      r.rec = true;
+      if (o.recording) o.recording(r.target, true);
+      heard!.frames((pcm, loud) => {
+        if (cur !== r || r.state !== "listening") return;
+        r.level = loud;
+        if (o.sound) o.sound(loud);
+        r.queue.push(pcm);
+        r.queued += pcm.byteLength;
+      });
+      r.pump = o.clock.wait(PIECE_MS, () => tick(r));
+      r.cap = o.clock.wait(CAP_MS, () => { r.cap = 0; finish(r, "cap"); });
+    }
+
+    function tick(r: DictationRun) {
+      r.pump = 0;
+      if (cur !== r || r.state !== "listening") return;
+      // another card opened: the hold was for the card that was on screen
+      if (o.shown && o.shown(r.target) !== r.shownAt) { finish(r, "card"); return; }
+      send(r);
+      r.pump = o.clock.wait(PIECE_MS, () => tick(r));
+    }
+
+    // up to PIECE_MAX bytes of the audio gathered, oldest first
+    function piece(r: DictationRun) {
+      const size = Math.min(r.queued, PIECE_MAX);
+      const out = new Int16Array(size / 2);
+      let at = 0;
+      while (at < out.length) {
+        const head = r.queue[0], room = out.length - at;
+        if (head.length <= room) { out.set(head, at); at += head.length; r.queue.shift(); }
+        else { out.set(head.subarray(0, room), at); r.queue[0] = head.subarray(room); at += room; }
+      }
+      r.queued -= size;
+      return out.buffer;
+    }
+
+    // posts what there is room for: audio while listening, and once the hold
+    // has ended the rest of the audio with the end itself; nothing once the
+    // board has said the listening is over
+    function send(r: DictationRun) {
+      if (r.over !== null) return;
+      while (cur === r && r.inFlight < IN_FLIGHT && r.queued > 0 &&
+             (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
+      if (cur === r && r.state === "ending" && !r.endSent && r.inFlight < IN_FLIGHT && r.queued <= PIECE_MAX)
+        post(r, "end", r.queued ? piece(r) : null);
+    }
+    function post(r: DictationRun, name: string, body: ArrayBuffer | null) {
+      const seq = r.seq++;
+      r.inFlight++;
+      if (name === "end") r.endSent = true;
+      ask(route(r, name, seq), body).then(answer => {
+        if (cur !== r) return;
+        r.inFlight--;
+        take(r, answer);
+        send(r);
+      });
+    }
+
+    // When the answers say different things about how the listening ended, the
+    // strongest stands: an error's kind over a finished end, and a finished end
+    // over a session the board no longer had (a piece that came after the end
+    // had closed it).
+    const OVER_RANK: Record<string, number> = { ended: 1, "": 2 };
+    const overRank = (kind: string | null) => (kind === null ? 0 : OVER_RANK[kind] || 3);
+
+    // One answer, whichever post it is for. A post that got no answer means
+    // the board is out of reach, and the listening ends there. Otherwise its
+    // words wait for their turn by number, and an answer saying the listening
+    // is over (the end's, an error's kind, a session gone) stops the
+    // microphone at once, and the listening ends once no post is on its way,
+    // since one may still carry words heard before it.
+    function take(r: DictationRun, answer: SpeechAnswer | null) {
+      if (!answer) { close(r, "offline"); return; }
+      const data = answer.ok ? answer.data || {} : {};
+      for (const event of data.events || []) {
+        if (typeof event.n === "number") { if (event.n >= r.next) r.ahead.set(event.n, event); }
+        else put(r, event);
+      }
+      const over = answer.status === 410 ? "ended" : !answer.ok ? kindOf(answer)
+        : data.error ? data.error : data.done ? "" : null;
+      if (over !== null && overRank(over) > overRank(r.over)) r.over = over;
+      if (r.over !== null && r.state === "listening") {
+        r.state = "ending";
+        clear(r);
+        closeMic(r);
+        r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      }
+      // the words in the board's order, as far as they run unbroken
+      while (cur === r && r.ahead.has(r.next)) {
+        const event = r.ahead.get(r.next)!;
+        r.ahead.delete(r.next);
+        r.next++;
+        put(r, event);
+      }
+      if (cur === r && r.over !== null && r.inFlight === 0) close(r, r.over);
+    }
+
+    // the hold is over, or a stop that keeps what has landed: the microphone
+    // closes now, the board's answer to the end is waited for, and the five
+    // minute cap says so
+    function finish(r: DictationRun, why: string) {
+      if (cur !== r || r.state !== "listening") return;
+      r.state = "ending";
+      r.why = why;
+      clear(r);
+      closeMic(r);
+      r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      if (why === "cap") o.note(r.target, line("cap", o.platform)!);
+      send(r);
+    }
+
+    function end(why: string) {
+      const r = cur;
+      if (!r) return;
+      // the device lost its network: from the phone, the Mac is out of reach;
+      // on the Mac the board itself still answers, so the line is the
+      // connection's, not the board's
+      if (why === "offline") { close(r, o.platform === "mac" ? "dropped" : "offline"); return; }
+      // the hold let go of, or the window's focus lost, perhaps to the browser's
+      // question about the microphone
+      const asking = why === "release" || why === "blur";
+      if (r.state === "opening") {
+        // open() finishes it once the microphone and the board have answered.
+        // A microphone not yet open when the hold ended by its release or a
+        // lost focus may be waiting on the person's answer to the browser's
+        // question, which is waited for however long it takes (open() decides
+        // whether the question was up). Otherwise one still waiting after
+        // OPEN_MS is waiting on a board that does not answer
+        r.state = "ending";
+        r.why = why;
+        if (!r.micReady && asking) {
+          r.waits = true;
+          if (why === "blur") r.lost = true;
+          return;
+        }
+        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : ""); });
+        return;
+      }
+      if (r.state === "ending" && r.waits) {
+        // while that answer is waited for, a lost focus is the question's own;
+        // any other stop (a hidden page, another card, a key), or any stop
+        // once the microphone is open, means no listening after it
+        if (asking && !r.micReady) { if (why === "blur") r.lost = true; return; }
+        close(r, "");
+        return;
+      }
+      finish(r, why);
+    }
+
+    return {
+      state: () => (cur ? cur.state : "idle"),
+      // listening on after its hold, or waiting on the answer to the question
+      // that ended the hold, whose Allow would listen on
+      latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
+      start, end,
+    };
+  }
+
+  // ---- the microphone ---------------------------------------------------------
+  // The page's audio processing, made at the first press and kept. A press that
+  // may become a hold, on the paperclip or the reply box, starts it at once,
+  // inside the press, since a phone may refuse to start audio later on a
+  // timer; a tap puts it back to rest.
+  function audioPrime(win: Window & typeof globalThis): DictationAudio {
+    let context: AudioContext | null = null, loaded: Promise<void> | null = null;
+    const made = () => {
+      if (!context) context = new win.AudioContext();
+      return context;
+    };
+    return {
+      prime() {
+        try {
+          const c = made();
+          if (c.state !== "running") c.resume().catch(() => {});
+        } catch (error) {}
+      },
+      rest() {
+        if (context && context.state === "running") context.suspend().catch(() => {});
+      },
+      context: made,
+      worklet(c) {
+        if (!loaded) loaded = c.audioWorklet.addModule(WORKLET_URL).catch(error => { loaded = null; throw error; });
+        return loaded;
+      },
+    };
+  }
+
+  // The microphone, one channel with the browser's echo, noise and level
+  // handling, fed through the worklet into 16 kHz 16-bit pieces. Every track
+  // is stopped on close, and on any failure while opening.
+  async function openMic(win: Window & typeof globalThis, audio: DictationAudio): Promise<DictationMic> {
+    const media = win.navigator.mediaDevices;
+    if (!media || typeof media.getUserMedia !== "function") {
+      const none = new Error("no microphone");
+      none.name = "NotFoundError";
+      throw none;
+    }
+    const stream = await media.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const stopTracks = () => { for (const track of stream.getTracks()) track.stop(); };
+    try {
+      const context = audio.context();
+      // not waited for: a phone that holds a start back until the next press
+      // would hold this hold back with it (wire starts it again on a repeat)
+      if (context.state !== "running") context.resume().catch(() => {});
+      await audio.worklet(context);
+      const source = context.createMediaStreamSource(stream);
+      const node = new win.AudioWorkletNode(context, WORKLET_NAME, {
+        numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+        channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers",
+      });
+      const shrink = resampler(context.sampleRate, RATE);
+      let take: ((pcm: Int16Array, loud: number) => void) | null = null;
+      node.port.onmessage = event => {
+        const frame = event.data;
+        if (!take || !(frame instanceof Float32Array)) return;
+        take(toPcm16(shrink(frame)), level(frame));
+      };
+      source.connect(node);
+      // the node is drawn by the graph only while it reaches the output; it
+      // writes nothing, so what reaches it is silence
+      node.connect(context.destination);
+      return {
+        frames(fn) { take = fn; },
+        close() {
+          take = null;
+          node.port.onmessage = null;
+          try { node.port.postMessage("stop"); } catch (error) {}
+          try { source.disconnect(); node.disconnect(); } catch (error) {}
+          stopTracks();
+          audio.rest();
+        },
+      };
+    } catch (error) {
+      stopTracks();
+      throw error;
+    }
+  }
+
+  // whether opening the microphone will ask the person first: "prompt",
+  // "granted" or "denied", or null where the browser cannot say
+  function micPermission(win: Window & typeof globalThis): Promise<string | null> {
+    try {
+      const permissions = win.navigator.permissions;
+      if (!permissions || typeof permissions.query !== "function") return Promise.resolve(null);
+      return permissions.query({ name: "microphone" as PermissionName })
+        .then(status => status.state, () => null);
+    } catch (error) {
+      return Promise.resolve(null);
+    }
+  }
+
+  // ---- a page's wiring ----------------------------------------------------------
+  // The holds and the listening put on a page, off until the board's reading
+  // turns them on (setOn). On, the page's document carries the listeners in its
+  // capture pass, ahead of every listener of the page's own: the keys for the
+  // space hold; the presses for the paperclip hold (.clipbtn) on a page that
+  // has one (clipBox), for the reply box hold on a page that has one
+  // (pressBox) and for the record button; the click after a hold, and the
+  // mouse events and the menu that follow a hold on the reply box; and the
+  // window losing the focus, the page hidden or the device losing its network,
+  // which each stop a listening. Off, none of them is on the page at all.
+  function wire(page: DictationPage, env?: DictationEnv): DictationWiring {
+    const doc = env ? env.doc : document, win = env ? env.win : window;
+    const clock: DictationClock = {
+      now: () => win.performance.now(),
+      wait: (ms, fn) => win.setTimeout(fn, ms),
+      cancel: timer => win.clearTimeout(timer),
+    };
+    const compose = () => win.ComposeFormat;
+    const audio = audioPrime(win);
+    const talk = session({
+      fetch: (url, init) => win.fetch(url, init),
+      clock,
+      platform: page.platform,
+      mic: () => openMic(win, audio),
+      // the newest piece's loudness, for the record button's red (record)
+      sound: loud => { heardRms = loud; heardAt = clock.now(); },
+      permission: () => micPermission(win),
+      compose: {
+        listening: (ta, state) => compose().listening(ta, state),
+        insertWords: (ta, text) => compose().insertWords(ta, text),
+      },
+      note: (to, text, report) => page.note(to, text, report),
+      shown: to => page.shown(to),
+      beforeMic: page.beforeMic,
+      afterMic: page.afterMic,
+      recording: (to, rec) => record(to, rec),
+      listens: page.listens,
+    });
+    const space = spaceHold({
+      clock,
+      armed: () => {
+        if (talk.state() !== "idle") return null;
+        const to = page.focusedBox();
+        if (!to) return null;
+        const field = to.ta as HTMLTextAreaElement;
+        return field.selectionStart === field.selectionEnd ? to : null;
+      },
+      onHold: to => {
+        compose().unType(to.ta, " ");
+        talk.start(to);
+      },
+      onEnd: why => talk.end(why),
+    });
+    // the paperclip hold, on the Mac
+    const clip = page.clipBox ? pressHold({
+      clock,
+      armed: el => (talk.state() === "idle" && page.clipBox ? page.clipBox(el) : null),
+      inside: (el, x, y) => {
+        const r = el.getBoundingClientRect();
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      },
+      onPress: () => audio.prime(),
+      onLetGo: () => audio.rest(),
+      onHold: to => talk.start(to),
+      onEnd: why => talk.end(why),
+    }) : null;
+    // The reply box hold, on the phone: a finger held on a reply box the page
+    // says may listen now (pressBox), one without the caret while the keyboard
+    // is down. Only a finger, since a mouse puts the caret in the box as it
+    // comes down. From the hold until TAIL_MS after its press is over (quiet)
+    // the page is told (holdBox), so it can keep the box from taking the press
+    // as its own, and the mouse events that follow the press are kept from the
+    // page: a mousedown that would put the caret in the box and bring the
+    // keyboard up, its click, and the menu of a long press. A new press ends
+    // the quiet at once.
+    let quiet: DictationTarget | null = null, quietTimer = 0;
+    const hush = (to: DictationTarget) => {
+      unhush();
+      quiet = to;
+      if (page.holdBox) page.holdBox(to, true);
+    };
+    const unhush = () => {
+      if (quietTimer) clock.cancel(quietTimer);
+      quietTimer = 0;
+      const was = quiet;
+      quiet = null;
+      if (was && page.holdBox) page.holdBox(was, false);
+    };
+    const box = page.pressBox ? pressHold({
+      clock,
+      armed: (el, event) =>
+        (talk.state() === "idle" && event.pointerType === "touch" && page.pressBox ? page.pressBox(el) : null),
+      slop: MOVE_PX,
+      onPress: () => audio.prime(),
+      onLetGo: () => audio.rest(),
+      onHold: to => {
+        hush(to);
+        talk.start(to);
+      },
+      onEnd: why => {
+        if (quiet && !quietTimer) quietTimer = clock.wait(TAIL_MS, () => { quietTimer = 0; unhush(); });
+        talk.end(why);
+      },
+    }) : null;
+    const stopAll = (why: string) => {
+      space.stop(why);
+      if (clip) clip.stop(why);
+      if (box) box.stop(why);
+      talk.end(why);
+    };
+
+    // The record button: while the microphone is open, the paperclip of the
+    // reply box that listens (recordButton) wears .rec, and the page's css
+    // fades the paperclip out and the microphone in at its place. Its label
+    // says what a tap on it does, and the tooltip and hover label that name the
+    // paperclip are taken off it, each put back as it was once the microphone
+    // closes. A press on it stops the listening (pointerdown), and its click
+    // is kept from the paperclip, so it never opens the file picker.
+    // Its red (FILL_BASE) is set on it as --fill: at the base as it fades in,
+    // then each frame from the newest piece of audio heard (heardRms, at
+    // heardAt), or still at FILL_STILL with reduced motion. Once the microphone
+    // closes the frames stop, and the red it has fades out with it.
+    let recButton: Element | null = null, recNames: Record<string, string | null> = {};
+    let heardRms = 0, heardAt = -Infinity, voice = 0, fillFrame = 0;
+    const paintFill = (el: Element, level: number) => {
+      const style = (el as HTMLElement).style;
+      if (style && typeof style.setProperty === "function") style.setProperty("--fill", level.toFixed(3));
+    };
+    const still = () => {
+      try { return typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+      catch (error) { return false; }
+    };
+    const fillOn = (el: Element) => {
+      heardRms = 0;
+      heardAt = -Infinity;
+      voice = 0;
+      if (still()) { paintFill(el, FILL_STILL); return; }
+      paintFill(el, fillLevel(voice));
+      if (typeof win.requestAnimationFrame === "function") fillFrame = win.requestAnimationFrame(fillNext);
+    };
+    function fillNext() {
+      fillFrame = 0;
+      if (!recButton) return;
+      voice = fillStep(voice, clock.now() - heardAt < HEARD_MS ? loudness(heardRms) : 0);
+      paintFill(recButton, fillLevel(voice));
+      fillFrame = win.requestAnimationFrame(fillNext);
+    }
+    function record(to: DictationTarget, rec: boolean) {
+      if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
+      if (recButton) {
+        recButton.classList.remove("rec");
+        for (const name of Object.keys(recNames)) {
+          const value = recNames[name];
+          if (value === null) recButton.removeAttribute(name);
+          else recButton.setAttribute(name, value);
+        }
+        recButton = null;
+      }
+      const el = rec && page.recordButton ? page.recordButton(to) : null;
+      if (!el) return;
+      recNames = { "aria-label": el.getAttribute("aria-label"), title: el.getAttribute("title"),
+                   "data-tip": el.getAttribute("data-tip") };
+      el.classList.add("rec");
+      el.setAttribute("aria-label", RECORD_LABEL);
+      el.removeAttribute("title");
+      el.removeAttribute("data-tip");
+      recButton = el;
+      fillOn(el);
+    }
+
+    // the Space that stopped a listening that went on after its hold, still
+    // held: its repeats come until it is let go, after the listening is over
+    // too, and type nothing either
+    let stopper = false;
+    const keydown = (event: KeyboardEvent) => {
+      if (stopper && isSpace(event)) {
+        if (event.repeat) { event.preventDefault(); return; }
+        stopper = false;
+      }
+      if (space.state() === "idle" && talk.state() !== "idle") {
+        // a hold of the paperclip or the reply box is on, or a listening that
+        // goes on after its hold: another key typed stops it. Space stops the
+        // second too, pressed or still held from the hold the question ended,
+        // and is then the person stopping it, so it types nothing
+        if (talk.latched() && plainSpace(event)) {
+          event.preventDefault();
+          stopper = true;
+        }
+        if (!MODIFIERS.has(event.key)) stopAll("key");
+        return;
+      }
+      // a held space's repeat is a fresh press, where the audio can be started
+      // if the hold's own start was held back
+      if (space.state() === "held" && isSpace(event)) audio.prime();
+      space.keydown(event);
+    };
+    const keyup = (event: KeyboardEvent) => {
+      if (isSpace(event)) stopper = false;
+      space.keyup(event);
+    };
+    const clipOf = (event: Event) => {
+      const at = event.target as Element | null;
+      return at && typeof at.closest === "function" ? at.closest(".clipbtn") : null;
+    };
+    const keep = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    let stopped = false;   // the press was on the record button: its click is kept
+    const pointerdown = (event: PointerEvent) => {
+      const on = clipOf(event), at = event.target as Element | null;
+      stopped = false;
+      if (on && on === recButton && event.button === 0) {
+        stopped = true;
+        talk.end("stop");
+        return;
+      }
+      if (quiet && (!box || box.state() === "idle")) unhush();
+      if (clip && on) clip.down(event, on);
+      if (box && at) box.down(event, at);
+    };
+    const pointermove = (event: PointerEvent) => {
+      if (clip) clip.move(event);
+      if (box) box.move(event);
+    };
+    const pointerup = (event: PointerEvent) => {
+      if (clip) clip.up(event);
+      if (box) box.up(event);
+    };
+    const pointercancel = (event: PointerEvent) => {
+      if (clip) clip.cancel(event);
+      if (box) box.cancel(event);
+    };
+    const click = (event: MouseEvent) => {
+      if (quiet) { keep(event); return; }
+      if (!clipOf(event)) return;
+      if (stopped) { stopped = false; keep(event); return; }
+      if (clip) clip.click(event);
+    };
+    const follow = (event: Event) => { if (quiet) keep(event); };
+    const blur = () => stopAll("blur");
+    const hidden = () => { if (doc.hidden) stopAll("hidden"); };
+    const pagehide = () => stopAll("hidden");
+    const offline = () => stopAll("offline");
+
+    // each listener with where it goes and whether it is in the capture pass
+    const hooks: [EventTarget, string, EventListener, boolean][] = [
+      [doc, "keydown", keydown as EventListener, true],
+      [doc, "keyup", keyup as EventListener, true],
+      [doc, "pointerdown", pointerdown as EventListener, true],
+      [doc, "pointermove", pointermove as EventListener, true],
+      [doc, "pointerup", pointerup as EventListener, true],
+      [doc, "pointercancel", pointercancel as EventListener, true],
+      [doc, "click", click as EventListener, true],
+      [doc, "visibilitychange", hidden, false],
+      [win, "blur", blur, false],
+      [win, "pagehide", pagehide, false],
+      [win, "offline", offline, false],
+    ];
+    if (box) for (const type of ["mousedown", "mouseup", "contextmenu"]) hooks.push([doc, type, follow, true]);
+    let on = false;
+    function setOn(want: boolean) {
+      want = !!want;
+      if (want === on) return;
+      on = want;
+      for (const [target, type, fn, capture] of hooks) {
+        if (want) target.addEventListener(type, fn, capture);
+        else target.removeEventListener(type, fn, capture);
+      }
+      // the page's own rules that hold only while it is armed (the phone's
+      // reply box keeps its long press to itself while the keyboard is down)
+      if (doc.body) doc.body.classList.toggle("speechon", want);
+      if (!want) stopAll("off");
+    }
+
+    return { setOn, on: () => on, stop: why => stopAll(why) };
+  }
+
+  // ---- Settings, Editor: the Speech to text item -------------------------------
+  // The key is typed into the field and checked by the board with the provider
+  // before it is kept (POST /speech/key); the field is emptied whatever the
+  // answer, and the key is never shown back: the item says only whether one is
+  // kept (GET /speech), with a way to take it away. A key the provider took
+  // on an account with no credit left is kept, and said so as it is added. A
+  // key the provider refused after it was kept is said so, and a new one can
+  // be added over it. The field is a password field on both pages, so the key
+  // is hidden as it is typed and the system treats its typing as a password's;
+  // the Mac's block caret takes only text and search fields (trackable, in the
+  // board page), so this field keeps the system's own caret.
+  function settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions) {
+    const ask = options && options.fetch ? options.fetch : (url: string, init?: RequestInit) => fetch(url, init);
+    const W = SETTINGS_WORDS;
+    let provider = "cartesia", asked = 0;
+    const show = (kept: boolean, refused: boolean, said: string) => {
+      parts.input.hidden = parts.add.hidden = kept && !refused;
+      parts.remove.hidden = !kept;
+      parts.note.textContent = said || (kept ? (refused ? W.refusedLater : W.added) : "");
+    };
+    // what the board keeps, shown, with what to say in place of the usual line
+    const readSaying = (said: string) => {
+      const mine = ++asked;
+      return ask("/speech", { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then((answer: SpeechProviders | null) => {
+          if (mine !== asked || !answer || !Array.isArray(answer.providers)) return;
+          if (typeof answer.provider === "string" && answer.provider) provider = answer.provider;
+          const entry = answer.providers.find(p => p.value === provider);
+          show(!!(entry && entry.key), !!(entry && entry.refused), said);
+        }, () => {});
+    };
+    const read = () => readSaying("");
+    const keep = (key: string | null) => {
+      const mine = ++asked;
+      return ask("/speech/key", { method: "POST", body: JSON.stringify({ provider, key }) })
+        .then(r => r.json().catch(() => null).then((data: SpeechReply | null) => ({ ok: r.ok, data })), () => null)
+        .then(answer => ({ mine, answer }));
+    };
+    const add = () => {
+      const key = parts.input.value.trim();
+      if (!key || parts.add.disabled) return;
+      parts.add.disabled = parts.input.disabled = true;
+      parts.note.textContent = W.checking;
+      keep(key).then(({ mine, answer }) => {
+        parts.input.value = "";
+        parts.add.disabled = parts.input.disabled = false;
+        if (mine !== asked) return;
+        if (answer && answer.ok) {
+          if (options && options.changed) options.changed();
+          readSaying(answer.data && answer.data.kind === "no-credit" ? W.noCredit : "");
+          return;
+        }
+        parts.note.textContent = answer && answer.data && answer.data.kind === "refused" ? W.refused : W.unreachable;
+      });
+    };
+    parts.add.addEventListener("click", add);
+    parts.input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      add();
+    });
+    parts.remove.addEventListener("click", () => {
+      parts.remove.disabled = true;
+      keep(null).then(({ answer }) => {
+        parts.remove.disabled = false;
+        if (answer && answer.ok && options && options.changed) options.changed();
+        read();
+      });
+    });
+    show(false, false, "");
+    return { read };
+  }
+
+  return {
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
+    RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS,
+    line, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
+  };
+});

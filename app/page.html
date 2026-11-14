@@ -1000,9 +1000,10 @@
   .cardmd .shotgrid[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
   .cardmd .shotgrid[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
   .cardmd .shotgrid .shot{margin:0 auto}
+  /* a code span that wraps carries its tint's padding and round corners onto each line */
   .cardmd .inlinecode{font-family:var(--mono); font-size:inherit; line-height:inherit;
     color:var(--ink); background:var(--paper); border-radius:var(--sq);
-    padding:1px 0; white-space:pre-wrap}
+    padding:1px 0; white-space:pre-wrap; -webkit-box-decoration-break:clone; box-decoration-break:clone}
   /* the same code block rules as card-tokens.css, which the phone and the board
      load; this page does not, so they are repeated here at one pixel a unit */
   .cardmd .codeblockwrap{position:relative; isolation:isolate; margin:0 0 9px}
@@ -2052,6 +2053,7 @@ function makeBox(b, i, state){
     x.dataset.tip = "Done";
     x.addEventListener("click", async e => {
       e.stopPropagation();
+      if (greenStays(b.id)) return;   // a green card stays in Doing
       // classify against the current server record, never this render's copy
       await fetch("/close?box=" + encodeURIComponent(b.id), { method: "POST" }).catch(() => {});
       // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
@@ -2347,9 +2349,18 @@ function selectNextDoing(id){
   if (doing.length) select(doing[0].id); else deselect();
 }
 
+// a green card stays in Doing, which the board holds to (server.py
+// _green_move): while its lane holds the claim on it or its working flag is
+// live, a move to Done or Deferred is not asked for. A move back always goes
+function greenStays(id){
+  const b = lastState?.boxes.find(x => x.id === id);
+  return !!b && !!(b.writing || b.bg);
+}
+
 async function toggleFlag(id, kind){
   const cls = kind === "done" ? "done" : "parked";
   const on = els[id].box.classList.contains(cls);
+  if (!on && greenStays(id)) return;
   const current = lastState?.boxes.find(b => b.id === id);
   const advance = kind === "park" && !on && selectedId === id && curView() === "todo" &&
     current && current.owner === activeOwner && !current.done && !current.parked;

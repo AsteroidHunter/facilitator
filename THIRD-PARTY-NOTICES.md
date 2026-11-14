@@ -123,6 +123,14 @@ like the bar's other icons. It was copied from `icons/waypoints.svg` on Lucide's
 main branch on 2026-10-18; it is not part of Feather's set either, so it is
 covered by the same ISC License.
 
+The board restarting screen, on the Mac board and the phone, draws Lucide's
+`rotate-cw` the same way (inline static SVG path data, geometry unchanged, a 2
+stroke at the words' size, the `COVER_ICONS` constant in `app/card-logic.js`). It
+was copied from `icons/rotate-cw.svg` at commit
+`55782beff3a0133df79c417eb68f96e8f19e2404` of `https://github.com/lucide-icons/lucide`
+on 2026-11-13; it is not part of Feather's set either, so it is covered by the
+same ISC License.
+
 ### ISC License
 
 Copyright (c) 2026 Lucide Icons and Contributors
@@ -155,6 +163,20 @@ at 14px with a 2 stroke.
 
 Feather is distributed under the MIT License, whose text is given above, with
 this copyright notice: Copyright (c) 2013-2017 Cole Bemis.
+
+## Phosphor icons
+
+The microphone that takes the paperclip's place while a reply box listens, and
+the small microphone before a message sent with dictated words, are Phosphor's
+`microphone` in its fill weight. `app/index.html` and `app/m.html` embed its
+path as inline static SVG path data (the record button's `--micshape`), and
+`app/card-tokens.css` embeds it the same way for the message's mark; the
+geometry is unchanged. No package is installed and nothing is fetched at
+runtime. It was copied from `assets/fill/microphone-fill.svg` on the main branch
+of `https://github.com/phosphor-icons/core` on 2026-11-14.
+
+Phosphor is distributed under the MIT License, whose text is given above, with
+this copyright notice: Copyright (c) 2023 Phosphor Icons.
 
 ## Inter
 

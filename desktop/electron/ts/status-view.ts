@@ -2,7 +2,10 @@
 // content, on the board's paper, saying "Starting the board" until the board is
 // usable, or showing a refusal with Try again. over a board that has loaded once it
 // shows without unloading it, so nothing on the page is lost. its renderer is closed
-// whenever the view goes, so it costs nothing once the board is up
+// whenever the view goes, so it costs nothing once the board is up. an error that is a
+// failure (not a board someone stopped) can carry a report, which the page's "Report to
+// developer" sends from the app itself (failure-report.js): the page asks to see it and
+// to send it, and the report is the one shown with the error, never one from the page
 const path: typeof import("node:path") = require("node:path");
 const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
 const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
@@ -19,14 +22,20 @@ class StatusView {
   declare view: Electron.WebContentsView | null;
   declare state: "none" | "starting" | "error";
   declare text: string | null;
+  declare code: string;
   declare onRetry: (() => void) | null;
+  declare report: ReportFields | null;
+  declare reports: AppReportsApi | null;
   declare fit: () => void;
-  constructor(win: Electron.BrowserWindow) {
+  constructor(win: Electron.BrowserWindow, reports: AppReportsApi | null = null) {
     this.win = win;
     this.view = null;
     this.state = "none";
     this.text = null;
+    this.code = "";
     this.onRetry = null;
+    this.report = null;
+    this.reports = reports;
     this.fit = () => this._fit();
     win.on("resize", this.fit);
     ipcMain.on("facilitator-status-retry", event => {
@@ -36,6 +45,10 @@ class StatusView {
         retry();
       }
     });
+    const mine: (event: Electron.IpcMainInvokeEvent) => boolean =
+      event => !!this.view && event.sender === this.view.webContents && this.state === "error" && !!this.report && !!this.reports;
+    ipcMain.handle("facilitator-status-report-preview", event => (mine(event) ? this.reports!.preview(this.report!) : null));
+    ipcMain.handle("facilitator-status-report-send", event => (mine(event) ? this.reports!.send(this.report!, "start") : null));
   }
 
   _fit() {
@@ -45,12 +58,17 @@ class StatusView {
   }
 
   // state is starting or error; button is the error's button words (Try again, or
-  // Start the board for a board someone stopped); the promise settles once the page
-  // has loaded
-  show(state: "starting" | "error", text: string, onRetry: (() => void) | null = null, button = "Try again") {
+  // Start the board for a board someone stopped); code is a raw line shown under the
+  // words in a code block, for a step that failed without saying why; report is what
+  // "Report to developer" sends for an error that is a failure, or null for none; the
+  // promise settles once the page has loaded
+  show(state: "starting" | "error", text: string, onRetry: (() => void) | null = null, button = "Try again", code = "",
+       report: ReportFields | null = null) {
     this.state = state;
     this.text = text;
+    this.code = code;
     this.onRetry = state === "error" ? onRetry : null;
+    this.report = state === "error" ? report : null;
     if (!this.view) {
       this.view = new WebContentsView({
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD,
@@ -63,13 +81,17 @@ class StatusView {
       this.win.contentView.addChildView(this.view);
       this._fit();
     }
-    return this.view.webContents.loadFile(PAGE, { query: { state, text, button } }).catch(() => {});
+    const query: Record<string, string> = { state, text, button, code };
+    if (this.report && this.reports) query.report = "1";
+    return this.view.webContents.loadFile(PAGE, { query }).catch(() => {});
   }
 
   hide() {
     this.state = "none";
     this.text = null;
+    this.code = "";
     this.onRetry = null;
+    this.report = null;
     const view = this.view;
     if (!view) return;
     this.view = null;

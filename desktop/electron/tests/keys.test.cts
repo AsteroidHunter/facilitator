@@ -3,7 +3,7 @@
 // keys root 5.5 names, sent with the driver's trusted key events (J12) with
 // keys-probe installed, each recorded as seen by the page and as acted on, or not.
 // driver keys prove the page's side only; the macOS menu and text-input path is the
-// owner's day
+// the person's day
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");

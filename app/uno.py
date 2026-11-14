@@ -1,4 +1,4 @@
-"""Facilitator Uno: the owner's own build of the Mac app, laid out the way a
+"""Facilitator Uno: a person's own build of the Mac app, laid out the way a
 downloaded copy is, whose board's program is copied in from a cloned folder
 after each merge (`facilitator _uno-program`). The names the command, the move
 and the board share, so the three cannot drift: where Uno's folder and its

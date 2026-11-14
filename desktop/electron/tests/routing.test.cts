@@ -69,7 +69,7 @@ test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, asyn
     assert.equal(out.menu.windows, windows);
 
     // 2. its Open in browser goes through the board's server, which in a fixture
-    // writes the address to the open log (in the owner's day, Chrome opens it)
+    // writes the address to the open log (in a person's day, Chrome opens it)
     await pickItem(board, "Open in browser");
     await h.waitFor(() => h.openLog(info), l => l.includes("https://example.com/"), 5000);
     out.openInBrowser = { openLog: h.openLog(info).slice(opened), windows: await windowCount(app),

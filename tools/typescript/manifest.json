@@ -37,6 +37,10 @@
       "output": "app/compose-format.js"
     },
     {
+      "source": "app/ts/shared/dictation.ts",
+      "output": "app/dictation.js"
+    },
+    {
       "source": "app/ts/shared/folder-picker.ts",
       "output": "app/folder-picker.js"
     },
@@ -73,6 +77,10 @@
       "output": "app/board-line-worker.js"
     },
     {
+      "source": "app/ts/workers/dictation-worklet.ts",
+      "output": "app/dictation-worklet.js"
+    },
+    {
       "source": "app/ts/workers/m-sw.ts",
       "output": "app/m-sw.js"
     },
@@ -99,6 +107,10 @@
     {
       "source": "desktop/electron/ts/board-window.ts",
       "output": "desktop/electron/src/board-window.js"
+    },
+    {
+      "source": "desktop/electron/ts/failure-report.ts",
+      "output": "desktop/electron/src/failure-report.js"
     },
     {
       "source": "desktop/electron/ts/board/board-preload.ts",
@@ -169,6 +181,10 @@
       "output": "desktop/electron/src/pure/downloads.js"
     },
     {
+      "source": "desktop/electron/ts/pure/failure-report.ts",
+      "output": "desktop/electron/src/pure/failure-report.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/floor.ts",
       "output": "desktop/electron/src/pure/floor.js"
     },
@@ -223,6 +239,10 @@
     {
       "source": "desktop/electron/ts/pure/tray-menu.ts",
       "output": "desktop/electron/src/pure/tray-menu.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/uno.ts",
+      "output": "desktop/electron/src/pure/uno.js"
     },
     {
       "source": "desktop/electron/ts/pure/window-options.ts",
@@ -295,6 +315,22 @@
     {
       "source": "desktop/electron/ts/share.ts",
       "output": "desktop/electron/src/share.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup-view.ts",
+      "output": "desktop/electron/src/setup-view.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/setup.ts",
+      "output": "desktop/electron/src/pure/setup.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup-preload.ts",
+      "output": "desktop/electron/src/setup/setup-preload.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/setup.ts",
+      "output": "desktop/electron/src/setup/setup.js"
     },
     {
       "source": "desktop/electron/ts/shells.ts",
@@ -384,7 +420,8 @@
         "app/ts/pages/board/1-page-guard.ts",
         "app/ts/pages/board/2-watch-pictures.ts",
         "app/ts/pages/board/3-spotify-return.ts",
-        "app/ts/pages/board/4-board.ts"
+        "app/ts/pages/board/4-curtain.ts",
+        "app/ts/pages/board/5-board.ts"
       ]
     },
     {
@@ -396,7 +433,7 @@
     {
       "page": "app/m.html",
       "regions": [
-        "app/ts/pages/phone/1-screen-height.ts",
+        "app/ts/pages/phone/1-curtain.ts",
         "app/ts/pages/phone/2-page-guard.ts",
         "app/ts/pages/phone/3-watch-pictures.ts",
         "app/ts/pages/phone/4-page-zoom-guard.ts",

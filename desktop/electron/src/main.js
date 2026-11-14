@@ -1,13 +1,16 @@
-// the main process of Facilitator. first the browser profile, before
-// anything reads a path (root S15, S16); then the one-instance lock, which follows
-// that profile; then the menu, the board window, the terminal panel, the agent
-// host, the board guard, the routing, the share menu, the permissions, the usable
-// clock and the quit sequence
+// the main process of Facilitator. first, a downloaded copy on an account that has
+// Facilitator Uno steps aside (W1); then the browser profile, before anything reads a
+// path (root S15, S16); then the one-instance lock, which follows that profile; then the
+// menu, the board window, the terminal panel, the agent host, the board guard, the
+// routing, the share menu, the permissions, the usable clock and the quit sequence. what
+// each kind of build does as it starts is one table (pure/uno.js, startSteps), which
+// every start step here asks
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { app } = require("electron");
 const { chooseProfile, bakedCheckoutOf, layoutOf } = require("./pure/profile");
+const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP } = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
 // on standard error and ends, so nothing appears on the Mac's screen
@@ -24,10 +27,13 @@ function readOr(file) {
 
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
+const steps = startSteps(layout);
 const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
                                 bakedCheckout: bakedCheckoutOf(bakedText), layout });
 
-if (profile.kind === "refuse") {
+if (stepAsideForUno()) {
+  // this copy is quitting: nothing else runs
+} else if (profile.kind === "refuse") {
   process.stderr.write("development launches need FACILITATOR_APP_PROFILE\n");
   app.exit(2);
 } else {
@@ -39,9 +45,30 @@ if (profile.kind === "refuse") {
     app.setPath("userData", dir);
     app.setPath("sessionData", dir);
     profile.dir = dir;
+  } else if (steps.settingsFolder) {
+    // Facilitator Uno's own folder, set before the lock: electron would otherwise name its
+    // folder from package.json's productName, Facilitator, the downloaded copy's
+    const dir = path.join(app.getPath("appData"), steps.settingsFolder);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    app.setPath("userData", dir);
+    app.setPath("sessionData", dir);
   }
   if (!app.requestSingleInstanceLock()) app.exit(0);
   else run();
+}
+
+// W1, the one place a downloaded copy steps aside for Facilitator Uno: on an account that
+// has Uno's folder it says so and quits (true), before it sets a path, takes the lock,
+// lays out its board folder, moves an old board in, moves itself into Applications or
+// shows the setup screen. a test run looks in the folder holding its test profile, never
+// the account's, and writes the words to standard error in place of a box
+function stepAsideForUno() {
+  const testProfile = process.env.FACILITATOR_APP_PROFILE || "";
+  if (!releaseBlocked(layout, fs.existsSync(unoFolder(appDataFor(testProfile, app.getPath("appData")))))) return false;
+  if (testProfile) process.stderr.write(STEP_ASIDE + "\n");
+  else require("electron").dialog.showErrorBox(STEP_ASIDE, "");
+  app.exit(0);
+  return true;
 }
 
 function run() {
@@ -55,6 +82,9 @@ function run() {
   const { AgentHost } = require("./agent-host");
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
+  const { SetupView } = require("./setup-view");
+  const { AppReports, macosVersion } = require("./failure-report");
+  const { movesToApplications } = require("./pure/setup");
   const { FindBar } = require("./find-bar");
   const { TerminalPanel } = require("./terminal-panel");
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
@@ -106,8 +136,14 @@ function run() {
         electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
         background: background || undefined });
 
+  // "Report to developer" on the setup box and the start screens: the app's own route to
+  // PostHog, the only one these places use (failure-report.js).
+  const reports = new AppReports({ folder: config.folder || "", version: app.getVersion(),
+                                   macos: macosVersion(process.getSystemVersion()), log });
+
   let boardWindow = null;
   let status = null;
+  let setup = null;
   let findBar = null;
   let share = null;
   let terminal = null;
@@ -141,6 +177,7 @@ function run() {
   let quitState = "running";        // running, quitting, done
   let boardRequested = false;       // the board has been asked for once
   let boardCommitted = false;       // the board's / has committed once
+  let homeOnce = false;             // the board's next page opens on home: a board set up earlier was just moved in
   let loadRetried = false;
   let lastRefusal = null;           // the text of the refusal the error page shows, until a ready
   const focusSeen = { appActive: 0, windowFocus: 0 };   // what a test run reads back
@@ -226,7 +263,14 @@ function run() {
     const seq = ++loadSeq;
     if (windowPass && origin) await windowPass.enter(origin, from).catch(() => false);
     if (seq !== loadSeq || quitState !== "running" || !origin || !boardWindow || !boardWindow.alive()) return;
-    load(origin + "/");
+    load(boardPage());
+  }
+
+  // the board's page. until it has committed once after the setup box moved a board set
+  // up earlier in, it is asked to open on home (?home, which the page reads once and
+  // takes off its address): what that board's browser had open stays in that browser
+  function boardPage() {
+    return origin + (homeOnce ? "/?home" : "/");
   }
 
   // the board's lock turned the window away: a 401 for the board's page (main: caught
@@ -245,7 +289,8 @@ function run() {
       if (main) status.show("error", "The board page did not load.", () => {
         lockRetries = 0;
         loadBoard().catch(() => {});
-      });
+      }, undefined, "", { step: "app start: board page did not load (the board's lock turned the window away)",
+                          reason: "The board page did not load.", error: "401 from the board, twice" });
       return;
     }
     lockRetries += 1;
@@ -255,7 +300,7 @@ function run() {
       await delay(MISS_WINDOW_MS);
     })().then(() => {
       lockEntering = false;
-      if (quitState === "running" && origin && boardWindow && boardWindow.alive()) load(origin + "/");
+      if (quitState === "running" && origin && boardWindow && boardWindow.alive()) load(boardPage());
     }, () => { lockEntering = false; });
   }
 
@@ -322,42 +367,62 @@ function run() {
       const words = refusalWords(event, lastRefusal, new Date(),
                                  d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
       lastRefusal = event.text || "The board could not start.";
-      status.show("error", words, () => guard.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
+      // a board someone stopped is no failure: nothing to report
+      const report = event.reason === "board-stopped" ? null
+        : { step: `app start: the board could not start (${event.reason || "unknown"})`, reason: words, error: event.text || "" };
+      status.show("error", words, () => guard.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again", "", report);
     }
   }
 
   // a release build lays its board folder out first (board-folder.js): the program
-  // copied out of the bundle, data/.venv made from the bundled Python. then the board
-  // starts, unless the person's setup has not run yet. the other builds start at once
+  // copied out of the bundle, the bundled Python copied beside the board folder, and
+  // data/.venv made from that copy. Facilitator Uno's the same, but its program is
+  // already there. then the board starts, unless the person's setup has not run yet.
+  // the other builds start at once
   function begin() {
-    if (layout === "app" && !config.error) prepareThenStart().catch(error => failPrepare(error));
+    if (steps.program && !config.error) prepareThenStart().catch(error => failPrepare(error));
     else startBoard();
   }
 
   function failPrepare(error) {
     const text = `Facilitator could not get its board folder ready. ${error instanceof Error ? error.message : String(error)}`;
     log({ kind: "board-folder", event: "failed", step: "unexpected", detail: text, level: "error" });
-    status.show("error", text, begin);
+    status.show("error", text, begin, undefined, "", { step: "app start: board folder (unexpected)", reason: text,
+                                                     error: error instanceof Error ? error.stack || error.message : String(error) });
   }
 
   async function prepareThenStart() {
     const { prepareBoardFolder } = require("./board-folder");
-    const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, port: config.port, log });
+    const { pythonCopyOf } = require("./pure/board-folder");
+    const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, python: pythonCopyOf(config.folder),
+                                           port: config.port, log, program: steps.program });
     if (quitState !== "running") return;
     if (!got.ok) {
-      status.show("error", got.text, begin);
+      status.show("error", got.text, begin, undefined, got.code, { step: `app start: board folder (${got.step})`, reason: got.text,
+                                                                   error: got.code || got.text });
       return;
     }
     // the folder exists now: its real path is the one the guard and the board agree on
     try { config.folder = fs.realpathSync(config.folder); } catch (e) { /* the guard says so */ }
     // the 7 days after an old folder's board was moved in: the check runs at each start,
     // beside the board's own start (it hashes the old folder, which can take a while), and
-    // a test run records the Trash call instead of making it
-    const { checkMoveFrom } = require("./board-folder");
-    checkMoveFrom({ folder: config.folder, log, trash: trashOld })
-      .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
-    if (got.setupNeeded) onSetupNeeded();
-    else startBoard();
+    // a test run records the Trash call instead of making it. never on Facilitator Uno,
+    // whose old folder is the cloned one its program comes from
+    if (steps.moveCheck) {
+      const { checkMoveFrom } = require("./board-folder");
+      checkMoveFrom({ folder: config.folder, log, trash: trashOld })
+        .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
+    }
+    if (!got.setupNeeded) startBoard();
+    else if (steps.setupMissing === "setup") onSetupNeeded();
+    else notSetUp();
+  }
+
+  // Facilitator Uno before its board is set up (its program, uno.json or the setup marker
+  // missing): W2, and no board; Try again looks again
+  function notSetUp() {
+    log({ kind: "setup", event: "not-set-up", folder: config.folder });
+    status.show("error", NOT_SET_UP, begin);
   }
 
   // the old folder to the Trash, never deleted outright; test runs write the call down
@@ -370,12 +435,33 @@ function run() {
     await require("electron").shell.trashItem(old);
   }
 
-  // the person's setup has not run (data/.facilitator-app-setup.json is missing): the
-  // board is not started. the first-open screen fills this hook; until it does, the
-  // status view says so, and Try again looks again
+  // the person's setup has not run (data/.facilitator-app-setup.json is missing): the board
+  // is not started. the setup view lays the installer's box over the status view's
+  // "Starting the board"; the installer runs the setup's steps, or, for a board set up
+  // earlier in an older cloned Facilitator, the steps that move it in. when it ends well
+  // the setup is written down and the board starts
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    status.show("error", "Facilitator is not set up on this Mac yet.", begin);
+    if (!setup) setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone, reports,
+                                                openOutside: createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log }) });
+    setup.show().catch(() => {});
+  }
+
+  // a move of a board set up earlier wrote the marker itself, naming the folder the board
+  // came from, and it is kept; the moved board then opens on home (boardPage)
+  function setupDone() {
+    const marker = path.join(config.folder, "data", ".facilitator-app-setup.json");
+    const moved = fs.existsSync(marker);
+    if (!moved) {
+      try {
+        fs.writeFileSync(marker, JSON.stringify({ version: 1, at: new Date().toISOString() }, null, 2) + "\n");
+      } catch (error) {
+        log({ kind: "setup", event: "marker-failed", detail: error instanceof Error ? error.message : String(error), level: "error" });
+      }
+    }
+    log({ kind: "setup", event: "done", moved });
+    if (moved) homeOnce = true;
+    startBoard();
   }
 
   function startBoard() {
@@ -401,7 +487,9 @@ function run() {
       env: { ...process.env, ...config.env },
       log,
       onEvent: onGuardEvent,
-      onFatal: text => status.show("error", text, () => guard.retry()),
+      onFatal: (text, tail) => status.show("error", text, () => guard.retry(), undefined, "",
+                                            { step: "app start: the board could not start (board helper stopped twice)",
+                                              reason: text, error: text, lines: tail }),
     });
     guard.start();
   }
@@ -410,7 +498,7 @@ function run() {
   // operator: it runs the operator's agents on electron's own node, in utility
   // processes, and answers only that operator
   function startAgentHost() {
-    if (agentHost || !config.folder) return;
+    if (!steps.agentHost || agentHost || !config.folder) return;
     const { utilityProcess } = require("electron");
     agentHost = new AgentHost({
       board: config.folder,
@@ -427,7 +515,10 @@ function run() {
     leave.wire(wc);
     wc.on("did-navigate", (event, url) => {
       leaving = false;
-      if (origin && url.startsWith(origin + "/")) lockRetries = 0;
+      if (origin && url.startsWith(origin + "/")) {
+        lockRetries = 0;
+        homeOnce = false;
+      }
       const trigger = triggerFor({ type: "commit", url }, { boardCommitted }, origin);
       if (trigger) {
         boardCommitted = true;
@@ -445,18 +536,21 @@ function run() {
       log({ kind: "window", event: "load-failed", code, level: "error" });
       if (!loadRetried) {
         loadRetried = true;
-        setTimeout(() => { if (boardWindow.alive()) w.loadURL(origin + "/").catch(() => {}); }, 1000);
+        setTimeout(() => { if (boardWindow.alive()) w.loadURL(boardPage()).catch(() => {}); }, 1000);
       } else {
         status.show("error", "The board page did not load.", () => {
           loadRetried = false;
-          w.loadURL(origin + "/").catch(() => {});
-        });
+          w.loadURL(boardPage()).catch(() => {});
+        }, undefined, "", { step: "app start: board page did not load", reason: "The board page did not load.",
+                            error: `load failed: ${code} ${description}` });
       }
     });
     wc.on("render-process-gone", (event, details) => {
       if (quitState !== "running") return;
       log({ kind: "window", event: "page-gone", reason: details && details.reason, level: "error" });
-      status.show("error", "The board page stopped.", () => wc.reload());
+      status.show("error", "The board page stopped.", () => wc.reload(), undefined, "",
+                   { step: "app start: board page stopped", reason: "The board page stopped.",
+                     error: `page process gone: ${details && details.reason} (exit code ${details && details.exitCode})` });
     });
   }
 
@@ -609,6 +703,7 @@ function run() {
     if (leave && leave.count > asked && leave.last.answer === "stay") return { kept: true };
     const deadline = Date.now() + APP_QUIT_WAIT_MS;
     // noted as soon as known: the log is written by the guard, which is quitting too
+    if (setup) setup.endAll(deadline).catch(() => {});
     const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
       if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
       return shells;
@@ -642,6 +737,7 @@ function run() {
   // its agent host's socket is taken away
   app.on("will-quit", () => {
     if (terminal) terminal.endAllNow();
+    if (setup) setup.endAllNow();
     if (tray) tray.destroy();
     if (agentHost) agentHost.close();
   });
@@ -712,6 +808,23 @@ function run() {
     return nativeImage.createFromBitmap(pixels, { width: size.width, height: size.height, scaleFactor: scale });
   }
 
+  // the one place a release build that is not in an Applications folder moves itself into
+  // one, before anything shows or registers: the move quits it and opens the copy there
+  // (true: this copy is about to quit). a refusal (Cancel at the administrator's prompt,
+  // which Electron may throw for) leaves it where it is. a test run never calls it. a check
+  // that must come before the move goes here, first
+  function moveIntoApplications() {
+    if (!steps.selfMove || !movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) return false;
+    try {
+      const moved = app.moveToApplicationsFolder();
+      log({ kind: "launch", event: "move-to-applications", moved });
+      return moved;
+    } catch (error) {
+      log({ kind: "launch", event: "move-to-applications", moved: false, detail: error instanceof Error ? error.message : String(error), level: "error" });
+      return false;
+    }
+  }
+
   app.whenReady().then(() => {
     takeSignals();
     // the Mac logging out, restarting or shutting down: its quit comes next, and asks
@@ -721,6 +834,7 @@ function run() {
       if (quitState === "running") quitStart = "shutdown";
     });
     readyAt = Date.now();
+    if (moveIntoApplications()) return;
     // Open at Login (C1): the person's own copy turns it on once, at its first launch;
     // nothing else registers. a launch macOS made at login starts with no window
     if (turnOnAtFirstLaunch(profile.kind, settings)) {
@@ -778,7 +892,7 @@ function run() {
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
-    status = new StatusView(w);
+    status = new StatusView(w, reports);
     findBar = new FindBar(w, { log, focus: !background });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up
@@ -860,6 +974,7 @@ function run() {
           focusSeen: () => ({ ...focusSeen }),
           findBar: () => findBar,
           terminal: () => terminal,
+          setup: () => setup,
           // the share the page asked for last, which a test run notes instead of
           // popping the menu up
           share: () => (share ? share.last : null),
@@ -894,6 +1009,23 @@ function run() {
             else if (op === "height") terminal.setHeight(height);
             else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
             return { t, ...(await terminal.facts()) };
+          },
+          // the first-open box as a person drives it: its facts, keys typed into the installer,
+          // its lines read back, and its button pressed
+          setup: async ({ op, text }) => {
+            const t = Date.now();
+            if (!setup) throw new Error("this run has no setup box");
+            const wc = setup.webContents();
+            if (op === "type") {
+              if (setup.running === null || !setup.shells.write(setup.running, text)) throw new Error("the installer is not running");
+            } else if (op === "lines") {
+              if (!wc) throw new Error("the setup box is not shown");
+              return { t, lines: await wc.executeJavaScript("window.setupLines ? window.setupLines() : []"), ...setup.facts() };
+            } else if (op === "again") {
+              if (!wc) throw new Error("the setup box is not shown");
+              await wc.executeJavaScript('document.getElementById("again").click()');
+            }
+            return { t, ...setup.facts() };
           },
           // an answer for the page's next "Leave site?", which a test run never shows,
           // and the questions asked so far
@@ -945,9 +1077,10 @@ function run() {
               fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
               return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
             }
-            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents() : null;
-            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : "terminal"} is not open`);
-            const image = await captureOf(found || status.webContents() || w.webContents, tries);
+            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents()
+                          : view === "setup" ? (setup ? setup.webContents() : null) : null;
+            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : view === "setup" ? "setup box" : "terminal"} is not open`);
+            const image = await captureOf(found || (setup && setup.webContents()) || status.webContents() || w.webContents, tries);
             fs.writeFileSync(png, image.toPNG());
             return { ok: true, path: png, attempts: tries.attempts };
           },

@@ -23,23 +23,29 @@ interface AppLog extends Logger {
 }
 
 // what prepareBoardFolder is given (board-folder.js): the folder, the bundle's Resources,
-// the board's port and the log; the environment for the commands it runs and the probe of
-// the port are the tests' to replace
+// the place of the copy of the bundle's Python (pure/board-folder.js, pythonCopyOf), the
+// board's port, the log, and how the folder gets its program (a release's from the bundle,
+// the default; Facilitator Uno's already there); the environment for the commands it runs
+// and the probe of the port are the tests' to replace
 interface BoardFolderOptions {
   folder: string;
   resources: string;
+  python: string;
   port: number;
   log: Logger;
+  program?: ProgramStep;
   env?: NodeJS.ProcessEnv;
   probe?: (port: number) => Promise<boolean>;
 }
 
 // what laying out a release build's board folder came to (board-folder.js): either
-// ready (what was done, and whether the first-open setup still has to run), or the step
-// that failed with the sentence the status view shows
+// ready (what was done, and whether the first-open setup still has to run; for a
+// Facilitator Uno board, whether it is not set up yet, in which case nothing was made), or the step
+// that failed with the sentence the status view shows, and the raw line it shows under it
+// in a code block when the step's command said nothing of its own
 type BoardFolderResult =
-  | { ok: true; copied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
-  | { ok: false; step: string; text: string };
+  | { ok: true; copied: boolean; pythonCopied: boolean; stopped: boolean; venvMade: boolean; setupNeeded: boolean }
+  | { ok: false; step: string; text: string; code?: string };
 
 // what the check of a moved folder is given (board-folder.js checkMoveFrom): the board folder,
 // the log, and the Trash call, which a test run replaces with a recorder; the environment for
@@ -157,6 +163,17 @@ interface RefitResult {
 // a web address handed outside the app (routing-wiring.js): the default browser, or
 // in agent runs a line in FACILITATOR_APP_OPEN_LOG
 type OpenOutside = (url: string, why: string, kind?: string) => void;
+// what the first-open setup view is given (setup-view.js): the board folder the installer
+// runs in, the app's version, the log, what runs once the setup ended well, and how one of
+// the official install pages is opened outside the app
+type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside; reports?: AppReportsApi | null };
+// the app's own failure reports as the views use them (failure-report.js): the report shown
+// first, and the send
+interface AppReportsApi {
+  preview: (fields: ReportFields) => ReportProperties;
+  send: (fields: ReportFields, kind: string) => Promise<ReportSent>;
+}
+
 // what the routing is wired with (routing-wiring.js)
 interface RouteWiring {
   origin: () => string | null;
@@ -314,3 +331,18 @@ interface AgentHostOptions {
   graceMs?: number;
   socket?: string;
 }
+
+// what the app's own failure reports are given (failure-report.js): the board folder, the
+// app's version and the Mac's, and the log; the environment, the network and the id made for
+// a report with no install id are the tests' to replace. What a send came to: sent, or not
+// with the reason, and the report either way
+interface AppReportsOptions {
+  folder: string;
+  version: string;
+  macos: string;
+  log: Logger;
+  env?: Record<string, string | undefined>;
+  fetcher?: typeof fetch;
+  newId?: () => string;
+}
+type ReportSent = { ok: true; report: ReportProperties } | { ok: false; error: string; report: ReportProperties };

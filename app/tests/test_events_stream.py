@@ -79,7 +79,8 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
-    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping"},
+    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping",
+               "speech", "crashes", "code"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
     "frame": {"epoch", "delta", "count", "gone", "after", "ids", "keys", "set"},
@@ -87,23 +88,23 @@ DESK = {
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "owner", "pending",
-              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingStates", "notedTexts", "ws",
+              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "engine", "writing", "state", "testing", "queuePos", "magic"},
     "swept": {"bg"},
 }
 PHONE_READING = {
     "saved": {"rev", "title", "tabs", "pwds", "projects", "boxes", "ops"},
-    "marked": {"version", "live"},
+    "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
 }
-PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping"}, "clock": {"listenerGap"}}
+PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "owner", "parkedTs", "doneTs", "pending", "pendingTexts",
-              "pendingStamps", "pendingOps", "pendingBy", "pendingStates", "notedTexts", "agentTs", "agent",
+              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
               "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "magic",
               "testing", "queuePos"},
     "swept": {"bg"},
@@ -434,6 +435,7 @@ class Fields(Board):
         with mock.patch.object(S, "_profile_needed", lambda: True), \
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
+                mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
                 mock.patch.object(S, "QUICK_NOTES_ON", True):
             readings = self.run_(go())
             with S._lock:
@@ -457,11 +459,14 @@ class Fields(Board):
 
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
-        self.assertEqual(set(quiet), DESK["marked"] | {"version"})
+        self.assertEqual(set(quiet), DESK["marked"] | {"version", "page"})
         for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
-                      "agentTyping"):
+                      "agentTyping", "speech", "crashes", "code"):
             self.assertEqual(whole[field], quiet[field], field)
+        self.assertEqual(phone["live"]["crashes"], quiet["crashes"])
         self.assertEqual(phone["version"], quiet["version"])
+        self.assertEqual(phone["page"], quiet["page"])
+        self.assertEqual(phone["speech"], quiet["speech"])
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
         self.assertEqual(phone["live"]["agentTyping"], quiet["agentTyping"])
@@ -478,7 +483,11 @@ class Fields(Board):
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
+            "page": lambda: mock.patch.object(S, "_phone_code_mark", lambda: "000000000000"),
+            "code": lambda: mock.patch.object(S, "_board_code_mark", lambda: "000000000000"),
             "agentTyping": lambda: mock.patch.object(S, "_agent_typing_reading", lambda: {"facilitator": "m1"}),
+            "speech": lambda: mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}),
+            "crashes": lambda: mock.patch.object(S, "_crash_reading", lambda: [{"id": 1, "box": "m1"}]),
         }
         with S._lock:
             self.assertEqual(set(movers), set(S._quiet_fields()))

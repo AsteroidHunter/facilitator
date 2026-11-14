@@ -34,6 +34,18 @@ fi
 # shared with `facilitator bridge setup`, so they live in one file.
 . "$REPO/installer-lib.sh"
 
+# The Facilitator app runs this script in its own window with
+# FACILITATOR_INSTALL_FROM_APP=1 (internal, not in --help). The app carries the
+# board's Python, so there is no banner, no uv and no Python to fetch, and the
+# last lines are the app's. Exit status 3 means no to both agent questions, or a
+# yes whose agent is not signed in, which the window answers with its Check again
+# button. A person who already has a board, in an older cloned Facilitator, gets
+# the steps that move that board into the app in place of the setup's own steps
+# (move_steps below).
+APP_MODE=0
+[ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ] && APP_MODE=1
+if [ "$APP_MODE" -eq 1 ]; then banner() { :; }; fi
+
 # stop <headline> [next step ...]: the problem, then each next step indented.
 stop() {
   local headline="$1" line
@@ -47,7 +59,8 @@ stop() {
 }
 
 # stop_plain <headline> [line ...]: like stop, but each line is flush left and
-# an empty one is a blank line, which splits the lines into groups.
+# an empty one is a blank line, which splits the lines into groups. It exits
+# with STOP_STATUS (1 unless the caller set another).
 stop_plain() {
   local headline="$1" line
   shift
@@ -56,7 +69,26 @@ stop_plain() {
   for line in "$@"; do
     printf '%s\n' "$line" >&2
   done
-  exit 1
+  exit "${STOP_STATUS:-1}"
+}
+
+# code_block <line>: a step's raw line as the app's box shows it, in a code block: on
+# the paper colour with a space at each end when standard error is a terminal, else plain.
+code_block() {
+  if [ -t 2 ]; then printf '\033[48;2;245;244;241m %s \033[0m' "$1"; else printf '%s' "$1"; fi
+}
+
+# The official install pages shown in the app to a person who uses neither agent;
+# keep in step with LINKS in desktop/electron/ts/pure/setup.ts, the only addresses
+# the app's box opens.
+CLAUDE_CODE_URL='https://code.claude.com/docs/en/setup'
+CODEX_URL='https://learn.chatgpt.com/docs/codex/cli'
+
+# web_link <address>: the address shown without its https://, so each fits one line of the
+# app's box, as a link (OSC 8) to the whole address, which the box opens in the default
+# browser when it is clicked, when standard error is a terminal; else plain.
+web_link() {
+  if [ -t 2 ]; then printf '\033]8;;%s\007%s\033]8;;\007' "$1" "${1#https://}"; else printf '%s' "${1#https://}"; fi
 }
 
 # held <who> <output>: the output a failed step held back, cut to its last
@@ -238,6 +270,26 @@ preflight() {
   fi
 }
 
+# In the app: the steps that move a board set up earlier, in the older cloned
+# folder $1, into the app, in place of the setup's own steps. Step 1 is the
+# board found; the move's own command shows steps 2 to 4 as each one runs
+# (app_move.py: stopping the old board, copying its data/ with every file
+# checked, pointing the command and skill links at the app) and ends on the
+# moved line. The move writes the setup's marker, and the run ends with the
+# board starting, as the setup's does. A step that cannot finish stops the run
+# with its reason, status 1, which the window answers with Try again: that runs
+# this script again, so the look and the move run again too.
+move_steps() {
+  local old="$1"
+  section '1. Finding your board'
+  say 'You already have a Facilitator board on this Mac. Setup moves it into the app.'
+  printf '\n'
+  ok "Found your board in $old."
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _move-from "$old" --steps || exit 1
+  printf '\nStarting the board.\n'
+  exit 0
+}
+
 banner
 about
 
@@ -253,6 +305,58 @@ if [ "$(uname -s)" != Darwin ]; then
     'Nothing was changed.'
 fi
 
+# app mode: data/.venv is missing, so it is made again from the copy of the app's
+# Python beside the board folder (FACILITATOR_APP_PYTHON, set by the app), as the
+# app makes it at every start, and checked to use that Python. Nothing is printed
+# unless it fails.
+remake_app_venv() {
+  local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var raw='' status=0 why=''
+  # the app's Python is not there: the detail goes in a code block under the line
+  local missing="The app did not say where its Python is."
+  if [ -n "$app_py" ]; then missing="$app_py is not there."; fi
+  if [ -n "$app_py" ] && [ -x "$app_py" ]; then
+    rm -rf "$venv"
+    missing=''
+    # the copy of the app's Python alone: none of the person's Python settings
+    out="$(cd "$CLONE" && env -u PYTHONHOME -u PYTHONPATH -u PYTHONSTARTUP -u VIRTUAL_ENV -u __PYVENV_LAUNCHER__ \
+        PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+        "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)" || status=$?
+    if [ "$status" -ne 0 ]; then
+      why="$(printf '%s\n' "$out" | sed -e '/^[[:space:]]*$/d' | tail -n 1)"
+      # it said nothing: a plain reason, and the command and its exit code in a code block under it
+      if [ -z "$why" ]; then raw="python3 -m venv ended with $status."; fi
+    else
+      home="$(sed -n 's/^home[[:space:]]*=[[:space:]]*//p' "$venv/pyvenv.cfg" 2>/dev/null | head -n 1)"
+      if [ -z "$home" ] || [ ! "$(cd -P "$home" 2>/dev/null && pwd -P)" = "$(cd -P "$(dirname "$app_py")" && pwd -P)" ] \
+         || [ ! "$venv/bin/python3" -ef "$app_py" ]; then
+        why="The environment it made does not use the app's Python."
+      fi
+    fi
+  fi
+  if [ -n "$raw" ]; then stop "Could not set up the board's Python." "$(code_block "$raw")"; fi
+  if [ -n "$missing" ]; then stop "Facilitator could not set up the board's Python." "$(code_block "$missing")"; fi
+  if [ -n "$why" ]; then stop "Facilitator could not set up the board's Python." "$why"; fi
+}
+
+PY=''
+if [ "$APP_MODE" -eq 1 ]; then
+  # the environment the app made from the copy of its Python beside the board folder
+  PY="$CLONE/data/.venv/bin/python3"
+  if [ ! -x "$PY" ]; then remake_app_venv; fi
+  # a board set up earlier, in an older cloned Facilitator this Mac's command
+  # and skill links lead to (a developer install and a folder with no cards are
+  # passed over), is moved in with its own steps; with none, the setup goes on
+  # when the look fails, its own last line goes in a code block under the stop line
+  said="$(mktemp 2>/dev/null)" || said=''
+  if ! old="$("$PY" "$REPO/facilitator" _old-board 2>"${said:-/dev/null}")"; then
+    line=''
+    if [ -n "$said" ]; then line="$(sed -e '/^[[:space:]]*$/d' "$said" | tail -n 1)"; rm -f "$said"; fi
+    stop 'Facilitator could not look for a board you set up before.' ${line:+"$(code_block "$line")"}
+  fi
+  if [ -n "$said" ]; then rm -f "$said"; fi
+  if [ -n "$old" ]; then move_steps "$old"; fi
+fi
+
 section '1. Claude Code or Codex'
 say 'Facilitator currently works with Claude Code and Codex.'
 printf '\n'
@@ -263,11 +367,22 @@ USE_CODEX=''
 ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
+  # in the app, status 3, which the window answers with its Check again button, and
+  # the official install pages under the line, which the window opens in the browser
+  if [ "$APP_MODE" -eq 1 ]; then
+    STOP_STATUS=3
+    stop_plain 'Facilitator needs Claude Code or Codex. Press Check again once you use one of them.' \
+      '' \
+      "Claude Code: $(web_link "$CLAUDE_CODE_URL")" \
+      "Codex: $(web_link "$CODEX_URL")" \
+      ''
+  fi
   stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
 fi
 
-PY=''
-if usable_python3; then
+if [ "$APP_MODE" -eq 1 ]; then
+  preflight
+elif usable_python3; then
   PY=python3
   preflight
 fi
@@ -276,14 +391,26 @@ section '2. Python'
 say 'Setup installs what Facilitator needs when it is missing.'
 printf '\n'
 FRESH=1
-if [ -z "$PY" ]; then
-  bootstrap_python
-  preflight
+if [ "$APP_MODE" -eq 1 ]; then
+  ok 'Python 3.14 is inside the app.'
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install --from-app
+else
+  if [ -z "$PY" ]; then
+    bootstrap_python
+    preflight
+  fi
+  FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 fi
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _install ${DEV_FLAG:+--dev}
 # Facilitator's own copy of each agent answered y, downloaded now, not at the
-# agent's first start; it says why and stops when one cannot be
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || exit 1
+# agent's first start; it says why and stops when one cannot be. A yes whose
+# agent is not signed in is status 3 there, which in the app is passed on, so the
+# window offers Check again
+agents_status=0
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || agents_status=$?
+if [ "$agents_status" -ne 0 ]; then
+  if [ "$APP_MODE" -eq 1 ] && [ "$agents_status" -eq 3 ]; then exit 3; fi
+  exit 1
+fi
 
 mobile_app
 
@@ -297,6 +424,10 @@ else
 fi
 
 printf '\n%s✦%s Facilitator is ready!\n\n' "$GREEN" "$RESET"
+if [ "$APP_MODE" -eq 1 ]; then
+  printf 'Starting the board.\n'
+  exit 0
+fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
 # with this checkout's Facilitator app installed (facilitator app install), the
 # board is opened through the app; its record names a bundle that is there

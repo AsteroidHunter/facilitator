@@ -30,7 +30,8 @@ of the board on a free port in a /tmp folder, never 8877.
   clean     no API key and no CLAUDE_CODE_* variable reaches the agent; the
             entry's own variables do
   close     the agent's whole process group is gone after close()
-  ends      a program that ends says why, with a tail of its error output
+  ends      a program that ends says why, with a tail of its error output, also
+            when its output or input closes before it is reaped
   card      on the scratch board the answer lands on the card, credited to
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
@@ -336,6 +337,31 @@ class Client(FakeAgent):
                 self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("opus", "auto", "xhigh"))
                 again.close()
 
+    def test_added_folders_go_with_a_new_session_and_a_pick_up_only_when_given(self):
+        added = str(self.dir / "operator" / "handoffs" / "demo")
+        for way in ("resume", "load"):
+            with self.subTest(way):
+                log = self.dir / ("log-%s" % way)
+                argv, extra = agents.launch("fake", fake_table(FAKE_ACP_WAY=way, FAKE_ACP_LOG=str(log)))
+                client = acp.Client(argv, self.dir, extra)
+                self.clients.append(client)
+                client.start()
+                client.initialize()
+                self.assertTrue(acp.offers_directories(client.capabilities))
+                client.new_session(str(self.dir), directories=[added])
+                client.new_session(str(self.dir))
+                client.resume_session("fake-session-1", str(self.dir), way, directories=[added])
+                with self.assertRaises(acp.AcpError):
+                    client.new_session(str(self.dir), directories=["relative/folder"])
+                seen = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual([entry["directories"] for entry in seen if "directories" in entry],
+                                 [{"how": "new", "folders": [added]}, {"how": way, "folders": [added]}])
+                client.close()
+        self.assertFalse(acp.offers_directories({"sessionCapabilities": {"resume": {}}}))
+        self.assertFalse(acp.offers_directories({"sessionCapabilities": {"additionalDirectories": True}}))
+        self.assertFalse(acp.offers_directories(None))
+        self.assertTrue(acp.offers_directories({"sessionCapabilities": {"additionalDirectories": {}}}))
+
     def test_the_model_is_chosen_and_an_unknown_one_stops_before_any_prompt(self):
         client = self.client()
         self.assertEqual(client.model(), ("opus", "Opus"))
@@ -369,20 +395,25 @@ class Client(FakeAgent):
         return json.loads(self.path.read_text()) if self.path.exists() else None
 
     @staticmethod
-    def info(five=None, week=None):
+    def info(five=None, week=None, fable=None):
         """A rate_limit_info as Claude Code sends it: the windows only under unifiedWindows."""
         windows = {}
         if five is not None:
             windows["five_hour"] = five
         if week is not None:
             windows["seven_day"] = week
+        if fable is not None:
+            windows["seven_day_overage_included"] = fable
         return {"status": "allowed", "unifiedWindows": windows}
 
     F5 = {"utilization": 0.38, "resetsAt": 1788992400}
     F7 = {"utilization": 0.1, "resetsAt": 1789592400}
+    FF = {"utilization": 0.215, "resetsAt": 1789592400}
     FIVE = info.__func__(F5)          # one window
     WEEK = info.__func__(None, F7)
     BOTH = info.__func__(F5, F7)
+    ALL = info.__func__(F5, F7, FF)
+    ULTRA = info.__func__(None, F7, FF)     # an Ultra plan has no five hour window
 
     def test_both_limit_windows_are_written_as_percents_and_seconds_in_the_shape_the_home_page_reads(self):
         # utilization is a fraction (0.23 and 0.38 in Claude Code's own session logs) and
@@ -397,6 +428,79 @@ class Client(FakeAgent):
                          {"used": 38, "resets": 1788992400})
         self.assertEqual(limits.read_claude(self.path)["five_hour"], {"used": 38, "resets": 1788992400})
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("claude-limits")], ["claude-limits.json"])
+
+    def test_the_fable_window_is_written_beside_the_other_two(self):
+        self.assertEqual(self.limits(self.ALL), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        import limits       # what the home page reads from it
+        self.assertEqual(limits.read_claude(self.path)["fable"], {"used": 21.5, "resets": 1789592400})
+
+    def test_a_window_an_update_with_the_weekly_window_leaves_out_is_marked_until_one_carries_it(self):
+        # its reset time (September 2026) has passed when the update comes
+        self.limits(self.BOTH)
+        self.assertEqual(self.limits(self.ULTRA), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # the Fable window too, and a mark stays through the next update that leaves it out
+        self.assertEqual(self.limits(self.WEEK), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400, "left_out": True}})
+        # an update that carries a window writes it afresh, with no mark
+        self.assertEqual(self.limits(self.ALL), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+
+    def test_an_update_that_lacks_a_window_still_running_marks_nothing_and_its_bar_stays_at_0_once_idle(self):
+        live = {"utilization": 0.3, "resetsAt": 4102444800}     # the year 2100: still running
+        self.limits(self.info(live, self.F7, live))
+        # a stray update with the weekly window alone, the last before the account goes idle
+        self.assertEqual(self.limits(self.WEEK), {
+            "five_hour": {"used_percentage": 30, "resets_at": 4102444800},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 30, "resets_at": 4102444800}})
+        import limits       # the home page, read once both resets have passed
+        shown = limits.settle(limits.read_claude(self.path), 4102444801)
+        self.assertEqual(shown["five_hour"], {"used": 0, "resets": 4102444800})
+        self.assertEqual(shown["fable"], {"used": 0, "resets": 4102444800})
+
+    def test_a_window_that_arrives_as_null_counts_as_one_left_out(self):
+        self.limits(self.ALL)
+        nulls = {"status": "allowed", "unifiedWindows": {
+            "five_hour": None, "seven_day": self.F7, "seven_day_overage_included": None}}
+        self.assertEqual(self.limits(nulls), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400, "left_out": True},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400, "left_out": True}})
+
+    def test_only_an_update_carrying_the_weekly_window_marks_one_and_only_a_window_it_lacks(self):
+        self.limits(self.BOTH)
+        # no weekly window: nothing is marked
+        self.assertEqual(self.limits(self.info(None, None, self.FF)), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # a five hour window that is there but cannot be read is not one left out
+        self.assertEqual(self.limits(self.info({"utilization": "0.4", "resetsAt": 1}, self.F7, self.FF)), {
+            "five_hour": {"used_percentage": 38, "resets_at": 1788992400},
+            "seven_day": {"used_percentage": 10, "resets_at": 1789592400},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
+        # nor is a window the file never held: there is nothing to mark
+        self.path.unlink()
+        self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
+
+    def test_a_file_an_older_operator_wrote_is_read_and_kept(self):
+        path = self.dir / "claude-limits.json"
+        path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5},
+                                    "seven_day": {"used_percentage": 9, "resets_at": 6}}))
+        self.assertEqual(self.limits(self.info(None, None, self.FF)), {
+            "five_hour": {"used_percentage": 7, "resets_at": 5},
+            "seven_day": {"used_percentage": 9, "resets_at": 6},
+            "seven_day_overage_included": {"used_percentage": 21.5, "resets_at": 1789592400}})
 
     def test_the_other_window_is_kept_when_one_updates(self):
         self.assertEqual(self.limits(self.BOTH)["seven_day"]["used_percentage"], 10)
@@ -468,7 +572,8 @@ class Client(FakeAgent):
         path.write_text("not json")
         self.assertEqual(self.limits(self.WEEK), {"seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
         path.write_text(json.dumps({"five_hour": {"used_percentage": 7, "resets_at": 5}, "other": 1}))
-        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5},
+        # kept, and marked: the update carried the weekly window and not this one
+        self.assertEqual(self.limits(self.WEEK), {"five_hour": {"used_percentage": 7, "resets_at": 5, "left_out": True},
                                                   "seven_day": {"used_percentage": 10, "resets_at": 1789592400}})
 
     def test_the_limit_is_written_with_no_turn_open_and_not_for_another_session_or_a_replay(self):
@@ -591,6 +696,32 @@ class Client(FakeAgent):
         self.clients.append(client)
         client.start()
         with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\): boom: no login"):
+            client.initialize()
+
+    def test_an_end_told_before_the_program_is_reaped_still_says_its_exit_and_last_words(self):
+        # the order forced: the output closes first, the last words and the exit come half a second later
+        script = self.dir / "slow-end.py"
+        script.write_text("import os, sys, time\nos.close(1)\ntime.sleep(0.5)\nsys.stderr.write('boom: late')\n"
+                          "sys.stderr.flush()\ntime.sleep(0.2)\nos._exit(3)\n")
+        argv, extra = agents.launch("d", {"d": {"program": sys.executable, "args": [str(script)]}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\): boom: late"):
+            client.initialize()
+
+    def test_a_broken_input_says_the_exit_of_a_program_that_has_not_been_reaped_yet(self):
+        # the order forced: the input is closed and known to be before the send, and the exit comes later
+        marker = self.dir / "input-closed"
+        script = self.dir / "slow-exit.py"
+        script.write_text("import os, sys, time\nos.close(0)\nopen(sys.argv[1], 'w').close()\ntime.sleep(0.5)\n"
+                          "os._exit(3)\n")
+        argv, extra = agents.launch("d", {"d": {"program": sys.executable, "args": [str(script), str(marker)]}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        self.assertTrue(until(marker.exists, 10), "the program did not close its input")
+        with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\)"):
             client.initialize()
 
 
@@ -748,6 +879,19 @@ class Prompt(unittest.TestCase):
         self.assertIn("; followUp: done; after: box m3, title Fix the freeze; markedBy: opus; "
                       "latest: 2026-11-20T17:00:00-08:00; next: none; last: yes;", follow_up)
 
+    def test_dictated_messages_come_marked_as_dictated_and_never_as_spoken(self):
+        claim = {"box": "m12", "title": "Phone logs",
+                 "messages": ["check the battery", "and the logs", "and the fan", "say it out loud"],
+                 "message_via": ["dictation", "mini-dictation", None, "voice"],
+                 "message_by": [None, None, None, None], "message_agent": [None, None, None, None]}
+        dictated, small, typed, spoken = cards.prompt_text(claim).split("\n\n")[1:]
+        self.assertEqual(dictated, "Message from the person, dictated with speech to text:\ncheck the battery")
+        # the small card's mark stays at its head, which is what keeps its answer short
+        self.assertEqual(small, "Message from the person, typed in the small card, dictated with speech to text:\n"
+                                "and the logs")
+        self.assertEqual(typed, "Message from the person:\nand the fan")
+        self.assertEqual(spoken, "Message from the person, spoken:\nsay it out loud")
+
     def test_words_typed_in_the_widget_come_marked_with_the_widget_and_item_after_the_cards_words(self):
         claim = {"box": "m12", "title": "Issue review", "messages": ["the third one is a duplicate"],
                  "message_via": [None], "message_by": [None], "message_agent": [None],
@@ -771,8 +915,17 @@ class Prompt(unittest.TestCase):
                                                    '"tasks", about item "task-7":\nsame bug as task 3?')
         # words that come later on the card read the same way
         self.assertEqual(cards.more_text("m12", {"widget_messages": claim["widget_messages"]}),
-                         'More came on card m12:\n\nMessage typed in the card\'s widget "tasks", '
+                         'More came on card m12:\n\n' + cards.HELD_BACK + '\n\nMessage typed in the card\'s widget "tasks", '
                          'about item "task-7":\nsame bug as task 3?')
+
+    def test_new_words_open_with_the_persons_exact_line(self):
+        text = cards.more_text("m1", {"messages": ["Words seem great"], "message_via": [None],
+                                      "message_by": [None], "message_agent": [None]})
+        self.assertTrue(text.startswith(
+            "More came on card m1:\n\nThe user sent additional messages after you read and replied, so your last "
+            "reply was not posted. Review the new message alongside the previous ones and modify the previous "
+            "response or draft a new, better response.\n\n"))
+        self.assertTrue(text.endswith("Words seem great"))
 
     def test_a_claim_without_reminders_reads_as_it_always_did(self):
         claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None], "message_by": [None],

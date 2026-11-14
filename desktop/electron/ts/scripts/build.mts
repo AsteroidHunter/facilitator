@@ -17,11 +17,14 @@
 // (program.mjs) in Resources/python and Resources/board, bakes {"layout": "app"}
 // where the others bake a checkout, is signed inside out with the hardened runtime
 // under its own app ID (release.mjs; ad hoc, or with the identity
-// FACILITATOR_SIGN_IDENTITY names) and is moved to out/release-<arch>/. the Uno build
+// FACILITATOR_SIGN_IDENTITY names), which also writes the Python's fingerprint list,
+// Resources/python.json, from the signed files, and is moved to out/release-<arch>/. the Uno build
 // (this Mac's chip only, no --arch) is packaged like the release build under its own
 // name and app ID with the inspect fuse off, carries the board's Python but no program,
-// bakes {"layout": "uno"} and no checkout, is signed and checked as the owner build is
-// with the release build's Python checks added, is moved to out/uno/, and with
+// with the Python's fingerprint list beside it as a release's (written before its one
+// signature, which seals it), bakes {"layout": "uno"} and no checkout, is signed and
+// checked as the owner build is with the release build's Python checks added, is moved
+// to out/uno/, and with
 // --install <folder> is staged and switched in there as the owner copy is. each kind's
 // name, app ID, signing and the folders it carries come from kinds.mjs. nothing here
 // ever opens any app it builds
@@ -40,7 +43,7 @@ import { fingerprint } from "./source.mjs";
 import { LIPO_ARCH, PYTHON_MINOR, binOf, canRun, hostChip, machOArchs, stagePython } from "./python.mjs";
 import { programFiles, stageProgram } from "./program.mjs";
 import { KINDS, bakedFor, bakedMatches, carried, installKindFrom, installedIn, stagedIn } from "./kinds.mjs";
-import { hardenedChecks, signHardened, signingFrom, timestampWanted } from "./release.mjs";
+import { hardenedChecks, pythonListMatches, signHardened, signingFrom, timestampWanted, writePythonList } from "./release.mjs";
 
 const { test: TEST, owner: OWNER, release: RELEASE, uno: UNO } = KINDS;
 const OUT = path.join(PROJECT, "out");
@@ -84,6 +87,10 @@ const VERSION = (() => {
 // pages read by chromium's own file loader, beside the archive (deviation 15)
 const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
 const PAGE_NAMES = PAGES.map(([, name]) => name);
+// the first-open screen's page, its sheet, script and the board's mark, in a folder of their own
+// beside the archive (Resources/setup/), where the page finds xterm's files at ../terminal/vendor
+const SETUP_FILES = ["setup.html", "setup.css", "setup.js", "mark.png"];
+const SETUP_STAGE = path.join(OUT, "staging", "setup");
 // the terminal's page, the shared folder whole (terminal/ beside the archive), and
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
 // executable and whose pty.node is loaded by the main process
@@ -104,7 +111,8 @@ const PYTHON_IMPORTS = ["uvicorn", "starlette", "anyio", "cryptography.hazmat.pr
 // and the board's folder picker listing the person's protected folders (the server
 // the app starts asks in the app's name)
 const USAGE_KEYS = ["NSAppleEventsUsageDescription", "NSDesktopFolderUsageDescription",
-                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription"];
+                    "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
+                    "NSMicrophoneUsageDescription"];
 const FUSE_NAMES = ["RunAsNode", "EnableCookieEncryption", "EnableNodeOptionsEnvironmentVariable",
   "EnableNodeCliInspectArguments", "EnableEmbeddedAsarIntegrityValidation", "OnlyLoadAppFromAsar",
   "LoadBrowserProcessSpecificV8Snapshot", "GrantFileProtocolExtraPrivileges", "WasmTrapHandlers"];
@@ -219,7 +227,9 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   const entries = listPackage(asar, {} as import("@electron/asar").ListOptions);
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
                  !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
+                 !entries.some(e => SETUP_FILES.some(name => e === `/src/setup/${name}`)) &&
                  entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
+                 entries.includes("/src/setup/setup-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/terminal/shade-preload.js") &&
                  entries.includes("/src/board/board-preload.js") &&
                  // the agent host and its utility process's entry: main-process code, run from here
@@ -243,8 +253,13 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   say("carried beside the archive", { wanted: carried(kind), present: folders });
   const beside = ["board_guard.py", "usable.js", ...PAGE_NAMES, ...TRAY.map(file => path.basename(file))];
   const present = Object.fromEntries(beside.map(name => [name, fs.existsSync(path.join(resources, name))]));
-  results.resources = Object.values(present).every(Boolean);
-  say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present });
+  // the setup page, byte for byte the source's, beside the archive
+  const setupSame = Object.fromEntries(SETUP_FILES.map(name => {
+    const inApp = path.join(resources, "setup", name);
+    return [`setup/${name}`, fs.existsSync(inApp) && sha256(fs.readFileSync(inApp)) === sha256(fs.readFileSync(path.join(PROJECT, "src", "setup", name)))];
+  }));
+  results.resources = Object.values(present).every(Boolean) && Object.values(setupSame).every(Boolean);
+  say("resources", { "facilitator-app.json": baked, port_baked: "port" in baked, ...present, ...setupSame });
   // the terminal's page byte for byte the shared folder's; node-pty's files there,
   // with spawn-helper executable
   const terminalSame = Object.fromEntries(TERMINAL_FILES.map(name => {
@@ -337,6 +352,12 @@ function checkPython(app: string, kind: BuildKind, staged: PythonStaged) {
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key));
   results.bundleUnchanged = changed.length === 0;
   say("bundle after running python", { files: after.size, changed });
+  // the Python's list beside it names its files as they are in the signed app (a release's
+  // hardened checks hold it to that already, after its inside-out signing)
+  if (kind.signing !== "hardened") {
+    results.pythonList = pythonListMatches(app);
+    say("python list", { matches: results.pythonList });
+  }
   return results;
 }
 
@@ -407,6 +428,9 @@ function makeImages() {
 // first; returns the .app inside it
 async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: string, out: string) {
   fs.rmSync(out, { recursive: true, force: true });
+  fs.rmSync(SETUP_STAGE, { recursive: true, force: true });
+  fs.mkdirSync(SETUP_STAGE, { recursive: true });
+  for (const name of SETUP_FILES) fs.copyFileSync(path.join(PROJECT, "src", "setup", name), path.join(SETUP_STAGE, name));
   const [appDir] = await packager({
     dir: PROJECT,
     name: kind.name,
@@ -422,7 +446,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // extra privileges fused off (E1), file:// pages are read by chromium's own file
     // loader, which cannot look inside app.asar
     extraResource: [path.join(SHARED, "board_guard.py"), path.join(SHARED, "probes", "usable.js"), bakedFile,
-                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, ptyStage, ...TRAY],
+                    ...PAGES.map(([dir, name]) => path.join(PROJECT, "src", dir, name)), TERMINAL, SETUP_STAGE, ptyStage, ...TRAY],
     extendInfo: path.join(PROJECT, "scripts", "Info.extra.plist"),
     asar: true,
     prune: true,
@@ -433,7 +457,8 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // the typescript that src/ is erased from, which the app never runs. .npmrc is
     // npm's setting for this folder, which the app never reads either
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
-             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/],
+             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/,
+             /^\/src\/setup\/(setup\.(html|css|js)|mark\.png)$/],
     download: electronDownload(),
     out,
   });
@@ -590,8 +615,8 @@ async function buildOwner(argv: string[]) {
   // the test build's fingerprints stay: the owner copy is built from the same files
   const fromTest = JSON.parse(fs.readFileSync(path.join(TEST_APP, "Contents", "Resources", "facilitator-app.json"), "utf8"));
   const baked = bakedFor(OWNER, fromTest, options.checkout);
-  // the owner's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
-  // owner's own answer (root Q6), never from this session's environment
+  // the person's CLAUDE_CONFIG_DIR or CODEX_HOME would go into baked.env only from the
+  // person's own answer (root Q6), never from this session's environment
   fs.writeFileSync(path.join(OWNER_APP, "Contents", "Resources", "facilitator-app.json"), JSON.stringify(baked) + "\n");
   await flipFuses(OWNER_APP, fuseConfig(OWNER.inspect));
   await sign(OWNER_APP, OWNER);
@@ -651,6 +676,10 @@ async function buildUno(argv: string[]) {
     const copied = run("/usr/bin/ditto", [source, path.join(resources, name)]);
     if (copied.status !== 0) throw new Error(`ditto could not copy ${name} into the app: ${copied.out}`);
   }
+  // the Python's list, by which the app copies the Python out beside the board folder
+  // (board-folder.js), as a release's; the signature over the whole bundle seals it
+  const listed = writePythonList(packaged);
+  say("python list", { files: Object.keys(listed.files).length, links: Object.keys(listed.links).length });
   await flipFuses(packaged, fuseConfig(UNO.inspect));
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });

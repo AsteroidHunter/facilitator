@@ -30,7 +30,7 @@ interface PhoneDrawerHost {
   cardPictureStill: (win: Window) => boolean;
   cardPictureTurn: (going: Animation | null | undefined) => number;
   imeKey: (e: KeyboardEvent) => boolean;
-  cardShortcut: (event: KeyboardEvent, scope?: string) => { action: "diagnostic" | "navigate" | "plainNavigate" | "drawerWalk" | "cardsDrawer" | "boxDrawer" | "history" | "place" | "magicJump" | "create" | "tab" | "home" | "escape" | "enter" | "unfold" | "advance" | "random" | "sectionChord" | "sectionKey" | "drawerSection" | "bubble" | "responseScroll"; value: string | number | true; } | null;
+  cardShortcut: (event: KeyboardEvent, scope?: string) => { action: "diagnostic" | "navigate" | "plainNavigate" | "drawerWalk" | "cardsDrawer" | "boxDrawer" | "history" | "place" | "magicJump" | "create" | "tab" | "home" | "cardTrail" | "escape" | "enter" | "unfold" | "advance" | "random" | "sectionChord" | "sectionKey" | "drawerSection" | "bubble" | "responseScroll"; value: string | number | true; } | null;
   poll: () => Promise<void | null>;
   listMoving: () => boolean;
   showMenu: (panel: HTMLElement, release?: boolean | undefined) => void;

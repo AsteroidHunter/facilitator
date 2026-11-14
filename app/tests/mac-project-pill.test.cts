@@ -107,10 +107,10 @@ function fixture(over: MacProjectPillOptions = {}) {
   const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 30 * day, agentTs: 0, ...extra });
   const state: MacProjectPillState = over.state || {
     boxes: [
-      card("f1", "facilitator", { ts: now - 60 }),
+      card("f1", "facilitator", { ts: now - 60, pending: 1 }),                       // the reader's message, a minute
       card("m1", "moonbase", { replies: 2, agentTs: now - 2 * day }),                 // unread, 2 days
       card("a1", "alder-workshop", { replies: 1, agentTs: now - 10 * day }),         // unread, 10 days
-      card("w1", "wayside", { ts: now - 3 * day }),                                   // read, 3 days
+      card("w1", "wayside", { ts: now - 3 * day, pending: 1 }),                       // the reader's message, 3 days
       card("k1", "marlow", { replies: 3, agentTs: now - 3600 }),                      // unread, an hour
     ],
     projects: [], tabs: { order: ["facilitator", "moonbase", "alder-workshop", "wayside", "marlow"], closed: [] },
@@ -187,20 +187,23 @@ function fixture(over: MacProjectPillOptions = {}) {
   } satisfies MacProjectPillFixtureCalls;
 }
 
-test("the pill names the open project, and its list holds every open project in the board's order, the open one checked", () => {
+test("the pill names the open project, and its list holds every open project, the open one first and checked and the rest by newest message", () => {
   const f = fixture();
   assert.equal(f.pill(), "marlow");
   assert.equal(f.ids.projpill.hidden, false); assert.equal(f.ids.projpill.disabled, false);
-  assert.deepEqual(f.names(), ["facilitator", "moonbase", "alder-workshop", "wayside", "marlow"]);
+  // marlow in the pill, then facilitator (a minute), moonbase (2 days), wayside (3 days), alder-workshop (10 days)
+  assert.deepEqual(f.names(), ["marlow", "facilitator", "moonbase", "wayside", "alder-workshop"]);
   assert.deepEqual(f.checked(), ["marlow"]);
+  // the board's saved order sets nothing
+  assert.deepEqual(f.state.tabs.order, ["facilitator", "moonbase", "alder-workshop", "wayside", "marlow"]);
   // unread projects are heavier, as their tabs were
-  assert.deepEqual(f.rows().filter(r => r.classes.has("unread")).map(r => r.dataset.owner), ["moonbase", "alder-workshop", "marlow"]);
+  assert.deepEqual(f.rows().filter(r => r.classes.has("unread")).map(r => r.dataset.owner), ["marlow", "moonbase", "alder-workshop"]);
   // "Open a new folder" is the list's last row, after the projects
   assert.equal(f.menu.children.at(-1), f.fresh);
   assert.match(html, /<button id="projnew" class="projrow" type="button">[\s\S]*?<span class="pname">Open a new folder<\/span>(<\/span>)?<\/button>/);
   // a closed project is not in the list, the faint names or the keys' order
   f.state.tabs.closed = ["wayside"]; f.context.renderTabs(f.state);
-  assert.deepEqual(f.names(), ["facilitator", "moonbase", "alder-workshop", "marlow"]);
+  assert.deepEqual(f.names(), ["marlow", "facilitator", "moonbase", "alder-workshop"]);
 });
 
 test("while Home is open the pill names the project you came from, with the chevron on, and no row is checked", () => {
@@ -232,7 +235,8 @@ test("on Home a click on the chevron opens the list, as on a project, with no ro
   const f = fixture({ homeOpen: true, activeOwner: "wayside" });
   f.ids.projchev.fire("click"); assert.equal(f.isOpen(), true);
   assert.equal(f.ids.projpill.attributes["aria-expanded"], "true"); assert.equal(f.ids.projchev.attributes["aria-expanded"], "true");
-  assert.deepEqual(f.names(), ["facilitator", "moonbase", "alder-workshop", "wayside", "marlow"]);
+  // the project the pill names on Home stands first
+  assert.deepEqual(f.names(), ["wayside", "facilitator", "marlow", "moonbase", "alder-workshop"]);
   assert.deepEqual(f.checked(), []);
   assert.equal(f.row("wayside")!.attributes["aria-current"], "false");
   assert.equal(f.context.homeOpen, true, "opening the list leaves Home up");
@@ -263,7 +267,6 @@ test("on Home a click on the name opens that project, and the list shuts if it w
     assert.equal(f.context.homeOpen, false, hit); assert.equal(f.context.activeOwner, "wayside");
     assert.equal(f.pill(), "wayside"); assert.deepEqual(f.checked(), ["wayside"]);
     assert.equal(f.isOpen(), false);
-    assert.equal(f.store.get("projleft") ?? null, null, "it is the same project: nothing was left");
     assert.equal(f.ids.projpill.classes.has("athome"), false);
   }
   const g = fixture({ homeOpen: true, activeOwner: "wayside" });
@@ -289,14 +292,14 @@ test("on Home the project you came from is the pill's name, not a faint name; th
     assert.ok(!f.suggestions().includes(ow), ow + " is shown twice on Home");
     assert.ok(f.suggestions().length <= 4);
   }
-  // the project left before still leads, on Home as off it
-  const g = fixture({ activeOwner: "wayside", store: { projleft: "facilitator" } });
-  assert.equal(g.suggestions()[0], "facilitator");
-  g.context.setHome(true); assert.equal(g.suggestions()[0], "facilitator"); assert.equal(g.pill(), "wayside");
-  // a faint name on Home leaves it for that project, and the project came from is the one left
+  // the names follow the pill's list on Home as off it
+  const g = fixture({ activeOwner: "wayside" });
+  assert.deepEqual(g.suggestions(), ["facilitator", "marlow", "moonbase", "alder-workshop"]);
+  g.context.setHome(true); assert.deepEqual(g.suggestions(), ["facilitator", "marlow", "moonbase", "alder-workshop"]); assert.equal(g.pill(), "wayside");
+  // a faint name on Home leaves it for that project, and the project came from takes its place by its newest message
   g.ids.tabbar.children[0].fire("click");
-  assert.equal(g.context.homeOpen, false); assert.equal(g.pill(), "facilitator"); assert.equal(g.store.get("projleft"), "wayside");
-  assert.equal(g.suggestions()[0], "wayside");
+  assert.equal(g.context.homeOpen, false); assert.equal(g.pill(), "facilitator");
+  assert.deepEqual(g.suggestions(), ["marlow", "moonbase", "wayside", "alder-workshop"]);
 });
 
 test("leaving Home by the name, a faint name, a list row or Command + 1 to 9 takes the chevron away and names the project", () => {
@@ -306,18 +309,18 @@ test("leaving Home by the name, a faint name, a list row or Command + 1 to 9 tak
   // the name
   let f = home(); f.ids.projname.fire("click"); gone(f); assert.equal(f.pill(), "wayside");
   // a faint name
-  f = home(); f.ids.tabbar.children[0].fire("click"); gone(f); assert.equal(f.pill(), "marlow"); assert.deepEqual(f.checked(), ["marlow"]);
+  f = home(); f.ids.tabbar.children[0].fire("click"); gone(f); assert.equal(f.pill(), "facilitator"); assert.deepEqual(f.checked(), ["facilitator"]);
   // a row of the list
   f = home(); f.ids.projchev.fire("click"); f.row("moonbase")!.fire("click");
   gone(f); assert.equal(f.pill(), "moonbase"); assert.equal(f.isOpen(), false);
   // the row of the project Home came from
   f = home(); f.ids.projchev.fire("click"); f.row("wayside")!.fire("click"); gone(f); assert.equal(f.pill(), "wayside");
-  // Command + 1 to 9: the tab key's handler is setTab on the list's order
-  f = home(); f.context.setTab(f.context.rowsOf(f.state)[1]); gone(f); assert.equal(f.pill(), "moonbase");
+  // Command + 1 to 9: the tab key's handler is setTab on the list's order, here Command + 3
+  f = home(); f.context.setTab(f.context.rowsOf(f.state)[2]); gone(f); assert.equal(f.pill(), "marlow");
   // and the pill takes its bold again when that project holds a reply not yet read
   assert.equal(f.ids.projpill.classes.has("unread"), true);
   // arriving at Home brings it back
-  f.context.setHome(true); assert.equal(f.ids.projpill.classes.has("athome"), true); assert.equal(f.pill(), "moonbase");
+  f.context.setHome(true); assert.equal(f.ids.projpill.classes.has("athome"), true); assert.equal(f.pill(), "marlow");
 });
 
 test("the chevron is a small down arrow inside the pill after the name, faded in on Home and out off it, with a hit area of its own", () => {
@@ -377,79 +380,85 @@ test("a project's own window shows its name on a pill that opens nothing, and no
   assert.deepEqual(f.suggestions(), []); f.open(); assert.equal(f.isOpen(), false);
 });
 
-test("the faint names: one order, unread first, then by most recent activity; the project just left moves to the front; at most 4", () => {
-  const f = fixture(), s = (left: string | null, active = "marlow") => [...f.context.suggestedProjects(f.state, active, left)];
-  // the order: marlow (unread, an hour), moonbase (unread, 2 days), alder-workshop (unread, 10 days),
-  // then facilitator (a minute) and wayside (3 days), which hold nothing unread
-  assert.deepEqual(s(null), ["moonbase", "alder-workshop", "facilitator", "wayside"]);
-  assert.deepEqual(f.suggestions(), ["moonbase", "alder-workshop", "facilitator", "wayside"]);
-  // the project just left moves to the front, whatever it holds, and the rest keep their order
-  assert.deepEqual(s("wayside"), ["wayside", "moonbase", "alder-workshop", "facilitator"]);
-  assert.deepEqual(s("facilitator"), ["facilitator", "moonbase", "alder-workshop", "wayside"]);
-  assert.deepEqual(s("moonbase"), ["moonbase", "alder-workshop", "facilitator", "wayside"]);
+test("the faint names are the pill's list after the project the pill names, in its order, at most 4", () => {
+  const f = fixture();
+  // facilitator (a minute), moonbase (2 days), wayside (3 days), alder-workshop (10 days): unread or
+  // not, and whichever project was left last, makes no difference
+  assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
+  assert.deepEqual(f.suggestions(), f.names().slice(1));
+  assert.deepEqual([...f.context.suggestedProjects(f.state, "marlow")], f.suggestions());
   // never the open project, and never a closed one
-  assert.deepEqual(s("marlow", "moonbase"), ["marlow", "alder-workshop", "facilitator", "wayside"]);
-  f.state.tabs.closed = ["moonbase"];
-  assert.deepEqual(s(null), ["alder-workshop", "facilitator", "wayside"]);
-  assert.deepEqual(s("moonbase"), ["alder-workshop", "facilitator", "wayside"], "a closed project led, because it was just left");
+  f.context.setTab("moonbase");
+  assert.deepEqual(f.suggestions(), ["facilitator", "marlow", "wayside", "alder-workshop"]);
+  f.state.tabs.closed = ["wayside"]; f.context.renderTabs(f.state);
+  assert.deepEqual(f.suggestions(), ["facilitator", "marlow", "alder-workshop"]);
   f.state.tabs.closed = [];
-  // never more than 4, the newest unread first
+  // never more than 4, the newest first
   const now = Date.now() / 1000;
   for (const [i, ow] of ["p1", "p2", "p3", "p4", "p5"].entries())
     f.state.boxes.push({ id: ow + "c", owner: ow, ball: "you", replies: 1, agentTs: now - 100 * (i + 1), ts: 0 });
-  assert.deepEqual(s("wayside"), ["wayside", "p1", "p2", "p3"]);
-  assert.deepEqual(s(null), ["p1", "p2", "p3", "p4"]);
+  f.context.renderTabs(f.state);
+  assert.deepEqual(f.suggestions(), ["facilitator", "p1", "p2", "p3"]);
 });
 
-test("unread outranks recent activity, how many unread does not count, and a project never active comes last if there is room", () => {
+test("the order counts the reader's messages and the agents' replies alike, unread or not; a card made and never written on counts nothing", () => {
   const now = Date.now() / 1000, day = 86400;
   const c = (id: string, owner: string, replies: number, at: number) => ({ id, owner, ball: "you", replies, agentTs: at, ts: 0 });
-  const state = { projects: [], tabs: { order: ["a", "b", "c", "d", "e"], closed: [] }, boxes: [
+  const state: MacProjectPillState = { projects: [], tabs: { order: ["e", "d", "c", "b", "a"], closed: [] }, boxes: [
     c("a1", "a", 0, now - day), c("b1", "b", 1, now - 20 * day), c("b2", "b", 1, now - 21 * day),
     c("c1", "c", 1, now - 9 * day), c("d1", "d", 0, now - 2 * day), c("e1", "e", 0, 0) ] };
   const f = fixture({ state, activeOwner: "a" });
-  // c and b hold unread replies, c the more recent though b holds two; then d; e was never active
-  assert.deepEqual([...f.context.suggestedProjects(state, "a", null)], ["c", "b", "d", "e"]);
-  assert.deepEqual([...f.context.suggestedProjects(state, "a", "e")], ["e", "c", "b", "d"]);
-  // reading c's reply moves it among the read ones, by its activity
-  f.get("seenReplies.c1 = 1");
-  assert.deepEqual([...f.context.suggestedProjects(state, "a", null)], ["b", "d", "c", "e"]);
+  // d's reply 2 days ago, c's 9 days ago (unread), b's newest 20 days ago (two unread); e was never written on
+  assert.deepEqual(f.names(), ["a", "d", "c", "b", "e"]);
+  assert.deepEqual(f.suggestions(), ["d", "c", "b", "e"]);
+  // reading c's reply moves nothing
+  f.get("seenReplies.c1 = 1"); f.context.renderTabs(state);
+  assert.deepEqual(f.suggestions(), ["d", "c", "b", "e"]);
+  // the reader's own message, still waiting for its answer, counts as a reply does
+  state.boxes.push({ id: "e2", owner: "e", ball: "me", replies: 0, agentTs: 0, ts: now - 60, pending: 1 });
+  f.context.renderTabs(state);
+  assert.deepEqual(f.names(), ["a", "e", "d", "c", "b"]);
+  // so does one an agent answered: the card's time is its newest message, the reader's or the agent's
+  state.boxes.push({ id: "b3", owner: "b", ball: "me", replies: 1, agentTs: now - 30 * day, ts: now - 30, pending: 1 });
+  f.context.renderTabs(state);
+  assert.deepEqual(f.names(), ["a", "b", "e", "d", "c"]);
+  // a card only made just now, with no message on it, moves nothing
+  state.boxes.push({ id: "c2", owner: "c", ball: "me", replies: 0, agentTs: 0, ts: now, pending: 0 });
+  f.context.renderTabs(state);
+  assert.deepEqual(f.names(), ["a", "b", "e", "d", "c"]);
+  // the list, home's list and the faint names stay one order
+  assert.deepEqual(f.homeNames(), f.names()); assert.deepEqual(f.suggestions(), f.names().slice(1));
 });
 
-test("a click on a faint name switches to it: it moves into the pill and the project left appears first beside it", () => {
+test("a click on a faint name switches to it: it moves into the pill and the project left takes its place by its newest message", () => {
   const f = fixture();
-  assert.deepEqual(f.suggestions(), ["moonbase", "alder-workshop", "facilitator", "wayside"]);
-  f.ids.tabbar.children[0].fire("click");
+  assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
+  f.ids.tabbar.children[1].fire("click");
   assert.equal(f.context.activeOwner, "moonbase"); assert.equal(f.pill(), "moonbase");
-  assert.equal(f.suggestions()[0], "marlow"); assert.equal(f.store.get("projleft"), "marlow");
+  assert.deepEqual(f.suggestions(), ["facilitator", "marlow", "wayside", "alder-workshop"]);
   assert.deepEqual(f.checked(), ["moonbase"]);
+  assert.deepEqual(f.names(), ["moonbase", "facilitator", "marlow", "wayside", "alder-workshop"]);
   // and back again
-  f.ids.tabbar.children[0].fire("click");
-  assert.equal(f.pill(), "marlow"); assert.equal(f.suggestions()[0], "moonbase");
+  f.ids.tabbar.children[1].fire("click");
+  assert.equal(f.pill(), "marlow"); assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
 });
 
-test("moving between two projects swaps only the open one and the one just left; the other names stay the same", () => {
+test("switching projects moves only the two projects involved; every other row and faint name keeps its place by its newest message", () => {
   const f = fixture();
-  // from marlow to facilitator, the third name, and back, twice
-  f.ids.tabbar.children[2].fire("click");
-  assert.equal(f.pill(), "facilitator");
-  assert.deepEqual(f.suggestions(), ["marlow", "moonbase", "alder-workshop", "wayside"]);
-  f.ids.tabbar.children[0].fire("click");
-  assert.equal(f.pill(), "marlow");
-  assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "alder-workshop", "wayside"]);
-  f.ids.tabbar.children[0].fire("click");
-  assert.deepEqual(f.suggestions(), ["marlow", "moonbase", "alder-workshop", "wayside"]);
-  // and for every pair of projects, with more of them than the bar shows
   const now = Date.now() / 1000;
   for (const [i, ow] of ["p1", "p2", "p3"].entries())
-    f.state.boxes.push({ id: ow + "c", owner: ow, ball: "you", replies: 0, ts: now - 7200 * (i + 1), agentTs: 0 });
-  f.state.tabs.order.push("p1", "p2", "p3");
-  const all = f.state.tabs.order, s = (active: string, left: string) => [...f.context.suggestedProjects(f.state, active, left)];
+    f.state.boxes.push({ id: ow + "c", owner: ow, ball: "me", replies: 0, ts: now - 7200 * (i + 1), agentTs: 0, pending: 1 });
+  for (const ow of ["p1", "p2", "p3"]) f.context.validActiveOwnerIds.add(ow);
+  f.context.renderTabs(f.state);
+  const all = f.names();
   for (const a of all) for (const b of all) {
     if (a === b) continue;
-    const onA = s(a, b), onB = s(b, a);
-    assert.equal(onA[0], b); assert.equal(onB[0], a);
-    assert.deepEqual(onA.slice(1), onB.slice(1), a + " and " + b);
+    f.context.setTab(a); const onA = f.names(), namesA = f.suggestions();
+    f.context.setTab(b); const onB = f.names(), namesB = f.suggestions();
+    assert.equal(onA[0], a); assert.equal(onB[0], b);
+    const others: (list: string[]) => string[] = list => list.filter(ow => ow !== a && ow !== b);
+    assert.deepEqual(others(onA), others(onB), a + " and " + b);
+    assert.deepEqual(namesA, onA.slice(1, 5)); assert.deepEqual(namesB, onB.slice(1, 5));
   }
 });
 
@@ -467,10 +476,11 @@ test("the pill opens the list under itself and shuts it; Escape, a press outside
   f.doc("pointerdown", { target: f.ids.chimebtn }); assert.equal(f.isOpen(), false);
   f.open(); f.row("wayside")!.fire("click");
   assert.equal(f.isOpen(), false); assert.equal(f.context.activeOwner, "wayside");
-  // opened by a key, the open project's row takes the focus; the arrows walk the rows
-  f.ids.projpill.fire("click", { detail: 0 }); assert.equal(dom.active, f.row("wayside"));
-  f.win("keydown", { key: "ArrowDown" }); assert.equal(dom.active, f.row("marlow"));
-  f.win("keydown", { key: "ArrowDown" }); assert.equal(dom.active, f.fresh);
+  // opened by a key, the open project's row takes the focus, first in the list now; the arrows walk the rows
+  f.ids.projpill.fire("click", { detail: 0 }); assert.equal(dom.active, f.row("wayside")); assert.equal(f.rows()[0], f.row("wayside"));
+  f.win("keydown", { key: "ArrowDown" }); assert.equal(dom.active, f.row("facilitator"));
+  f.win("keydown", { key: "ArrowUp" }); assert.equal(dom.active, f.row("wayside"));
+  f.win("keydown", { key: "ArrowUp" }); assert.equal(dom.active, f.fresh);
 });
 
 test("the open project's own row lets go of the selected card, as a click on its tab did", () => {
@@ -497,39 +507,41 @@ test("resting on a row fades in its cross alone; the cross closes only that proj
   cross.fire("click");
   assert.deepEqual(f.writes.at(-1)!.closed, ["wayside"]); assert.equal(f.context.activeOwner, "marlow", "the cross switched project");
   assert.equal(f.isOpen(), true); assert.equal(f.row("wayside"), undefined);
-  // closing the open project steps to the one after it, or before it at the end
+  // closing the open project, first in the list, steps to the one after it, the newest of the rest
   f.row("marlow")!.querySelector(".projx")!.fire("click");
-  assert.equal(f.context.activeOwner, "alder-workshop");
+  assert.equal(f.context.activeOwner, "facilitator");
   // the last project stays open, its cross pale
-  f.context.closeTab("facilitator"); f.context.closeTab("moonbase");
+  f.context.closeTab("facilitator"); assert.equal(f.context.activeOwner, "moonbase");
+  f.context.closeTab("moonbase");
   const last = f.row("alder-workshop")!.querySelector(".projx")!;
   assert.equal(last.classes.has("off"), true); assert.equal(last.dataset.tip, "Stays Open");
   const before = f.writes.length; last.fire("click"); assert.equal(f.writes.length, before);
 });
 
-test("a row held and dragged reorders the projects, and the release is not a choice", () => {
+test("a row held and dragged along the list lifts where it stands and reorders nothing, and the release is not a choice", () => {
   const f = fixture();
   f.open();
   const held = f.row("facilitator")!;
-  held.fire("mousedown", { clientX: 100, clientY: 60 });
-  f.win("mousemove", { clientX: 100, clientY: 63 }); assert.equal(held.classes.has("lifted"), false, "under 5px is still a click");
-  f.win("mousemove", { clientX: 100, clientY: 130 });
-  assert.equal(held.classes.has("lifted"), true); assert.equal(held.style.transform, "translateY(70px)");
-  assert.equal(f.row("moonbase")!.style.transform, "translateY(-32px)");
-  f.win("mouseup", { clientX: 100, clientY: 130 }); held.fire("click");
-  assert.deepEqual(f.writes.at(-1)!.order, ["moonbase", "alder-workshop", "facilitator", "wayside", "marlow"]);
+  held.fire("mousedown", { clientX: 100, clientY: 90 });
+  f.win("mousemove", { clientX: 100, clientY: 93 }); assert.equal(held.classes.has("lifted"), false, "under 5px is still a click");
+  f.win("mousemove", { clientX: 100, clientY: 160 });
+  assert.equal(held.classes.has("lifted"), true);
+  assert.equal(f.rows().some(r => r.style.transform), false, "a row moved along the list");
+  assert.equal(f.menu.classes.has("carrying"), false);
+  // the click that follows the release comes before the page's next timer, as in a browser
+  const later: (() => void)[] = []; f.context.setTimeout = (fn: () => void) => { later.push(fn); return 0; };
+  f.win("mouseup", { clientX: 100, clientY: 160 }); held.fire("click");
+  for (const fn of later.splice(0)) fn();
+  assert.equal(held.classes.has("lifted"), false);
+  assert.equal(f.writes.length, 0, "a carry wrote an order");
   assert.equal(f.context.activeOwner, "marlow", "the release chose the carried project");
-  assert.deepEqual(f.names(), ["moonbase", "alder-workshop", "facilitator", "wayside", "marlow"]);
+  assert.deepEqual(f.names(), ["marlow", "facilitator", "moonbase", "wayside", "alder-workshop"]);
   // Command + 1 to 9 follow the list's order
   assert.deepEqual([...f.context.rowsOf(f.state)], f.names());
-  // let go where it began: nothing is written
-  f.place(); const before = f.writes.length;
-  f.row("wayside")!.fire("mousedown", { clientX: 100, clientY: 160 });
-  f.win("mousemove", { clientX: 100, clientY: 170 }); f.win("mouseup", { clientX: 100, clientY: 170 });
-  assert.equal(f.writes.length, before);
+  assert.doesNotMatch(html, /function moveRow\(|translateY\(" \+ dy/, "the reorder is still in the page");
 });
 
-test("a row dragged out of the list opens its project in a window of its own; back inside it reorders again", () => {
+test("a row dragged out of the list opens its project in a window of its own; back inside it goes back to its place", () => {
   const f = fixture();
   f.open();
   const held = f.row("wayside")!;
@@ -562,13 +574,14 @@ test("\"Open a new folder\" opens the board's folder picker and lands on the new
   assert.equal(f.fetches[0].body, "/Users/me/garden");
   assert.doesNotMatch(html, /\/pickdir/);
   assert.equal(f.context.activeOwner, "garden"); assert.equal(f.store.get("activeproj"), "garden");
-  assert.equal(f.context.homeOpen, false); assert.equal(f.store.get("projleft"), "marlow");
+  assert.equal(f.context.homeOpen, false);
 });
 
 // ---- the home page's list: the pill's list's rows in a glass box -------------
-test("home's list holds the pill list's projects in its order and numbers, and a carry on either list moves both", () => {
+test("home's list holds the pill list's projects in its order and numbers, a carry reorders neither, and a new message reorders both", () => {
   const f = fixture({ homeOpen: true });
   assert.deepEqual(f.homeNames(), f.names());
+  assert.deepEqual(f.homeNames(), ["marlow", "facilitator", "moonbase", "wayside", "alder-workshop"]);
   assert.deepEqual(f.homeNumbers(), ["1", "2", "3", "4", "5"]);
   assert.equal(f.homeBox.style["--pnum"], "1ch", "the number column is as wide as the longest number");
   // a number, a name and the cross: no path, no box
@@ -580,26 +593,26 @@ test("home's list holds the pill list's projects in its order and numbers, and a
   const unread: (rows: MacProjectPillElement[]) => string[] = rows => rows.filter(x => x.classes.has("unread")).map(x => x.dataset.owner);
   assert.deepEqual(unread(f.homeRows.children), unread(f.rows()));
   assert.ok(unread(f.homeRows.children).length > 0);
-  // held on home and carried two rows down, as the pill's list carries
+  // held on home and carried two rows down: it lifts where it stands and nothing moves
   const held = f.homeRow("facilitator")!;
-  held.fire("mousedown", { clientX: 1100, clientY: 220 });
-  f.win("mousemove", { clientX: 1100, clientY: 223 }); assert.equal(held.classes.has("lifted"), false, "under 5px is still a click");
-  f.win("mousemove", { clientX: 1100, clientY: 305 });
-  assert.equal(held.classes.has("lifted"), true); assert.equal(f.homeGlass.classes.has("carrying"), true);
-  assert.equal(f.homeRow("moonbase")!.style.transform, "translateY(-40px)");
-  f.win("mouseup", { clientX: 1100, clientY: 305 }); held.fire("click");
-  assert.deepEqual(f.writes.at(-1)!.order, ["moonbase", "alder-workshop", "facilitator", "wayside", "marlow"]);
+  held.fire("mousedown", { clientX: 1100, clientY: 260 });
+  f.win("mousemove", { clientX: 1100, clientY: 263 }); assert.equal(held.classes.has("lifted"), false, "under 5px is still a click");
+  f.win("mousemove", { clientX: 1100, clientY: 345 });
+  assert.equal(held.classes.has("lifted"), true); assert.equal(f.homeGlass.classes.has("carrying"), false);
+  assert.equal(f.homeRows.children.some(x => x.style.transform), false, "a row moved along the list");
+  // the click that follows the release comes before the page's next timer, as in a browser
+  const later: (() => void)[] = []; f.context.setTimeout = (fn: () => void) => { later.push(fn); return 0; };
+  f.win("mouseup", { clientX: 1100, clientY: 345 }); held.fire("click");
+  for (const fn of later.splice(0)) fn();
+  assert.equal(f.writes.length, 0, "a carry wrote an order");
   assert.equal(f.context.homeOpen, true, "the release is not a choice");
-  assert.equal(f.homeGlass.classes.has("carrying"), false);
-  assert.deepEqual(f.homeNames(), ["moonbase", "alder-workshop", "facilitator", "wayside", "marlow"]);
+  assert.deepEqual(f.homeNames(), ["marlow", "facilitator", "moonbase", "wayside", "alder-workshop"]);
+  // a message that lands moves its project in both lists, renumbered, the pill's project still first
+  f.state.boxes.push({ id: "a2", owner: "alder-workshop", ball: "me", replies: 0, agentTs: 0, ts: Date.now() / 1000, pending: 1 });
+  f.context.renderTabs(f.state);
+  assert.deepEqual(f.homeNames(), ["marlow", "alder-workshop", "facilitator", "moonbase", "wayside"]);
   assert.deepEqual(f.names(), f.homeNames(), "the pill's list follows");
   assert.deepEqual(f.homeNumbers(), ["1", "2", "3", "4", "5"], "renumbered");
-  // and carried in the pill's list, home follows
-  f.place();
-  f.row("marlow")!.fire("mousedown", { clientX: 100, clientY: 195 });
-  f.win("mousemove", { clientX: 100, clientY: 60 }); f.win("mouseup", { clientX: 100, clientY: 60 });
-  assert.deepEqual(f.names(), ["marlow", "moonbase", "alder-workshop", "facilitator", "wayside"]);
-  assert.deepEqual(f.homeNames(), f.names());
 });
 
 test("the cross on a home row closes that project in both lists, and a project that arrives joins both", () => {
@@ -627,18 +640,18 @@ test("the cross on a home row closes that project in both lists, and a project t
 // the project beside it, a board nobody chose, and a blank one when that
 // project had no cards. home stays up and the pill names the project stepped onto
 test("the cross on home closes the project the pill names and home stays up, naming the project stepped onto", () => {
-  const f = fixture({ homeOpen: true });   // marlow is open, the last in the list
+  const f = fixture({ homeOpen: true });   // marlow is open, the first in the list
   f.homeRow("marlow")!.querySelector(".projx")!.fire("click");
   assert.deepEqual(f.writes.at(-1)!.closed, ["marlow"]);
   assert.equal(f.context.homeOpen, true, "closing the open project from home left home");
-  assert.equal(f.context.activeOwner, "wayside", "the one before it, as it was the last");
-  assert.equal(f.pill(), "wayside");
-  assert.deepEqual(f.homeNames(), ["facilitator", "moonbase", "alder-workshop", "wayside"]);
-  // from the middle of the list it is the one after it
-  const g = fixture({ homeOpen: true, activeOwner: "moonbase" });
-  g.homeRow("moonbase")!.querySelector(".projx")!.fire("click");
+  assert.equal(f.context.activeOwner, "facilitator", "the one after it, the newest of the rest");
+  assert.equal(f.pill(), "facilitator");
+  assert.deepEqual(f.homeNames(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
+  // from any project it is the newest of the rest
+  const g = fixture({ homeOpen: true, activeOwner: "alder-workshop" });
+  g.homeRow("alder-workshop")!.querySelector(".projx")!.fire("click");
   assert.equal(g.context.homeOpen, true);
-  assert.equal(g.context.activeOwner, "alder-workshop");
+  assert.equal(g.context.activeOwner, "facilitator");
   // closed in another window while home is up: the first project left, and home stays
   const w = fixture({ homeOpen: true });
   w.state.tabs.closed = ["marlow"]; w.context.renderTabs(w.state);
@@ -1015,14 +1028,13 @@ test("each row has its number in the monospace face and a greyer ink, as tall as
   assert.equal(decl(rule(sheet, "#projmenu .projrow"), "color"), "var(--ink)");
   // "Open a new folder" carries the monospace plus in that column
   assert.match(html, /<button id="projnew" class="projrow" type="button"><span class="pline"><span class="pnum" aria-hidden="true">\+<\/span><span class="pname">Open a new folder<\/span><\/span><\/button>/);
-  // a reorder renumbers: the numbers follow the list, as Command + 1 to 9 do
-  f.open(); const held = f.row("facilitator")!;
-  held.fire("mousedown", { clientX: 100, clientY: 60 });
-  f.win("mousemove", { clientX: 100, clientY: 130 }); f.win("mouseup", { clientX: 100, clientY: 130 });
-  assert.deepEqual(f.rows().map(r => [numOf(r)!.textContent, r.dataset.owner]),
-    [["1", "moonbase"], ["2", "alder-workshop"], ["3", "facilitator"], ["4", "wayside"], ["5", "marlow"]]);
-  // ten projects make the column two digits wide
+  // a new message renumbers: the numbers follow the list, as Command + 1 to 9 do
   const now = Date.now() / 1000;
+  f.state.boxes.push({ id: "w2", owner: "wayside", ball: "you", replies: 1, agentTs: now, ts: now });
+  f.context.renderTabs(f.state);
+  assert.deepEqual(f.rows().map(r => [numOf(r)!.textContent, r.dataset.owner]),
+    [["1", "marlow"], ["2", "wayside"], ["3", "facilitator"], ["4", "moonbase"], ["5", "alder-workshop"]]);
+  // ten projects make the column two digits wide
   for (let i = 0; i < 6; i++) { f.state.boxes.push({ id: "x" + i, owner: "extra" + i, ball: "you", replies: 0, ts: now, agentTs: 0 }); }
   f.context.renderTabs(f.state);
   assert.equal(f.rows().length, 11); assert.equal(numOf(f.rows()[10])!.textContent, "11"); assert.equal(f.menu.style["--pnum"], "2ch");
@@ -1042,7 +1054,7 @@ test("unread names are Plex's 600 and the rest its 400, in the pill, the faint n
   const f = fixture();
   assert.equal(f.ids.projpill.classes.has("unread"), true, "marlow holds an unread reply");
   assert.equal(f.ids.projname.dataset.label, "marlow");
-  f.ids.tabbar.children[0].fire("click");   // to moonbase, which is unread too
+  f.ids.tabbar.children[1].fire("click");   // to moonbase, which is unread too
   assert.equal(f.ids.projpill.classes.has("unread"), true);
   f.context.setTab("facilitator"); f.context.renderTabs(f.state);
   assert.equal(f.ids.projpill.classes.has("unread"), false, "facilitator has nothing unread");
@@ -1070,8 +1082,8 @@ test("the magnifier, the speaker, the bug and the squid stand the house's gap to
 
 // ---- the onboarding's sample project ---------------------------------------------
 // a board holding the sample project the onboarding made (sample on its record):
-// it has an unread reply, a folder and a place in the board's saved order, and
-// still no list names it
+// it has an unread reply, a folder, the newest message and a place in the board's
+// saved order, and still no list names it
 function sampleBoard({ mark = true, others = ["orchard", "quarry", "rookery"] } = {}) {
   const now = Date.now() / 1000;
   const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 60, agentTs: 0, ...extra });
@@ -1099,10 +1111,10 @@ test("the onboarding's sample project is in no list: not the pill's, Home's or t
   const one = fixture({ state: sampleBoard({ others: ["orchard"] }), activeOwner: "orchard" });
   assert.deepEqual(one.names(), ["orchard"]);
   assert.equal(one.row("orchard")!.querySelector(".projx")!.dataset.tip, "Stays Open");
-  // the same board without the mark lists it as any project, first in the saved order
+  // the same board without the mark lists it as any project, by its newest message
   const plain = fixture({ state: sampleBoard({ mark: false }), activeOwner: "orchard" });
-  assert.deepEqual(plain.names(), ["facilitator-sample", "orchard", "quarry", "rookery"]);
-  assert.deepEqual(plain.homeNames(), ["facilitator-sample", "orchard", "quarry", "rookery"]);
+  assert.deepEqual(plain.names(), ["orchard", "facilitator-sample", "quarry", "rookery"]);
+  assert.deepEqual(plain.homeNames(), ["orchard", "facilitator-sample", "quarry", "rookery"]);
   assert.equal(plain.suggestions()[0], "facilitator-sample");
 });
 

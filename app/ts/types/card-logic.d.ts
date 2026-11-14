@@ -87,6 +87,9 @@ interface AnsweredPanel extends HTMLDivElement {
   // the refs its messages were drawn with, and the titles they named then (syncAnswered)
   answRefs?: string;
   answSpan?: { from: number; to: number; band: number | null } | null;
+  // a cut back is on its way or landing (openAnswered), which the band coming down
+  // with a sent bubble reads (sentKeepScroll)
+  answCut?: boolean;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
   sentMsgs?: PanelMessage[];
@@ -119,10 +122,15 @@ interface SentItem {
   // card-logic.js's, for a send held under the fail mark (sentFailed, sentCross): the
   // board refused it, the board has been asked about it since, and an ask is on its way
   refused?: boolean;
+  // the board's reason for refusing it (sentTry), which "Report to developer" sends
+  why?: string;
   checked?: boolean;
   asking?: boolean;
   // who sent it, where it was not the reader (sentFrom, pendingBy)
   by?: "agent";
+  // how it came, where its bubble shows it: sent with dictated words in it (sentFrom,
+  // pendingVia, and sentLaunch for a send of this page's)
+  via?: "dictation";
   // the words the board will save for it, where they are not the words typed
   // (sentCurseFree), which its bubble shows
   saved?: string;
@@ -226,6 +234,7 @@ interface CardShortcutValues {
   create: true;
   tab: number;
   home: true;
+  cardTrail: number;
   escape: true;
   enter: true;
   unfold: true;
@@ -825,10 +834,11 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, and the flags as it holds them now
+// what it had, whether it kept a green card in Doing, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
+  green?: boolean;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
@@ -908,6 +918,11 @@ interface PickEntry {
 interface SettingsPickApi {
   show(entries: PickEntry[] | null, value: string | null | undefined): void;
   close(): void;
+}
+// the auto-handoff field's move for its page (handoffField): the board's autohandoff value
+// shown again (none for the default)
+interface HandoffFieldApi {
+  show(value: string | null | undefined): void;
 }
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
@@ -1046,6 +1061,13 @@ interface SetupViewApi {
 interface SentRewordRun {
   land: ((quiet?: boolean | number) => void) | null;
 }
+// the agent's sign coming (open) or going (signMove): its one motion, and the clock that
+// ends it
+interface SignRun {
+  open: boolean;
+  motion: Animation;
+  timer: ReturnType<typeof setTimeout>;
+}
 // what a bubble's change to its saved words starts from (sentRewording): the flight
 // still carrying it, or its box and a copy of it as it stood
 type SentRewordFrom = { flight: SentMotion; rect?: undefined; copy?: undefined } |
@@ -1164,4 +1186,61 @@ interface CardTrail {
 interface HandMadeView {
   shown: () => string[];
   more: (id: string) => boolean;
+}
+
+// "Report to developer" (card-logic.js): what failed, as a place hands it in (step, where;
+// reason, what the person saw; error, the raw error; lines, the last lines of the step's
+// output); what the board answered a report, its properties as they go and, on a send,
+// whether it went; the sheet that shows it, one at a time; and an agent that stopped
+// unexpectedly, as a reading carries it (crashes, _crash_reading in server.py)
+interface ReportFieldsIn {
+  step: string;
+  reason?: string;
+  error?: string;
+  lines?: string | string[];
+}
+interface ReportAnswer {
+  ok: boolean;
+  report?: Record<string, string> | null;
+  error?: string;
+}
+interface ReportSheet {
+  close: () => void;
+  id: string;
+  root: HTMLElement;
+}
+interface CrashNotice {
+  id: number;
+  box: string;
+  owner: string;
+  restartable: boolean;
+  text: string;
+  report: ReportFieldsIn;
+}
+// what a page's cover for the board restarting is made with (restartCover's o): the
+// element it goes in, the tab's key for the mark the page last reloaded for, what holds
+// the page's reload onto new files back, whether another screen of the page's own stands
+// for the restart now, what it does just before, and the reload
+interface RestartCoverOptions {
+  root: HTMLElement;
+  kept: string;
+  typing: () => boolean;
+  held?: () => boolean;
+  back?: () => boolean;
+  leaving?: () => void;
+  reload: () => void;
+}
+// the cover for its page (restartCover): what each reading says handed to it, a reply
+// box listening or done, a reload that waited tried again, and where the reload stands
+interface RestartCoverApi {
+  away(): void;
+  answered(run: string | null | undefined): void;
+  codeSeen(mark: string | null | undefined): void;
+  listens(on: boolean): void;
+  retry(): void;
+  recheck(): void;
+  reloading(): boolean;
+  waiting(): boolean;
+  listening(): boolean;
+  root: HTMLElement;
 }

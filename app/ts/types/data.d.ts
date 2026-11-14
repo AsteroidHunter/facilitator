@@ -17,6 +17,12 @@ interface MessageSender {
   agent?: string;
 }
 
+// how a message came, where its bubble shows it (_dictated): only "dictation" today, for
+// one the reader sent with words speech to text put in the box still in it
+interface MessageVia {
+  via?: "dictation";
+}
+
 // the cards a message or a reply names by [[title]]: each title to the card's id, as the
 // board found them when the words were written, or to "" for a title no card has yet and so
 // is read against the cards as they are now (CardRefs); absent where it named none
@@ -25,7 +31,7 @@ interface MessageRefs {
 }
 
 // one message a completed reply was given (_answered_out)
-interface AnsweredMessage extends MessageSender, MessageRefs {
+interface AnsweredMessage extends MessageSender, MessageVia, MessageRefs {
   text: string;
   ts: number;
 }
@@ -69,11 +75,15 @@ interface BoardBox {
   // the operation id each queued message was sent under, null for one sent without
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, null for any other
+  pendingVia?: ("dictation" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // where a reply that says a failure failed, and the raw error (_reply_report_reading)
+  replyReport?: { step: string; error: string };
   ws: unknown;
   task: unknown;
   worktree: string;
@@ -242,11 +252,23 @@ interface BoardState {
   // the card each lane's agent is writing words on now (_agent_typing_reading); a board
   // from before it sends none
   agentTyping?: Record<string, string>;
+  // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
+  crashes?: CrashNotice[];
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
+  // speech to text in the reply box: the provider whose key the board keeps, on
+  // every reading while one is kept, and absent otherwise
+  speech?: SpeechFlag;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
+  // the mark of the files the board's page is made of (_board_code_mark); a board from
+  // before it sends none
+  code?: string;
+}
+// the reading's speech to text flag (speech)
+interface SpeechFlag {
+  provider: string;
 }
 
 // a lean /state answer built on the reading a page holds (_desk_reading, _phone_delta)
@@ -285,10 +307,14 @@ interface PhoneBox {
   pendingStamps: number[];
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, null for any other
+  pendingVia?: ("dictation" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // where a reply that says a failure failed, and the raw error (_reply_report_reading)
+  replyReport?: { step: string; error: string };
   agentTs: number;
   agent: string;
   seen: number;
@@ -335,10 +361,13 @@ interface PhoneLive {
   remote: RemoteReading;
   agentTyping?: Record<string, string>;
   setup?: SetupReading | null;
+  crashes?: CrashNotice[];
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
-// the board's fields come only when it changed
+// the board's fields come only when it changed. epoch, the board's run, and page,
+// the mark of the phone page's own files, come on every reading from a board that
+// knows them
 interface PhoneState {
   rev: number;
   changed: boolean;
@@ -351,6 +380,7 @@ interface PhoneState {
   pwds?: Record<string, string>;
   projects?: BoardProject[];
   epoch?: string;
+  page?: string;
   delta?: number;
   count?: number;
   gone?: string[];
@@ -358,6 +388,8 @@ interface PhoneState {
   ids?: string[];
   ops?: Record<string, OpStatus>;
   boxes?: PhoneBox[];
+  // speech to text, as the desk's reading carries it (BoardState's speech)
+  speech?: SpeechFlag;
 }
 
 // what an agent holding a card is handed mid-work (_get_fresh)
@@ -370,7 +402,7 @@ interface FreshMessages {
 }
 
 // one row of a card's conversation (_get_thread)
-interface ThreadMessage extends MessageSender, MessageRefs {
+interface ThreadMessage extends MessageSender, MessageVia, MessageRefs {
   kind: "user" | "agent" | "note";
   text: string;
   ts: number;
@@ -488,11 +520,18 @@ interface LimitWindow {
   used: number;
   resets: number | null;
 }
+// the windows of one tool that /limits has: fable, the weekly Fable limit, is only
+// ever Claude's
+interface LimitWindows {
+  five_hour?: LimitWindow;
+  weekly?: LimitWindow;
+  fable?: LimitWindow;
+}
 // /limits (limits.py, answer): each tool that has a window to show, when codex was
 // last read, the clock's own time and whether a renewal is running
 interface LimitsAnswer {
-  claude?: { five_hour?: LimitWindow; weekly?: LimitWindow };
-  codex?: { five_hour?: LimitWindow; weekly?: LimitWindow };
+  claude?: LimitWindows;
+  codex?: LimitWindows;
   fetched: number | null;
   now: number;
   refreshing: boolean;

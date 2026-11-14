@@ -46,8 +46,8 @@ function storage(seed: Record<string, string> = {}): LimitsBoxHeightStorage {
 }
 const FAR = 4102444800;
 const win: (used: number) => LimitsBoxHeightWindow = used => ({ used, resets: FAR });
-// an answer with the first n of the four possible bars
-const WINDOWS: ["claude" | "codex", string][] = [["claude", "five_hour"], ["claude", "weekly"], ["codex", "five_hour"], ["codex", "weekly"]];
+// an answer with the first n of the five possible bars
+const WINDOWS: ["claude" | "codex", string][] = [["claude", "five_hour"], ["claude", "weekly"], ["claude", "fable"], ["codex", "five_hour"], ["codex", "weekly"]];
 function answer(n: number) {
   const out: LimitsBoxHeightAnswer = { fetched: 1000, now: 1000 };
   WINDOWS.slice(0, n).forEach(([tool, span], i) => { (out[tool] ||= {})[span] = win(10 + i); });
@@ -69,12 +69,12 @@ const draw = async (a: object, opts = {}) => {
 
 for (const mac of [true, false]) for (const unit of [1, 0.9, 1.2]) {
   const where = `${mac ? "mouse and trackpad" : "touch"}, unit ${unit}`;
-  test(`the box is exactly the heading, its bars and the timestamp with 1, 2, 3 and 4 bars (${where})`, async () => {
+  test(`the box is exactly the heading, its bars and the timestamp with 1 to 5 bars (${where})`, async () => {
     const rules = declarations(".lm-rows", { mac });
     const rowH = 16, gap = 7 * unit, above = 7 * unit;
     assert.equal(rules["margin-top"], "calc(7 * var(--u, 1px))", "a small gap under the heading");
     const heights = [];
-    for (const n of [1, 2, 3, 4]) {
+    for (const n of [1, 2, 3, 4, 5]) {
       const host = await draw(answer(n));
       assert.equal(barsOf(host), n);
       const rows = n * rowH + (n - 1) * gap;
@@ -85,7 +85,7 @@ for (const mac of [true, false]) for (const unit of [1, 0.9, 1.2]) {
       assert.equal(declarations(".lm-rows", { mac })["align-content"], undefined, "no packing to one end");
     }
     for (const x of heights) assert.ok(Math.abs(x.chrome - heights[0].chrome) < 1e-9, `${where}: same chrome with ${x.n} bars`);
-    for (let i = 1; i < 4; i++) assert.ok(Math.abs(heights[i].h - heights[i - 1].h - (rowH + gap)) < 1e-9,
+    for (let i = 1; i < 5; i++) assert.ok(Math.abs(heights[i].h - heights[i - 1].h - (rowH + gap)) < 1e-9,
       `${where}: each bar adds its row and one gap, nothing else`);
     // heading 18 (+4 above it with a pointer) + 7 gap, border, padding and the 8 + 14 line
     const expectedChrome = (mac ? 10 + 9 + 4 : 16 + 14) * (mac ? 1 : unit) + 18 + above + 1.6 + 8 * unit + 14;
@@ -112,7 +112,7 @@ test("the sheet has no fixed height for the box and no room kept for a fourth ba
 });
 
 test("first paint: the box is made from the kept answer at the height it will have when the answer arrives", async () => {
-  for (const n of [1, 2, 3, 4]) {
+  for (const n of [1, 2, 3, 4, 5]) {
     const { W, root } = widgets(kept(answer(n)));
     const host = root(), request = pending();
     const box = W.limits(host, { now: () => 1000000, load: () => request.promise });
@@ -193,6 +193,28 @@ test("the message keeps to one line, so it cannot grow the box", () => {
   assert.equal(wait["grid-column"], "1 / -1");
   assert.equal(wait["grid-row"], undefined, "one row, not four");
   assert.equal(wait.height, undefined);
+});
+
+test("the Fable window is a row of its own after Claude weekly, drawn like the others, only when it has arrived", async () => {
+  const names: (host: Element) => string[] = host => host.children[0].children.find(c => c.className === "lm-rows")!.children
+    .filter(c => c.className === "lm-row").map(row => row.children[0].textContent);
+  const all = await draw(answer(5));
+  assert.deepEqual(names(all), ["Claude 5-hour", "Claude weekly", "Fable weekly", "Codex 5-hour", "Codex weekly"]);
+  const row = all.children[0].children.find(c => c.className === "lm-rows")!.children[2];
+  assert.deepEqual(row.children.map(c => c.className), ["lm-name", "lm-bar", "lm-pct"]);
+  assert.equal(row.children[1].attrs["aria-label"], "Fable weekly");
+  assert.equal(row.children[1].children[0].style.width, "12%");
+  assert.equal(row.children[2].textContent, "12%");
+  const plain = all.children[0].children.find(c => c.className === "lm-rows")!.children[1];
+  assert.equal(row.children[1].style.background, plain.children[1].style.background, "the same track");
+  assert.equal(row.children[1].children[0].style.background, plain.children[1].children[0].style.background, "the same fill");
+  // an Ultra plan: weekly and Fable, no 5-hour
+  assert.deepEqual(names(await draw({ claude: { weekly: win(40), fable: win(7) }, fetched: 1000, now: 1000 })),
+    ["Claude weekly", "Fable weekly"]);
+  // no Fable window, no Fable row
+  assert.deepEqual(names(await draw(THREE)), ["Claude 5-hour", "Claude weekly", "Codex weekly"]);
+  // an answer whose Fable window is not a number is refused whole, as one with a bad weekly window is
+  assert.deepEqual(names(await draw({ claude: { weekly: win(40), fable: { used: "x" } }, fetched: 1000, now: 1000 })), []);
 });
 
 test("the box's rules use no purple and not the accent", () => {

@@ -6,7 +6,7 @@ const path: typeof import("node:path") = require("node:path");
 const { test }: typeof import("node:test") = require("node:test");
 const { triggerFor }: import("../../ts/pure/clock").Api = require("../../src/pure/clock");
 const { chooseProfile, bakedCheckoutOf, layoutOf }: import("../../ts/pure/profile").Api = require("../../src/pure/profile");
-const { resolveConfig, appBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags, reloadsAtReady,
+const { resolveConfig, appBoardFolder, unoBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags, reloadsAtReady,
         NO_FOLDER, NEEDED }: import("../../ts/pure/config").Api = require("../../src/pure/config");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
 const { allowed, installPermissions }: import("../../ts/permissions").Api = require("../../src/permissions");
@@ -100,6 +100,41 @@ test("a release build's board folder: the app's own folder, another one only in 
   assert.deepEqual(resolveConfig({}, { layout: "app", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read, home).env, { CODEX_HOME: "/x" });
   // an owner build is as it was
   assert.equal(resolveConfig({}, { checkout: "/Users/o/f" }, same, read, home).source, "file");
+});
+
+test("Facilitator Uno's layout: the person's own profile, its board in Uno's own folder, another one only in a test run", () => {
+  assert.equal(layoutOf('{"layout": "uno", "source": "s", "packages": null}'), "uno");
+  assert.equal(layoutOf('{"layout": "uno"}'), "uno");
+  // Uno bakes no checkout, and still gets the person's own profile (the folder its start
+  // steps name), never the throwaway one a test build started without its variables gets
+  assert.equal(bakedCheckoutOf('{"layout": "uno", "source": "s", "packages": null}'), null);
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null, layout: "uno" }), { kind: "default" });
+  // a test run's profile and the development refusal come first, as for every build
+  assert.deepEqual(chooseProfile({ envProfile: "/tmp/p", isPackaged: true, bakedCheckout: null, layout: "uno" }),
+                   { kind: "test", dir: "/tmp/p" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, bakedCheckout: null, layout: "uno" }), { kind: "refuse" });
+
+  const same: (p: string) => string = p => p;
+  const home = "/Users/o";
+  const mine = "/Users/o/Library/Application Support/Facilitator Uno/board";
+  assert.equal(unoBoardFolder(home), mine);
+  assert.notEqual(unoBoardFolder(home), appBoardFolder(home));
+  const read = configs({ [mine]: '{"port": 8877}', "/tmp/f x/Application Support/Facilitator Uno/board": '{"port": 38167}' });
+  const baked: BakedApp = { layout: "uno", source: "s", packages: null };
+  assert.deepEqual(resolveConfig({}, baked, same, read, home), { folder: mine, port: 8877, source: "uno", env: {} });
+  // the checkout variable means nothing to Uno, and the board variable only counts beside a
+  // test profile, so no stray variable moves the board
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b" }, baked, same, read, home).folder, mine);
+  assert.equal(resolveConfig({ FACILITATOR_APP_BOARD: "/tmp/f x/Application Support/Facilitator Uno/board" }, baked, same, read, home).folder, mine);
+  const test = resolveConfig({ FACILITATOR_APP_BOARD: "/tmp/f x/Application Support/Facilitator Uno/board", FACILITATOR_APP_PROFILE: "/tmp/p" },
+                             baked, same, read, home);
+  assert.deepEqual(test, { folder: "/tmp/f x/Application Support/Facilitator Uno/board", port: 38167, source: "uno", env: {} });
+  assert.equal(resolveConfig({ FACILITATOR_APP_BOARD: "rel", FACILITATOR_APP_PROFILE: "/tmp/p" }, baked, same, read, home).error, NO_FOLDER);
+  // a port named by a test run wins, and the bundle's own environment names pass, as for a release build
+  assert.equal(resolveConfig({ FACILITATOR_APP_PORT: "38170" }, baked, same, read, home).port, 38170);
+  assert.deepEqual(resolveConfig({}, { layout: "uno", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read, home).env, { CODEX_HOME: "/x" });
+  // a release build's folder is as it was
+  assert.equal(resolveConfig({}, { layout: "app" }, same, read, home).folder, "/Users/o/Library/Application Support/Facilitator/board");
 });
 
 test("the configuration: the environment before the file, then nothing", () => {
@@ -197,16 +232,46 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   assert.ok(parseCommand('{"do": "find"}').error);
 });
 
-test("the permission allowlist: two permissions, the board's origin only", () => {
+test("the permission allowlist: clipboard write, full screen and the microphone, the board's origin only", () => {
   assert.equal(allowed("clipboard-sanitized-write", O + "/", O), true);
   assert.equal(allowed("fullscreen", O + "/page", O), true);
   assert.equal(allowed("notifications", O + "/", O), false);
-  assert.equal(allowed("media", O + "/", O), false);
+  assert.equal(allowed("media", O + "/", O), false, "a media request that names no kind is refused");
   assert.equal(allowed("clipboard-read", O + "/", O), false);
   assert.equal(allowed("clipboard-sanitized-write", "https://accounts.spotify.com/", O), false);
   // a website in a magic box frame asks as itself, and is refused
   assert.equal(allowed("clipboard-sanitized-write", "https://example.com/", O), false);
   assert.equal(allowed("fullscreen", "not a url", O), false);
+});
+
+test("the microphone is allowed for the board's page, and the camera and other sites stay refused", () => {
+  assert.equal(allowed("media", O + "/", O, ["audio"]), true);
+  assert.equal(allowed("media", O + "/", O, ["video"]), false);
+  assert.equal(allowed("media", O + "/", O, ["audio", "video"]), false);
+  assert.equal(allowed("media", O + "/", O, []), false);
+  assert.equal(allowed("media", "https://example.com/", O, ["audio"]), false);
+  assert.equal(allowed("media", O + "/", null, ["audio"]), false);
+  const ses: FakeSession = { setPermissionRequestHandler: fn => { ses.request = fn; }, setPermissionCheckHandler: fn => { ses.check = fn; } };
+  installPermissions(ses as unknown as Electron.Session, () => O);
+  const answers: boolean[] = [];
+  const ask = (url: string, mediaTypes?: string[]) =>
+    ses.request!(null, "media", ok => answers.push(ok), { requestingUrl: url, mediaTypes });
+  ask(O + "/", ["audio"]);
+  ask(O + "/", ["video"]);
+  ask(O + "/", ["audio", "video"]);
+  ask(O + "/");
+  ask("https://example.com/", ["audio"]);
+  assert.deepEqual(answers, [true, false, false, false, false]);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "audio" }), true);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "video" }), false);
+  assert.equal(ses.check!(null, "media", O, { mediaType: "unknown" }), false);
+  assert.equal(ses.check!(null, "media", O), false);
+  assert.equal(ses.check!(null, "media", "https://example.com", { mediaType: "audio" }), false);
+  // the other permissions are as before
+  assert.equal(ses.check!(null, "clipboard-sanitized-write", O), true);
+  assert.equal(ses.check!(null, "fullscreen", O), true);
+  assert.equal(ses.check!(null, "geolocation", O), false);
+  assert.equal(ses.check!(null, "clipboard-sanitized-write", "https://example.com"), false);
 });
 
 test("the permissions and the routing follow the board's address when the board moves", () => {

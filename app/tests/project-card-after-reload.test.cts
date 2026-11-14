@@ -70,7 +70,7 @@ function load(kind: string, store: Map<string, string>, owner = "alpha") {
       paneFadeTake() { return null; }, paneFadeLand() {}, tracePhone() {}, endPhoneTrace() {},
       ensureCard: (id: string) => els[id], syncPhoneHistory() {}, wearEditor() {}, seatScroll() {}, reachLater() {},
     });
-    run(between(html, "function setTab(owner){", "// the board's tabs, in the board's order"));
+    run(between(html, "function setTab(owner){", "// the board's tabs, without the ones the board has"));
     run(between(html, "function select(id, opts){", "// a swipe, the keys and a tab:"));
   }
   run(between(html, "function browse(id){", "// the browsed card on screen becomes"));

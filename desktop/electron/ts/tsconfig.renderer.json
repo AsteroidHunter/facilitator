@@ -10,5 +10,5 @@
     "noImplicitOverride": true,
     "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.tsbuildinfo"
   },
-  "include": ["find/find.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]
+  "include": ["find/find.ts", "setup/setup.ts", "types/setup-page.d.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]
 }

@@ -101,18 +101,26 @@ test("dock and undock retain, remove and replace their time and write transcript
     ["dock", "dock", "undock", "dock"]);
 });
 
-test("Docked keeps work and reply colors, and a page that ignores docked sees Doing", async () => {
+test("Docked keeps reply colors, a page that ignores docked sees Doing, and a working card stays in Doing", async () => {
   const id = await make("Normal colors");
   await post(`/working?box=${id}&v=1`);
+  // a green card stays in Doing: the dock is refused with the card as the board holds it
+  const kept = await api(`/dock?box=${id}&v=1`, "");
+  assert.equal(kept.status, 409);
+  assert.deepEqual([kept.body.green, kept.body.docked], [true, false]);
+  for (const read of [desk, phone]) {
+    const card = await read(id);
+    assert.equal(card.docked, false);
+    assert.equal(card.state, "working", "working green is retained");
+  }
+  await post(`/working?box=${id}&v=0`);
   await post(`/dock?box=${id}&v=1`);
   for (const read of [desk, phone]) {
     const card = await read(id);
     assert.equal(card.docked, true);
-    assert.equal(card.state, "working", "working green is retained");
     const { docked, dockedTs, ...legacyCard } = card;
     assert.deepEqual([legacyCard.done, legacyCard.parked], [false, false], "old pages put the card in Doing");
   }
-  await post(`/working?box=${id}&v=0`);
   await post(`/reply?box=${id}`, "An answer is waiting.");
   for (const read of [desk, phone]) {
     assert.equal((await read(id)).docked, true, "agent reply does not undock");

@@ -193,6 +193,43 @@ function precompile(runner, python) {
   return { status: got.status, out: got.out.trim() };
 }
 
+// the fingerprint list of the bundled Python, Resources/python.json beside it: the pinned
+// build, the SHA-256 of every file under the folder and the target of every link in it,
+// by path relative to the folder. the app copies the Python out of the bundle by this
+// list (board-folder.js), as it copies the board's program by program.json. the signing
+// step writes it (release.mjs, signPython), since signing rewrites every Mach-O file in
+// the folder. a link that leaves the folder, or anything that is not a file, a folder
+// or a link, stops the build
+export const PYTHON_LIST = "python.json";
+export const PYTHON_LIST_VERSION = `${PYTHON_BUILD}+${PYTHON_RELEASE}`;
+
+export function pythonList(python) {
+  const files = {};
+  const links = {};
+  const walk = here => {
+    for (const entry of fs.readdirSync(here, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const full = path.join(here, entry.name);
+      const rel = path.relative(python, full).split(path.sep).join("/");
+      if (entry.isSymbolicLink()) {
+        const target = fs.readlinkSync(full);
+        const lands = path.posix.normalize(path.posix.join(path.posix.dirname(rel), target));
+        if (path.posix.isAbsolute(target) || lands === ".." || lands.startsWith("../"))
+          throw new Error(`python: ${rel} links to ${target}, outside the Python`);
+        links[rel] = target;
+      } else if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        files[rel] = sha256Of(fs.readFileSync(full));
+      } else {
+        throw new Error(`python: ${rel} is not a file, a folder or a link`);
+      }
+    }
+  };
+  walk(python);
+  if (PYTHON_LIST in files || PYTHON_LIST in links) throw new Error(`python: the Python holds a ${PYTHON_LIST} of its own`);
+  return { version: PYTHON_LIST_VERSION, files, links };
+}
+
 // the staged Python for a chip: unpacked under staging/python-<chip>/python, libraries
 // installed, bytecode compiled. a chip other than this Mac's is built with this Mac's
 // copy of the same pinned build (staging/python-tool-<chip>)

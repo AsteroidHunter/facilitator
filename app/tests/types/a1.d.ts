@@ -293,9 +293,10 @@ interface BrowseAndReadDesktop<N> {
 
 // ---- docked-sections, docked-arrows and docked-reply-keys tests -------------
 
-// a card as the sections test builds it: the fields card-logic.js reads to place it.
-// its state is free text, since a test also gives it the server's own work states
-// ("rest", "deferred") that are no shown state (docked-sections.test.cts)
+// a card as the sections test builds it: the fields card-logic.js reads to place it,
+// and its green: the lane's claim (writing) and the working flag (bg). its state is
+// free text, since a test also gives it the server's own work states ("rest",
+// "deferred") that are no shown state (docked-sections.test.cts)
 interface DockedSectionsBox {
   id: string;
   owner: string;
@@ -311,6 +312,8 @@ interface DockedSectionsBox {
   pending: number;
   dockedTs?: number;
   parkedTs?: number;
+  writing?: boolean;
+  bg?: boolean;
 }
 
 // a stand-in element of the sections test: classes, attributes and one listener per
@@ -682,7 +685,7 @@ interface DefaultLayoutRect {
   w: number;
   h: number;
 }
-// a box of the owner's starting layout, and whether it starts put away
+// a box of the default starting layout, and whether it starts put away
 // (default-layout-unit.test.cts, LAYOUT)
 interface DefaultLayoutBox extends DefaultLayoutRect {
   hidden: boolean;

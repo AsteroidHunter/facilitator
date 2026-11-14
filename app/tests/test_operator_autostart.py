@@ -52,10 +52,13 @@ this test:
   trust     a card on a project whose folder the board does not trust starts no
             agent and gets nothing posted, and the log says so once; once the
             person trusts the folder, the next message starts it
-  failing   an agent that fails on a card is counted on it and its claim stays;
-            the second failure on the same card answers it with what the agent
-            wrote, lets the claim go, and nothing starts until a newer message;
-            the count goes on into a new conversation
+  failing   an agent whose program stops on a card (a crash) is told to the
+            board at once and started again at once on the same conversation,
+            handed the card straight back with why and the subagent that
+            stopped with it; one that cannot be started again answers the card
+            with why; the second crash on the same card answers it with what the
+            agent wrote, lets the claim go, and nothing starts until a newer
+            message; the count goes on into a new conversation
   pick-up   a pick-up that fails with anything but the agent's Resource not
             found is tried again with a new program; one that never answers
             fails the start and keeps the name and conversation for the next
@@ -856,42 +859,133 @@ class Autostart(unittest.TestCase):
         self.assertTrue(until(lambda: self.prompts_seen(), 15), "the agent was not started once the folder was trusted")
         self.assertTrue(self.reply_of(card), "the card was not answered")
 
-    # -- a card the agent keeps failing on
-    def test_an_agent_that_fails_twice_on_a_card_answers_it_with_what_it_wrote_and_waits_for_newer(self):
+    # -- an agent whose program stops on a card, and a card the agent keeps failing on
+    def crashes(self, card):
+        return [c for c in self.board.state().get("crashes") or [] if c["box"] == card]
+
+    def test_a_crash_starts_the_agent_again_at_once_and_hands_the_card_straight_back(self):
+        once = self.root / ("crashed-%s" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once),
+                     FAKE_ACP_CRASH_SUBAGENT="1")
+        lane = self.lane("crash-once")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        name, session = self.entry(lane)["name"], self.entry(lane)["session"]
+        card = self.say(lane, "Breaks once", "please crash here")
+        began = time.monotonic()
+        # answered by the agent started again, well inside the board's 15 minutes, on the same conversation
+        reply = self.reply_of(card, 40)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        self.assertLess(time.monotonic() - began, 60)
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["name"], entry["session"]), ("running", name, session))
+        self.assertIsNone(entry.get("crash"))
+        self.assertIsNone(entry.get("failures"), "the turn that went through did not clear the count")
+        # the card came back with what happened and the subagent that stopped with it
+        told = self.prompts_seen()[-1]
+        self.assertTrue(told.startswith("Card %s: Breaks once" % card), told)
+        self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: the "
+                      "fake agent broke). Check what you already did", told)
+        self.assertTrue(told.endswith("still needs:\n- Check the docs"), told)
+        self.assertEqual([p["sessionId"] for p in self.picked_up()], [session], "not picked up again once")
+        # the pop-up, the moment it was confirmed
+        [notice] = self.crashes(card)
+        self.assertTrue(notice["restartable"])
+        self.assertEqual(notice["text"], 'Your agent for crash-once stopped unexpectedly while working on "Breaks once". '
+                                         "Facilitator is restarting it, and it will pick up where it left off. You "
+                                         "don't need to do anything.")
+        self.assertIn("Error: the fake agent broke", notice["report"]["lines"])
+
+    def test_a_crash_while_the_lane_is_starting_is_told_at_once_and_restarted_once_the_start_ends(self):
+        once = self.root / ("crashed-%s" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once))
+        lane = self.lane("crash-starting")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        session = self.entry(lane)["session"]
+        with self.lanes._lock:
+            self.lanes._starting.add(lane)      # a start is in progress on the lane
+        card = self.say(lane, "Breaks once", "please crash here")
+        self.assertTrue(until(lambda: self.crashes(card), 30), "no pop-up while the start was in progress")
+        self.assertTrue(self.crashes(card)[0]["restartable"])
+        time.sleep(2)
+        self.assertEqual(self.entry(lane)["state"], "failed", "started again before the start in progress ended")
+        self.assertFalse(self.board.card(card).get("reply"))
+        with self.lanes._lock:
+            self.lanes._starting.discard(lane)      # the start ends
+        reply = self.reply_of(card, 40)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["session"]), ("running", session))
+        self.assertEqual(len(self.crashes(card)), 1, "told again once restarted")
+
+    def test_a_program_that_is_gone_when_the_person_stops_its_turn_is_a_crash(self):
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        lane = self.lane("crash-on-stop")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Stalls", "stall here")
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 30), self.prompts_seen())
+        mine = self.lanes._running[lane]
+        # the program ended as the stop reached it
+        with mock.patch.object(mine.client, "cancel", side_effect=acp.AcpClosed("the agent's program ended (exit 1)")):
+            mine._stop(None)
+        self.assertTrue(until(lambda: self.crashes(card), 30), "a crash on a stop was not told")
+        self.assertTrue(self.crashes(card)[0]["restartable"])
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 3, 30), "not started again and handed the card")
+        self.assertIn("Your last turn on this card ended because the agent's program stopped", self.prompts_seen()[-1])
+
+    def test_a_second_crash_on_the_card_answers_it_with_what_it_wrote_and_waits_for_newer(self):
         self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1")
-        # the first time: counted, and the claim stays for the board to take back after 15 minutes
         lane = self.lane("crashing")
         fine = self.say(lane, "Fine", "hello")
         self.assertEqual(self.reply_of(fine), "ECHO: hello")
         card = self.say(lane, "Breaks it", "please crash here")
-        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("state") == "failed", 20), self.entry(lane))
-        self.assertEqual(self.entry(lane)["failures"], {"card": card, "count": 1})
-        time.sleep(3)
-        self.assertFalse(self.board.card(card).get("reply"))
-        self.assertEqual(self.board.state()["busy"].get(lane), card)
-        # the second time on the same card (the board took it back and handed it over again)
-        lane = self.lane("crashing-again")
-        fine = self.say(lane, "Fine", "hello")
-        self.assertEqual(self.reply_of(fine), "ECHO: hello")
-        self.lanes.stop(lane)
-        card = self.board.new_card(lane, "Breaks it")
-        self.lanes.record.update(lane, failures={"card": card, "count": 1})
-        self.board.say(card, "please crash here")
-        self.assertEqual(self.reply_of(card, 30), "Partial words.")
+        # started again at once and handed the card, which it breaks on again: the second time gives up on it
+        self.assertEqual(self.reply_of(card, 40), "Partial words.")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["failures"]), ("failed", {"card": card, "count": 2}))
         self.assertTrue([n for n in self.notes if "failed 2 times on the same card (lane %s)" % lane in n])
+        # the later notice replaced the first one, which "restarting" it made untrue
+        [notice] = self.crashes(card)
+        self.assertFalse(notice["restartable"])
+        self.assertEqual(notice["text"], "Your agent for crashing stopped and couldn't be restarted: it stopped a "
+                                         'second time while working on "Breaks it". Send a new message on the '
+                                         "card, and Facilitator will start it again.")
 
-        def starts():
-            return len([n for n in self.notes if "lane %s" % lane in n and "picked an agent's conversation" in n])
+        def starts(how):
+            return len([n for n in self.notes if "lane %s" % lane in n and how in n])
 
-        self.assertEqual(starts(), 1)
+        self.assertEqual(starts("reloaded an agent"), 1, "started again more than once")
         time.sleep(12)          # past the board's next answers: nothing newer came, so nothing is started
-        self.assertEqual(starts(), 1)
+        self.assertEqual(starts("picked an agent's conversation"), 0)
         self.board.say(fine, "are you back")
         self.assertEqual(self.reply_of(fine, 30, other_than="ECHO: hello"), "ECHO: are you back")
-        self.assertEqual(starts(), 2)
+        self.assertEqual(starts("picked an agent's conversation"), 1)
+
+    def test_an_agent_that_cannot_be_started_again_says_why_on_the_card_and_in_the_pop_up(self):
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1")
+        lane = self.lane("crash-for-good")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        # its program is gone once it runs: the start after the crash cannot run it
+        self.table["fake"]["program"] = str(self.root / "no-such-program")
+        card = self.say(lane, "Breaks it", "please crash here")
+        reply = self.reply_of(card, 40)
+        said = "The fake agent is not installed here: %s is missing." % self.table["fake"]["program"]
+        # the card shows the reason with its markdown escaped (cards.plain, as for an underscore in the folder's
+        # random name); the report holds the raw words
+        self.assertEqual(reply, cards.plain(said))
+        self.assertEqual(self.board.card(card).get("replyReport"), {"step": "agent start: other", "error": said})
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        [notice] = self.crashes(card)      # replacing the "restarting" notice that came first
+        self.assertFalse(notice["restartable"])
+        self.assertEqual(notice["text"], "Your agent for crash-for-good stopped and couldn't be restarted: the "
+                                         "agent's program won't start. Send a new message on the card, and "
+                                         "Facilitator will try to start it again.")
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry.get("working"), entry.get("crash")), ("failed", [], None))
 
     def test_a_new_conversation_keeps_the_failures_counted_on_a_card(self):
         self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1")

@@ -5,7 +5,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 const source = readFileSync(process.env.PHONE_REPORT_SOURCE || path.join(__dirname, "..", "card-report.js"), "utf8");
 function fixture<N extends string = "phone">(name: N | "phone" = "phone", { setup }: { setup?: (context: any) => void } = {}): PhoneHistoryFixtureParts & { history: PhoneHistoryFixtureHistory<N> } {
   let now = 0, next = 0, answer: PhoneHistoryFixtureAnswer = "saved";
-  const timers = new Map<number, PhoneHistoryFixtureTimer>(), intervals: PhoneHistoryFixtureInterval[] = [], windowEvents: PhoneHistoryFixtureListeners = {}, documentEvents: PhoneHistoryFixtureListeners = {}, calls: any[] = [], beacons: PhoneHistoryFixtureBeacon[] = [], frames: ((time: number) => void)[] = [];
+  const timers = new Map<number, PhoneHistoryFixtureTimer>(), intervals = new Map<number, PhoneHistoryFixtureInterval>(), windowEvents: PhoneHistoryFixtureListeners = {}, documentEvents: PhoneHistoryFixtureListeners = {}, calls: any[] = [], beacons: PhoneHistoryFixtureBeacon[] = [], frames: ((time: number) => void)[] = [];
   const listen: (store: PhoneHistoryFixtureListeners) => (name: string, fn: (event: any) => void) => number = store => (name, fn) => (store[name] ||= []).push(fn);
   const fire = (store: PhoneHistoryFixtureListeners, name: string, value: unknown = {}) => { for (const fn of store[name] || []) fn(value); };
   const classes = new Set<string>();
@@ -17,7 +17,9 @@ function fixture<N extends string = "phone">(name: N | "phone" = "phone", { setu
     location: { href: "https://fixture.invalid/m" },
     performance: { now: () => now }, Date: { now: () => 1800000000000 + now },
     setTimeout(fn: () => void, ms = 0) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
-    clearTimeout(id: number) { timers.delete(id); }, setInterval(fn: () => void, ms: number) { intervals.push({ fn, ms }); },
+    clearTimeout(id: number) { timers.delete(id); },
+    setInterval(fn: () => void, ms: number) { const id = ++next; intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id: number) { intervals.delete(id); },
     requestAnimationFrame(fn: (time: number) => void) { frames.push(fn); return frames.length; },
     addEventListener: listen(windowEvents),
     fetch: async (url: string, init: RequestInit = {}) => {
@@ -47,7 +49,9 @@ function fixture<N extends string = "phone">(name: N | "phone" = "phone", { setu
     frames: () => frames.length,
     frame(time) { for (const fn of frames.splice(0)) fn(time); },
     now: value => { now = value; }, answer: value => { answer = value; },
-    tick: ms => { for (const interval of intervals) if (interval.ms === ms) interval.fn(); },
+    tick: ms => { for (const interval of [...intervals.values()]) if (interval.ms === ms) interval.fn(); },
+    // the intervals running now, every how many milliseconds each
+    intervals: () => [...intervals.values()].map(interval => interval.ms),
     hidden(value) { document.hidden = value; fire(documentEvents, "visibilitychange"); },
     fire: (name, value) => fire(windowEvents, name, value),
     async run() {

@@ -1073,6 +1073,17 @@ const CARD_SHORTCUT_DEFINITIONS = [
     match: e => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing &&
       e.code === "Digit0" ? true : null,
   },
+  // command+shift+comma steps back through the cards this window has shown and
+  // command+shift+period steps forward (cardTrailBack, cardTrailForward): the
+  // arrows' < and >, read by the physical key since shift changes the character.
+  // no control or option; like the other command keys it works from a typing
+  // box too. back is -1, forward 1
+  {
+    action: "cardTrail", mini: false,
+    match: e => e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
+      (e.code === "Comma" || e.code === "Period")
+      ? (e.code === "Comma" ? -1 : 1) : null,
+  },
   // an Escape an input method takes is its own (imeKey)
   {
     action: "escape", mini: false,
@@ -1780,6 +1791,7 @@ function replyDraw(el, b, text){
   const refs = replyRefs(b);
   el.reply.innerHTML = fmt(text, refs);
   el.reply.dataset.refs = refsKey(refs);
+  replyReportRow(el, b, text);
 }
 // the reply on show, drawn again in place when only the cards it names have changed: a card now has
 // a title the reply waited on, or has lost one, or a card it names has been renamed. an older page
@@ -1790,7 +1802,8 @@ function replyRefsFollow(el, b){
     if (el === els[b.id]) histFollow(b.id);
     return;
   }
-  if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b))) replyDraw(el, b, el.reply.dataset.raw);
+  if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b)) ||
+      (el.reply.dataset.report || "") !== (b.replyReport ? JSON.stringify(b.replyReport) : "")) replyDraw(el, b, el.reply.dataset.raw);
 }
 
 // ---- the one state a card's colour and place come from ---------------------------
@@ -2668,7 +2681,7 @@ function tikTravelAt(travel, t){
 // while a press redraws the board (tens of milliseconds on a full one) the screen
 // keeps moving, but a read of the sheet's place inside the press gives where it
 // stood when the press began: a new slide from that read pulled the list back by
-// however far it had gone meanwhile, then set off again from a standstill
+// however far it had gone meanwhile, then set off again from a standstill.
 // the travel is worked out from its own record instead, on
 // the clock the slides run on, and drawn on as one slide from now. a press the
 // same way adds its sections on top of the motion in flight, so the list only
@@ -2834,9 +2847,11 @@ function sortedPool(state, scoped, held = null){
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
 // pages, and the small card's step on the board, each after the step or the jump
-// has picked its card off the list), when the phone's list comes out over it, and
-// on a click or tap in the list. a card that leaves Doing (closed, docked,
-// deferred) or is deleted is out of the list at once. it is held for the project
+// has picked its card off the list), and on a click or tap in the list. the phone's
+// list coming out over the card is no move away: it shows the card where it
+// stood, as the Mac's list does, and its keys walk that order. a card that
+// leaves Doing (closed, docked, deferred) or is deleted is out of the list at
+// once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder = null;
@@ -2882,7 +2897,8 @@ function installHeldOrder(list, redraw){
 function sampleLane(state, owner){
   return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
 }
-// project rows in fixed order: tool meta on top, the rest as the board lists them
+// project rows in fixed order: tool meta on top, the rest as the board lists them.
+// the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state){
   let owners = [];
   for (const b of state.boxes)
@@ -2892,21 +2908,37 @@ function allRowsOf(state){
     if (!owners.includes(p.id)) owners.push(p.id);
   owners = owners.filter(ow => !sampleLane(state, ow));
   owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  // a dragged tab order outlives reloads, server restarts and the device it
-  // was dragged on: saved lanes lead in their saved sequence, lanes the record
-  // does not know keep the natural order after them, and stale saved ids must
-  // never throw
-  const saved = tabRecord(state).order;
-  const lead = saved.filter(ow => owners.includes(ow));
-  return [...lead, ...owners.filter(ow => !lead.includes(ow))];
+  return owners;
+}
+// the one order of every list of projects: the Mac's pill list, its home
+// page's list and its faint names, and the phone's list, whose numbers are
+// the Command + number keys. the project the pill names stands first, and the
+// rest follow by their newest message, the newest first, the reader's and the
+// agents' alike. a card's ts moves when the reader sends and when an agent
+// replies, and once when the card is made, so a card that has never held a
+// message counts for nothing rather than for its making. projects with no
+// message keep the order they were handed in, after the rest
+function laneMessageTimes(state){
+  const at = new Map();
+  for (const b of state.boxes){
+    if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
+    at.set(b.owner, Math.max(at.get(b.owner) || 0, b.ts || 0, b.agentTs || 0));
+  }
+  return at;
+}
+function projectOrder(state, owners, lead){
+  const at = laneMessageTimes(state);
+  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
-// which lanes the bar shows and in what order is the board's own record, kept
-// on the server and handed out with the state, so the desktop and the phone
-// draw one bar and either of them may reorder it. an empty order is a board
-// that has never had an arrangement written, and both pages then fall back to
-// the natural lane order they always used.
+// which lanes the bar shows is the board's own record, kept on the server and
+// handed out with the state, so the desktop and the phone close the same
+// projects. the record still holds the order rows were once dragged into, which
+// the server asks for with every write, but no list reads it: they stand in
+// projectOrder's order. an empty order is a board that has never had a record
+// written, which the board's one-time carry-over (seedTabsOnce) looks for.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state){
@@ -2922,7 +2954,7 @@ function tabRecord(state){
   return now;
 }
 function tabShut(state, ow){ return tabRecord(state).closed.includes(ow); }
-// one write, the whole record at once, so a reorder can never half land. what
+// one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec){
   const clean = { order: (rec.order || []).slice(), closed: (rec.closed || []).slice() };
@@ -3941,6 +3973,9 @@ const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing 
 function openAnswered(panel, open, change){
   const clip = panel.querySelector(".answclip");
   const mine = panel.answRun = (panel.answRun || 0) + 1;
+  // a cut back, from its start until its landing has told the room: the band
+  // coming down with a sent bubble takes the answer down with it (sentKeepScroll)
+  panel.answCut = !open;
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
@@ -3985,6 +4020,7 @@ function openAnswered(panel, open, change){
     if (view) view.scrollTop = at - Math.max(0, Math.min(hidden, from - to));
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
+    panel.answCut = false;
     return;
   }
   const shadeTo = panel.classList.contains("more") && !open ? "1" : "0";
@@ -4017,6 +4053,7 @@ function openAnswered(panel, open, change){
     if (!open) fitAnswered(panel);
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
+    panel.answCut = false;
   };
   clip.addEventListener("transitionend", done);
   const timer = setTimeout(done, FOLD_TIMER_MS);
@@ -4272,6 +4309,11 @@ const SENT_RETRY = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" 
   '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 const SENT_CROSS = '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" ' +
   'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+// refused is the board's own no, which sending again cannot change: its mark holds,
+// in the arrow's place, "Report to developer" (an exclamation mark), which sends where
+// it failed and the board's reason (sentRefusedReport)
+const SENT_REPORT = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+  ' stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v10"/><path d="M12 20h.01"/></svg>';
 function sentBadge(kind){
   const badge = h("span", "answmark");
   badge.dataset.kind = kind;
@@ -4281,11 +4323,18 @@ function sentBadge(kind){
   cross.setAttribute("aria-label", "take the message back");
   cross.innerHTML = SENT_CROSS;
   const retry = h("button", "answretry");
-  retry.type = "button"; retry.dataset.act = "retry";
-  retry.setAttribute("aria-label", "send again");
-  retry.innerHTML = SENT_RETRY;
+  retry.type = "button"; retry.dataset.act = kind === "refused" ? "report" : "retry";
+  retry.setAttribute("aria-label", kind === "refused" ? REPORT_BUTTON : "send again");
+  if (kind === "refused"){ retry.title = REPORT_BUTTON; retry.classList.add("answreport"); }
+  retry.innerHTML = kind === "refused" ? SENT_REPORT : SENT_RETRY;
   badge.append(cross, retry);
   return badge;
+}
+// what "Report to developer" on a message the board turned down sends: where, and the
+// board's reason; never the message's words
+function sentRefusedReport(why){
+  return { step: "message: the board turned it down", reason: "The board turned the message down; it wears the red mark.",
+           error: why || "" };
 }
 
 // a picture or a player in a sent bubble has nothing to draw until the board
@@ -4364,6 +4413,56 @@ function answeredFill(msg, text, sent, refs){
   msg.dataset.refs = refsKey(refs);
   if (sent) sentStills(msg);
 }
+// the inline elements a message's first word can open, which its microphone
+// stands before rather than inside: a link, an emphasis, inline code
+const ANSWERED_INLINE = new Set(["A", "STRONG", "EM", "B", "I", "U", "S", "DEL", "INS", "CODE", "MARK", "SPAN",
+  "SMALL", "SUB", "SUP", "KBD"]);
+// where a message's written words start: the text the first of them is in, or
+// the link or emphasis that text opens, and null for a message with none. a
+// picture, a player and a file's own name (a document's link, a player's
+// hidden name) are not written words, nor is the mark a message wears
+function answeredWords(msg) {
+  const first = (node) => {
+    for (const kid of node.childNodes){
+      if (kid.nodeType === 3){
+        if (!ANSWERED_BLANK.test(kid.textContent || "")) return kid;
+        continue;
+      }
+      if (kid.nodeType !== 1) continue;
+      const part = kid;
+      if (ANSWERED_SEEN.has(part.tagName.toUpperCase()) || part.classList.contains("attachment") ||
+          part.classList.contains("answmark") || part.classList.contains("answvia")) continue;
+      const found = first(part);
+      if (found) return found;
+    }
+    return null;
+  };
+  const opens = (parent, node) =>
+    [...parent.childNodes].find(kid => !(kid.nodeType === 3 && ANSWERED_BLANK.test(kid.textContent || ""))) === node;
+  let at = first(msg);
+  while (at){
+    const parent = at.parentNode;
+    if (!parent || parent === msg || !ANSWERED_INLINE.has(parent.tagName.toUpperCase()) || !opens(parent, at)) break;
+    at = parent;
+  }
+  return at;
+}
+// a message sent with dictated words in it wears the microphone (card-tokens.css)
+// on a mark of its own before the first of its written words, so a picture, a
+// player or a document the message starts with stands as it does in any other
+// message, with the microphone before the first word after it, and a message
+// with no written words wears none. the mark is drawn with the words: a row
+// drawn again (answeredFill) is marked again on the pass that drew it
+function answeredVia(msg, on){
+  const mark = msg.querySelector(".answvia");
+  if (!on){
+    if (mark) mark.remove();
+    return;
+  }
+  if (mark) return;
+  const at = answeredWords(msg);
+  if (at && at.parentNode) at.parentNode.insertBefore(h("span", "answvia"), at);
+}
 function stackAnswered(panel, batch){
   const stack = panel.querySelector(".answstack");
   const want = batch.filter(m => !ANSWERED_BLANK.test(answeredText(m)));
@@ -4387,8 +4486,12 @@ function stackAnswered(panel, batch){
     for (const state of ANSWERED_STATES) msg.classList.toggle(state, m.state === state);
     msg.classList.toggle("undelivered", sentUndelivered(m));
     // a message an agent sent for the reader wears the robot before its first
-    // word (card-tokens.css), here and in the panel over the answer alike
+    // word (card-tokens.css), here and in the panel over the answer alike, and
+    // one the reader sent with dictated words in it the microphone, before its
+    // first written word (answeredVia). one sent by an agent wears the robot
+    // whatever it says of how it came
     msg.classList.toggle("agent", sentBy(m) === "agent");
+    answeredVia(msg, msg.classList.toggle("dictated", sentVia(m) === "dictation"));
     if (m.op) msg.dataset.op = m.op;
     else delete msg.dataset.op;
     const kind = m.badge || "";
@@ -4406,6 +4509,7 @@ function fillAnswered(panel, batch){
   stackAnswered(panel, batch);
   panel.answRun = (panel.answRun || 0) + 1;
   settleAnswered(panel);
+  panel.answCut = false;
   panel.classList.remove("open", "more", "gap");
   const clip = panel.querySelector(".answclip");
   clip.style.removeProperty("--answ-stop");
@@ -5678,12 +5782,14 @@ function sentRefsFor(text, id){
 // after it; route is the path it is posted to, without the id. saved is the
 // words the board will keep, when they are not the ones typed (sentCurseFree):
 // the bubble shows them, and the typed words are what is sent, kept in the
-// draft and given back
-function sentLaunch(el, text, route){
+// draft and given back. dictated says words speech to text put in the box were
+// still in it at the press (ComposeFormat.dictated): the bubble wears the
+// microphone from the press, and the route already says so to the board
+function sentLaunch(el, text, route, dictated){
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
-    ...(refs ? { refs } : {}) };
+    ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" } : {}) };
   el.sentItems = [...el.sentItems, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -5719,14 +5825,20 @@ async function sentTry(item){
     r = await fetch(item.route + "&op=" + encodeURIComponent(item.op),
       { method: "POST", body: item.text, signal: AbortSignal.timeout(OP_TRY_MS) });
   } catch (e) { return "failed"; }
-  return r.ok ? "landed" : SENT_REFUSED.has(r.status) ? "refused" : "failed";
+  if (r.ok) return "landed";
+  if (!SENT_REFUSED.has(r.status)) return "failed";
+  // the board's own reason, which "Report to developer" on the message sends
+  let why = "";
+  try { why = String((await r.json()).error || ""); } catch (e) { why = ""; }
+  item.why = why || "refused " + r.status;
+  return "refused";
 }
 // the try did not get through. the message stays in the panel, faded as it was,
 // with the fail badge, and is held out of the board's readings, which would
 // otherwise take it away. refused is the board's own no
 function sentFailed(el, item, refused){
   if (item.stage !== "local") return;
-  item.badge = "fail"; item.refused = !!refused; item.checked = false;
+  item.badge = refused ? "refused" : "fail"; item.refused = !!refused; item.checked = false;
   el.sentItems = el.sentItems.filter(m => m !== item);
   el.sentHeld = [...(el.sentHeld || []), item];
   sentSettled(el);
@@ -5823,14 +5935,17 @@ function newOpId(){
 // the panel's list, out of the board's reading of a card: what a note has
 // already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
-// by whom (pendingBy), and the operation id it was sent under (pendingOps),
+// by whom (pendingBy), for one sent with dictated words in it, how it came
+// (pendingVia), and the operation id it was sent under (pendingOps),
 // which keeps a page's own send in its bubble when the words saved are not
 // the words typed (sentGroups)
 function sentFrom(b){
   const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
+  const via = (b && b.pendingVia) || [];
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
+    ...(via[i] === "dictation" ? { via: via[i] } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
 // the mark's own motion, which the sheet draws (card-tokens.css): a word comes
@@ -5948,6 +6063,11 @@ function sentRows(panel){
 // /send), and "" for the reader's own, which is every message a board without
 // the field reports
 function sentBy(m){ return m && m.by === "agent" ? "agent" : ""; }
+// how a message came, where its bubble shows it: "dictation" for one the reader
+// sent with words speech to text put in the box still in it (via=dictation on
+// /send, pendingVia), and "" for any other, an agent's among them, which wears
+// the robot, and every message a board without the field reports
+function sentVia(m){ return m && m.via === "dictation" && !sentBy(m) ? "dictation" : ""; }
 // where a message stands, one of three places: not delivered yet, and the two
 // words a mark says. a board too old to say leaves it nowhere, which is a
 // place of its own. an agent's message stands apart from the reader's own in
@@ -6040,17 +6160,22 @@ function sentDropPanel(panel){
 // the messages this page sent that did not get through (el.sentHeld) stand in
 // the seat after what the board has, since a reading of the board knows
 // nothing of them. what a run of messages is drawn from: the words, and the
-// state, the badge, the stage and the sender of each
+// state, the badge, the stage, the sender of each and how it came
 function sentKeyOf(msgs){
-  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m), refsKey(m.refs)]));
+  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m),
+    refsKey(m.refs), sentVia(m)]));
 }
 function syncSent(el, batch, arrive){
   if (!el || !el.sentwrap) return;
   const shown = (batch || []).concat(el.sentHeld || []).filter(m => !ANSWERED_BLANK.test(answeredText(m)));
   if (!shown.length){ dropSent(el); return; }
-  // a pass bringing the same again touches no dom
+  // a pass bringing the same again touches no dom, but for the agent's sign when the
+  // answer it stood for has landed over these same bubbles (sentTyping)
   const key = sentKeyOf(shown);
-  if (el.sent && el.sentKey === key) return;
+  if (el.sent && el.sentKey === key){
+    if (el.signAnswered) sentTypingDraw(el);
+    return;
+  }
   el.sentKey = key;
   const room = el.sentRoom || null;
   const own = arrive ? (batch || []).filter(m => !ANSWERED_BLANK.test(answeredText(m))).at(-1) || null : null;
@@ -6073,7 +6198,7 @@ function syncSent(el, batch, arrive){
       panel = sentBubble(el, room);
       const later = groups.slice(i + 1).find(one => one.id < standing.length);
       if (later) el.sentwrap.insertBefore(panel, standing[later.id]);
-      else el.sentwrap.insertBefore(panel, sentDotsIn(el));
+      else el.sentwrap.insertBefore(panel, sentSignIn(el));
       if (own && group.msgs.includes(own)){
         fresh = panel;
         // the flight shows the bubble; its word waits for the landing
@@ -6225,7 +6350,7 @@ function dropSent(el){
   if (!el) return;
   for (const motion of [...(el.sentMotions || [])]) motion.cancel();
   sentMergeStop(el);
-  if (el.sentDots){ el.sentDots.remove(); el.sentDots = null; }
+  signGone(el);
   const panels = sentPanels(el);
   if (!el.sent && !panels.length) return;
   for (const panel of panels) sentDropPanel(panel);
@@ -6236,48 +6361,241 @@ function dropSent(el){
 
 // ---- the agent writing ---------------------------------------------------------------------
 // while the card's agent is writing words for it (the board's agentTyping names the
-// card: the words of the agent's message are coming in through the operator), three
-// dots stand under the reader's last message, the newest bubble at the foot, as a
-// messaging app shows the other side typing, with no bubble round them. they stand in
-// the room that bubble already keeps under its foot for its word (Delivered, Read),
-// at the seat's left where the word stands at the right, and take no room of their own
-// (card-tokens.css), so nothing moves when they come or go: no message is covered or
-// pushed, the answer does not scroll, and the row the reader types in keeps its size
-// and its place. a message sent while they show is seated above them (syncSent puts
-// every new bubble in before them), so they stay under whatever the reader sends, and
-// they go with the last bubble when the answer lands. they come and go at once, with
-// no motion but their own blink. a card with nothing of the reader's at its foot has
-// no message for them to stand under, and shows none. on is the page's last reading
+// card: the words of the agent's message are coming in through the operator), a sign
+// stands under the reader's last message, the newest bubble at the foot, as a
+// messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
+// back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
+// phone. it stands in a row of its own under that bubble, a little in from the seat's
+// left (card-tokens.css, and the phone's own measures in m.html), so the bubbles move
+// up by that row when it comes: no message is covered, the answer does not scroll,
+// and the row the reader types in keeps its size and its place. a message sent while
+// it shows is seated above it (syncSent puts every new bubble in before it), so it
+// stays under whatever the reader sends. a card with nothing of the reader's at its
+// foot has no message for it to stand under, and shows none.
+// it comes with the agent's first words and stays until the answer it stands for
+// lands, for as long as the lane holds the card (the reading's writing), through any
+// pause in the words, so the message over it does not go back down between the last
+// word and the answer. the answer landing on the card on show turns the page with the
+// sign still standing (turnSheet pictures it), so the message over it only rises and
+// the new answer comes up in the room the sign held; the sign goes with the bubbles it
+// stood under. the lane letting the card go with no answer, or an answer that leaves
+// bubbles standing, takes it away from under the bubbles still there.
+// it comes and goes gently (signMove): its row opens from nothing as it fades in, so
+// the bubbles over it glide up as they do to make room for a new message, and closes
+// the same way as it fades out. on is the page's last reading, b the card as that
+// reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
   return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
 }
-function sentTyping(el, on){
+function sentTyping(el, on, b){
   if (!el) return;
+  const answer = typingAnswer(b);
+  // the answer the sign stood for has landed, under a name of its own. the sign stands
+  // as it is for the pass that draws the new page, so the page turn carries it up with
+  // the message over it, and the seat's draw in that pass lets it go (syncSent). words
+  // for the next answer already, on a page that missed the reading between them, give
+  // it that answer's word where it stands
+  if (el.sentSign && el.typingFor !== answer) el.signAnswered = true;
   el.agentTyping = on;
-  sentTypingDraw(el);
+  el.agentHolds = !!b.writing;
+  el.typingFor = answer;
+  if (el.signAnswered && on && el.sentSign){
+    el.signAnswered = false;
+    el.sentSign.replaceChildren(...typingWordSign(answer).childNodes);
+  }
+  if (!el.signAnswered) sentTypingDraw(el);
 }
-// the dots as the card stands now: under the newest bubble while the agent writes and
-// a bubble stands, else gone. dots already standing last in the seat are not touched,
-// so their blink runs on through a send
+// the answer a card's agent is writing: the one after the card's last reply, named by
+// the card and that reply's own name (replyId, which the board makes once for the life
+// of the board and gives the desktop and the phone alike). a card with no reply yet
+// names its first
+function typingAnswer(b){
+  return b.id + " " + (b.replyId || "");
+}
+// the sign as the card stands now: under the newest bubble from the agent's first words
+// while the lane holds the card for the same answer and a bubble stands, else gone. a
+// sign already standing last in the seat is not touched, so its motion runs on through
+// a send
 function sentTypingDraw(el){
   const seat = el.sentwrap;
-  let dots = el.sentDots || null;
-  if (!seat || !el.agentTyping || !sentPanels(el).length){
-    if (dots){ dots.remove(); el.sentDots = null; }
+  let sign = el.sentSign || null;
+  // no bubble left to stand under: it goes with them
+  if (!seat || !sentPanels(el).length){
+    if (sign) signGone(el);
     return;
   }
-  if (!dots){
-    dots = el.sentDots = h("div", "sentdots");
-    dots.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 3; i++) dots.appendChild(h("span"));
+  if (!el.agentTyping && !(sign && !el.signAnswered && el.agentHolds)){
+    // under bubbles still standing it closes as it fades out, once a page turning
+    // over them has landed (turnEnd draws it again)
+    if (sign && !el.turning) signMove(el, false);
+    return;
   }
-  if (seat.lastElementChild !== dots) seat.appendChild(dots);
+  if (!sign){
+    sign = el.sentSign = typingWordSign(el.typingFor || "");
+    sign.setAttribute("aria-hidden", "true");
+    seat.appendChild(sign);
+    signMove(el, true);
+  } else if (el.signRun && !el.signRun.open) signMove(el, true);   // words again as it went
+  if (seat.lastElementChild !== sign) seat.appendChild(sign);
+  typingTurn();
 }
-// the dots when they stand in the card's seat, which a new bubble is put in before
-function sentDotsIn(el){
-  const dots = el.sentDots;
-  return dots && dots.parentNode === el.sentwrap ? dots : null;
+// the sign coming (open) or going. its row opens from nothing to the height the sheet
+// gives it, the room over and under it with it, as the sign fades in, on the glide the
+// bubbles standing make room for a new message on (SENT_GLIDE_MS, SENT_GLIDE_EASE), so
+// the bubbles over it rise as they do then. going, it closes the same way as it fades
+// out, and leaves the seat once it is shut. a sign turned back part way sets off from
+// where it stands, for the part of the glide that is left. the row cuts what does not
+// fit in it yet, so no part of the sign stands over a bubble's word or the typing row.
+// a reader who asked for no motion, or a seat not on screen, has it come or go at once,
+// and the clock ends it rather than the animation, so a page that draws no frames is
+// not left holding it
+const SIGN_SHUT = { height:"0px", marginTop:"0px", marginBottom:"0px", opacity:"0" };
+function signMove(el, open){
+  const sign = el.sentSign, was = el.signRun || null;
+  if (was && was.open === open) return;
+  const moves = !stillMotion() && typeof sign.animate === "function" && sentMotionVisible(el.sentwrap);
+  const from = moves && was ? signRow(sign) : open ? SIGN_SHUT : null;
+  if (was) signStop(el);
+  if (!moves){
+    if (!open) signGone(el);
+    return;
+  }
+  const whole = signRow(sign), start = from || whole, to = open ? whole : SIGN_SHUT;
+  const length = SENT_GLIDE_MS * Math.min(1, Math.abs(signDepth(to) - signDepth(start)) / (signDepth(whole) || 1));
+  const motion = sign.animate([{ ...start, clipPath:"inset(0px)" }, { ...to, clipPath:"inset(0px)" }],
+    { duration:length, easing:SENT_GLIDE_EASE, fill:"forwards" });
+  const run = el.signRun = { open, motion, timer:setTimeout(() => {
+    if (el.signRun !== run) return;
+    signStop(el);
+    if (!open) signGone(el);
+  }, length + 60) };
+}
+// the sign's row as it stands, part way through a motion or not, and how deep it is
+function signRow(sign){
+  const look = getComputedStyle(sign);
+  return { height:look.height, marginTop:look.marginTop, marginBottom:look.marginBottom, opacity:look.opacity };
+}
+function signDepth(row){
+  return (parseFloat(row.height) || 0) + (parseFloat(row.marginTop) || 0) + (parseFloat(row.marginBottom) || 0);
+}
+// the motion stopped where it is, the sign standing as the sheet sets it
+function signStop(el){
+  const run = el.signRun;
+  if (!run) return;
+  el.signRun = null;
+  clearTimeout(run.timer);
+  run.motion.cancel();
+}
+function signGone(el){
+  signStop(el);
+  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  el.signAnswered = false;
+}
+// the sign when it stands in the card's seat, which a new bubble is put in before
+function sentSignIn(el){
+  const sign = el.sentSign;
+  return sign && sign.parentNode === el.sentwrap ? sign : null;
+}
+// the sign: the symbol, a space, the answer's word, a space and an ellipsis, and
+// nothing after it. the word stands still; only the symbol moves
+function typingWordSign(answer){
+  const sign = h("div", "sentsign"), sym = h("span", "sym", typingFrame(0));
+  sign.appendChild(sym);
+  sign.appendChild(document.createTextNode(" " + typingWordFor(answer) + " …"));
+  typingTurning.set(sym, performance.now());
+  typingWatcher()?.observe(sym);
+  return sign;
+}
+// the words, Facilitator's own. an answer's word is worked out from the answer's name
+// alone (typingAnswer), with no chance in it, so every page that draws its sign shows
+// the same one: the desktop's large face of the card and its small one, and the
+// phone. it holds through any pause in the agent's words, and the next answer, under a
+// name of its own, takes its own pick. the name's letters are mixed one by one
+// (FNV-1a, in 32 bits), and the mix divided by the number of words leaves the place
+// of the one it picks
+const TYPING_WORDS = [
+  "Facilitating", "Drafting", "Atomizing", "Triaging", "Rubber-ducking", "Inking", "Juggling",
+  "Tentacling", "Octotasking", "Divvying", "Chunking", "Dovetailing", "Triangulating",
+  "Sanity-checking", "Cherry-picking", "Forking", "Spawning", "Matchmaking", "Tag-teaming",
+  "Load-balancing", "Multiplexing", "Swarming", "Ringmastering", "Quarterbacking",
+  "Masterminding", "Conducting", "Grokking", "Spitballing", "Whiteboarding", "Scaffolding",
+  "Scribbling", "Grasping", "Nine-braining", "Stage-managing",
+];
+function typingWordFor(answer){
+  let mix = 0x811c9dc5;
+  for (let i = 0; i < answer.length; i++) mix = Math.imul(mix ^ answer.charCodeAt(i), 0x01000193);
+  return TYPING_WORDS[(mix >>> 0) % TYPING_WORDS.length];
+}
+// the symbol, after Claude Code's: · ✢ ✳ ✶ ✻ ✽ and back over a 2 s round,
+// eased, so it lingers at either end, each asked for in its text face (U+FE0E) and
+// never as an emoji. ms is the time since the sign came
+const TYPING_FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
+const TYPING_ROUND_MS = 2000;
+function typingFrame(ms){
+  const m = (1 - Math.cos(2 * Math.PI * ms / TYPING_ROUND_MS)) / 2;
+  return TYPING_FRAMES[Math.round(m * (TYPING_FRAMES.length - 1))] + "\uFE0E";
+}
+// the times in a round at which the symbol changes, from its start: where the eased
+// turn crosses halfway between two frames on its way out, and again on its way back.
+// ten a round, from 131 to 410 ms apart, so about five a second
+const TYPING_STEPS = (() => {
+  const out = [];
+  for (let k = 1; k < TYPING_FRAMES.length; k++)
+    out.push(Math.acos(1 - 2 * (k - 0.5) / (TYPING_FRAMES.length - 1)) / (2 * Math.PI) * TYPING_ROUND_MS);
+  return [...out, ...out.map(t => TYPING_ROUND_MS - t).reverse()];
+})();
+// how long from ms, the time since the sign came, until its symbol next changes
+function typingWait(ms){
+  const at = (ms % TYPING_ROUND_MS + TYPING_ROUND_MS) % TYPING_ROUND_MS;
+  return (TYPING_STEPS.find(t => t > at) ?? TYPING_ROUND_MS + TYPING_STEPS[0]) - at;
+}
+// the symbols on the page, each with the time its sign came. a timer turns them, set
+// for the moment the next of them changes, so the page wakes for the symbol's own
+// steps and draws nothing in between. it runs only while one of them is in view:
+// none while the page is hidden, nor while every card holding one is out of view
+// (not the card on show, or scrolled away), and a symbol coming back into view is
+// given the frame of its turn at that moment, as if it had turned all along. a
+// symbol whose sign has gone is let go
+const typingTurning = new Map();
+const typingInView = new Set();
+let typingAsked = 0;
+let typingSeen;
+// what tells the symbols they came into view or went out of it, made with the first
+// sign, along with the page's shown and hidden. a page with no such watcher counts
+// every symbol as in view
+function typingWatcher(){
+  if (typingSeen !== undefined) return typingSeen;
+  typingSeen = typeof IntersectionObserver === "function" ? new IntersectionObserver(seen => {
+    for (const one of seen){
+      const sym = one.target;
+      if (one.isIntersecting) typingInView.add(sym);
+      else typingInView.delete(sym);
+    }
+    typingTurn();
+  }) : null;
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", () => typingTurn());
+  if (typeof addEventListener === "function") addEventListener("pageshow", () => typingTurn());
+  return typingSeen;
+}
+function typingTurn(){
+  clearTimeout(typingAsked);
+  typingAsked = 0;
+  if (document.hidden) return;
+  const now = performance.now();
+  let wait = Infinity;
+  for (const [sym, from] of typingTurning){
+    if (!sym.isConnected){ typingTurning.delete(sym); typingInView.delete(sym); typingSeen?.unobserve(sym); continue; }
+    if (typingSeen && !typingInView.has(sym)) continue;
+    wait = Math.min(wait, typingWait(now - from));
+    // laid out on screen but hidden under a page drawn over the card: the timer goes
+    // on, so the symbol turns again the moment that page goes, and nothing is written
+    if (sym.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+    const glyph = typingFrame(now - from);
+    if (sym.textContent !== glyph) sym.textContent = glyph;
+  }
+  // a timer may run a hair early: the extra millisecond keeps it past the change
+  if (wait < Infinity) typingAsked = setTimeout(typingTurn, Math.ceil(wait) + 1);
 }
 
 // ---- the merge ---------------------------------------------------------------------------
@@ -6725,7 +7043,7 @@ function sentMergeLand(el){
 
 // ---- a column falling together -----------------------------------------------------------
 // three or more bubbles side by side standing in one place do not join two at
-// a time (the owner's word): once the word under each has gone they all let go
+// a time (by design): once the word under each has gone they all let go
 // at the same moment and fall the way stacked blocks dropped together fall.
 // each falls from rest on the same steady pull (COLUMN_PULL), so while they all
 // fall they keep the room between them; the bubble at the foot stands where it
@@ -7245,7 +7563,7 @@ function sentGooPath(U, L, r, k, bow, ext){
 // again on every frame of the run; but then the fade stood under the seat for
 // the whole of an opening and went up in one frame once the bubble stood open,
 // the white over it growing upward all at once, and came down in one frame as
-// a cut back set off (the owner's recording).
+// a cut back set off (seen on a recording).
 // following the bubble, the fade rides its top edge the whole way
 // and nothing changes once it has stopped. band is what the page measured;
 // what comes back is what it should write. while one bubble falls into the
@@ -7267,11 +7585,21 @@ function sentBand(el, band){
 // reader standing at the very end of the answer was pulled down with it in
 // one frame. the room the band gives up is held under the answer instead, and
 // let go of a frame later, once the new band stands, as far as the reader is
-// not standing on it (holdSlack, trimSlack)
+// not standing on it (holdSlack, trimSlack).
+// a bubble the reader cuts back is the one exception. held, its room stood
+// under a reader at the end of the answer for good: a tall blank gap between
+// the answer's last line and the bubble, until the reader scrolled up off it
+// (seen on a recording). so while a sent bubble is cut back
+// (answCut, openAnswered) nothing is held: the band follows the bubble's top
+// edge on every frame, the browser pulls the scroll back to the shortened end
+// as it goes, and the answer comes down with the bubble, its last line resting
+// where it rests with the bubble cut. a reader higher up the answer is not
+// pulled, and sees nothing move
 function sentKeepScroll(el, band){
   const view = el.replyview, was = el.sentBandWas;
   el.sentBandWas = band;
   if (!view || was == null || !(band < was)) return;
+  if (sentPanels(el).some(panel => panel.answCut)) return;
   holdSlack(view, heldSlack(view) + was - band);
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => trimSlack(view));
 }
@@ -7593,16 +7921,24 @@ function turnSheet(el, turn, b){
   sheet.style.height = (foot - top) + "px";
   const page = h("div", "turnpage");
   const pictures = shown.map(node => [node, turnPicture(el, node, turn, 0)]);
+  // the agent's sign rises in the seat's picture with the message over it, as it
+  // stands: a picture carries no motion, so one part way through coming or going is
+  // pictured at that point of it (signMove)
+  const signAt = el.sentSign ? [...el.sentwrap.children].indexOf(el.sentSign) : -1;
+  const seatCopy = pictures.find(([node]) => node === el.sentwrap)?.[1];
+  if (signAt >= 0 && el.signRun && seatCopy)
+    Object.assign((seatCopy.children[signAt]).style, { ...signRow(el.sentSign), clipPath:"inset(0px)" });
   // the seat's picture holds only the bubbles that rise, and its white ends at
   // the sheet's foot, so none of it is carried up over the answer coming in
   // under them. that answer stops where an answer at rest stops over the seat,
   // its own clear air above the head of the first bubble left standing, which
   // is the line its own fade lands on as it lands, or as much of that air as
   // the seat keeps empty there, so the first frame is the page as it stood
-  // (the sheet's --turnair)
+  // (the sheet's --turnair). the agent's sign stands under those bubbles, and is
+  // left standing with them
   if (stays.length){
-    const seat = pictures.find(([node]) => node === el.sentwrap)[1], copies = [...seat.children];
-    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node)) copies[i].remove(); });
+    const seat = seatCopy, copies = [...seat.children];
+    [...el.sentwrap.children].forEach((node, i) => { if (stays.includes(node) || i === signAt) copies[i].remove(); });
     seat.style.height = (foot - sr.top) + "px";
     seat.style.overflow = "hidden";
     const clear = parseFloat(getComputedStyle(el.replyview || el.reply).marginBottom) || 0;
@@ -7669,6 +8005,9 @@ function turnEnd(el){
   el.turning = null;
   clearTimeout(turn.timer);
   if (turn.sheet) turn.sheet.remove();
+  // the agent's sign the answer left standing under bubbles still waiting goes now,
+  // so they stand still for the whole glide (sentTypingDraw)
+  if (el.sentSign) sentTypingDraw(el);
 }
 
 // the print, for a new answer that has nothing to glide with: its blocks come in
@@ -7791,6 +8130,16 @@ function flagShown(id, kind){
 }
 
 function toggleFlag(id, kind){ return setFlag(id, kind, !flagShown(id, kind)); }
+
+// a green card stays in Doing, which the board holds to (server.py
+// _green_move): work is under way on it, so a move to Docked, Deferred or
+// Done is neither drawn nor asked for, and the card stays where it stands. A
+// move back to Doing always goes. Green is the green the ticket wears
+// (ticketGreen), the card's working flag or its lane's claim on it
+function greenStays(id){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && ticketGreen(b);
+}
 
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
@@ -7940,6 +8289,7 @@ const SECTION_KEY_CHIPS = { doing: "sun", docked: "dock", deferred: "arc", done:
 function sectionKeyMove(id, section, el, close){
   const chip = el && el[SECTION_KEY_CHIPS[section]];
   if (!chip || chipOff(chip)) return false;
+  if (section !== "doing" && greenStays(id)) return false;   // a green card stays in Doing
   if (section === "doing") wakeCard(id);
   else if (section === "docked" || section === "deferred") setCardDestination(id, section);
   else close(id);
@@ -7956,6 +8306,7 @@ function sectionKeyMove(id, section, el, close){
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id, kind, want){
+  if (want && greenStays(id)) return;   // a green card stays in Doing
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
@@ -8035,6 +8386,14 @@ function flagAnswered(key, tap, sent, status, body, lost){
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
+  if (answer && answer.green === true){
+    // the card turned green before the board had the tap, and a green card
+    // stays in Doing (greenStays): it goes back to where the board holds it
+    // with no note, as a tap this page would not have sent had it known
+    flagTell(hold.id, spec, said, "");
+    poll();
+    return;
+  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8262,6 +8621,7 @@ function closeCardUrl(id){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id, send){
+  if (greenStays(id)) return;   // a green card stays in Doing
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -8404,6 +8764,13 @@ function fitTitle(t){
     fit = titleFitSize(at, base);
     at(fit.size);
   }
+  // the headings in the card's words are sized off its title (card-tokens.css,
+  // "a heading is sized off the card's title"), so a title fitted smaller names
+  // its size on its card and they come down with it. the title's own rule does
+  // not read the name, so the sheet's size above is still the one it starts from
+  const card = typeof t.closest === "function" ? t.closest(".box") : null;
+  if (card && fit.size < base) card.style.setProperty("--title-size", fit.size + "px");
+  else if (card) card.style.removeProperty("--title-size");
   if (!fit.over){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
   s.setProperty("max-height", TITLE_LINES * titlePitch(t) + "px");
   s.setProperty("overflow", "hidden");
@@ -9680,6 +10047,12 @@ function settingsPage(root, source, opts){
   root.replaceChildren(head, body);
 
   let current = sections[0], view = "list";
+  // whether the page was last worked with keys or with a pointer: a section opened by a
+  // key shows the focus ring where the focus lands, one opened by a press, a tap or the
+  // page's own script does not
+  let keyed = false;
+  root.addEventListener("keydown", () => { keyed = true; }, true);
+  root.addEventListener("pointerdown", () => { keyed = false; }, true);
   function paint(){
     const detail = narrow.matches && view === "pane";
     root.dataset.view = view;
@@ -9694,6 +10067,8 @@ function settingsPage(root, source, opts){
       else s.item.removeAttribute("aria-current");
     }
   }
+  // narrow, the focus goes to the back mark over the section; wide, a focus in the list
+  // goes to the section chosen, so the ring is never on one section while another shows
   function show(id){
     const next = sections.find(s => s.id === id);
     if (!next) return;
@@ -9701,7 +10076,9 @@ function settingsPage(root, source, opts){
     view = "pane";
     panes.scrollTop = 0;
     paint();
-    if (narrow.matches) back.focus({ preventScroll: true });
+    const held = root.ownerDocument.activeElement;
+    if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
+    else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
   }
   function toList(){
     view = "list";
@@ -9920,7 +10297,9 @@ function textSizeStart(control, win = window){
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
 // page holds its chosen section (.setpick in card-tokens.css). The field is as wide as
-// its longest name, so it does not move as the choice changes. An entry is chosen by a
+// its longest name, so it does not move as the choice changes, and where the page is
+// wide every field of one section is as wide as the longest name of any of them, so
+// they stand as one column. An entry is chosen by a
 // press or a tap, or by the arrow keys, Home and End and then Enter or Space; Escape,
 // Tab, a press anywhere else, a scroll of the page and a resize put the list away with
 // nothing chosen, and an Escape it spends does not reach the page. A choice goes to
@@ -9961,8 +10340,11 @@ function settingsPick(button, opts){
     list.replaceChildren(...items);
   }
   // under the field, its left edge on the field's, and at least as wide; over it when
-  // there is more room above, and never past the page's edge: a list longer than the
-  // room scrolls
+  // only the room above holds it whole, and never past the page's edge. a list that
+  // neither side holds whole but the page does stands on the page's edge on the side
+  // with more room, over the field only as far as it must, so it shows whole; only a
+  // list longer than the page is cut, to the side with more room, and scrolls, the edge
+  // it can still scroll past fading out (edges)
   const EDGE = 8, GAP = 4;
   function place(host){
     const room = host.getBoundingClientRect(), b = button.getBoundingClientRect();
@@ -9971,15 +10353,36 @@ function settingsPick(button, opts){
     list.style.minWidth = b.width + "px";
     list.style.maxHeight = "";
     const tall = list.offsetHeight, wide = list.offsetWidth;
-    const below = room.bottom - EDGE - (b.bottom + GAP), above = b.top - GAP - (room.top + EDGE);
-    const down = tall <= below || below >= above;
-    const fits = Math.min(tall, down ? below : above);
+    const first = room.top + EDGE, last = room.bottom - EDGE;
+    const below = last - (b.bottom + GAP), above = b.top - GAP - first;
+    let top = b.bottom + GAP, fits = tall;
+    if (tall > below){
+      if (tall <= above) top = b.top - GAP - tall;
+      else if (tall <= last - first) top = below >= above ? last - tall : first;
+      else if (below >= above) fits = below;
+      else { fits = above; top = b.top - GAP - above; }
+    }
     if (fits < tall) list.style.maxHeight = fits + "px";
-    const top = down ? b.bottom + GAP : b.top - GAP - fits;
     const left = Math.max(room.left + EDGE, Math.min(b.left, room.right - EDGE - wide));
     // from the parent's padding edge, inside its border
     list.style.top = top - p.top - parent.clientTop + parent.scrollTop + "px";
     list.style.left = left - p.left - parent.clientLeft + parent.scrollLeft + "px";
+  }
+  // a list that scrolls is marked at each edge it can still scroll past (data-up,
+  // data-down), where its entries fade out into its white (.setpicklist in
+  // card-tokens.css), so the cut reads as more to come
+  function edges(){
+    list.toggleAttribute("data-up", list.scrollTop > 0);
+    list.toggleAttribute("data-down", list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  }
+  list.addEventListener("scroll", edges);
+  // the entry the focus is on is kept in view, clear of the fades
+  const FADE = 22;
+  function reveal(item){
+    const over = list.clientHeight < list.scrollHeight ? FADE : 0;
+    if (item.offsetTop - over < list.scrollTop) list.scrollTop = item.offsetTop - over;
+    else if (item.offsetTop + item.offsetHeight + over > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight + over - list.clientHeight;
   }
   function openList(){
     if (open || !entries.length) return;
@@ -9988,6 +10391,9 @@ function settingsPick(button, opts){
     host.appendChild(list);
     button.setAttribute("aria-expanded", "true");
     place(host);
+    list.scrollTop = 0;
+    reveal(items[at()]);
+    edges();
     items[at()].focus({ preventScroll: true });
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("scroll", scrolled, true);
@@ -10029,6 +10435,7 @@ function settingsPick(button, opts){
       e.stopPropagation();
       const next = e.key === "Home" ? 0 : e.key === "End" ? last : Math.min(last, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)));
       items[next].focus({ preventScroll: true });
+      reveal(items[next]);
     } else if (e.key === "Escape" && !imeKey(e)){
       e.preventDefault();
       e.stopPropagation();
@@ -10048,6 +10455,85 @@ function settingsPick(button, opts){
       if (was) openList();
     },
     close: () => close(),
+  };
+}
+
+// ---- the auto-handoff threshold ---------------------------------------------
+// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// the phone: how full a conversation's context window is, in percent, when the operator
+// hands the project's conversation off to a new one. It is a field for a whole number
+// from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
+// the range handoff_percent in agent_names.py takes, kept as the board's autohandoff
+// setting: the number's digits, and none for the default, HANDOFF_DEFAULT, which the
+// board and the operator also take for any other value, so the field shows the default
+// for such a value too. Only digits go in: a key that types anything else does nothing,
+// and a paste holding anything else, or more digits than the field's two, is refused.
+// Up and Down add or take one within the range, again at the key's own repeat while it
+// is held, and change only the number shown. The number is saved on Enter and when the
+// field loses focus (Tab, a press anywhere else), as the profile's fields are: one in
+// the range goes to opts.save as its digits, or null for the default, and anything else,
+// an empty field included, puts the saved number back with nothing saved. show takes the
+// value as the board keeps it; one that comes while the number is being changed waits
+// for the change to be saved or put back
+const HANDOFF_DEFAULT = "67";
+const HANDOFF_LOWEST = 10;
+const HANDOFF_HIGHEST = 80;
+const HANDOFF_DIGITS = 2;
+// the percent a field's text or a saved value names, or null for one out of the range
+function handoffNumber(text){
+  if (typeof text !== "string" || !/^[0-9]{1,2}$/.test(text)) return null;
+  const n = Number(text);
+  return n >= HANDOFF_LOWEST && n <= HANDOFF_HIGHEST ? n : null;
+}
+function handoffField(input, opts){
+  let kept = HANDOFF_DEFAULT, changing = false, good = "";
+  const onlyDigits = (text) => /^[0-9]*$/.test(text);
+  const put = (text) => { input.value = good = text; };
+  function commit(){
+    const n = handoffNumber(input.value);
+    changing = false;
+    if (n === null){ put(kept); return; }
+    put(String(n));
+    if (String(n) === kept) return;
+    kept = String(n);
+    opts.save(kept === HANDOFF_DEFAULT ? null : kept);
+  }
+  input.addEventListener("beforeinput", e => {
+    if (e.data != null && !onlyDigits(e.data) && e.cancelable) e.preventDefault();
+  });
+  input.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const from = input.selectionStart ?? input.value.length, to = input.selectionEnd ?? from;
+    if (!/^[0-9]+$/.test(text) || input.value.length - (to - from) + text.length > HANDOFF_DIGITS) e.preventDefault();
+  });
+  // what got past the keys (a drop, a word the keyboard finished) goes back out
+  input.addEventListener("input", () => {
+    changing = true;
+    if (onlyDigits(input.value) && input.value.length <= HANDOFF_DIGITS) good = input.value;
+    else input.value = good;
+  });
+  input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown"){
+      e.preventDefault();
+      e.stopPropagation();
+      const now = /^[0-9]+$/.test(input.value) ? Number(input.value) : Number(kept);
+      put(String(Math.min(HANDOFF_HIGHEST, Math.max(HANDOFF_LOWEST, now + (e.key === "ArrowUp" ? 1 : -1)))));
+      input.setSelectionRange(input.value.length, input.value.length);
+      changing = true;
+    } else if (e.key === "Enter"){
+      e.preventDefault();
+      e.stopPropagation();
+      commit();
+    }
+  });
+  input.addEventListener("blur", commit);
+  return {
+    show(value){
+      const n = handoffNumber(value);
+      kept = n === null ? HANDOFF_DEFAULT : String(n);
+      if (!changing) put(kept);
+    },
   };
 }
 
@@ -10223,6 +10709,209 @@ function feedbackOverlay(host, row, opts){
     if (open && !sheet.contains(e.target)) focusBox();
   });
   return { open: openOverlay, close, isOpen: () => open, seat: seatRow, focus: focusWoken, root: veil };
+}
+
+// ---- "Report to developer" ---------------------------------------------------
+// Where something failed on the board's pages (an agent that could not start,
+// a message or a card the board turned down, speech to text that failed, an
+// agent that stopped unexpectedly), a "Report to developer" button sends what
+// failed to the developer, the same on the Mac board and the phone. A press
+// asks the board for the report exactly as it would go (POST /report?preview=1)
+// and shows it over the page, with REPORT_WAIT_S seconds to cancel; then the
+// board sends it (POST /report) and the sheet says whether it went, and why not.
+// The board is the one way a report goes from these pages: a send that does not
+// get through is said with its reason and never tried another way. One sheet at
+// a time. A sheet can open as a notice first (an agent that stopped
+// unexpectedly): its words with OK and "Report to developer"; Cancel on the
+// report goes back to the notice, and OK closes it (opts.onOk). fields are what
+// failed: step (where), reason (what the person saw), error (the raw error) and
+// lines (the last lines of the step's output), which the board adds the
+// version and the macOS version to
+const REPORT_WAIT_S = 3;
+const REPORT_BUTTON = "Report to developer";
+const REPORT_WORDS = {
+  title: "This report goes to the developer",
+  counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+  cancel: "Cancel",
+  sending: "Sending…",
+  ok: "OK",
+  sent: "Report sent.",
+  failed: (why) => `Report not sent: ${why}.`,
+  unreachable: "the board could not be reached",
+};
+const REPORT_LABELS = {
+  step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
+  facilitator_version: "Facilitator version", macos_version: "macOS version",
+};
+let reportSheet = null;
+
+// the report as the sheet shows it: each property on a line of its own under its label,
+// the last lines under theirs, in the order the board sends them
+function reportShown(props){
+  return Object.entries(props).map(([key, value]) =>
+    (key === "lines" ? `${REPORT_LABELS[key] || key}:\n${value}` : `${REPORT_LABELS[key] || key}: ${value}`)).join("\n");
+}
+// what the board answers a report: its properties, and on a send whether it went
+async function reportAsk(fields, preview){
+  const body = { step: String(fields.step || "") };
+  for (const key of ["reason", "error", "lines"]) if (fields[key] != null) body[key] = fields[key];
+  let r;
+  try {
+    r = await fetch("/report" + (preview ? "?preview=1" : ""), { method: "POST", body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000) });
+  } catch (e) { return { ok: false, error: REPORT_WORDS.unreachable }; }
+  let said = null;
+  try { said = await r.json(); } catch (e) { said = null; }
+  if (r.ok && said && said.report) return { ok: true, report: said.report };
+  return { ok: false, error: (said && said.error) || `the board answered ${r.status}`, report: said && said.report };
+}
+// the sheet over the page. notice, when given, is the words it opens on, with OK and
+// "Report to developer"; without it the report is asked for at once
+function openReport(fields, opts){
+  opts = opts || {};
+  if (reportSheet) return null;
+  const back = document.activeElement;
+  const veil = h("div", "qn-veil rpt-veil open");
+  const sheet = h("div", "qn-glass rpt-sheet");
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
+  sheet.tabIndex = -1;
+  const words = h("p", "rpt-text", opts.notice || "");
+  const title = h("p", "rpt-title", REPORT_WORDS.title);
+  const body = h("pre", "rpt-body");
+  const line = h("span", "rpt-line");
+  const buttons = h("span", "rpt-btns");
+  const report = h("button", "rpt-b rpt-report", REPORT_BUTTON);
+  const main = h("button", "rpt-b rpt-main", REPORT_WORDS.ok);
+  report.type = main.type = "button";
+  buttons.append(report, main);
+  const foot = h("div", "rpt-foot");
+  foot.append(line, buttons);
+  sheet.append(words, title, body, foot);
+  veil.appendChild(sheet);
+  document.body.appendChild(veil);
+  let phase = "", left = 0, timer = 0, sent = false;
+  const show = (what) => {
+    phase = what;
+    const notice = what === "notice";
+    words.hidden = !notice;
+    title.hidden = body.hidden = notice || what === "asking";
+    report.hidden = !(what === "notice" && !sent);
+    report.disabled = false;
+    main.disabled = what === "sending" || what === "asking";
+    main.textContent = what === "counting" || what === "sending" ? REPORT_WORDS.cancel : REPORT_WORDS.ok;
+    sheet.dataset.phase = what;
+  };
+  const close = () => {
+    clearInterval(timer);
+    if (!veil.isConnected) return;
+    veil.remove();
+    if (reportSheet === api) reportSheet = null;
+    document.removeEventListener("focusin", keep, true);
+    if (back && back.isConnected && typeof back.focus === "function") back.focus({ preventScroll: true });
+  };
+  // a notice goes back to its words, with the button again while nothing went
+  const done = (answer) => {
+    sent = sent || answer.ok;
+    line.textContent = answer.ok ? REPORT_WORDS.sent : REPORT_WORDS.failed(answer.error || REPORT_WORDS.unreachable);
+    show(opts.notice ? "notice" : "done");
+    main.focus({ preventScroll: true });
+  };
+  const ask = async () => {
+    show("asking");
+    line.textContent = "";
+    const shown = await reportAsk(fields, true);
+    if (!veil.isConnected) return;
+    if (!shown.ok){ done(shown); return; }
+    body.textContent = reportShown(shown.report);
+    left = REPORT_WAIT_S;
+    line.textContent = REPORT_WORDS.counting(left);
+    show("counting");
+    main.focus({ preventScroll: true });
+    timer = window.setInterval(() => {
+      left -= 1;
+      if (left > 0){ line.textContent = REPORT_WORDS.counting(left); return; }
+      clearInterval(timer);
+      show("sending");
+      line.textContent = REPORT_WORDS.sending;
+      reportAsk(fields, false).then(answer => { if (veil.isConnected) done(answer); });
+    }, 1000);
+  };
+  // Cancel while it counts goes back to where the sheet began; OK closes it
+  const cancel = () => {
+    clearInterval(timer);
+    line.textContent = "";
+    if (opts.notice){ show("notice"); report.focus({ preventScroll: true }); }
+    else close();
+  };
+  const ok = () => {
+    if (phase === "counting"){ cancel(); return; }
+    if (phase === "sending" || phase === "asking") return;
+    close();
+    if (opts.onOk) opts.onOk();
+  };
+  report.addEventListener("click", () => { if (phase === "notice" && !sent) ask(); });
+  main.addEventListener("click", ok);
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Escape" && !imeKey(e)){ e.preventDefault(); ok(); }
+  });
+  // focus stays on the sheet while it is up
+  const keep = (e) => {
+    if (veil.isConnected && !sheet.contains(e.target)) (report.hidden ? main : report).focus({ preventScroll: true });
+  };
+  document.addEventListener("focusin", keep, true);
+  const api = { close, id: opts.id || "", root: veil };
+  reportSheet = api;
+  if (opts.notice){ show("notice"); report.focus({ preventScroll: true }); }
+  else ask();
+  return api;
+}
+// the button, for a place that shows one: fields() says what failed when it is pressed
+function reportButton(fields, cls){
+  const b = h("button", "rptbtn" + (cls ? " " + cls : ""), REPORT_BUTTON);
+  b.type = "button";
+  b.addEventListener("click", e => {
+    e.stopPropagation();
+    const f = fields();
+    if (f) openReport(f);
+  });
+  return b;
+}
+// a short note that says a failure, with the button after its words; the note keeps its
+// words in dataset.said, which a timer that clears it compares, since the button is part of
+// its text
+function reportNote(note, text, fields){
+  note.textContent = text || "";
+  if (text) note.dataset.said = text;
+  else delete note.dataset.said;
+  if (text && fields) note.appendChild(reportButton(() => fields, "rptnote"));
+}
+// a card's reply that says a failure (the board's replyReport): the button under its words,
+// which sends where it failed, the raw error and the reply as the person read it
+function replyReportRow(el, b, text){
+  const report = b && b.replyReport;
+  el.reply.dataset.report = report ? JSON.stringify(report) : "";
+  if (!report) return;
+  const row = h("div", "rptrow");
+  row.appendChild(reportButton(() => ({ step: report.step, reason: String(text || ""), error: report.error })));
+  el.reply.appendChild(row);
+}
+// the agents that stopped unexpectedly (crashes, on every reading, oldest first): the oldest
+// the page has not shown opens as a notice, the moment it comes; OK on it, here or on the other screen,
+// takes it off both (POST /crash/seen). one taken off elsewhere closes here
+const crashShown = new Set();
+function crashNotices(list){
+  const live = new Set((list || []).map(c => c.id));
+  if (reportSheet && reportSheet.id.startsWith("crash:") && !live.has(Number(reportSheet.id.slice(6)))) reportSheet.close();
+  if (reportSheet) return;
+  const next = (list || []).find(c => !crashShown.has(c.id));
+  if (!next) return;
+  crashShown.add(next.id);
+  openReport(next.report, {
+    notice: next.text, id: "crash:" + next.id,
+    onOk: () => { fetch("/crash/seen?id=" + next.id, { method: "POST" }).catch(() => {}); },
+  });
 }
 
 // ---- a card's magic box -----------------------------------------------------
@@ -11656,21 +12345,20 @@ function updateView(host, opts){
 // cannot be told), and never moving back within a run. while the copies download it
 // has no close: Escape does nothing, and no press, touch or key reaches the board
 // under it, while the app's own Command keys (quit, hide, the menu) still reach the
-// app. each reading is
-// settled by what the board says now, whatever this page saw before: a run the
-// board reports ready takes the cover down on any page, after the full bar and
-// the ready line, a page that never saw that run start included; a running run
-// shows; a failed one puts the update's glass box over the same surface, saying
-// why in plain words, with Try again (opts.again, POST /setup/again), which shows
-// the work until the operator's next run comes, or for SETUP_AGAIN_MS at most; a
-// 409, a run going or done already, has the page read the board again
-// (opts.refresh) and follow it. it goes at once when the readings stop naming a
-// run (an operator that went away). SETUP_MAY_CLOSE is the one switch for whether
-// the person may close a failure and use the board, whose agents wait until the
-// download works: on, as it is, the box has Close beside Try again, Escape closes it
-// too, and that run never covers the board again here, while a new run, asked for
-// on any page or started by the operator, covers it as before. the line is read out
-// as it changes; with reduced motion nothing glides
+// app. each reading is settled by what the board says now, whatever this page saw
+// before: a run the board reports ready takes the cover down on any page, after the
+// full bar and the ready line, a page that never saw that run start included; a
+// running run shows; a failed one puts the update's glass box over the same surface,
+// saying why in plain words, with Try again (opts.again, POST /setup/again), which
+// shows the work until the operator's next run comes, or for SETUP_AGAIN_MS at most;
+// a 409, a run going or done already, has the page read the board again
+// (opts.refresh) and follow it. it goes at once when the readings stop naming a run
+// (an operator that went away). SETUP_MAY_CLOSE is the one switch for whether the
+// person may close a failure and use the board, whose agents wait until the download
+// works: on, as it is, the box has Close beside Try again, Escape closes it too, and
+// that run never covers the board again here, while a new run, asked for on any page
+// or started by the operator, covers it as before. the line is read out as it
+// changes; with reduced motion nothing glides
 const SETUP_MAY_CLOSE = true;
 // a product's name is never split over two lines: its words are held by a no-break space
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
@@ -11993,5 +12681,184 @@ function setupView(host, opts){
     mode: () => mode,
     isOpen: () => mode !== "shut",
     root: veil,
+  };
+}
+
+// ---- the board restarting, and the page's own new code ------------------------------
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, one way on the phone
+// (m.html), in the Mac's narrow view (the phone page again) and on the Mac's board
+// (index.html): each page makes its cover once (restartCover) and hands it what
+// its readings say.
+//
+// While the board is away, a white screen over the whole page, or the whole window
+// on the Mac, buttons and all (#restarting, card-tokens.css), says "Your board is
+// restarting …" with "Back in a moment" under it, so a page that has stopped
+// working is seen to be waiting and not broken. It comes up after AWAY_READS
+// readings in a row have not been answered, never on one alone, and when an
+// answered reading names another run of the board (epoch) than the last one did:
+// a restart quicker than those readings. It goes when a reading is answered, and
+// once up it stays at least COVER_MIN_MS, so it is never a flicker. A refusal is
+// the board answering, and each page hands it on as an answer. The cover takes
+// every touch while it is up and no focus, so a reply box that has the caret
+// keeps it, and on the phone the keyboard stays up.
+//
+// Every reading also names the files its page is made of by a mark (server.py:
+// page on the phone's, _phone_code_mark; code on the board's, _board_code_mark),
+// which moves when a merge changes them with no restart. The first mark heard is
+// the one the page loaded with. When another comes, the page reloads onto the new
+// files, which the board sends with no-store, as reopening it would: once no box
+// holds the caret (typing), no input method is composing, no reply box listens
+// (listens: the words in a box are kept as they are typed, draftSave; a hold that
+// talks into a box puts no caret in it, and the words it heard land when it ends)
+// and nothing else the page names holds it (held), with "Facilitator was updated."
+// and "Reloading …" on the cover for RELOAD_SAY_MS first. The mark it reloads for
+// is kept for the tab under the page's own key (kept), and a page told that mark
+// again does not reload for it a second time, so a page that still comes up on the
+// old files cannot reload over and over.
+//
+// The words stand as the server-down screen's do (m-sw.js DOWN_PAGE): two lines on
+// one left edge, a line drawing in the down face's own style (COVER_ICONS) hanging
+// to the left of the first and the card's working spinner (makeCardSpinner) to the
+// left of the second, directly under it. The spinner turns on its own frames and
+// step (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded,
+// COVER_FADE_MS after it goes; it stands on no card, so the cards' own ticker does
+// not turn it. The cover wears .on while it is up and .said while its words stand,
+// from when it comes up until it has faded, and the sheet moves both.
+//
+// One screen at a time: while a screen of the page's own stands for the restart
+// (back: on the Mac, the update's progress and how it ended), the cover does not
+// come up, one that is up goes at once, with no wait for its second, and the page
+// does not reload itself, since that screen reloads the page when it is done.
+const AWAY_READS = 2;
+const COVER_MIN_MS = 1000;
+const COVER_FADE_MS = 300;
+const RELOAD_SAY_MS = 1000;
+const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
+const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
+// the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
+// in the words' ink, as the down screen's face is (DOWN_ICON): for the restart
+// Lucide's rotate-cw (ISC license), its geometry unchanged, and for the update a
+// smiling face with stars for eyes, drawn for Facilitator in the down face's style.
+// Both are the cover mock's, as chosen there
+const COVER_ICONS = {
+  restart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>',
+  updated: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="10" /><path d="M8 14.6c1 1.3 2.4 2 4 2s3-.7 4-2" />' +
+    '<path d="M8.30 6.70 9.03 8.59 11.06 8.70 9.49 9.99 10.00 11.95 8.30 10.85 6.60 11.95 7.11 9.99 5.54 8.70 7.57 8.59Z" fill="currentColor" stroke-width="1" />' +
+    '<path d="M15.70 6.70 16.43 8.59 18.46 8.70 16.89 9.99 17.40 11.95 15.70 10.85 14.00 11.95 14.51 9.99 12.94 8.70 14.97 8.59Z" fill="currentColor" stroke-width="1" /></svg>',
+};
+// the cover, built once into root, the page's body. o: kept, the tab's key for the
+// mark the page last reloaded for; typing() and held(), what holds a reload back
+// on this page; back(), whether another screen of the page's own stands for the
+// restart now; leaving(), what the page does just before it reloads; and reload()
+function restartCover(o){
+  const cover = h("div");
+  cover.id = "restarting";
+  cover.setAttribute("role", "status");
+  cover.setAttribute("aria-live", "polite");
+  const say = h("div", "say");
+  cover.appendChild(say);
+  o.root.appendChild(cover);
+  const spin = makeCardSpinner();
+  let awayReads = 0, run = null;
+  let shown = null, at = 0, timer = null, turn = null, faded = null;
+  let mark = null, wanted = null, reloading = false, composing = false, listening = false;
+  // the two lines, the drawing beside the first and the spinner beside the second
+  function write(words){
+    const icon = h("span", "ic");
+    icon.innerHTML = words === UPDATED_WORDS ? COVER_ICONS.updated : COVER_ICONS.restart;
+    const first = h("p", null, words[0]), second = h("p", null, words[1]);
+    first.prepend(icon);
+    second.prepend(spin);
+    say.replaceChildren(first, second);
+  }
+  // the spinner turns from when the cover comes up until it has faded
+  function turning(on){
+    if (on && turn !== null) return;
+    clearInterval(turn); turn = null;
+    spin.classList.toggle("on", on);
+    if (!on) return;
+    const step = () => { spin.dataset.f = SPIN_FRAMES[Math.floor(Date.now() / SPIN_STEP_MS) % SPIN_FRAMES.length]; };
+    step();
+    turn = setInterval(step, SPIN_STEP_MS);
+  }
+  function show(words){
+    clearTimeout(timer); timer = null;
+    clearTimeout(faded); faded = null;
+    if (!shown) at = Date.now();
+    if (words !== shown) write(words);
+    shown = words;
+    turning(true);
+    cover.classList.add("on", "said");
+  }
+  function hide(){
+    if (!shown || reloading) return;
+    clearTimeout(timer); timer = null;
+    const left = o.back?.() ? 0 : at + COVER_MIN_MS - Date.now();
+    if (left > 0){ timer = setTimeout(hide, left); return; }
+    shown = null;
+    cover.classList.remove("on");
+    faded = setTimeout(() => { faded = null; turning(false); cover.classList.remove("said"); }, COVER_FADE_MS);
+  }
+  function reloadNow(){
+    if (wanted === null || reloading || composing || listening || o.typing() || o.held?.() || o.back?.()) return;
+    reloading = true;
+    try { sessionStorage.setItem(o.kept, wanted); } catch (_) {}
+    o.leaving?.();
+    show(UPDATED_WORDS);
+    setTimeout(() => o.reload(), RELOAD_SAY_MS);
+  }
+  // the cover takes the touches that land on it, so nothing under it is pressed,
+  // swiped or pulled, and it moves the focus nowhere, so a box that has the caret
+  // keeps it. a reload waiting for the typing to end tries again whenever a box
+  // lets the caret go or an input method is done
+  const hold = (e) => { e.preventDefault(); e.stopPropagation(); };
+  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
+  cover.addEventListener("pointerdown", e => e.stopPropagation());
+  document.addEventListener("compositionstart", () => { composing = true; }, true);
+  document.addEventListener("compositionend", () => { composing = false; setTimeout(reloadNow, 0); }, true);
+  document.addEventListener("focusout", () => setTimeout(reloadNow, 0));
+  return {
+    // a reading the board did not answer
+    away(){
+      awayReads++;
+      if (awayReads < AWAY_READS || reloading) return;
+      if (o.back?.()) hide();
+      else show(RESTART_WORDS);
+    },
+    // a reading the board answered, and the run of the board it names
+    answered(named){
+      awayReads = 0;
+      if (typeof named === "string" && named){
+        if (run !== null && named !== run && !reloading && !o.back?.()) show(RESTART_WORDS);
+        run = named;
+      }
+      hide();
+    },
+    // the mark of the page's own files a reading names
+    codeSeen(named){
+      if (typeof named !== "string" || !named) return;
+      if (mark === null){ mark = named; return; }
+      if (named === mark || named === wanted) return;
+      try { if (sessionStorage.getItem(o.kept) === named) return; } catch (_) {}
+      wanted = named;
+      reloadNow();
+    },
+    // a reply box listening (dictation.js) holds the reload back, from its start
+    // until the words it heard have landed in the box and the faint ones have
+    // gone; then a reload that waited goes ahead
+    listens(on){
+      listening = on;
+      if (!on) setTimeout(reloadNow, 0);
+    },
+    retry: reloadNow,
+    // the page's other screen for the restart may have come up: a cover that is
+    // up goes at once
+    recheck(){ if (o.back?.()) hide(); },
+    reloading: () => reloading,
+    waiting: () => wanted !== null,
+    listening: () => listening,
+    root: cover,
   };
 }

@@ -33,6 +33,12 @@ offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
 
+A session can be opened, or picked up again, with folders beside its own
+(directories: ACP's additionalDirectories, absolute paths) when the agent
+offers that at initialize (offers_directories): the Claude agent passes them
+to Claude Code as working folders (its --add-dir), and Codex's adapter adds
+them to the writable folders of its workspace-write sandbox.
+
 A prompt can also be sent without waiting for its turn to end (start_prompt),
 which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
@@ -73,6 +79,12 @@ background command, or a subagent. The agent then reports a tool call ending
 (completed or failed) with no prompt open, which goes to on_late with the tag
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
+
+The client keeps the subagents running now, by name (subagents_open): the
+Claude agent's Agent or Task calls from their start to their end, and the
+threads a Codex call hands work to until an update says that thread ended,
+which the operator names to the conversation it picks up again after its
+program stopped (lanes.py).
 
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
@@ -156,21 +168,37 @@ COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
 AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
 # "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
-# unifiedWindows.five_hour and unifiedWindows.seven_day, each there only when the API's answer
-# carried that window's headers (one can come alone), each {utilization (a fraction,
-# 0 or more, above 1 once usage runs past the window's cap, written capped at 100), resetsAt
-# (seconds since 1970)}; the top-level utilization is there only while Claude Code warns
-# about one window, so it is not read. The home page's box reads them as
-# used_percentage from 0 to 100 and resets_at in seconds (app/limits.py).
+# unifiedWindows: five_hour, seven_day and seven_day_overage_included (the one Claude Code
+# calls the Fable limit), each there only when the API's answer carried that window's
+# headers (one can come alone, and a window the plan does not have never comes: Ultra has
+# no five_hour), each {utilization (a fraction, 0 or more, above 1 once usage runs past the
+# window's cap, written capped at 100), resetsAt (seconds since 1970)}; the top-level
+# utilization is there only while Claude Code warns about one window, so it is not read.
+# The home page's box reads them as used_percentage from 0 to 100 and resets_at in seconds
+# (app/limits.py).
 RATE_LIMIT_META = "_claude/rateLimit"
-LIMIT_WINDOWS = ("five_hour", "seven_day")
+LIMIT_WINDOWS = ("five_hour", "seven_day", "seven_day_overage_included")
+WEEKLY_WINDOW = "seven_day"
+# kept with a window, other than the weekly one, when an update that came after the
+# window's reset time had passed carried the weekly window and not this one (left out,
+# or null): the home page drops such a window (app/limits.py, settle)
+LEFT_OUT = "left_out"
 _limits_lock = threading.Lock()
 HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
 HOST_START_SECONDS = 30     # how long the host may take to answer a start
 HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
 HOST_CHALLENGE = re.compile(r"[0-9a-f]{32}")     # the shape of the host's challenge
+EXIT_SECONDS = 5            # how long the program's exit status is waited for once its output has closed, or its
+                            # input has broken: the pipe closes a moment before the system lets the program be reaped
+STDERR_SECONDS = 1          # and how long its last error words are waited for after it has exited
 HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
                             # grace of 4 seconds after SIGTERM, then sends SIGKILL)
+
+
+# the Claude agent's tools that start a subagent (its native subagents' Agent, Task in older
+# versions), and the activities of a Codex subagent's thread that end it
+SUBAGENT_TOOLS = ("Agent", "Task")
+SUBAGENT_ENDS = ("completed", "failed", "errored", "interrupted", "cancelled", "shutdown")
 
 
 class AcpError(Exception):
@@ -469,6 +497,27 @@ def way_back(capabilities):
     return None
 
 
+def offers_directories(capabilities):
+    """Whether an agent offers, in the capabilities it gave at initialize,
+    to open a session with folders beside its own
+    (sessionCapabilities.additionalDirectories), which new_session and
+    resume_session send as directories."""
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    offered = caps.get("sessionCapabilities")
+    return isinstance(offered, dict) and isinstance(offered.get("additionalDirectories"), dict)
+
+
+def _directories(directories):
+    """The folders a session is opened with beside its own, as sent
+    (additionalDirectories), or None for none. Raises AcpError for one that
+    is not an absolute path."""
+    if not directories:
+        return None
+    if any(not isinstance(d, str) or not os.path.isabs(d) for d in directories):
+        raise AcpError("a session's added folders must be absolute")
+    return list(directories)
+
+
 def not_found(problem):
     """Whether the agent refused a request with ACP's Resource not found, as it
     answers session/resume or session/load for a conversation it does not know.
@@ -481,16 +530,22 @@ def _finite(value):
     return ok and value == value and abs(value) != float("inf")
 
 
-def limit_window(update):
-    """{window name: {"used_percentage", "resets_at"}} for each of the five hour and
-    seven day limits a usage_update carries in unifiedWindows, empty when it carries
-    none. A window whose utilization is not a number of 0 or more or whose resetsAt
-    is not a number is left out."""
+def _unified(update):
+    """The unifiedWindows a usage_update carries, or None."""
     meta = update.get("_meta") if isinstance(update, dict) else None
     info = meta.get(RATE_LIMIT_META) if isinstance(meta, dict) else None
     windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    return windows if isinstance(windows, dict) else None
+
+
+def limit_window(update):
+    """{window name: {"used_percentage", "resets_at"}} for each of the limits of
+    LIMIT_WINDOWS a usage_update carries in unifiedWindows, empty when it carries
+    none. A window whose utilization is not a number of 0 or more or whose resetsAt
+    is not a number is left out."""
+    windows = _unified(update)
     found = {}
-    if not isinstance(windows, dict):
+    if windows is None:
         return found
     for name in LIMIT_WINDOWS:
         window = windows.get(name)
@@ -505,12 +560,19 @@ def limit_window(update):
 def write_limit(path, update):
     """Keep the limit windows a usage_update carries in the limits file (the board's
     data/claude-limits.json, which app/limits.py reads): only those windows are
-    replaced, the other stays, and the file is written whole, mode 600, and moved
-    into place. Anything else the update holds is left alone, and so is a file
-    that cannot be written."""
+    replaced, the others stay, and the file is written whole, mode 600, and moved
+    into place. When the update carries the weekly window, each other window kept
+    whose reset time has passed and that the update does not carry (left out, or
+    null) is marked LEFT_OUT; a window an update carries is written afresh, with no
+    mark. Anything else the update holds is left alone, and so is a file that
+    cannot be written."""
     found = limit_window(update)
     if not found or not path:
         return False
+    carried = _unified(update) or {}
+    left_out = [name for name in LIMIT_WINDOWS if name != WEEKLY_WINDOW and carried.get(name) is None] \
+        if WEEKLY_WINDOW in found else []
+    now = time.time()
     path = str(path)
     with _limits_lock:
         try:
@@ -521,6 +583,10 @@ def write_limit(path, update):
         windows = {key: kept[key] for key in LIMIT_WINDOWS
                    if isinstance(kept, dict) and isinstance(kept.get(key), dict)}
         windows.update(found)
+        for name in left_out:
+            resets = windows.get(name, {}).get("resets_at")
+            if _finite(resets) and resets <= now:
+                windows[name] = dict(windows[name], **{LEFT_OUT: True})
         temp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
         try:
             fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -873,6 +939,7 @@ class Client:
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
         self._stderr = ""
+        self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
         self._asking = {}                   # the permission requests open now, by id, oldest first
         self._untold = []                   # requests not handed to on_permission yet, oldest first
@@ -885,6 +952,7 @@ class Client:
         self._seen_at = clock()             # when the last session/update came
         self._baseline = None               # the pids below the program when it was ready
         self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
+        self._subagents = {}                # a subagent running now -> its name (subagents_open), the newest CALLS_KEPT
 
     # -- the program
     def start(self):
@@ -913,11 +981,20 @@ class Client:
         with self._lock:
             return self._stderr[-STDERR_SHOWN:].strip()
 
-    def _ended_words(self):
+    def _ended_words(self, wait=0):
+        """Why the program ended. wait is how many seconds to wait for its exit
+        status when it is not known yet (a broken input is seen before the
+        program is reaped; the reader has waited already when it ended)."""
         if self.host_gone:
             return "the Facilitator app closed, which ended the agent's program"
+        proc = self._proc
+        code = proc.poll() if proc else None
+        if code is None and wait and proc:
+            try:
+                code = proc.wait(wait)
+            except subprocess.TimeoutExpired:
+                pass
         tail = self.stderr_tail()
-        code = self._proc.poll() if self._proc else None
         words = "the agent's program ended" + (" (exit %s)" % code if code is not None else "")
         return words + (": " + tail if tail else "")
 
@@ -928,6 +1005,8 @@ class Client:
                     self._stderr = (self._stderr + line.decode("utf-8", "replace"))[-STDERR_KEPT:]
         except (OSError, ValueError):
             pass
+        finally:
+            self._stderr_done.set()
 
     def _read(self):
         proc = self._proc
@@ -944,14 +1023,17 @@ class Client:
                         pass    # one message the client could not follow does not end the reading
         except (OSError, ValueError):
             pass
-        # the program has closed its output: whatever waits is told, once
-        proc.poll()
+        # the program has closed its output: whatever waits is told, once, and says why. Its exit
+        # status and its last words on standard error can come a moment after its output closes,
+        # so they are waited for first
+        try:
+            proc.wait(HOST_END_SECONDS if self.host is not None else EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
         if self.host is not None:
-            try:
-                proc.wait(HOST_END_SECONDS)
-            except subprocess.TimeoutExpired:
-                pass
             self.host_gone = bool(proc.gone)
+        if proc.poll() is not None:
+            self._stderr_done.wait(STDERR_SECONDS)
         with self._lock:
             self._ended = True
             waiting, self._pending = list(self._pending.values()), {}
@@ -1080,14 +1162,16 @@ class Client:
 
     def _seen(self, update):
         """An update of the session: the quiet's clock starts again, a tool
-        call is open from its start to its end (completed or failed), and a
-        command's times are kept (see the top of this file)."""
+        call is open from its start to its end (completed or failed), a
+        command's times are kept (see the top of this file), and the subagents
+        running are kept with their names (_subagent)."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
             if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
                     or not ident or ident.startswith(REVIEW):
                 return
+            self._subagent(ident, update)
             status = update.get("status")
             if status in ENDED:
                 self._open.pop(ident, None)
@@ -1100,6 +1184,40 @@ class Client:
                 _trim(self._commands, COMMANDS_KEPT)
             if command is not None and status in ENDED and command[1] is None:
                 command[1] = time.time()
+
+    def _subagent(self, ident, update):
+        """Keeps the subagents running now, by what the operator already reads
+        of each tool call: the Claude agent's Agent (or Task) call is a subagent
+        from its start to its end, named by its description (its title); a
+        Codex call naming the threads it hands work to (receiverThreadIds) starts
+        a subagent on each thread, named by the call's prompt, which runs until
+        an update names that thread (agentThreadId) as ended. Callers hold
+        _lock."""
+        claude = update.get("_meta", {}).get("claudeCode") if isinstance(update.get("_meta"), dict) else None
+        raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        ended = update.get("status") in ENDED
+        if isinstance(claude, dict) and claude.get("toolName") in SUBAGENT_TOOLS:
+            if ended:
+                self._subagents.pop(ident, None)
+            else:
+                named = raw.get("description") if isinstance(raw.get("description"), str) else update.get("title")
+                if ident not in self._subagents or named:
+                    self._subagents[ident] = one_line(named or "a subagent", TITLE_SHOWN)
+        for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
+            if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
+                named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
+                self._subagents["thread " + thread] = one_line(named or "a subagent", TITLE_SHOWN)
+        thread = raw.get("agentThreadId")
+        if isinstance(thread, str) and thread and ended and raw.get("activityKind") in SUBAGENT_ENDS:
+            self._subagents.pop("thread " + thread, None)
+        _trim(self._subagents)
+
+    def subagents_open(self):
+        """The names of the subagents running now, oldest first: what a program
+        that stops takes with it, which the operator names to the conversation
+        it picks up again (lanes.py, a crash)."""
+        with self._lock:
+            return list(self._subagents.values())
 
     def turns_open(self):
         """How many prompts were sent and not ended."""
@@ -1291,8 +1409,12 @@ class Client:
             try:
                 self._proc.stdin.write(line)
                 self._proc.stdin.flush()
-            except (OSError, ValueError):
-                raise AcpClosed(self._ended_words())
+                return
+            except OSError:
+                wait = EXIT_SECONDS     # a broken pipe: the program has gone, and its exit status is a moment behind
+            except ValueError:
+                wait = 0                # its input was closed by close()
+        raise AcpClosed(self._ended_words(wait))
 
     def request(self, method, params, timeout=60):
         """The result of one request, or AcpError: the agent refused, the
@@ -1331,10 +1453,16 @@ class Client:
         self.capabilities = result.get("agentCapabilities") or {}
         return result
 
-    def new_session(self, folder, meta=None):
+    def new_session(self, folder, meta=None, directories=None):
+        """Open a new session in folder, with directories (absolute paths)
+        beside it when given, which only an agent that offers_directories
+        takes."""
         if not isinstance(folder, str) or not os.path.isabs(folder):
             raise AcpError("a session needs an absolute folder")
         params = {"cwd": folder, "mcpServers": []}
+        added = _directories(directories)
+        if added:
+            params["additionalDirectories"] = added
         if meta:
             params["_meta"] = meta
         result = self.request("session/new", params, timeout=120)
@@ -1345,11 +1473,12 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None):
         """Pick up the conversation session_id, which this agent held before its
-        program was ended, in folder: how is "resume" or "load" (way_back). The
-        history a load sends back is read and thrown away. Raises AcpError when
-        the agent will not (it no longer knows the conversation, say)."""
+        program was ended, in folder: how is "resume" or "load" (way_back), with
+        directories beside the folder as for new_session. The history a load
+        sends back is read and thrown away. Raises AcpError when the agent will
+        not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1357,6 +1486,9 @@ class Client:
         if not isinstance(session_id, str) or not session_id:
             raise AcpError("there is no recorded conversation to pick up")
         params = {"sessionId": session_id, "cwd": folder, "mcpServers": []}
+        added = _directories(directories)
+        if added:
+            params["additionalDirectories"] = added
         if meta:
             params["_meta"] = meta
         self.session_id = session_id

@@ -29,7 +29,7 @@ interface ChannelCommand {
   verb?: string;
   file?: string;
   path?: string;
-  view?: "find" | "terminal" | "window";
+  view?: "find" | "terminal" | "window" | "setup";
   on?: boolean;
   text?: string;
   op?: string;
@@ -60,12 +60,37 @@ type UsableEvent = { type: "commit"; url: string } | { type: "shown"; wasClosed:
 type UsableTrigger = "launch" | "reload" | "reopen";
 
 // where the board folder came from (pure/config.js): the environment, the file baked
-// into the bundle, or nowhere
-type ConfigSource = "env" | "file" | "app" | "none";
+// into the bundle, a release build's own folder, Facilitator Uno's own folder, or nowhere
+type ConfigSource = "env" | "file" | "app" | "uno" | "none";
 
 // how a bundle keeps its board (pure/profile.js): "app" for a release build's own board
-// folder, "checkout" for a cloned folder baked in, null for neither
-type Layout = "app" | "checkout" | null;
+// folder, "uno" for Facilitator Uno's (its own folder, whose program a cloned folder copies
+// in), "checkout" for a cloned folder baked in, null for neither
+type Layout = "app" | "uno" | "checkout" | null;
+
+// how a board folder gets its program as the app starts (board-folder.js): copied out of
+// the bundle (a release build), or already there, copied in from a cloned folder
+// (Facilitator Uno)
+type ProgramStep = "bundle" | "present";
+
+// what a kind of build does as it starts (pure/uno.js, startSteps), one field per step
+// the start asks about: quitting for Facilitator Uno (W1); the settings folder it sets
+// before the one-instance lock, when not electron's own; how the board folder gets its
+// program, null for no board folder of the app's own (with it come the Python copy and
+// data/.venv); what a board whose setup has not run shows, the setup screen (which also
+// runs the move of a board set up earlier) or W2; the 7-day check of an old folder moved
+// in, with its Trash; the move into an Applications folder; the app's own updates; and
+// the agent host
+interface StartSteps {
+  stepAside: boolean;
+  settingsFolder: string | null;
+  program: ProgramStep | null;
+  setupMissing: "setup" | "not-set-up" | null;
+  moveCheck: boolean;
+  selfMove: boolean;
+  updates: boolean;
+  agentHost: boolean;
+}
 
 // the board's data/run.config.json as the app reads it, its fields not yet checked
 interface RunConfig {
@@ -106,6 +131,15 @@ interface ProgramManifest {
   layout: "app";
   version: string;
   files: Record<string, string>;
+}
+
+// a release build's Resources/python.json, and the copy's own python.json beside the board
+// folder (pure/board-folder.js): the bundled Python's build, the SHA-256 of each file and
+// the target of each link, by path inside the Python
+interface PythonList {
+  version: string;
+  files: Record<string, string>;
+  links: Record<string, string>;
 }
 
 // Contents/Resources/facilitator-app.json as the build bakes it
@@ -275,4 +309,43 @@ interface ProjectMessage {
   name: string;
   folder: string;
   server?: string;
+}
+
+// what decides whether a release build moves itself into Applications (pure/setup.js)
+interface MoveFacts {
+  layout: string | null;
+  testRun: boolean;
+  inApplications: boolean;
+}
+
+// the failure report (pure/failure-report.js): its one shape, as the board's
+// app/failure-report.json defines it; the fields a place hands in, each text (lines may be
+// a list of them); the properties as they go, in the shape's order; and the whole event
+interface ReportShape {
+  event: string;
+  properties: string[];
+  most: { step: number; reason: number; error: number; lines: number };
+  line_count: number;
+  flags: Record<string, boolean>;
+}
+interface ReportFields {
+  step?: unknown;
+  reason?: unknown;
+  error?: unknown;
+  lines?: unknown;
+}
+// error is left out when it is the reason's own text, and lines when there are none
+interface ReportProperties {
+  step: string;
+  reason: string;
+  error?: string;
+  lines?: string;
+  facilitator_version: string;
+  macos_version: string;
+}
+interface ReportPayload {
+  api_key: string;
+  event: string;
+  distinct_id: string;
+  properties: Record<string, string | boolean>;
 }

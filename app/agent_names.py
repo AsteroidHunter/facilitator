@@ -2,7 +2,8 @@
 reply is stored) and the daily usage counts (usage_counts.py, when they are
 counted), so the two cannot drift apart. The models a person may pick for the
 board's agents are here too (MODELS), for the board's Settings and the operator
-(app/agent_operator/lanes.py), which reads this file."""
+(app/agent_operator/lanes.py), which reads this file, and so is the rule for
+the auto-handoff threshold the person picks (handoff_percent)."""
 
 from __future__ import annotations
 
@@ -141,3 +142,26 @@ def model_choices(agents, pins=None) -> list:
     then the models offered of the agents in agents (claude, codex) in MODELS order."""
     return [{"value": "", "name": DEFAULT_NAME}] + [{"value": m[0], "name": m[2]} for m in MODELS
                                                     if m[1] in agents and offered(m, pins)]
+
+
+# the auto-handoff threshold (the autohandoff setting, Settings > Agents >
+# Auto-handoff): the percent of a conversation's context window, as its agent
+# reports it (used of size), at or above which the operator hands the
+# conversation off to a new one (lanes.py). Settings takes a whole number from
+# HANDOFF_LOWEST to HANDOFF_HIGHEST (handoffField in card-logic.js, the same
+# range); the value saved is its digits, and none saved is the default
+HANDOFF_DEFAULT = 67
+HANDOFF_LOWEST = 10
+HANDOFF_HIGHEST = 80
+
+
+def handoff_percent(value) -> int:
+    """The threshold a value names: a whole percent from HANDOFF_LOWEST to
+    HANDOFF_HIGHEST, given as its digits (a saved autohandoff value) or as a
+    whole number (the operator's poll answer); anything else, none included,
+    is HANDOFF_DEFAULT."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+        value = int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and HANDOFF_LOWEST <= value <= HANDOFF_HIGHEST:
+        return value
+    return HANDOFF_DEFAULT
