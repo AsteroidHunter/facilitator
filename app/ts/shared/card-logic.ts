@@ -12306,7 +12306,12 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
 // step (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded,
 // COVER_FADE_MS after it goes; it stands on no card, so the cards' own ticker does
 // not turn it. The cover wears .on while it is up and .said while its words stand,
-// from when it comes up until it has faded, and the sheet moves both
+// from when it comes up until it has faded, and the sheet moves both.
+//
+// One screen at a time: while a screen of the page's own stands for the restart
+// (back: on the Mac, the update's progress and how it ended), the cover does not
+// come up, one that is up goes at once, with no wait for its second, and the page
+// does not reload itself, since that screen reloads the page when it is done.
 const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
@@ -12328,7 +12333,8 @@ const COVER_ICONS = {
 };
 // the cover, built once into root, the page's body. o: kept, the tab's key for the
 // mark the page last reloaded for; typing() and held(), what holds a reload back
-// on this page; leaving(), what the page does just before it reloads; and reload()
+// on this page; back(), whether another screen of the page's own stands for the
+// restart now; leaving(), what the page does just before it reloads; and reload()
 function restartCover(o: RestartCoverOptions): RestartCoverApi{
   const cover = h("div");
   cover.id = "restarting";
@@ -12372,14 +12378,14 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   function hide(){
     if (!shown || reloading) return;
     clearTimeout(timer); timer = null;
-    const left = at + COVER_MIN_MS - Date.now();
+    const left = o.back?.() ? 0 : at + COVER_MIN_MS - Date.now();
     if (left > 0){ timer = setTimeout(hide, left); return; }
     shown = null;
     cover.classList.remove("on");
     faded = setTimeout(() => { faded = null; turning(false); cover.classList.remove("said"); }, COVER_FADE_MS);
   }
   function reloadNow(){
-    if (wanted === null || reloading || composing || listening || o.typing() || o.held?.()) return;
+    if (wanted === null || reloading || composing || listening || o.typing() || o.held?.() || o.back?.()) return;
     reloading = true;
     try { sessionStorage.setItem(o.kept, wanted); } catch (_) {}
     o.leaving?.();
@@ -12400,13 +12406,15 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     // a reading the board did not answer
     away(){
       awayReads++;
-      if (awayReads >= AWAY_READS && !reloading) show(RESTART_WORDS);
+      if (awayReads < AWAY_READS || reloading) return;
+      if (o.back?.()) hide();
+      else show(RESTART_WORDS);
     },
     // a reading the board answered, and the run of the board it names
     answered(named){
       awayReads = 0;
       if (typeof named === "string" && named){
-        if (run !== null && named !== run && !reloading) show(RESTART_WORDS);
+        if (run !== null && named !== run && !reloading && !o.back?.()) show(RESTART_WORDS);
         run = named;
       }
       hide();
@@ -12428,6 +12436,9 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
       if (!on) setTimeout(reloadNow, 0);
     },
     retry: reloadNow,
+    // the page's other screen for the restart may have come up: a cover that is
+    // up goes at once
+    recheck(){ if (o.back?.()) hide(); },
     reloading: () => reloading,
     waiting: () => wanted !== null,
     listening: () => listening,

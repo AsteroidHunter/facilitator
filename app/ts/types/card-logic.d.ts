@@ -1201,12 +1201,14 @@ interface CrashNotice {
 }
 // what a page's cover for the board restarting is made with (restartCover's o): the
 // element it goes in, the tab's key for the mark the page last reloaded for, what holds
-// the page's reload onto new files back, what it does just before, and the reload
+// the page's reload onto new files back, whether another screen of the page's own stands
+// for the restart now, what it does just before, and the reload
 interface RestartCoverOptions {
   root: HTMLElement;
   kept: string;
   typing: () => boolean;
   held?: () => boolean;
+  back?: () => boolean;
   leaving?: () => void;
   reload: () => void;
 }
@@ -1218,6 +1220,7 @@ interface RestartCoverApi {
   codeSeen(mark: string | null | undefined): void;
   listens(on: boolean): void;
   retry(): void;
+  recheck(): void;
   reloading(): boolean;
   waiting(): boolean;
   listening(): boolean;

@@ -9271,8 +9271,10 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
 // own and stands over this one, until the board is on show again (changed), and
 // while a file in the panel has work not saved, which a reload would ask about
 // (fileNavUnsaved). A box holding the caret in a frame of the board's own (the
-// onboarding) holds it as one on the board does. The mark it reloads for is kept
-// under a key of its own, since the narrow view's page shares this tab's
+// onboarding) holds it as one on the board does. While the update's progress, or
+// how it ended, is up (updateView), that is the one screen: the cover stays back
+// and the page leaves its reload to it (updateWatch). The mark it reloads for is
+// kept under a key of its own, since the narrow view's page shares this tab's
 const BOARD_RELOAD_MARK = "facilitator-board-reload";
 const restart = restartCover({
   root: document.body,
@@ -9283,6 +9285,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
+  back: () => updates.mode() === "work" || updates.mode() === "told",
   reload: () => location.reload(),
 });
 
@@ -10562,6 +10565,9 @@ const updates = updateView(document.body, {
 });
 function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
+  // the update's progress coming up over a cover that was up puts the cover away:
+  // one screen at a time
+  restart.recheck();
 }
 
 // ---- speech to text --------------------------------------------------------

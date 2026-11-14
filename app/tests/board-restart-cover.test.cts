@@ -6,9 +6,10 @@
 // page's files, read from the reading held. The reload onto new files waits, as on
 // the phone, for a box with the caret, a composition and a reply box listening, and
 // also while the narrow view is on show and while a file in the panel has work not
-// saved; it keeps its mark under a key of its own. The page's blocks run in a vm
-// with fakes and a clock of the test's own; no browser and no server, and port 8877
-// is never touched.
+// saved; it keeps its mark under a key of its own. While the update's progress, or
+// how it ended, is up, that is the one screen: the cover stays back and the page
+// does not reload itself. The page's blocks run in a vm with fakes and a clock of
+// the test's own; no browser and no server, and port 8877 is never touched.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -30,6 +31,7 @@ const COVER = LOGIC.slice(LOGIC.indexOf("// ---- the board restarting, and the p
 const BOARD_COVER = between(BOARD, "// ---- the board restarting, and the page's own new code", "let pollFails = 0;");
 const POLL = between(BOARD, "async function poll(timed = false){", "\n}\n") + "\n}\n";
 const LOCK = /const LOCK_REFUSED = "[^"]+";/.exec(BOARD)![0];
+const UPDATE_WATCH = between(BOARD, "function updateWatch(state){", "\n}\n") + "\n}\n";
 
 // the cover as restartCover hands it to its page (RestartCoverApi in card-logic.d.ts)
 interface CoverApi {
@@ -90,8 +92,8 @@ function board(){
   const body = node();
   const listeners: Record<string, (() => void)[]> = {};
   const kept = new Map<string, string>();
-  const answers: ({ fail: Error } | { run: string; code: string; same?: boolean })[] = [];
-  const state = { reloads: 0, narrow: false, unsaved: false, offline: false };
+  const answers: ({ fail: Error } | { run: string; code: string; same?: boolean; update?: { running: boolean } })[] = [];
+  const state = { reloads: 0, narrow: false, unsaved: false, offline: false, update: "shut" };
   const offlineLine = { textContent: "" };
   const document = {
     body: Object.assign(body, { classList: Object.assign(body.classList, { add: (k: string) => { if (k === "offline") state.offline = true; } }) }),
@@ -104,6 +106,9 @@ function board(){
   class HTMLIFrameElement { contentDocument = { activeElement: { tagName: "BODY", isContentEditable: false } }; }
   const ctx = vm.createContext({
     answers, document, HTMLIFrameElement,
+    // the update's pop-up and progress (updateView): a reading saying an update runs puts the progress up
+    updates: { mode: () => state.update, see(update: { running?: boolean } | undefined){ if (update?.running) state.update = "work"; } },
+    onboard: { frame: null },
     window: { macPhoneHost: { active: () => state.narrow } },
     fileNavUnsaved: () => state.unsaved,
     h: (_tag: string, cls?: string | null, text?: string) => node(cls || "", text ?? ""),
@@ -115,7 +120,7 @@ function board(){
     Date: { now: c.now },
     noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
     deskStill: () => false, drawIdle(){}, deskBehind: () => false, validateActiveOwner: () => false,
-    onboardingWatch(){ watched.push("onboarding"); }, updateWatch(){}, speechWatch(){}, crashNotices(){}, chimeWatch(){}, drawClock(){},
+    onboardingWatch(){ watched.push("onboarding"); }, speechWatch(){}, crashNotices(){}, chimeWatch(){}, drawClock(){},
     reportProblem(_kind: string, e: Error){ throw e; },
   });
   vm.runInContext(COVER + "\n" + LOCK + "\n" + BOARD_COVER + "\n" +
@@ -124,9 +129,9 @@ function board(){
     "async function readState(){\n" +
     "  const next = answers.shift();\n" +
     "  if (next.fail) throw next.fail;\n" +
-    "  deskHeld = { run: next.run, reading: { code: next.code } };\n" +
+    "  deskHeld = { run: next.run, reading: { code: next.code, update: next.update } };\n" +
     "  return next.same ? DESK_SAME : { ...deskHeld.reading };\n" +
-    "}\n" + POLL +
+    "}\n" + UPDATE_WATCH + POLL +
     // the lock's refusal as lockRefused makes it, an Error of the page's own
     "globalThis.probe = { restart, poll, BOARD_RELOAD_MARK, refused: () => new Error(LOCK_REFUSED) };", ctx, { filename: "index.html" });
   const p = ctx.probe as { restart: CoverApi; poll(): Promise<void>; BOARD_RELOAD_MARK: string; refused(): Error };
@@ -227,4 +232,41 @@ test("the board hands its reply box's listening to the cover and tries a waiting
   assert.match(host, /changed\(\) \{ fitStage\(\); restart\.retry\(\); \}/);
   // the leave question and the reload read one test for unsaved file work
   assert.match(between(BOARD, "addEventListener(\"beforeunload\", e => {", "});"), /if \(!fileNavUnsaved\(\)\) return;/);
+});
+
+test("while the update's progress is up the cover stays back, goes at once, and leaves the reload to it", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  // the progress comes up with a reading, over a cover that was up: the cover goes at once
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), true);
+  await b.read({ run: "E1", code: "A", same: true, update: { running: true } });
+  assert.equal(b.state.update, "work");
+  assert.equal(b.on(), false, "the cover and the update's progress stood together");
+  // the board stops for the update: two readings not answered bring no cover
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), false, "the cover came up over the update's progress");
+  // the board comes back as another run on new files: no cover, and the update reloads the page, not the cover
+  await b.read({ run: "E2", code: "B", update: { running: true } });
+  b.c.advance(5000);
+  assert.equal(b.on(), false, "a new run brought the cover up over the update's progress");
+  assert.equal(b.state.reloads, 0, "the page reloaded itself under the update's progress");
+  // how the update ended, still up: the same
+  b.state.update = "told";
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), false, "the cover came up over how the update ended");
+  // with the pop-up shut, the board's own rules are back
+  b.state.update = "shut";
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), true);
+  b.p.restart.retry();
+  b.c.advance(1000);
+  await b.read({ run: "E2", code: "B" });
+  assert.deepEqual(b.lines(), UPDATED);
+  b.c.advance(1000);
+  assert.equal(b.state.reloads, 1);
 });
