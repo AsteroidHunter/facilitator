@@ -1,0 +1,336 @@
+// The phone page while the board restarts, and when the page's own files change
+// under it (m.html, THE BOARD RESTARTING). The cover over the card says "Your
+// board is restarting…" after two readings in a row the board did not answer,
+// never after one, and when an answered reading names another run of the board;
+// it goes when a reading is answered, once it has stood a second. A new mark of
+// the page's files reloads the page once nothing is being typed and no input
+// method is composing, after "Facilitator was updated. Reloading…", and only
+// once for each new mark. The first tests run the page's functions and its
+// listeners on their own; the last runs its reading code (the block from
+// "reading the board" up to resume()) against answers this test writes, so what
+// is checked is what a reading does. Every clock is the test's own. No browser
+// and no server, and port 8877 is never touched.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+
+const ROOT = path.resolve(__dirname, "..");
+const HTML = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+const RESTART = "Your board is restarting…";
+const UPDATED = "Facilitator was updated. Reloading…";
+
+function between(text: string, from: string, to: string){
+  const a = text.indexOf(from), b = text.indexOf(to, a + from.length);
+  assert.ok(a >= 0 && b > a, `m.html has no block from ${from}`);
+  return text.slice(a, b);
+}
+// the page's listeners for the cover and the reload, the block that ends the
+// page's script beside its live line
+function listenerBlock(){
+  const head = "// ---- the board restarting, and the page's own new code";
+  const a = HTML.indexOf(head);
+  assert.ok(a >= 0, "m.html has no listeners for the cover");
+  return HTML.slice(a, HTML.indexOf("\n}\n", a) + 2);
+}
+
+type Listener = (e: FakeEvent) => void;
+interface FakeEvent { type: string; prevented: boolean; stopped: boolean; preventDefault(): void; stopPropagation(): void }
+function event(type: string): FakeEvent{
+  return { type, prevented: false, stopped: false,
+    preventDefault(){ this.prevented = true; }, stopPropagation(){ this.stopped = true; } };
+}
+function clock(){
+  let now = 1_000_000, next = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimeout(fn: () => void, ms = 0){ const id = next++; timers.set(id, { at: now + Math.max(0, ms), fn }); return id; },
+    clearTimeout(id?: number | null){ if (id != null) timers.delete(id); },
+    advance(ms: number){
+      const end = now + ms;
+      for (;;){
+        let due: [number, { at: number; fn: () => void }] | null = null;
+        for (const entry of timers) if (entry[1].at <= end && (!due || entry[1].at < due[1].at)) due = entry;
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+
+// a page: the cover, the box with the caret, the tab's storage, its history
+// entry and its reloads, all fakes the test reads
+function fakes(kept = new Map<string, string>()){
+  const c = clock();
+  const classes = new Set<string>();
+  const coverOn: Record<string, Listener> = {};
+  const cover = {
+    classList: { add: (k: string) => classes.add(k), remove: (k: string) => classes.delete(k), contains: (k: string) => classes.has(k), toggle(){} },
+    firstElementChild: { textContent: "" },
+    addEventListener(type: string, fn: Listener){ coverOn[type] = fn; },
+  };
+  const listeners: Record<string, Listener[]> = {};
+  const history = { state: null as Record<string, unknown> | null, replaced: 0,
+    replaceState(state: Record<string, unknown>){ this.state = state; this.replaced++; } };
+  const page = {
+    clock: c, cover, coverOn, kept, history, reloads: 0,
+    on: () => classes.has("on"),
+    words: () => cover.firstElementChild.textContent,
+    document: {
+      hidden: true,
+      activeElement: { tagName: "BODY", isContentEditable: false } as { tagName: string; isContentEditable: boolean },
+      addEventListener(type: string, fn: Listener){ (listeners[type] ||= []).push(fn); },
+      getElementById: (id: string) => id === "restarting" ? cover : null,
+    },
+    fire(type: string){ for (const fn of listeners[type] || []) fn(event(type)); },
+    typing(on: boolean){ page.document.activeElement = { tagName: on ? "TEXTAREA" : "BODY", isContentEditable: false }; },
+  };
+  return page;
+}
+function sandbox(page: ReturnType<typeof fakes>){
+  return {
+    document: page.document,
+    sessionStorage: { getItem: (k: string) => page.kept.get(k) ?? null, setItem: (k: string, v: string) => { page.kept.set(k, String(v)); },
+                      removeItem: (k: string) => { page.kept.delete(k); } },
+    history: page.history,
+    location: { reload: () => { page.reloads++; } },
+    setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
+    Date: { now: page.clock.now },
+  };
+}
+
+// the version's reload, the cover and the page's own reload, as m.html has them,
+// with the page's listeners for them
+function pageParts(kept?: Map<string, string>){
+  const page = fakes(kept);
+  const ctx = vm.createContext(sandbox(page));
+  vm.runInContext(between(HTML, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get") + "\n" +
+    listenerBlock() + "\n" +
+    "globalThis.probe = { boardAway, boardAnswered, pageCodeSeen, versionSeen, AWAY_READS, COVER_MIN_MS, RELOAD_SAY_MS,\n" +
+    "  RESTART_WORDS, UPDATED_WORDS };", ctx, { filename: "m.html" });
+  return { page, p: ctx.probe as {
+    boardAway(response: { status: number } | null): void; boardAnswered(run: string | null): void;
+    pageCodeSeen(mark: string): void; versionSeen(version: string): void;
+    AWAY_READS: number; COVER_MIN_MS: number; RELOAD_SAY_MS: number; RESTART_WORDS: string; UPDATED_WORDS: string;
+  } };
+}
+
+test("the two lines are the ones the person was shown, and the measures are as stated", () => {
+  const { p } = pageParts();
+  assert.equal(p.RESTART_WORDS, RESTART);
+  assert.equal(p.UPDATED_WORDS, UPDATED);
+  assert.equal(p.AWAY_READS, 2);
+  assert.equal(p.COVER_MIN_MS, 1000);
+  assert.equal(p.RELOAD_SAY_MS, 1000);
+});
+
+test("one reading not answered never brings the cover up, a second in a row does", () => {
+  const { page, p } = pageParts();
+  p.boardAnswered("E1");
+  p.boardAway(null);
+  assert.equal(page.on(), false, "one stray failure brought the cover up");
+  p.boardAnswered("E1");
+  p.boardAway(null);
+  assert.equal(page.on(), false, "an answer between two failures did not start the count again");
+  p.boardAway(null);
+  assert.equal(page.on(), true);
+  assert.equal(page.words(), RESTART);
+  // a refusal is the board answering: it starts the count again
+  const second = pageParts();
+  second.p.boardAway(null);
+  second.p.boardAway({ status: 403 });
+  second.p.boardAway(null);
+  assert.equal(second.page.on(), false, "a 403 was counted as the board away");
+  second.p.boardAway({ status: 502 });
+  assert.equal(second.page.on(), true, "a proxy's 502 is the board away");
+});
+
+test("the cover goes when a reading is answered, once it has stood a second", () => {
+  const { page, p } = pageParts();
+  p.boardAnswered("E1");
+  p.boardAway(null); p.boardAway(null);
+  assert.equal(page.on(), true);
+  page.clock.advance(300);
+  p.boardAnswered("E1");
+  assert.equal(page.on(), true, "the cover was a flicker");
+  page.clock.advance(699);
+  assert.equal(page.on(), true);
+  page.clock.advance(1);
+  assert.equal(page.on(), false, "the cover stayed after the board answered");
+  // up for longer than the second, it goes with the answer
+  p.boardAway(null); p.boardAway(null);
+  page.clock.advance(20000);
+  p.boardAway(null);
+  assert.equal(page.on(), true);
+  p.boardAnswered("E1");
+  assert.equal(page.on(), false);
+});
+
+test("an answered reading from another run of the board brings the cover up for its second", () => {
+  const { page, p } = pageParts();
+  p.boardAnswered("E1");
+  p.boardAnswered("E1");
+  assert.equal(page.on(), false, "the first run heard brought the cover up");
+  p.boardAnswered("E2");
+  assert.equal(page.on(), true, "a restart quicker than two readings went unseen");
+  assert.equal(page.words(), RESTART);
+  page.clock.advance(999);
+  assert.equal(page.on(), true);
+  page.clock.advance(1);
+  assert.equal(page.on(), false);
+  // a reading with no run named (an older board) says nothing of a restart
+  p.boardAnswered(null);
+  assert.equal(page.on(), false);
+});
+
+test("the cover takes the touches on it and moves no focus", () => {
+  const { page } = pageParts();
+  for (const type of ["touchstart", "mousedown", "click"]){
+    const e = event(type);
+    page.coverOn[type](e);
+    assert.equal(e.prevented, true, `${type} on the cover went on to the page`);
+    assert.equal(e.stopped, true, `${type} on the cover reached the page's own listeners`);
+  }
+  const down = event("pointerdown");
+  page.coverOn.pointerdown(down);
+  assert.equal(down.stopped, true);
+  // the cover is in the card, takes no focus of its own, and is drawn in the page's tokens
+  const markup = between(HTML, '<main id="pane"', "</main>");
+  assert.match(markup, /<div id="restarting" role="status" aria-live="polite"><p><\/p><\/div>/);
+  const rule = between(HTML, "  #restarting{", "}");
+  assert.match(rule, /inset:0/);
+  assert.match(rule, /background:var\(--card\); color:var\(--ink\); font:400 calc\(17 \* var\(--u\)\)\/1\.4 var\(--sans\)/);
+  assert.match(between(HTML, "  #restarting.on{", "}"), /pointer-events:auto/);
+  assert.doesNotMatch(rule, /#432BFF/i);
+});
+
+test("a new mark of the page's files reloads it once nothing is typed or composed, after the line", () => {
+  const { page, p } = pageParts();
+  p.pageCodeSeen("A");
+  p.pageCodeSeen("A");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the mark the page loaded with reloaded it");
+  page.typing(true);
+  p.pageCodeSeen("B");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the page reloaded under the caret");
+  assert.equal(page.on(), false, "the line covered the card while a box held the caret");
+  // the caret goes while an input method is still composing: still nothing
+  page.fire("compositionstart");
+  page.typing(false);
+  page.fire("focusout");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the page reloaded in the middle of a composition");
+  page.fire("compositionend");
+  page.clock.advance(0);
+  assert.equal(page.on(), true);
+  assert.equal(page.words(), UPDATED);
+  assert.equal(page.kept.get("facilitator-page-reload"), "B");
+  assert.equal(page.history.state?.phonePage, "board", "a notification's address would open its card again");
+  // the board going away now does not take the line's place
+  p.boardAway(null); p.boardAway(null);
+  assert.equal(page.words(), UPDATED);
+  page.clock.advance(999);
+  assert.equal(page.reloads, 0, "the line was not on screen for its second");
+  page.clock.advance(1);
+  assert.equal(page.reloads, 1);
+  p.boardAnswered("E1");
+  p.pageCodeSeen("B");
+  page.fire("focusout");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 1, "asked to reload twice for one mark");
+  assert.equal(page.on(), true, "the line went before the reload");
+});
+
+test("a page told a mark it has already reloaded for does not reload for it again", () => {
+  const kept = new Map([["facilitator-page-reload", "B"]]);
+  const { page, p } = pageParts(kept);
+  p.pageCodeSeen("A");
+  p.pageCodeSeen("B");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "a page still on the old files reloaded over and over");
+  assert.equal(page.on(), false);
+  p.pageCodeSeen("C");
+  page.clock.advance(1000);
+  assert.equal(page.reloads, 1, "a mark not yet reloaded for was passed over");
+  assert.equal(kept.get("facilitator-page-reload"), "C");
+});
+
+test("a new version heard with new page files waits for the page's own reload and its line", () => {
+  const { page, p } = pageParts();
+  p.pageCodeSeen("A");
+  p.versionSeen("v0.4.1");
+  p.pageCodeSeen("B");
+  p.versionSeen("v0.4.2");
+  assert.equal(page.reloads, 0, "the version reloaded the page before its line was seen");
+  assert.equal(page.words(), UPDATED);
+  page.clock.advance(1000);
+  assert.equal(page.reloads, 1);
+  // a new version alone reloads at once, as it always did
+  const alone = pageParts();
+  alone.p.pageCodeSeen("A");
+  alone.p.versionSeen("v0.4.1");
+  alone.p.pageCodeSeen("A");
+  alone.p.versionSeen("v0.4.2");
+  assert.equal(alone.page.reloads, 1);
+});
+
+// the page's reading code, with each answer the test's own: a reading the board
+// answers, with its run and its mark, or one it does not
+test("the page's readings bring the cover up and down and reload it onto new files", async () => {
+  const page = fakes();
+  const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
+  const answers: (Record<string, unknown> | null)[] = [];
+  const reading = (epoch: string, mark: string) => ({ rev: 7, changed: false, now: 1, incidentSchema: 8, version: "v0.4.1",
+    epoch, page: mark, live: {} });
+  const ctx = vm.createContext({
+    ...sandbox(page),
+    console, TextDecoder, AbortController, AbortSignal, Response,
+    localStorage: { getItem: () => null, setItem(){}, removeItem(){} },
+    document: { ...page.document, body: { classList: flags },
+                querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
+    window: {}, phoneDeveloperMode: false,
+    tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
+    validateOwners(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
+    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
+    cardsMoving: () => false, listMoving: () => false, stampText: () => "", speechWatch(){}, sentCatchUp(){},
+    remoteFaded: () => false, showRemoteFade(){}, reportProblem(_kind: string, e: Error){ throw e; },
+    async fetch(url: string){
+      assert.match(url, /^\/m\/state\?/);
+      const next = answers.shift();
+      if (!next) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(next), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  vm.runInContext(
+    "let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = \"facilitator\"," +
+    " selectedId = null, opsStarted = true;\n" + between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
+    "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
+  const poll = (ctx.probe as { poll(): Promise<void> }).poll;
+  const read = async (answer: Record<string, unknown> | null) => { answers.push(answer); await poll(); };
+
+  await read(reading("E1", "A"));
+  assert.equal(page.on(), false);
+  await read(null);
+  assert.equal(page.on(), false, "one reading not answered brought the cover up");
+  await read(null);
+  assert.equal(page.on(), true);
+  assert.equal(page.words(), RESTART);
+  page.clock.advance(5000);
+  await read(reading("E2", "A"));
+  assert.equal(page.on(), false, "the board answered and the cover stayed");
+  // new files with no restart: the line, then one reload
+  await read(reading("E2", "B"));
+  assert.equal(page.words(), UPDATED);
+  assert.equal(page.on(), true);
+  page.clock.advance(1000);
+  assert.equal(page.reloads, 1);
+  await read(reading("E2", "B"));
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 1);
+});

@@ -4221,7 +4221,9 @@ function typingHere(){
   return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
 function versionReloadNow(){
-  if (!typingHere()) location.reload();
+  // a reload for the page's own new code (pageCodeSeen, below) is the same
+  // reload, said first, so this one leaves it to that
+  if (!typingHere() && pageWanted === null) location.reload();
 }
 function versionSeen(version: string){
   if (typeof version !== "string" || !version) return;
@@ -4231,6 +4233,90 @@ function versionSeen(version: string){
   try { localStorage.removeItem(BRAND_KEY); } catch (_) {}
   document.addEventListener("focusout", () => setTimeout(versionReloadNow, 0));
   versionReloadNow();
+}
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING.
+//
+// While the board is away, a white cover over the card (#restarting) says
+// "Your board is restarting…", so a page that has stopped working is seen to be
+// waiting and not broken. It comes up after AWAY_READS readings in a row have
+// not been answered, never on one alone, and when an answered reading names
+// another run of the board (epoch) than the last one did: a restart quicker
+// than those readings. It goes when a reading is answered, and once up it
+// stays at least COVER_MIN_MS, so it is never a flicker. A refusal (401, 403)
+// is the board answering. The cover takes every touch on the card while it is
+// up and no focus, so a reply box that has the caret keeps it.
+//
+// Every reading also names the files this page is made of by a mark (page,
+// server.py _phone_code_mark), which moves when a merge changes them with no
+// restart. The first mark heard is the one this page loaded with. When another
+// comes, the page reloads onto the new files, which the worker never answers
+// from a copy and the board sends with no-store, as reopening the app would:
+// once no box holds the caret and no input method is composing (the words in
+// a box are kept as they are typed, draftSave in card-logic.js), with
+// "Facilitator was updated. Reloading…" on the cover for RELOAD_SAY_MS first.
+// The mark it reloads for is kept for the tab (PAGE_RELOAD_MARK), and a page
+// told that mark again does not reload for it a second time, so a page that
+// still comes up on the old files cannot reload over and over
+const AWAY_READS = 2;
+const COVER_MIN_MS = 1000;
+const RELOAD_SAY_MS = 1000;
+const PAGE_RELOAD_MARK = "facilitator-page-reload";
+const RESTART_WORDS = "Your board is restarting…";
+const UPDATED_WORDS = "Facilitator was updated. Reloading…";
+let awayReads = 0, boardRun: string | null = null;
+let coverWords = "", coverAt = 0, coverTimer: number | null = null;
+let pageMark: string | null = null, pageWanted: string | null = null, pageReloading = false, pageComposing = false;
+function coverShow(words: string){
+  const cover = document.getElementById("restarting");
+  if (!cover) return;
+  clearTimeout(coverTimer); coverTimer = null;
+  if (!coverWords) coverAt = Date.now();
+  coverWords = words;
+  cover.firstElementChild!.textContent = words;
+  cover.classList.add("on");
+}
+function coverHide(){
+  if (!coverWords || pageReloading) return;
+  clearTimeout(coverTimer); coverTimer = null;
+  const left = coverAt + COVER_MIN_MS - Date.now();
+  if (left > 0){ coverTimer = setTimeout(coverHide, left); return; }
+  coverWords = "";
+  document.getElementById("restarting")?.classList.remove("on");
+}
+// a reading that was not answered: the response, when one came
+function boardAway(response: Response | null){
+  if (response && (response.status === 401 || response.status === 403)){ boardAnswered(null); return; }
+  awayReads++;
+  if (awayReads >= AWAY_READS && !pageReloading) coverShow(RESTART_WORDS);
+}
+// a reading that was answered, and the run of the board it names
+function boardAnswered(run: string | null | undefined){
+  awayReads = 0;
+  if (typeof run === "string" && run){
+    if (boardRun !== null && run !== boardRun && !pageReloading) coverShow(RESTART_WORDS);
+    boardRun = run;
+  }
+  coverHide();
+}
+function pageCodeSeen(mark: string | null | undefined){
+  if (typeof mark !== "string" || !mark) return;
+  if (pageMark === null){ pageMark = mark; return; }
+  if (mark === pageMark || mark === pageWanted) return;
+  try { if (sessionStorage.getItem(PAGE_RELOAD_MARK) === mark) return; } catch (_) {}
+  pageWanted = mark;
+  pageReloadNow();
+}
+function pageReloadNow(){
+  if (pageWanted === null || pageReloading || pageComposing || typingHere()) return;
+  pageReloading = true;
+  try { sessionStorage.setItem(PAGE_RELOAD_MARK, pageWanted); } catch (_) {}
+  // a page a notification opened by its address reloads onto the card it is on,
+  // not that one again: the entry is marked as seen, as the spare page marks its own
+  try {
+    if (!history.state?.phonePage) history.replaceState({ ...(history.state || {}), phonePage: "board" }, "");
+  } catch (_) {}
+  coverShow(UPDATED_WORDS);
+  setTimeout(() => location.reload(), RELOAD_SAY_MS);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is
@@ -4273,6 +4359,7 @@ async function readBoard(){
     pollFails++;
     pollGap = Math.min(POLL_BACKOFF_MAX_MS, pollGap * 2);
     linkDown(asked, response);
+    boardAway(response);
     startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
   }
   endPhoneTrace(trace, { status: response?.status || 0, rev: data?.rev,
@@ -4284,6 +4371,8 @@ async function readBoard(){
       linkUp(asked);
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
+      boardAnswered(data.epoch);
+      pageCodeSeen(data.page);
       versionSeen(data.version);
       speechWatch(data);
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
@@ -6386,7 +6475,8 @@ if (macHost) {
     },
   };
   macHost.connect(window, adapter);
-  addEventListener("pagehide", () => macHost.lost(window));
+  // a page reloading itself onto new code (pageReloadNow) says so, and the view stays up
+  addEventListener("pagehide", () => macHost.lost(window, pageReloading));
 }
 
 // ---- the board's live line ------------------------------------------------------
@@ -6407,6 +6497,21 @@ if (macHost) {
   };
   if (macHost) pollRings = typeof macHost.listen === "function" ? macHost.listen(window, page) : null;
   else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
+}
+
+// ---- the board restarting, and the page's own new code ----------------------------
+// (THE BOARD RESTARTING, with the reading.) the cover takes the touches that land
+// on it, so nothing under it is pressed, swiped or pulled, and it moves the focus
+// nowhere, so a box that has the caret keeps it. a reload waiting for the typing to
+// end tries again whenever a box lets the caret go or an input method is done
+{
+  const cover = document.getElementById("restarting")!;
+  const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
+  cover.addEventListener("pointerdown", e => e.stopPropagation());
+  document.addEventListener("compositionstart", () => { pageComposing = true; }, true);
+  document.addEventListener("compositionend", () => { pageComposing = false; setTimeout(pageReloadNow, 0); }, true);
+  document.addEventListener("focusout", () => setTimeout(pageReloadNow, 0));
 }
 // a reading that brings no new revision draws no list (readBoard), and the ages
 // in the list move with the clock alone, so while the page is on screen the
