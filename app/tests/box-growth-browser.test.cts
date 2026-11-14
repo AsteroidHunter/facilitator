@@ -1,4 +1,5 @@
-// The phone's reply box grows the moment its words need another line.
+// The reply box grows the moment its words need another line: the phone's row
+// for typed words and for speech to text, the Mac's row for speech to text.
 //
 // Typed words: the box is measured on a twin of itself (fitRow in the phone
 // page), which was given the box's clientWidth, a whole pixel. Where the box is
@@ -10,10 +11,12 @@
 // Speech to text: the words heard so far stand faint at the caret, on a layer
 // laid over the box at the box's own height (compose-format.js), and the box was
 // measured from the typed words alone and only when they changed, so faint words
-// running onto a new line were cut off until the phrase landed.
+// running onto a new line were cut off until the phrase landed. The Mac's row
+// measures its own scroll height when its words change, which leaves the faint
+// words out, and was not told when they changed.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs), on the phone page at its typing layout.
+// (box-typing-fixture.cjs), on the phone page at its typing layout and on the Mac page.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
@@ -95,9 +98,20 @@ for (const width of WIDTHS) {
   });
 }
 
+// the Mac board's selected card, its row focused, as the phone's is above
+async function openMac(fx: BoxTypingBoard) {
+  const id = await fx.card("Growth mac " + Date.now().toString(36));
+  const { page, problems } = await fx.open("/", F.DESKTOP);
+  await F.pickDesktop(page, id);
+  if (fx === formatted) await F.editorOn(page);
+  await F.focusRow(page);
+  await settle(300);
+  return { page, problems };
+}
+
 // the faint words at the caret, grown a word at a time, then landed and cleared
-async function hear(fx: BoxTypingBoard, width: number) {
-  const { page, problems } = await openPhone(fx, width);
+async function hear(fx: BoxTypingBoard, width: number, mac = false) {
+  const { page, problems } = mac ? await openMac(fx) : await openPhone(fx, width);
   try {
     await page.keyboard.type("Start ");
     const off = await page.evaluate((text: string) => {
@@ -154,3 +168,7 @@ async function hear(fx: BoxTypingBoard, width: number) {
 
 test("plain: faint words grow the box the moment they wrap, and it shrinks back when they go", () => hear(plain, 390));
 test("formatted: faint words grow the box the moment they wrap, and it shrinks back when they go", () => hear(formatted, 390));
+
+// the Mac page's row measures itself (tick in the card), and was told only of typed words
+test("Mac, plain: faint words grow the box the moment they wrap, and it shrinks back when they go", () => hear(plain, 1440, true));
+test("Mac, formatted: faint words grow the box the moment they wrap, and it shrinks back when they go", () => hear(formatted, 1440, true));

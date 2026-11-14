@@ -507,6 +507,7 @@ interface ComposeFormatApi {
   } | null;
   listening(ta: unknown, state: ListeningState | null): void;
   shownText(ta: unknown): string;
+  heardHeight(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   unType(ta: unknown, ch: string): boolean;
 }

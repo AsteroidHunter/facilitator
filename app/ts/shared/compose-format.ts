@@ -2452,6 +2452,25 @@
     return before + words + after;
   }
 
+  // The height the plain row's words take as it draws them, the words heard so
+  // far included, for a page that sizes the row to its scroll height, which
+  // leaves them out: they stand on the layer and not in the field. 0 when the
+  // row has no layer; the editor draws them among its own lines
+  function heardHeight(ta: unknown) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
+    const shade = el ? shades.get(el) : null;
+    if (!shade) return 0;
+    // the layer is brought up to the field's words, which may have moved since
+    // its last frame, and read at the height its words need
+    drawShade(shade);
+    const held = shade.el.style.height;
+    shade.el.style.height = "auto";
+    const want = shade.el.scrollHeight;
+    shade.el.style.height = held;
+    return want;
+  }
+
   // The input event the plain field is told a change with when the browser has
   // not told it: the reader's own change, as readerInput reads it.
   function readerChange(el: HTMLElement) {
@@ -2522,7 +2541,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, insertWords, unType,
+    settled, available, outgoing, listening, shownText, heardHeight, insertWords, unType,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,
