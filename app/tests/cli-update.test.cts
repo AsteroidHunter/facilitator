@@ -478,6 +478,9 @@ test("update takes no options and the help text lists the command", async () => 
   const help = await world.update({}, "--help");
   assert.equal(help.code, 0);
   assert.match(help.stdout, /usage: facilitator update/);
+  // says what update does in the downloaded app's board folder as well as in a clone
+  assert.match(help.stdout, /board folder of the Facilitator app you downloaded/);
+  assert.match(help.stdout, /In a cloned folder: bring this checkout up to date\./);
 
   const listed = await run("python3", [world.cli, "help"], { cwd: world.base, env: world.env });
   assert.match(listed.stderr, /facilitator update\n/);
@@ -1348,17 +1351,27 @@ test("in the downloaded app's board folder, update asks the board to look, runs 
   assert.deepEqual(current.asked, [{ method: "POST", url: "/update/look", auth: "Bearer " + current.key }]);
   assert.equal(current.gitCalls, false, "git was run");
 
-  const downloading = await appLayoutBoard({ ...LOOK, latest: "v0.5.0" });
+  // "downloading" only once the app has reported that version's download started
+  const downloading = await appLayoutBoard({ ...LOOK, latest: "v0.5.0", download: { state: "downloading", version: "v0.5.0" } });
   assert.equal(downloading.result.code, 0, downloading.result.stderr);
   assert.equal(downloading.result.stdout,
-    "Facilitator v0.5.0 is downloading. It is used the next time you quit and open Facilitator.\n");
+    "Facilitator v0.5.0 was found and the app is downloading it. It is used the next time you quit and open Facilitator.\n");
+
+  // found, but the app has not said it started (nothing told yet, or only asked to check)
+  const FOUND = "Facilitator v0.5.0 was found. The app will start downloading it within a minute. It is used the next time you quit and open Facilitator.\n";
+  const told = await appLayoutBoard({ ...LOOK, latest: "v0.5.0" });
+  assert.equal(told.result.code, 0, told.result.stderr);
+  assert.equal(told.result.stdout, FOUND);
+  const checking = await appLayoutBoard({ ...LOOK, latest: "v0.5.0", download: { state: "checking", version: "v0.5.0" } });
+  assert.equal(checking.result.stdout, FOUND);
+  assert.doesNotMatch(told.result.stdout + checking.result.stdout, /is downloading/);
 
   const downloaded = await appLayoutBoard({ ...LOOK, latest: "v0.5.0", download: { state: "downloaded", version: "v0.5.0" } });
   assert.equal(downloaded.result.stdout,
     "Facilitator v0.5.0 is downloaded. It is used the next time you quit and open Facilitator.\n");
   // a download of an older version than the one just found is still to come
   const older = await appLayoutBoard({ ...LOOK, latest: "v0.5.1", download: { state: "downloaded", version: "v0.5.0" } });
-  assert.match(older.result.stdout, /^Facilitator v0\.5\.1 is downloading\./);
+  assert.match(older.result.stdout, /^Facilitator v0\.5\.1 was found\. The app will start downloading it/);
 
   const failed = await appLayoutBoard({ ...LOOK, outcome: "failed", latest: null });
   assert.equal(failed.result.code, 1);

@@ -4483,8 +4483,6 @@ APP_SETUP_MARKER = ".facilitator-app-setup.json"
 # names another folder, which is never touched
 RELEASE_APP_ID = "com.theonetrueakash.facilitator"
 UPDATER_CACHE = Path.home() / "Library" / "Caches" / (RELEASE_APP_ID + ".ShipIt")
-# DRAFT-WORDS: "the board's program and its Python, and an update the app
-# downloaded" in the first paragraph
 CLEANUP_HELP = """usage: facilitator cleanup [--keep-data | --delete-data]
 
 For the Facilitator app you downloaded, once you have dragged it to the Trash.
@@ -4652,7 +4650,6 @@ def cmd_cleanup(args):
     print()
     # loaded before the program copy, which holds it, goes
     import shell_integration
-    # DRAFT-WORDS: the line after a removal that failed
     REMOVE_AGAIN = ("Fix that, then run cleanup again: "
                     + shlex.quote(str(library / PYTHON_COPY / "bin" / "python3")) + " "
                     + shlex.quote(str(HERE / "facilitator")) + " cleanup")
@@ -4675,7 +4672,6 @@ def cmd_cleanup(args):
     if keep:
         remove_path(DATA / APP_SETUP_MARKER)
     if remove_path(UPDATER_CACHE):
-        # DRAFT-WORDS
         ok(f"Removed the update the Facilitator app downloaded, in {UPDATER_CACHE}.")
     if remove_path(VENV):
         ok("Removed the board's Python.")
@@ -4714,7 +4710,17 @@ UPDATE_RECORD_TMP = DATA / ".facilitator-updates.tmp"
 UPDATE_STEP_NAME = re.compile(r"^\d{4}-[A-Za-z0-9._-]+\.(?:py|sh)$")
 UPDATE_HELP = """usage: facilitator update
 
-Bring this checkout up to date. Stops, changing nothing, when the checkout has
+In the board folder of the Facilitator app you downloaded, there is no git
+checkout, because the app updates itself: update asks the board to look for a
+newer version at once, whatever "Check for updates" in Settings says, and prints
+one line: that Facilitator is up to date, that a newer version was found and the
+app is downloading it or will start within a minute, that it is downloaded, or
+that GitHub could not be reached. A downloaded version is used the next time you quit and open Facilitator;
+nothing restarts. It needs the app open, since the app does the download; with
+the app closed it says so and changes nothing. On a Facilitator Uno board it
+changes nothing, since Uno's program is copied in from its cloned folder.
+
+In a cloned folder: bring this checkout up to date. Stops, changing nothing, when the checkout has
 uncommitted changes, is not on a branch, or has no upstream. Fetches that
 upstream and moves forward only (a fast-forward), and only as far as the newest
 commit on its first-parent line signed by a key in app/update-signers, as that
@@ -5064,9 +5070,14 @@ def cmd_release_check(args):
 # newer version at once (POST /update/look), which the app then downloads by
 # itself, and says in one line what came of it. It asks nothing.
 UPDATE_LOOK_WAIT = 40    # seconds the board's look may take: its read of the update file waits 20
-# DRAFT-WORDS: the lines update prints in the downloaded app's board folder
+# the lines update prints in the downloaded app's board folder. The board reports the
+# app's download as it last heard it, so "downloading" is said only once the app has
+# reported that version's download started; before that the app has yet to start it
 UPDATE_CURRENT_LINE = "Facilitator is up to date ({version})."
-UPDATE_DOWNLOADING_LINE = "Facilitator {latest} is downloading. It is used the next time you quit and open Facilitator."
+UPDATE_DOWNLOADING_LINE = ("Facilitator {latest} was found and the app is downloading it. "
+                           "It is used the next time you quit and open Facilitator.")
+UPDATE_FOUND_LINE = ("Facilitator {latest} was found. The app will start downloading it within a minute. "
+                     "It is used the next time you quit and open Facilitator.")
 UPDATE_DOWNLOADED_LINE = "Facilitator {latest} is downloaded. It is used the next time you quit and open Facilitator."
 UPDATE_CLOSED_LINE = "Facilitator is not open, so it cannot look for an update. Open Facilitator, then run facilitator update again."
 UPDATE_LOOK_FAILED_LINE = "Facilitator could not reach GitHub to look for an update. Try again later."
@@ -5089,8 +5100,9 @@ def update_downloaded_app():
         print(UPDATE_CURRENT_LINE.format(version=said.get("version") or board_version()))
         return
     download = said.get("download") if isinstance(said.get("download"), dict) else {}
-    done = download.get("state") == "downloaded" and download.get("version") == latest
-    print((UPDATE_DOWNLOADED_LINE if done else UPDATE_DOWNLOADING_LINE).format(latest=latest))
+    state = download.get("state") if download.get("version") == latest else None
+    line = {"downloaded": UPDATE_DOWNLOADED_LINE, "downloading": UPDATE_DOWNLOADING_LINE}.get(state, UPDATE_FOUND_LINE)
+    print(line.format(latest=latest))
 
 
 def cmd_update(args):
