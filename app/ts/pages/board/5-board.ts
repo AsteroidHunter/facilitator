@@ -3345,6 +3345,9 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (trayBusy(el)){ trayHoldSend(id, opts); return; }
   const text = deskMessage(el, typed);
   if (!text) return;
+  // words speech to text put in the box still in it at the press: the board
+  // keeps the message as dictated, and its bubble wears the microphone
+  const dictated = ComposeFormat.dictated(el.ta);
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
@@ -3365,7 +3368,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   // faded until the board has saved it, which is what would be lost if the
   // page closed now. it goes under an operation id of its own, so the arrow on
   // a failed one sends it again without it ever landing twice
-  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id));
+  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated);
   motion?.play();
   sentItem.landed = () => {
     if (followView()) renderCarousel(lastState!);
@@ -8186,6 +8189,7 @@ function renderMiniCards(state: BoardReading){
       const fire = async () => {
         const text = ComposeFormat.outgoing(ta.value);
         if (!text) return null;
+        const dictated = ComposeFormat.dictated(ta);
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview
         // and faded until the board has saved it, the way it does on the large
@@ -8196,8 +8200,11 @@ function renderMiniCards(state: BoardReading){
         const motion = armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
-        // server can hold a small card answer to a small card's worth of room
-        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) + "&via=mini");
+        // server can hold a small card answer to a small card's worth of room.
+        // with dictated words still in it, it is mini-dictation, which keeps
+        // that room and wears the microphone
+        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) +
+          "&via=" + (dictated ? "mini-dictation" : "mini"), dictated);
         ta.value = ""; own.tick();
         composeTurn(b.id, own);   // and so does a send from the small card
         motion?.play();

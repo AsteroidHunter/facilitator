@@ -886,7 +886,8 @@ function sentOf(el: CardParts, id: string){
   for (const op of localSends(id)){
     if (onBoard.has(op.id)) continue;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
-      badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}) });
+      badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
+      ...(op.via === "dictation" ? { via: op.via } : {}) });
   }
   return batch;
 }
@@ -1205,7 +1206,7 @@ async function tryOp(op: PhoneOp){
   op.tries++;
   drawOpState(op);
   const url = op.kind === "send"
-    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id)
+    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
     : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
@@ -1367,7 +1368,7 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // that id (sentOf) has it where the board has it, and it is not added again
   if (!el.sentItems.some(m => m.op === op.id))
     el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}) }];
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -1469,7 +1470,11 @@ function doSend(id: string, opts?: { advance?: boolean }){
   // the cards its words name, as the page finds them before the board has the message, so the
   // bubble draws them as links from the press (sentRefsFor)
   const refs = sentRefsFor(saved !== null ? saved : text, id);
-  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}) });
+  // words speech to text put in the box still in it at the press: the board
+  // keeps the message as dictated, and its row wears the microphone from the press
+  const dictated = ComposeFormat.dictated(el.ta);
+  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
+    ...(dictated ? { via: "dictation" as const } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again

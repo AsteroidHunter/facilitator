@@ -510,6 +510,7 @@ interface ComposeFormatApi {
   heardHeight(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   unType(ta: unknown, ch: string): boolean;
+  dictated(ta: unknown): boolean;
 }
 // what a reply box shows at its caret while it listens (ComposeFormat.listening): the
 // words heard so far in the phrase, and how loud the microphone hears them, 0 to 1,
@@ -534,6 +535,13 @@ interface ComposeShade {
   fill: string;
   frame: number;
   drawn: string;
+}
+// the words speech to text put in a row (insertWords), as dictated reads them: the row's
+// words when they were last looked at, and the spans of them, [from, to), that came from
+// speech to text, in order and apart
+interface ComposeSpoken {
+  text: string;
+  spans: [number, number][];
 }
 
 // ---- dictation.js (Dictation) ---------------------------------------------------------
