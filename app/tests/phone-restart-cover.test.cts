@@ -1,15 +1,18 @@
 // The phone page while the board restarts, and when the page's own files change
-// under it (m.html, THE BOARD RESTARTING). The cover over the card says "Your
-// board is restarting…" after two readings in a row the board did not answer,
-// never after one, and when an answered reading names another run of the board;
-// it goes when a reading is answered, once it has stood a second. A new mark of
-// the page's files reloads the page once nothing is being typed and no input
-// method is composing, after "Facilitator was updated. Reloading…", and only
-// once for each new mark. The first tests run the page's functions and its
-// listeners on their own; the last runs its reading code (the block from
-// "reading the board" up to resume()) against answers this test writes, so what
-// is checked is what a reading does. Every clock is the test's own. No browser
-// and no server, and port 8877 is never touched.
+// under it (m.html, THE BOARD RESTARTING). The white screen over the whole page
+// says "Your board is restarting…" after two readings in a row the board did not
+// answer, never after one, and when an answered reading names another run of
+// the board; it goes when a reading is answered, once it has stood a second. A
+// new mark of the page's files reloads the page once nothing is being typed and
+// no input method is composing, after "Facilitator was updated. Reloading…", and
+// only once for each new mark. Its words stand a sentence to a line with the
+// card's spinner beside the last, turning while the screen is up and until it
+// has faded; in the Mac's narrow view it stays in the card, on one line with no
+// spinner. The first tests run the page's functions and its listeners on their
+// own; the last runs its reading code (the block from "reading the board" up to
+// resume()) against answers this test writes, so what is checked is what a
+// reading does. Every clock is the test's own. No browser and no server, and
+// port 8877 is never touched.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -43,19 +46,22 @@ function event(type: string): FakeEvent{
 }
 function clock(){
   let now = 1_000_000, next = 1;
-  const timers = new Map<number, { at: number; fn: () => void }>();
+  const timers = new Map<number, { at: number; fn: () => void; every?: number }>();
   return {
     now: () => now,
     setTimeout(fn: () => void, ms = 0){ const id = next++; timers.set(id, { at: now + Math.max(0, ms), fn }); return id; },
     clearTimeout(id?: number | null){ if (id != null) timers.delete(id); },
+    setInterval(fn: () => void, ms = 0){ const id = next++; timers.set(id, { at: now + Math.max(1, ms), fn, every: Math.max(1, ms) }); return id; },
+    clearInterval(id?: number | null){ if (id != null) timers.delete(id); },
+    running: () => timers.size,
     advance(ms: number){
       const end = now + ms;
       for (;;){
-        let due: [number, { at: number; fn: () => void }] | null = null;
+        let due: [number, { at: number; fn: () => void; every?: number }] | null = null;
         for (const entry of timers) if (entry[1].at <= end && (!due || entry[1].at < due[1].at)) due = entry;
         if (!due) break;
-        timers.delete(due[0]);
-        now = due[1].at;
+        if (due[1].every) due[1].at += due[1].every; else timers.delete(due[0]);
+        now = due[1].at - (due[1].every || 0);
         due[1].fn();
       }
       now = end;
@@ -63,37 +69,81 @@ function clock(){
   };
 }
 
+// the few parts of the page's markup the cover's code makes and moves: an element
+// with its classes, its data, its words and the elements in it
+type FakeNode = {
+  tag: string; className: string; text: string; kids: FakeNode[]; parent: FakeNode | null;
+  dataset: Record<string, string>; on: Record<string, Listener>;
+  classList: { add(k: string): void; remove(k: string): void; contains(k: string): boolean; toggle(k: string, on?: boolean): void };
+  readonly firstElementChild: FakeNode | null; readonly lastElementChild: FakeNode | null;
+  replaceChildren(...kids: FakeNode[]): void; prepend(kid: FakeNode): void; insertBefore(kid: FakeNode, before: FakeNode | null): void;
+  addEventListener(type: string, fn: Listener): void;
+};
+function node(tag: string, className = "", text = ""): FakeNode{
+  const classes = new Set(className.split(" ").filter(Boolean));
+  const el: FakeNode = {
+    tag, className, text, kids: [], parent: null, dataset: {}, on: {},
+    classList: { add: k => { classes.add(k); }, remove: k => { classes.delete(k); }, contains: k => classes.has(k),
+                 toggle: (k, on = !classes.has(k)) => { if (on) classes.add(k); else classes.delete(k); } },
+    get firstElementChild(){ return el.kids[0] ?? null; },
+    get lastElementChild(){ return el.kids[el.kids.length - 1] ?? null; },
+    replaceChildren(...kids){ for (const k of el.kids) k.parent = null; el.kids = []; for (const k of kids) el.insertBefore(k, null); },
+    prepend(kid){ el.insertBefore(kid, el.kids[0] ?? null); },
+    insertBefore(kid, before){
+      if (kid.parent) kid.parent.kids.splice(kid.parent.kids.indexOf(kid), 1);
+      const at = before ? el.kids.indexOf(before) : -1;
+      el.kids.splice(at < 0 ? el.kids.length : at, 0, kid);
+      kid.parent = el;
+    },
+    addEventListener(type, fn){ el.on[type] = fn; },
+  };
+  return el;
+}
+
 // a page: the cover, the box with the caret, the tab's storage, its history
 // entry and its reloads, all fakes the test reads
 function fakes(kept = new Map<string, string>()){
   const c = clock();
-  const classes = new Set<string>();
-  const coverOn: Record<string, Listener> = {};
-  const cover = {
-    classList: { add: (k: string) => classes.add(k), remove: (k: string) => classes.delete(k), contains: (k: string) => classes.has(k), toggle(){} },
-    firstElementChild: { textContent: "" },
-    addEventListener(type: string, fn: Listener){ coverOn[type] = fn; },
-  };
+  const body = node("body"), pane = node("main"), home = node("section");
+  pane.insertBefore(home, null);
+  const cover = node("div");
+  cover.insertBefore(node("div", "say"), null);
+  body.insertBefore(pane, null);
+  body.insertBefore(cover, null);
+  const coverOn = cover.on;
   const listeners: Record<string, Listener[]> = {};
   const history = { state: null as Record<string, unknown> | null, replaced: 0,
     replaceState(state: Record<string, unknown>){ this.state = state; this.replaced++; } };
+  const say = () => cover.firstElementChild!;
+  const spinner = () => say().kids.flatMap(p => p.kids).find(k => k.className === "cardspin") ?? null;
   const page = {
-    clock: c, cover, coverOn, kept, history, reloads: 0,
-    on: () => classes.has("on"),
-    words: () => cover.firstElementChild.textContent,
+    clock: c, cover, coverOn, kept, history, reloads: 0, body, pane,
+    on: () => cover.classList.contains("on"),
+    // each line's words, and the spinner: the line it stands in, whether it is on, its frame
+    lines: () => say().kids.map(p => p.text),
+    words: () => page.lines().join(" "),
+    spinner,
+    spinLine: () => say().kids.findIndex(p => p.kids.includes(spinner()!)),
     document: {
       hidden: true,
       activeElement: { tagName: "BODY", isContentEditable: false } as { tagName: string; isContentEditable: boolean },
       addEventListener(type: string, fn: Listener){ (listeners[type] ||= []).push(fn); },
-      getElementById: (id: string) => id === "restarting" ? cover : null,
+      getElementById: (id: string) => id === "restarting" ? cover : id === "pane" ? pane : id === "home" ? home : null,
     },
     fire(type: string){ for (const fn of listeners[type] || []) fn(event(type)); },
     typing(on: boolean){ page.document.activeElement = { tagName: on ? "TEXTAREA" : "BODY", isContentEditable: false }; },
   };
   return page;
 }
-function sandbox(page: ReturnType<typeof fakes>){
+// the card spinner as card-logic.js makes it, and its frames and step
+const FRAMES = ["|", "/", "-", "\\"];
+function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
+    macHost,
+    h: (tag: string, cls: string | null, text?: string) => node(tag, cls || "", text ?? ""),
+    makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
+    SPIN_FRAMES: FRAMES, SPIN_STEP_MS: 180,
+    setInterval: page.clock.setInterval, clearInterval: page.clock.clearInterval,
     document: page.document,
     sessionStorage: { getItem: (k: string) => page.kept.get(k) ?? null, setItem: (k: string, v: string) => { page.kept.set(k, String(v)); },
                       removeItem: (k: string) => { page.kept.delete(k); } },
@@ -106,17 +156,18 @@ function sandbox(page: ReturnType<typeof fakes>){
 
 // the version's reload, the cover and the page's own reload, as m.html has them,
 // with the page's listeners for them
-function pageParts(kept?: Map<string, string>){
+function pageParts(kept?: Map<string, string>, macHost: unknown = null){
   const page = fakes(kept);
-  const ctx = vm.createContext(sandbox(page));
+  const ctx = vm.createContext(sandbox(page, macHost));
   vm.runInContext(between(HTML, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get") + "\n" +
     listenerBlock() + "\n" +
-    "globalThis.probe = { boardAway, boardAnswered, pageCodeSeen, versionSeen, AWAY_READS, COVER_MIN_MS, RELOAD_SAY_MS,\n" +
-    "  RESTART_WORDS, UPDATED_WORDS };", ctx, { filename: "m.html" });
+    "globalThis.probe = { boardAway, boardAnswered, pageCodeSeen, versionSeen, AWAY_READS, COVER_MIN_MS, COVER_FADE_MS,\n" +
+    "  RELOAD_SAY_MS, RESTART_WORDS, UPDATED_WORDS };", ctx, { filename: "m.html" });
   return { page, p: ctx.probe as {
     boardAway(response: { status: number } | null): void; boardAnswered(run: string | null): void;
     pageCodeSeen(mark: string): void; versionSeen(version: string): void;
-    AWAY_READS: number; COVER_MIN_MS: number; RELOAD_SAY_MS: number; RESTART_WORDS: string; UPDATED_WORDS: string;
+    AWAY_READS: number; COVER_MIN_MS: number; COVER_FADE_MS: number; RELOAD_SAY_MS: number;
+    RESTART_WORDS: string; UPDATED_WORDS: string;
   } };
 }
 
@@ -126,6 +177,7 @@ test("the two lines are the ones the person was shown, and the measures are as s
   assert.equal(p.UPDATED_WORDS, UPDATED);
   assert.equal(p.AWAY_READS, 2);
   assert.equal(p.COVER_MIN_MS, 1000);
+  assert.equal(p.COVER_FADE_MS, 300);
   assert.equal(p.RELOAD_SAY_MS, 1000);
 });
 
@@ -199,14 +251,91 @@ test("the cover takes the touches on it and moves no focus", () => {
   const down = event("pointerdown");
   page.coverOn.pointerdown(down);
   assert.equal(down.stopped, true);
-  // the cover is in the card, takes no focus of its own, and is drawn in the page's tokens
-  const markup = between(HTML, '<main id="pane"', "</main>");
-  assert.match(markup, /<div id="restarting" role="status" aria-live="polite"><p><\/p><\/div>/);
+  assert.equal(page.cover.parent, page.body, "the phone's cover was put in the card");
+  // the cover is a child of the body, out of the card and the page, takes no focus of its
+  // own, and is drawn in the page's tokens
+  assert.doesNotMatch(between(HTML, '<main id="pane"', "</main>"), /id="restarting"/);
+  const markup = between(HTML, '<div id="diagnostictoast"', '<div id="serverdown"');
+  assert.match(markup, /<div id="restarting" role="status" aria-live="polite"><div class="say"><\/div><\/div>/);
+  assert.doesNotMatch(markup, /tabindex/);
   const rule = between(HTML, "  #restarting{", "}");
-  assert.match(rule, /inset:0/);
-  assert.match(rule, /background:var\(--card\); color:var\(--ink\); font:400 calc\(17 \* var\(--u\)\)\/1\.4 var\(--sans\)/);
+  assert.match(rule, /background:#FFFFFF; color:var\(--ink\); font:400 17px\/1\.4 var\(--sans\)/);
   assert.match(between(HTML, "  #restarting.on{", "}"), /pointer-events:auto/);
   assert.doesNotMatch(rule, /#432BFF/i);
+});
+
+test("the cover takes the whole screen as the startup curtain does, just under it, and fades on the gentle curve", () => {
+  const { p } = pageParts();
+  const rule = between(HTML, "  #restarting{", "}");
+  const curtain = between(HTML, "  #loading{", "}");
+  const measure = "position:fixed; left:0; right:0; top:0; height:var(--screen-h, var(--root-h));";
+  assert.ok(curtain.includes(measure), "the curtain is no longer measured as the cover is");
+  assert.ok(rule.includes(measure), "the cover is not measured as the curtain is");
+  const z = (text: string) => Number(/z-index:(\d+)/.exec(text)![1]);
+  assert.ok(z(rule) < z(curtain) && z(rule) < z(between(HTML, "  #serverdown{", "}")),
+    "the cover stood over the curtain or the server-down screen");
+  // over the page's own layers: the menus, their shade, the toasts and the log out question
+  for (const layer of ["  #settings{", "  #scrim{", "  #projshade{", "  #signoutask{", "  #diagnostictoast{"]){
+    const found = /z-index:(\d+)/.exec(between(HTML, layer, "}"));
+    assert.ok(found && z(rule) > Number(found[1]), `${layer.trim()} stood over the cover`);
+  }
+  // the fade, in and out, on the page's own curve over the length the script waits for it
+  const length = String(p.COVER_FADE_MS / 1000).replace(/^0\./, ".") + "s", fade = `opacity ${length} var(--gentle)`;
+  assert.ok(rule.includes(`transition:${fade}, visibility 0s linear ${length}`), "the fade out is not the gentle one");
+  assert.ok(between(HTML, "  #restarting.on{", "}").includes(`transition:${fade}`), "the fade in is not the gentle one");
+  assert.match(between(HTML, "@media (prefers-reduced-motion:reduce){ #restarting", "}"), /transition:none/);
+  // the spinner is the card's own, at the words' size, to the left of the line
+  assert.match(between(HTML, "  #restarting .cardspin{", "}"), /--cardspin-s:1em; position:absolute; right:100%/);
+});
+
+test("the words stand a sentence to a line, with the card spinner beside the last, turning until the cover has faded", () => {
+  const { page, p } = pageParts();
+  p.boardAnswered("E1");
+  p.boardAway(null); p.boardAway(null);
+  assert.deepEqual(page.lines(), [RESTART]);
+  assert.equal(page.spinLine(), 0);
+  const spin = page.spinner()!;
+  assert.equal(spin.classList.contains("on"), true, "the spinner was not on with the cover");
+  const seen = new Set<string>();
+  for (let i = 0; i < 4; i++){ seen.add(spin.dataset.f); page.clock.advance(180); }
+  assert.equal(seen.size, 4, "the spinner did not turn through its four frames");
+  // the board answers: the cover fades, and the spinner turns until it has
+  page.clock.advance(1000);
+  p.boardAnswered("E1");
+  assert.equal(page.on(), false);
+  assert.equal(spin.classList.contains("on"), true, "the spinner went before the cover had faded");
+  page.clock.advance(p.COVER_FADE_MS);
+  assert.equal(spin.classList.contains("on"), false, "the spinner stayed on after the cover had faded");
+  assert.equal(page.clock.running(), 0, "a timer still runs for a cover that has gone");
+  // the reload's line: the two sentences on two lines, the spinner beside the second
+  p.pageCodeSeen("A");
+  p.pageCodeSeen("B");
+  assert.deepEqual(page.lines(), ["Facilitator was updated.", "Reloading…"]);
+  assert.equal(page.words(), UPDATED, "the words changed");
+  assert.equal(page.spinLine(), 1);
+  assert.equal(page.spinner(), spin, "a second spinner was made");
+  assert.equal(spin.classList.contains("on"), true);
+});
+
+test("in the Mac's narrow view the cover stays in the card, on one line with no spinner", () => {
+  const { page, p } = pageParts(undefined, { listen(){} });
+  assert.equal(page.cover.parent, page.pane, "the Mac's cover was not put in the card");
+  assert.equal(page.pane.kids.indexOf(page.cover), page.pane.kids.length - 2, "the cover is not just before the home page");
+  p.boardAnswered("E1");
+  p.boardAway(null); p.boardAway(null);
+  assert.deepEqual(page.lines(), [RESTART]);
+  assert.equal(page.spinner(), null);
+  p.pageCodeSeen("A");
+  p.pageCodeSeen("B");
+  assert.deepEqual(page.lines(), [UPDATED]);
+  assert.equal(page.spinner(), null);
+  // its rules are the ones it had in the card
+  const rule = between(HTML, "  #pane > #restarting{", "}");
+  assert.match(rule, /position:absolute; inset:0; height:auto; z-index:30/);
+  assert.match(rule, /background:var\(--card\); font:400 calc\(17 \* var\(--u\)\)\/1\.4 var\(--sans\)/);
+  assert.match(rule, /transition:opacity \.18s ease, visibility 0s linear \.18s/);
+  assert.match(between(HTML, "  #pane > #restarting .say{", "}"), /padding-left:0; text-align:center/);
+  assert.match(between(HTML, "  body.home #pane > #restarting{", "}"), /inset:calc\(-1 \* var\(--edge-drawn\)\)/);
 });
 
 test("a new mark of the page's files reloads it once nothing is typed or composed, after the line", () => {
