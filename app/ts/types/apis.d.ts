@@ -638,27 +638,32 @@ interface SpeechReply {
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
 // around the microphone, whether the browser will ask the person before it opens
-// the microphone ("prompt", "granted", "denied", or null where it cannot say), and
-// the step that shows the record button from the moment it listens until the
-// microphone closes
+// the microphone ("prompt", "granted", "denied", or null where it cannot say), the
+// step that shows the record button from the moment it listens until the
+// microphone closes, and the step told a listening is open, from its start until
+// its words have landed and the faint words have gone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
+  // how loud each piece of the microphone's audio heard while listening is (its root
+  // mean square, 0 to 1), which the record button's red follows
+  sound?(level: number): void;
   permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
-  note(target: DictationTarget, text: string): void;
+  note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
   recording?(target: DictationTarget, on: boolean): void;
+  listens?(on: boolean): void;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
 // latched: listening on after a hold the browser's question about the microphone ended,
-// until the person stops it
+// until the person stops it, or waiting on that question's answer
 interface DictationSession {
   state(): SessionState;
   latched(): boolean;
@@ -719,8 +724,9 @@ interface DictationAudio {
 // when a hold on it may listen now (the phone's), the page's own step while a finger
 // holds a reply box (on as the hold starts, off once its press is over), the button
 // that is the record button while a reply box listens, the card on screen where a
-// reply box is, where a line for a reply box goes, and the page's own steps around the
-// microphone
+// reply box is, where a line for a reply box goes, the page's own steps around the
+// microphone, and the page's own step while a listening is open (on as it starts, off
+// once its words have landed and the faint words have gone)
 interface DictationPage {
   platform: DictationPlatform;
   focusedBox(): DictationTarget | null;
@@ -729,9 +735,11 @@ interface DictationPage {
   holdBox?(target: DictationTarget, on: boolean): void;
   recordButton?(target: DictationTarget): Element | null;
   shown(target: DictationTarget): string | null;
-  note(target: DictationTarget, text: string): void;
+  // report, when given, is the problem's kind of a line "Report to developer" goes with
+  note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  listens?(on: boolean): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
@@ -777,10 +785,20 @@ interface DictationApi {
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   RECORD_LABEL: string;
+  FILL_BASE: number;
+  FILL_RISE: number;
+  FILL_FALL: number;
+  FILL_STILL: number;
+  QUIET_DB: number;
+  LOUD_DB: number;
+  HEARD_MS: number;
   line(kind: string, platform: DictationPlatform): string | null;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;
+  loudness(rms: number): number;
+  fillStep(voice: number, target: number): number;
+  fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
   pressHold(options: PressHoldOptions): PressHold;
   session(options: DictationSessionOptions): DictationSession;

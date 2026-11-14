@@ -148,21 +148,23 @@ test("a release build copies its program into the folder, makes the environment 
       assert.equal(fs.existsSync(path.join(info.board, "app", "tests")), false);
       assert.equal(fs.existsSync(path.join(info.board, "app", "ts")), false);
 
-      // the environment: made from the bundle's Python, and its python3 is that binary
+      // the environment: made from the copy of the bundle's Python beside the board folder, and
+      // its python3 is that copy's binary
+      const python = path.join(fs.realpathSync(path.dirname(info.board)), "python");
       const cfg = fs.readFileSync(path.join(info.board, "data", ".venv", "pyvenv.cfg"), "utf8");
-      assert.match(cfg, new RegExp(`^home = ${path.join(RESOURCES, "python", "bin").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+      assert.match(cfg, new RegExp(`^home = ${path.join(python, "bin").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
       assert.equal(fs.realpathSync(path.join(info.board, "data", ".venv", "bin", "python3")),
-                   fs.realpathSync(path.join(RESOURCES, "python", "bin", "python3")));
+                   fs.realpathSync(path.join(python, "bin", "python3")));
       assert.equal(fs.existsSync(path.join(info.board, "data", ".venv", "bin", "pip")), false, "the environment holds pip");
 
-      // the board runs from the folder, on the bundled Python
+      // the board runs from the folder, on that copy of the Python
       const [server] = h.listenerPids(info.port);
       assert.ok(server);
       const ps = spawnSync("/bin/ps", ["-ww", "-o", "args=", "-p", String(server)], { encoding: "utf8" }).stdout.trim();
       assert.ok(ps.endsWith(" " + path.join(info.board, "app", "server.py")), ps);
       assert.ok(ps.startsWith(path.join(info.board, "data", ".venv", "bin", "python3") + " "), ps);
-      assert.ok(programsOf(server).some(file => file.startsWith(path.join(RESOURCES, "python") + "/")),
-                "the board's Python is not the bundle's: " + programsOf(server).slice(0, 3).join(", "));
+      assert.ok(programsOf(server).some(file => file.startsWith(python + "/")),
+                "the board's Python is not the copy beside the board folder: " + programsOf(server).slice(0, 3).join(", "));
 
       // what the app logged: the config came from the app's layout, and the folder was laid out
       const lines = h.logLines(info);

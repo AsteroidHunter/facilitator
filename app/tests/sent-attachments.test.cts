@@ -369,3 +369,117 @@ test("a sent player with no still on this page is sent to the square's frame onc
   const panel = draw(s, false, VIDEO).querySelector("video")!;
   assert.equal(panel.listening("loadedmetadata"), 0, "the panel over the answer was changed");
 });
+
+// ---- 4. the microphone on a dictated message with files ------------------------------------
+// a message sent with dictated words in it wears the microphone before the
+// first of its written words, never before a file: one that starts with a
+// picture or a video shows the file as any message does and the microphone
+// before the first word after it, and one with no written words wears none.
+// the sheet draws the microphone on the mark the page puts there (.answvia),
+// so the file's own line holds nothing but the file. the robot of an agent's
+// message is not this test's
+function drawAs(s: SentAttachmentsSandbox, sent: boolean, text: string, extra: Record<string, unknown> = { via: "dictation" }) {
+  const panel = panelIn(s, sent);
+  s.context.stackAnswered(panel, [{ text, ...extra }]);
+  return panel;
+}
+// the message in the order it stands, the microphone among the rest: picture,
+// video, a document's name, words and the microphone, each run of a kind said
+// once. a file's name is not words
+function withMark(panel: SentAttachmentsElement) {
+  const out: string[] = [];
+  const walk: (node: SentAttachmentsElement) => void = node => {
+    for (const kid of node.childNodes) {
+      if (kid.nodeType === 3) {
+        if (kid.textContent.trim() && !(kid.parentNode && kid.parentNode.closest(".attachment"))) out.push("words");
+      } else if (kid.classList.contains("answvia")) out.push("mic");
+      else if (kid.tagName === "IMG") out.push("picture");
+      else if (kid.tagName === "VIDEO") out.push("video");
+      else if (kid.classList.contains("attachment-document")) out.push("document");
+      else walk(kid);
+    }
+  };
+  walk(panel.querySelector(".answmsg")!);
+  return out.filter((kind, i) => kind !== out[i - 1]);
+}
+// the microphone stands right before the words: the node after it in its own
+// line opens with the first written word, and no file shares its line
+function markBeforeWords(panel: SentAttachmentsElement, first: string) {
+  const marks = panel.querySelectorAll(".answvia");
+  assert.equal(marks.length, 1, "the message does not wear one microphone");
+  const mark = marks[0], line = mark.parentNode!;
+  const next = line.childNodes[line.childNodes.indexOf(mark) + 1];
+  assert.ok(next, "nothing stands after the microphone");
+  const text = next.textContent;
+  assert.ok(text.trimStart().startsWith(first), `the microphone stands before ${JSON.stringify(text.slice(0, 30))}, not the first word`);
+  assert.equal(line.querySelectorAll("img, video, audio").length + line.querySelectorAll(".attachment").length, 0,
+    "the microphone shares its line with a file");
+}
+
+test("a dictated message wears the microphone before its first written word, never before a file", () => {
+  const s = sandbox();
+  const first = WORDS.split(" ")[0];
+  for (const [file, kind] of [[VIDEO, "video"], [PICTURE, "picture"]]) {
+    const mac = s.context.deskMessage(done(file), WORDS);
+    const phone = s.context.trayMessage(done(file), WORDS);
+    // the sent bubble lays the file over the words whichever page sent it
+    for (const [page, text] of [["the Mac", mac], ["the phone", phone]]) {
+      const bubble = drawAs(s, true, text);
+      assert.deepEqual(withMark(bubble), [kind, "mic", "words"], `${page}: the sent ${kind} does not stand over the microphone and the words`);
+      markBeforeWords(bubble, first);
+    }
+    // the panel over the answer draws the message as it was sent
+    assert.deepEqual(withMark(drawAs(s, false, mac)), ["mic", "words", kind], `the panel over the answer: the Mac's ${kind}`);
+    const kept = drawAs(s, false, phone);
+    assert.deepEqual(withMark(kept), [kind, "mic", "words"], `the panel over the answer: the phone's ${kind}`);
+    markBeforeWords(kept, first);
+    // a file and the words on the next line of the same paragraph
+    const joined = drawAs(s, false, file + "\n" + WORDS);
+    assert.deepEqual(withMark(joined), [kind, "mic", "words"], `a ${kind} with the words on the next line`);
+    // files alone have no written words, and wear no microphone
+    assert.deepEqual(withMark(drawAs(s, true, s.context.trayMessage(done(file), ""))), [kind], `a ${kind} alone wears the microphone`);
+  }
+  // the pictures' grid and a video over the words
+  const many = drawAs(s, true, s.context.trayMessage(done(PICTURE, SECOND, VIDEO), WORDS));
+  assert.deepEqual(withMark(many), ["picture", "video", "mic", "words"]);
+  // a document's name is its link, not written words
+  const pdf = "/uploads/1791398534302337014-report.pdf";
+  assert.deepEqual(withMark(drawAs(s, true, pdf + "\n\n" + WORDS)), ["document", "mic", "words"]);
+  assert.deepEqual(withMark(drawAs(s, true, pdf)), ["document"], "a document alone wears the microphone");
+  // words alone, as before
+  const words = drawAs(s, true, WORDS);
+  assert.deepEqual(withMark(words), ["mic", "words"]);
+  markBeforeWords(words, first);
+  // a link the first word opens keeps the microphone outside it
+  const linked = drawAs(s, true, PICTURE + "\n\n[" + WORDS + "](https://example.com/)");
+  assert.deepEqual(withMark(linked), ["picture", "mic", "words"]);
+  assert.equal(linked.querySelector(".answvia")!.parentNode!.tagName, "P", "the microphone stands inside the link");
+  // a message typed, or an agent's, wears no microphone
+  assert.deepEqual(withMark(drawAs(s, true, PICTURE + "\n\n" + WORDS, {})), ["picture", "words"]);
+  assert.deepEqual(withMark(drawAs(s, true, PICTURE + "\n\n" + WORDS, { via: "dictation", by: "agent" })), ["picture", "words"]);
+});
+
+test("the microphone is drawn once, again with the words when they are drawn again, and goes with the dictation", () => {
+  const s = sandbox();
+  const panel = panelIn(s, true);
+  const text = s.context.trayMessage(done(VIDEO), WORDS);
+  s.context.stackAnswered(panel, [{ text, via: "dictation" }]);
+  const mark = panel.querySelector(".answvia");
+  // the same message again touches nothing
+  s.context.stackAnswered(panel, [{ text, via: "dictation" }]);
+  assert.equal(panel.querySelector(".answvia"), mark, "the microphone was drawn again for the same message");
+  assert.equal(panel.querySelectorAll(".answvia").length, 1);
+  // the cards it names, now known: the words drawn again in place, the microphone with them
+  s.context.stackAnswered(panel, [{ text, via: "dictation", refs: { "Invented garden plan": "c9" } }]);
+  assert.notEqual(panel.querySelector(".answvia"), mark, "the words were not drawn again");
+  assert.deepEqual(withMark(panel), ["video", "mic", "words"]);
+  // a message the board has as typed wears none
+  s.context.stackAnswered(panel, [{ text }]);
+  assert.deepEqual(withMark(panel), ["video", "words"]);
+});
+
+test("the sheet draws the microphone on its mark before the words, not on a message's first line", () => {
+  const rules = [...TOKENS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => /\.dictated\b/.test(selector))
+    .map(([, selector]) => selector.trim());
+  assert.deepEqual(rules, [".answmsg.dictated .answvia::before"], "the microphone is not drawn on its own mark alone");
+});

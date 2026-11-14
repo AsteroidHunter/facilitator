@@ -148,8 +148,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
                            zero, each session/resume or session/load takes one off and is
                            answered with JSON-RPC's Internal error (-32603), or never answered
-  FAKE_ACP_CRASH           a prompt that holds the words "crash here" streams "Partial words."
-                           and the program ends (exit 1) before the turn does
+  FAKE_ACP_CRASH           a prompt that holds the words "crash here" streams "Partial words.",
+                           writes "Error: the fake agent broke" to standard error and the
+                           program ends (exit 1) before the turn does
+  FAKE_ACP_CRASH_ONCE      a file: the crash above happens only while the file is not there, and
+                           makes it, so the program started again answers the same words
+  FAKE_ACP_CRASH_SUBAGENT  "1": before the crash, a subagent starts (the Claude agent's Agent
+                           call, "Check the docs") and is still running when the program ends
   FAKE_ACP_SLOW            seconds it waits before it answers initialize, as a first start that
                            takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
@@ -717,10 +722,20 @@ def main():
                 warn = False
             if os.environ.get("FAKE_ACP_STALL") and "stall here" in text:
                 continue
-            if os.environ.get("FAKE_ACP_CRASH") and "crash here" in text:
+            once = os.environ.get("FAKE_ACP_CRASH_ONCE")
+            if os.environ.get("FAKE_ACP_CRASH") and "crash here" in text and not (once and os.path.exists(once)):
+                if once:
+                    open(once, "w").close()
+                if os.environ.get("FAKE_ACP_CRASH_SUBAGENT"):
+                    # a subagent it started, still running when it stops: the Claude agent's Agent call
+                    update({"sessionUpdate": "tool_call", "toolCallId": "sub1", "title": "Check the docs",
+                            "status": "in_progress", "kind": "think", "rawInput": {"description": "Check the docs"},
+                            "_meta": {"claudeCode": {"toolName": "Agent"}}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "c1",
                         "content": {"type": "text", "text": "Partial words."}})
                 sys.stdout.flush()
+                sys.stderr.write("Error: the fake agent broke\n")
+                sys.stderr.flush()
                 os._exit(1)
             if os.environ.get("FAKE_ACP_HANDOFF") and handoff_path(text):
                 handoff_turn(ident, handoff_path(text), text)

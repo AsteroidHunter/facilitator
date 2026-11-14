@@ -401,23 +401,26 @@
     position:absolute; left:50%; top:50%;
     box-sizing:border-box;
     /* half the phone's globe, rim and line with it (the owner's ask): still the
-       middle of the window */
+       middle of the window. the circle is as thick as the coastline where the
+       ball's face draws it thinnest, beside the rim: 0.44 of its 0.1vmin */
     width:7vmin; height:7vmin; margin:-3.5vmin 0 0 -3.5vmin;
-    border:0.2vmin solid #000000; border-radius:50%; overflow:hidden;
+    border:0.044vmin solid #000000; border-radius:50%; overflow:hidden;
   }
   #loading .earth{
     position:absolute; left:0; top:0; width:400%; height:100%;
     animation:ld-spin 5200ms linear infinite;
     will-change:transform;
   }
-  /* the sphere curve. a ball shows the same half world as the flat strip, with the
-     sides squeezed toward the rim and the middle a little larger. the face is that
-     picture, drawn on a canvas over the strip by the script after the curtain, on
-     a thread of its own so the turn goes on while the page is busy. the strip
-     under it is still laid out and turned here, as the face's coastline, colour
-     and clock, and is hidden while the face is drawn (.round); a browser that
-     cannot draw the face shows the strip flat */
+  /* the ball. the face is the same world as a ball, turning on a tilted axis, its
+     rim shaded and its coastline thinning toward the rim, drawn on a canvas over
+     the strip by the script after the curtain, on a thread of its own so the turn
+     goes on while the page is busy. the face draws its own circle, so the border
+     comes off while it is drawn (.round) and the face fills the whole globe. the
+     strip under it is still laid out and turned here, as the face's coastline,
+     colour and clock, and is hidden while the face is drawn; a browser that
+     cannot draw the face shows the strip flat, in this border */
   #loading .face{position:absolute; left:0; top:0; width:100%; height:100%}
+  #loading .globe.round{border-width:0}
   #loading .globe.round .earth{visibility:hidden}
   #loading .coast{display:block; width:100%; height:100%; fill:none; stroke:#000000; stroke-width:0.1vmin}
   @keyframes ld-spin{from{transform:translateX(-50%)} to{transform:translateX(0)}}
@@ -427,6 +430,13 @@
   /* the curtain is first in the body and the banner a later child of it, so a
      sibling rule lifts the banner while the curtain is there, with no :has() */
   #loading ~ #offline{z-index:100003}
+  /* the board restarting, and the page about to reload onto new code (the cover
+     restartCover in card-logic.js makes, drawn by card-tokens.css, as on the
+     phone): over the whole window, the bar, the card and every box and pop-up on
+     it, and just under the curtain, so the curtain still stands over it while
+     the board is being opened. while the narrow view is on show it is hidden
+     with the rest of the board (#phoneview), whose page has a cover of its own */
+  #restarting{z-index:100001}
   /* the first run (introBegin): the curtain stands over the onboarding's frame
      (#onboard.under) from the first paint, its white ground laid under the
      globe as a veil of its own, so the globe and the onboarding's first card
@@ -1313,14 +1323,27 @@
   body.focus .box.sel .clipbtn:active{transform:translateY(1px)}
   body.focus .box.sel .clipbtn:active::before{opacity:1}
   /* the record button: while the card's reply box listens (dictation.js) its
-     paperclip wears .rec, and the paperclip fades out as a red dot fades in at
-     its place, in either layout, a plain cross-fade with nothing moved or
+     paperclip wears .rec, and the paperclip fades out as the microphone fades
+     in at its place, in either layout, a plain cross-fade with nothing moved or
      resized; the other way when the listening ends. with reduced motion the
-     two swap at once */
+     two swap at once.
+     the microphone is Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md),
+     one solid shape that never moves and has no outline: black, with red
+     filling it from its lowest point toward its highest up to --fill, 0 to 1,
+     with a hard edge. dictation.js sets --fill each frame from how loud the
+     voice is. the shape is a mask over the two colours, and this box is the
+     shape's own bounds (its 160 by 232 of the 256 it is drawn in), so the red
+     runs from the foot of the stand to the top of the head. it is as tall as
+     the paperclip's own drawing, 22.51 of the paperclip's 24 at 17px, 15.94px,
+     and its middle stands where that drawing's does, 0.2px left of and above
+     the middle of the paperclip's 17px box */
   body.focus .box.sel .clipbtn svg{transition:opacity .18s var(--gentle)}
   body.focus .box.sel .clipbtn::after{
-    content:""; position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
-    border-radius:50%; background:#ff3b30; opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
+    --micshape:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' preserveAspectRatio='none'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E");
+    content:""; position:absolute; left:50%; top:50%; width:11px; height:15.94px; margin:-8.19px 0 0 -5.7px;
+    background:linear-gradient(to top, #ff3b30 calc(var(--fill, 0) * 100%), #000 0);
+    -webkit-mask:var(--micshape) center / 100% 100% no-repeat; mask:var(--micshape) center / 100% 100% no-repeat;
+    opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
   }
   body.focus .box.sel .clipbtn.rec svg{opacity:0}
   body.focus .box.sel .clipbtn.rec::after{opacity:1}
@@ -2304,9 +2327,10 @@
   :is(#magic3, #magic4) .cm-emphasis{font-style:italic}
   :is(#magic3, #magic4) .cm-strikethrough{text-decoration:line-through; color:var(--sub)}
   /* inline code is a control-sized chip: the card's own 4px corner on the
-     board's paper, set in the board's mono */
+     board's paper, set in the board's mono. one that wraps carries its padding
+     and corners onto each of its lines */
   :is(#magic3, #magic4) .cm-code{font:12.5px var(--mono); background:var(--paper);
-    border-radius:var(--sq); padding:1px 4px}
+    border-radius:var(--sq); padding:1px 4px; -webkit-box-decoration-break:clone; box-decoration-break:clone}
   :is(#magic3, #magic4) .cm-link, :is(#magic3, #magic4) .cm-link-widget{color:var(--accent);
     text-decoration:none; cursor:pointer}
   :is(#magic3, #magic4) .cm-link-widget:hover{text-decoration:underline}
@@ -4156,23 +4180,29 @@
   </div>
 </div>
 <script>
-  // THE GLOBE'S FACE. The strip in the curtain is the world as a flat map, and a
-  // ball shows the same half world with its sides squeezed toward the rim and its
-  // middle a little larger. The face is that picture: a canvas over the strip,
-  // each of its pixels taken from the strip 77 percent of the way from the flat
-  // map to the ball. The strip stays, laid out and turned by the
-  // sheet as before, as the face's coastline, colour and clock, and is hidden
-  // while the face is drawn, so a browser this cannot run in still shows a globe,
-  // flat. This script is the same on the phone (m.html) and the Mac board
-  // (index.html).
+  // THE GLOBE'S FACE. The strip in the curtain is the world as a flat map; the
+  // face is the same world as a ball, drawn on a canvas over the strip. Every
+  // point of the coastline is put on a sphere and the sphere is seen straight on
+  // (an orthographic projection), so only the half facing out shows, the far
+  // half is hidden, and a line going round the back is cut where it meets the
+  // rim. The ball turns on an axis tilted as the Earth's is in its orbit: 17.12
+  // degrees from upright, leaning 59 degrees of the way from sideways toward the
+  // viewer. It is lit from the upper left, so its rim greys, to 32 of 100 where
+  // it is turned furthest from the light, and the coastline thins toward the rim
+  // in five steps by depth, to 0.44 of its width in the step nearest the rim.
+  // The circle round it is as thick as that nearest step. The strip stays, laid
+  // out and turned by the sheet as before, as the face's coastline, colour and
+  // clock, and is hidden while the face is drawn, so a browser this cannot run
+  // in still shows a globe, flat. This script is the same on the phone (m.html)
+  // and the Mac board (index.html).
   //
   // The face is drawn on a thread of its own, a worker that holds the canvas, so
   // the globe keeps turning while the page's own thread is busy, as the sheet's
   // turn did. The worker's code is written here and handed to it as text, so the
   // curtain still fetches nothing.
   //
-  // It is drawn rather than filtered. The curve was a displacement filter over
-  // the strip, and WebKit, the iPhone's engine, applies such a filter only to
+  // It is drawn rather than filtered. A displacement filter over the strip was
+  // tried first, and WebKit, the iPhone's engine, applies such a filter only to
   // what is painted in the filtered box itself. The turning strip is drawn apart
   // from that box, so on the iPhone it showed flat.
   (() => {
@@ -4207,9 +4237,11 @@
         address = URL.createObjectURL(new Blob(["(" + String(faceWorker) + ")()"], { type: "text/javascript" }));
         worker = new Worker(address);
         worker.onerror = fail;
+        // the face draws its own circle, so the sheet's comes off (.round) before the
+        // face is measured, and the face is the whole globe
+        globe.classList.add("round");
         const first = { canvas: offscreen, land, look: look(face), turn: turn() };
         worker.postMessage(first, [offscreen]);
-        globe.classList.add("round");
       } catch {
         fail();
       }
@@ -4253,88 +4285,181 @@
     // the face's own thread. it is handed the canvas, the coastline, how the face
     // looks and where the turn is, and draws every frame itself from then on
     function faceWorker(){
-      const CURVE = 0.77;   // of the way from the flat strip to the ball
+      const RAD = Math.PI / 180;
+      // the axis: TILT from upright, leaning LEAN of the way from sideways (to the
+      // right in the picture) toward the viewer
+      const TILT = 17.12 * RAD, LEAN = 59 * RAD;
+      // the rim's grey where it is darkest, out of 1, and the light it is turned
+      // away from: up, to the left and in front
+      const SHADE = 0.32;
+      const LIGHT = (() => { const n = Math.hypot(-0.45, 0.5, 0.74); return [-0.45 / n, 0.5 / n, 0.74 / n]; })();
+      // the coastline is drawn in BANDS bands by depth, each thinner the nearer the
+      // rim; the band nearest it is RIM of the line, and the circle is that wide too
+      const BANDS = 5;
+      const thinned = (band) => 0.3 + 0.7 * (band + 1) / BANDS;
+      const RIM = thinned(0);
       let canvas = null, pen = null;
-      let shape = null, picture = null;
-      let side = 0, stroke = 0, colour = "";
-      // one world of the strip, two sides wide and one high: how much ink each pixel holds
-      let ink = new Uint8ClampedArray(0);
-      // where on that world each pixel of the face comes from, in its pixels
-      let fromX = new Float32Array(0), fromY = new Float32Array(0);
+      let shade = null;
+      let side = 0, stroke = 0, colour = "#000000";
+      // the coastline as rings of points on a ball of radius 1: x to the right, y up
+      // to the North Pole and z toward the viewer, where longitude 0 faces out
+      let rings = [];
+      // the tilt, which never changes: a turn by TILT about the level line across
+      // the picture that LEAN sets, which takes straight up to the axis
+      const tilt = (() => {
+        const kx = Math.sin(LEAN), kz = -Math.cos(LEAN), c = Math.cos(TILT), s = Math.sin(TILT), C = 1 - c;
+        return [c + kx * kx * C, -kz * s, kx * kz * C,
+                kz * s, c, -kx * s,
+                kz * kx * C, kx * s, c + kz * kz * C];
+      })();
       // the turn: how far round it was at since, out of 1, and whether it goes on from there
       let progress = 0, since = 0, duration = 5200, running = false, asked = false;
       const turned = (time) => running ? (progress + (time - since) / duration) % 1 : progress;
+      // the land's path is one world of the flat map, 800 by 400 (x 0 at 180 degrees
+      // west, y 0 at the North Pole), in moves and lines; each of its shapes becomes
+      // a ring of points on the ball, a closed one ending where it began
+      function onBall(path) {
+        const tokens = path.match(/[MmLlZz]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+        const flat = [];
+        let ring = null, x = 0, y = 0, x0 = 0, y0 = 0, relative = true;
+        for (let k = 0; k < tokens.length;){
+          const t = tokens[k];
+          if (t === "M" || t === "m"){
+            relative = t === "m";
+            x = (relative ? x : 0) + Number(tokens[k + 1]);
+            y = (relative ? y : 0) + Number(tokens[k + 2]);
+            k += 3;
+            x0 = x; y0 = y;
+            ring = [x, y];
+            flat.push(ring);
+          } else if (t === "Z" || t === "z"){
+            k++;
+            if (ring && ring.length > 2) ring.push(x0, y0);
+            x = x0; y = y0;
+          } else if (t === "L" || t === "l"){
+            k++;
+            relative = t === "l";
+          } else {
+            x = (relative ? x : 0) + Number(t);
+            y = (relative ? y : 0) + Number(tokens[k + 1]);
+            k += 2;
+            ring?.push(x, y);
+          }
+        }
+        return flat.filter(points => points.length > 2).map(points => {
+          const out = new Float32Array(points.length / 2 * 3);
+          for (let k = 0; k < points.length / 2; k++){
+            const lon = points[k * 2] / 800 * 2 * Math.PI - Math.PI, lat = Math.PI / 2 - points[k * 2 + 1] / 400 * Math.PI;
+            out[k * 3] = Math.cos(lat) * Math.sin(lon);
+            out[k * 3 + 1] = Math.sin(lat);
+            out[k * 3 + 2] = Math.cos(lat) * Math.cos(lon);
+          }
+          return out;
+        });
+      }
+      // the ball as it stands at this point of the turn, the tilt after the spin. it
+      // turns eastward, so the face toward the viewer moves left to right as the
+      // strip does, and at the strip's start it faces 90 degrees west, as the
+      // strip's middle does, so the longitude facing out on both is the same all the
+      // way round, to within the degree or so the tilt moves it
+      function standing(turn) {
+        const a = (90 + 360 * turn) * RAD, cs = Math.cos(a), ss = Math.sin(a), t = tilt;
+        return [t[0] * cs - t[2] * ss, t[1], t[0] * ss + t[2] * cs,
+                t[3] * cs - t[5] * ss, t[4], t[3] * ss + t[5] * cs,
+                t[6] * cs - t[8] * ss, t[7], t[6] * ss + t[8] * cs];
+      }
+      // the coastline as the ball shows it: every ring turned by m onto a circle of
+      // radius r about (c, c), the far half (z at or below 0) left out, a line crossing
+      // the rim cut where it meets it, and each piece put in the band of its depth
+      function shores(m, c, r) {
+        const paths = Array.from({ length: BANDS }, () => new Path2D());
+        const ends = new Float64Array(BANDS * 2).fill(NaN);
+        const piece = (ax, ay, az, bx, by, bz) => {
+          const x0 = c + r * ax, y0 = c - r * ay, x1 = c + r * bx, y1 = c - r * by;
+          const band = Math.min(BANDS - 1, Math.max(0, Math.floor((az + bz) / 2 * BANDS)));
+          const path = paths[band];
+          if (ends[band * 2] !== x0 || ends[band * 2 + 1] !== y0) path.moveTo(x0, y0);
+          path.lineTo(x1, y1);
+          ends[band * 2] = x1;
+          ends[band * 2 + 1] = y1;
+        };
+        for (const ring of rings){
+          let px = 0, py = 0, pz = -1;
+          for (let k = 0; k < ring.length; k += 3){
+            const x = ring[k], y = ring[k + 1], z = ring[k + 2];
+            const X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z;
+            if (k > 0 && (Z > 0 || pz > 0)){
+              if (Z > 0 && pz > 0) piece(px, py, pz, X, Y, Z);
+              else {
+                // where the line meets z = 0, put out onto the rim
+                const f = pz / (pz - Z);
+                let hx = px + (X - px) * f, hy = py + (Y - py) * f;
+                const n = Math.hypot(hx, hy) || 1;
+                hx /= n;
+                hy /= n;
+                if (Z > 0) piece(hx, hy, 0, X, Y, Z);
+                else piece(px, py, pz, hx, hy, 0);
+              }
+            }
+            px = X; py = Y; pz = Z;
+          }
+        }
+        return paths;
+      }
+      // the rim's grey: each spot of the ball as grey as it is turned away from the
+      // light, the lit middle left white so the coastline reads on white. drawn once
+      // for each size of the face and laid under the coastline every frame
+      function shaded(r) {
+        if (!(r > 0)) return null;
+        const wide = Math.ceil(r * 2) + 2, o = wide / 2;
+        const sheet = new OffscreenCanvas(wide, wide), ink = sheet.getContext("2d");
+        if (!ink) return null;
+        const picture = ink.createImageData(wide, wide), data = picture.data;
+        for (let j = 0; j < wide; j++) for (let i = 0; i < wide; i++){
+          const nx = (i + 0.5 - o) / r, ny = -(j + 0.5 - o) / r, rr = nx * nx + ny * ny;
+          if (rr > 1.02) continue;
+          const nz = Math.sqrt(Math.max(0, 1 - rr));
+          const lit = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+          data[(j * wide + i) * 4 + 3] = Math.round(255 * SHADE * Math.pow(Math.min(1, Math.max(0, (0.8 - lit) / 0.8)), 1.6));
+        }
+        ink.putImageData(picture, 0, 0);
+        return sheet;
+      }
       function lay(look){
-        if (!canvas || !pen || !shape || look.side < 1) return;
+        if (!canvas || look.side < 1) return;
         if (look.side !== side || look.stroke !== stroke){
           side = look.side;
           stroke = look.stroke;
           canvas.width = canvas.height = side;
-          // the strip's coastline at the face's own scale, its line as wide on the
-          // screen as the sheet sets it, and a world each side of it as well, so a
-          // line crossing the seam is whole on both sides
-          const wide = side * 2, scale = side / 400;
-          const strip = new OffscreenCanvas(wide, side).getContext("2d");
-          if (!strip) return;
-          strip.lineWidth = stroke / scale;
-          strip.miterLimit = 4;
-          for (const shift of [-800, 0, 800]){
-            strip.setTransform(scale, 0, 0, scale, shift * scale, 0);
-            strip.stroke(shape);
-          }
-          const rgba = strip.getImageData(0, 0, wide, side).data;
-          ink = new Uint8ClampedArray(wide * side);
-          for (let k = 0; k < ink.length; k++) ink[k] = rgba[k * 4 + 3];
-          // a spot at (x, y) on the face, in radii from its centre, shows the
-          // longitude asin(x / cos(lat)) and the latitude asin(y) of the half world
-          // facing out; it is taken from CURVE of the way from the strip's own (x, y)
-          // to that place, and the rim, the circle's edge and beyond, is not moved
-          fromX = new Float32Array(side * side);
-          fromY = new Float32Array(side * side);
-          for (let j = 0; j < side; j++) for (let i = 0; i < side; i++){
-            const x = (i + 0.5) / side * 2 - 1, y = (j + 0.5) / side * 2 - 1;
-            let fx = x, fy = y;
-            if (x * x + y * y < 1){
-              fx += CURVE * (2 / Math.PI * Math.asin(Math.min(1, Math.max(-1, x / Math.sqrt(1 - y * y)))) - x);
-              fy += CURVE * (2 / Math.PI * Math.asin(y) - y);
-            }
-            fromX[j * side + i] = (fx + 1) / 2 * side - 0.5;
-            fromY[j * side + i] = (fy + 1) / 2 * side - 0.5;
-          }
-          picture = pen.createImageData(side, side);
-          colour = "";
+          shade = shaded(side / 2 - stroke * RIM);
         }
-        if (picture && look.colour !== colour){
-          colour = look.colour;
-          pen.fillStyle = colour;
-          const hex = /^#([0-9a-f]{6})$/i.exec(String(pen.fillStyle));
-          const rgb = hex ? parseInt(hex[1], 16) : 0;
-          const data = picture.data;
-          for (let k = 0; k < data.length; k += 4){
-            data[k] = rgb >> 16;
-            data[k + 1] = rgb >> 8 & 255;
-            data[k + 2] = rgb & 255;
-          }
-        }
+        colour = look.colour;
       }
-      // one frame: the sheet slides the strip from half its width to the left back to
-      // where it started, so a spot of the face shows the strip's own spot plus
-      // what is left of the turn in worlds, read between the strip's four nearest pixels
+      // one frame: the grey and the coastline inside the circle, then the circle.
+      // the grey stays grey when the coastline and the circle are red
       function draw(){
-        if (!pen || !picture) return;
-        const wide = side * 2, shift = wide * (1 - turned(performance.timeOrigin + performance.now()));
-        const data = picture.data;
-        for (let k = 0, n = side * side; k < n; k++){
-          let u = fromX[k] + shift;
-          u -= Math.floor(u / wide) * wide;
-          const v = Math.max(0, fromY[k]);
-          const u0 = Math.floor(u), u1 = u0 + 1 < wide ? u0 + 1 : 0, du = u - u0;
-          const v0 = Math.floor(v), v1 = v0 + 1 < side ? v0 + 1 : v0, dv = v - v0;
-          const top = ink[v0 * wide + u0] + (ink[v0 * wide + u1] - ink[v0 * wide + u0]) * du;
-          const bottom = ink[v1 * wide + u0] + (ink[v1 * wide + u1] - ink[v1 * wide + u0]) * du;
-          data[k * 4 + 3] = top + (bottom - top) * dv;
+        if (!pen || side < 1) return;
+        const c = side / 2, ring = stroke * RIM, r = c - ring;
+        pen.clearRect(0, 0, side, side);
+        pen.save();
+        pen.beginPath();
+        pen.arc(c, c, r, 0, Math.PI * 2);
+        pen.clip();
+        if (shade) pen.drawImage(shade, c - shade.width / 2, c - shade.height / 2);
+        pen.strokeStyle = colour;
+        pen.lineCap = "round";
+        pen.lineJoin = "round";
+        const paths = shores(standing(turned(performance.timeOrigin + performance.now())), c, r);
+        for (let band = 0; band < BANDS; band++){
+          pen.lineWidth = stroke * thinned(band);
+          pen.stroke(paths[band]);
         }
-        pen.putImageData(picture, 0, 0);
+        pen.restore();
+        pen.beginPath();
+        pen.arc(c, c, c - ring / 2, 0, Math.PI * 2);
+        pen.lineWidth = ring;
+        pen.strokeStyle = colour;
+        pen.stroke();
       }
       function frame(){
         asked = false;
@@ -4351,7 +4476,7 @@
         if (said.canvas && said.land){
           canvas = said.canvas;
           pen = canvas.getContext("2d");
-          shape = new Path2D(said.land);
+          rings = onBall(said.land);
         }
         if (said.turn){
           // the first message says where the sheet's turn is; a change of state
@@ -4600,7 +4725,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.107</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.116</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -5737,9 +5862,9 @@ function reopenTab(ow){
 // pill's list goes straight to the folder chooser (pickFolder).
 const DRAFT = "__new__";
 let draft = null;   // {path} while the new tab is choosing its folder
-function projNote(msg){
+function projNote(msg, report = null){
   const n = document.getElementById("projnote");
-  n.textContent = msg;
+  reportNote(n, msg, report);
   n.classList.add("show");
   clearTimeout(projNote.t);
   projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
@@ -7822,11 +7947,19 @@ async function newCard(owner, how){
   // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
   const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch(() => null);
-  if (!r?.id) return;
+  if (!r?.id){ createRefused(r); return; }
   handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
   localStorage.setItem("focusbox", r.id);
   if (els[r.id]) landFocus();
   else await poll();   // the reading that draws the card lands on it
+}
+
+// a card the board turned down (an answer with its error, not one that never came): the
+// pop-up says so, with OK and "Report to developer"
+function createRefused(r){
+  if (!r || typeof r.error !== "string") return;
+  const said = "The card could not be made: " + r.error;
+  openReport({ step: "card: the board turned it down", reason: said, error: r.error }, { notice: said });
 }
 
 // a new card in the open project: command+T (boardShortcutActions.create) and the plus
@@ -8072,6 +8205,7 @@ function sentMarkAct(el, id, act){
   if (!item) return;
   if (act === "retry") sentRetry(el, item);
   else if (act === "cross") sentCross(el, item);
+  else if (act === "report" && item.refused) openReport(sentRefusedReport(item.why));
 }
 
 // ---- older replies --------------------------------------------------------
@@ -12448,10 +12582,14 @@ fileNavPoll(); setInterval(fileNavPoll, FILENAV_POLL);
 // a reload or a closed window is one more way off a file, and the one way the
 // panel has no line of its own to answer with, so chrome's own question about
 // leaving the page asks it instead. unsaved work is unsaved wherever it is
-// held: in the open editor, or kept whole for a tab that has been left
-addEventListener("beforeunload", e => {
+// held: in the open editor, or kept whole for a tab that has been left. the
+// page's own reload onto new files waits while there is any (restartCover)
+function fileNavUnsaved(){
   const open = !!fileNavView && !!fileNavOpen && fileNavView.state.sliceDoc() !== fileNavClean;
-  if (!open && !Object.values(fileNavKeep).some(k => k.state.sliceDoc() !== k.clean)) return;
+  return open || Object.values(fileNavKeep).some(k => k.state.sliceDoc() !== k.clean);
+}
+addEventListener("beforeunload", e => {
+  if (!fileNavUnsaved()) return;
   e.preventDefault();
   e.returnValue = "";
 });
@@ -12663,6 +12801,7 @@ async function miniCreate(){
   const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch(() => null);
   if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
+  else createRefused(r);
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
@@ -13832,6 +13971,7 @@ async function deskCopy(reading, pause){
 // that is refused again from opening itself over and over, and the next good
 // reading lets it go
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
+const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
     if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
@@ -13839,7 +13979,7 @@ function lockRefused(){
       location.reload();
     }
   } catch (e) {}
-  return new Error("the board's lock refused this window");
+  return new Error(LOCK_REFUSED);
 }
 async function lockChecked(answer){
   if (answer.status === 401) throw lockRefused();
@@ -13910,6 +14050,34 @@ async function readState(same = false, pause = null){
 }
 // ---- the board's reading ends
 
+// ---- the board restarting, and the page's own new code ----------------------------
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, as card-logic.js says
+// (restartCover), as on the phone: the page's cover, over the whole window, handed
+// what each reading says (poll). Every reading names the run of the board (epoch)
+// and the files this page is made of by a mark (code, server.py _board_code_mark).
+// Besides what holds the phone's, the reload onto new files waits while the narrow
+// view is on show (MacPhoneView), whose page has the cover and the reload of its
+// own and stands over this one, until the board is on show again (changed), and
+// while a file in the panel has work not saved, which a reload would ask about
+// (fileNavUnsaved). A box holding the caret in a frame of the board's own (the
+// onboarding) holds it as one on the board does. While the update's progress, or
+// how it ended, is up (updateView), that is the one screen: the cover stays back
+// and the page leaves its reload to it (updateWatch). The mark it reloads for is
+// kept under a key of its own, since the narrow view's page shares this tab's
+const BOARD_RELOAD_MARK = "facilitator-board-reload";
+const restart = restartCover({
+  root: document.body,
+  kept: BOARD_RELOAD_MARK,
+  typing: () => {
+    let at = document.activeElement;
+    while (at instanceof HTMLIFrameElement) at = at.contentDocument?.activeElement ?? null;
+    return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+  },
+  held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
+  back: () => updates.mode() === "work" || updates.mode() === "told",
+  reload: () => location.reload(),
+});
+
 let pollFails = 0;
 let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whether a timed reading that finds the board standing still may skip the
@@ -13952,6 +14120,10 @@ async function poll(timed = false){
     if (state !== DESK_SAME) state.fetchedAt = asked;
   } catch (e) {
     curtainTrouble();
+    // a reading the board did not answer brings the cover nearer, and one its lock
+    // refused is the board answering (lockRefused)
+    if (e instanceof Error && e.message === LOCK_REFUSED) restart.answered(null);
+    else restart.away();
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline").textContent =
@@ -13961,6 +14133,10 @@ async function poll(timed = false){
   }
   pollFails = 0;
   curtain?.classList.remove("down");
+  // the board has answered: the run and the mark of this page's own files in the
+  // reading held, which has taken this answer in (restartCover)
+  restart.answered(deskHeld ? deskHeld.run : null);
+  restart.codeSeen(deskHeld ? deskHeld.reading.code : null);
   // the board has answered: it is asked once about each message held on a card
   // that did not get through, so one that landed after all is not left as failed
   for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
@@ -13976,6 +14152,9 @@ async function poll(timed = false){
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { speechWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    try { crashNotices(clock.crashes); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
@@ -13998,6 +14177,11 @@ async function poll(timed = false){
   }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
+  // card-logic.js), on its own try for the same reason
+  try { crashNotices(state.crashes); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -15170,6 +15354,9 @@ const updates = updateView(document.body, {
 });
 function updateWatch(state){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
+  // the update's progress coming up over a cover that was up puts the cover away:
+  // one screen at a time
+  restart.recheck();
 }
 
 // ---- speech to text --------------------------------------------------------
@@ -15207,14 +15394,21 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   // the card on show where the reply box is: the small card walks its own
   shown: to => (miniTarget(to) ? miniId : shownId),
-  note: (to, text) => {
-    if (miniTarget(to)) { projNote(text); return; }
+  // a line that goes with "Report to developer" (the provider could not transcribe, or the
+  // listening ended for a reason the person cannot act on) carries the button after it.
+  note: (to, text, report) => {
+    const fields = report ? { step: "speech to text: " + report, reason: text, error: "speech problem kind: " + report } : null;
+    if (miniTarget(to)) { projNote(text, fields); return; }
     flagNote(to.box, text);
+    const shown = els[to.box] && (els[to.box].metaNote || els[to.box].meta);
+    if (shown && fields) reportNote(shown, text, fields);
     setTimeout(() => {
       const note = els[to.box] && els[to.box].metaNote;
-      if (note && note.textContent === text) flagNote(to.box, "");
+      if (note && (note.textContent === text || (note.dataset.said === text && note.textContent.startsWith(text)))) flagNote(to.box, "");
     }, SPEECH_NOTE_MS);
   },
+  // the page reloading itself onto new files waits while a reply box listens
+  listens: on => restart.listens(on),
 }) : null;
 function speechWatch(state){
   if (dictation) dictation.setOn(!!state.speech);
@@ -16830,7 +17024,8 @@ if ("serviceWorker" in navigator){
       for (const type of ["pointerdown", "click", "keydown"])
         child.addEventListener(type, chimeEnsure, true);
     },
-    changed() { fitStage(); },
+    // a reload onto new files that waited for the board to be on show goes ahead
+    changed() { fitStage(); restart.retry(); },
   });
   window.macPhoneHost.request(phoneWanted);
 }

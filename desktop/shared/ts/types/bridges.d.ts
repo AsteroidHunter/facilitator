@@ -11,9 +11,17 @@ interface FacilitatorFind {
   onOpen: (listen: (opened: { text?: string } | null) => void) => void;
 }
 
-// the status page's bridge (status/status-preload.js)
+// a failure report as a page of the app shows it before it goes, its properties in order,
+// and what its send came to (failure-report.js in the main process)
+type ReportPreview = Record<string, string>;
+type ReportOutcome = { ok: boolean; error?: string };
+
+// the status page's bridge (status/status-preload.js): Try again, and the report of the
+// failure on show, seen first (null when there is none) and sent
 interface FacilitatorStatus {
   retry: () => void;
+  reportPreview: () => Promise<ReportPreview | null>;
+  reportSend: () => Promise<ReportOutcome | null>;
 }
 
 // the setup page's bridge (setup/setup-preload.js): the installer's window. start asks
@@ -23,7 +31,7 @@ interface FacilitatorStatus {
 type SetupMessage =
   | { type: "data"; text: string }
   | { type: "clear" }
-  | { type: "stopped"; button: string };
+  | { type: "stopped"; button: string; report?: boolean };
 interface FacilitatorSetup {
   start: (size: { cols: number; rows: number }) => Promise<boolean>;
   write: (text: string) => void;
@@ -32,6 +40,8 @@ interface FacilitatorSetup {
   reload: () => void;
   open: (url: string) => void;
   on: (listen: (message: SetupMessage) => void) => void;
+  reportPreview: () => Promise<ReportPreview | null>;
+  reportSend: () => Promise<ReportOutcome | null>;
 }
 
 // a shell as the engine started it for the terminal page

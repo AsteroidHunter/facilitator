@@ -614,9 +614,10 @@
       // a code span, a link and a heading, at the card's own sizes and faces.
       // The code's tint is its own, the board's paper: the phone page paints
       // its paper white, the colour of the row, where a span on it would
-      // change only its face
+      // change only its face. A span that wraps carries its round corners
+      // onto each of its lines
       ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
-                    borderRadius: "var(--sq, 3px)" },
+                    borderRadius: "var(--sq, 3px)", WebkitBoxDecorationBreak: "clone", boxDecorationBreak: "clone" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
       // a block of code, in the face and on the tint the card gives one, and at
       // the size the card's own code takes, which follows the text size (--ts).

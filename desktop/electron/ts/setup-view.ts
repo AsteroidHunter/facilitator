@@ -12,13 +12,17 @@
 // and the board starts when they end well. a page that could not start shows Try
 // again, which loads it again; the official install pages the installer shows, and
 // only those (LINKS), open in the person's default browser. nothing here reaches the
-// board. the installer's shell is ended like any terminal job when the app quits
+// board. where a run stopped with Try again (not one the person cancelled themselves),
+// and where the setup could not run at all, a "Report to developer" button sends what
+// the box showed (setupReport) from the app itself (failure-report.js): the page asks to
+// see it and to send it, and the report is built here from the run's own output, never
+// from the page. the installer's shell is ended like any terminal job when the app quits
 const path: typeof import("node:path") = require("node:path");
 const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
 const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
 const { pythonCopyOf }: import("./pure/board-folder").Api = require("./pure/board-folder");
 const { Shells }: import("./shells").Api = require("./shells");
-const { setupOutcome, BUTTONS, LINKS }: import("./pure/setup").Api = require("./pure/setup");
+const { setupOutcome, setupReport, BUTTONS, LINKS }: import("./pure/setup").Api = require("./pure/setup");
 
 // a packaged app keeps the page and xterm's files beside the archive, where chromium's
 // own file loader reads them (as the status page is kept); the preload is read by
@@ -28,6 +32,8 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "setup", "setup.h
 const VENDOR = app.isPackaged ? path.join(process.resourcesPath, "terminal", "vendor")
                               : path.resolve(__dirname, "..", "..", "shared", "terminal", "vendor");
 const PRELOAD = path.join(__dirname, "setup", "setup-preload.js");
+
+const OUTPUT_KEPT = 65536;   // characters of the run's output kept for a report: far more than its last lines
 
 // a test run may keep the finished box on screen this long (FACILITATOR_APP_SETUP_HOLD_MS), to
 // take its picture; a person's run never does
@@ -44,22 +50,31 @@ class SetupView {
   declare log: Logger;
   declare onDone: () => void;
   declare openOutside: OpenOutside;
+  declare reports: AppReportsApi | null;
+  declare output: string;
+  declare report: ReportFields | null;
   declare shells: InstanceType<typeof Shells>;
   declare view: Electron.WebContentsView | null;
   declare running: number | null;
   declare stopped: string | null;
   declare ending: boolean;
   declare fit: () => void;
-  constructor(win: Electron.BrowserWindow, { folder, version, log, onDone, openOutside }: SetupViewOptions) {
-    Object.assign(this, { win, folder, version, log, onDone, openOutside });
+  constructor(win: Electron.BrowserWindow, { folder, version, log, onDone, openOutside, reports = null }: SetupViewOptions) {
+    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports });
     this.view = null;
     this.running = null;     // the installer's shell, while it runs
     this.stopped = null;     // the button's words, while it has stopped
     this.ending = false;
+    this.output = "";        // what the box has shown of this run, its last OUTPUT_KEPT characters
+    this.report = null;      // what "Report to developer" sends, while the run has stopped with one
     this.shells = new Shells({
       pty, env: process.env, locale: app.getSystemLocale(), version, log,
-      onData: (id, text) => { if (id === this.running) this.send({ type: "data", text }); },
-      onExit: (id, code) => this.exited(id, code),
+      onData: (id, text) => {
+        if (id !== this.running) return;
+        this.output = (this.output + text).slice(-OUTPUT_KEPT);
+        this.send({ type: "data", text });
+      },
+      onExit: (id, code, signal) => this.exited(id, code, signal),
     });
     this.fit = () => this._fit();
     win.on("resize", this.fit);
@@ -80,6 +95,15 @@ class SetupView {
     ipcMain.on("facilitator-setup-reload", event => { if (mine(event)) this.reload(); });
     ipcMain.on("facilitator-setup-open", (event, url) => {
       if (mine(event) && typeof url === "string" && LINKS.includes(url)) this.openOutside(url, "setup-link");
+    });
+    // the report the box's button sends, shown first; null when there is none to send now
+    ipcMain.handle("facilitator-setup-report-preview", event => {
+      if (!mine(event) || !this.report || !this.reports) return null;
+      return this.reports.preview(this.report);
+    });
+    ipcMain.handle("facilitator-setup-report-send", async event => {
+      if (!mine(event) || !this.report || !this.reports) return null;
+      return this.reports.send(this.report, "setup");
     });
   }
 
@@ -108,6 +132,8 @@ class SetupView {
 
   run(size: { cols?: number; rows?: number }) {
     this.stopped = null;
+    this.output = "";
+    this.report = null;
     this.send({ type: "clear" });
     try {
       // the copy of the app's Python beside the board folder, which the app makes data/.venv
@@ -119,9 +145,11 @@ class SetupView {
     } catch (error) {
       this.running = null;
       this.stopped = BUTTONS["try-again"];
-      this.log({ kind: "setup", event: "not-started", detail: error instanceof Error ? error.message : String(error), level: "error" });
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log({ kind: "setup", event: "not-started", detail, level: "error" });
+      this.report = { step: "setup: not started", reason: "Facilitator could not run its setup.", error: detail };
       this.send({ type: "data", text: "Facilitator could not run its setup.\r\n" });
-      this.send({ type: "stopped", button: this.stopped });
+      this.send({ type: "stopped", button: this.stopped, report: !!this.reports });
     }
   }
 
@@ -138,7 +166,7 @@ class SetupView {
     this.view.webContents.reload();
   }
 
-  exited(id: number, code: number) {
+  exited(id: number, code: number, signal = 0) {
     if (id !== this.running) return;
     this.running = null;
     if (this.ending) return;
@@ -152,7 +180,8 @@ class SetupView {
       return;
     }
     this.stopped = BUTTONS[outcome];
-    this.send({ type: "stopped", button: this.stopped });
+    this.report = setupReport(this.output, code, signal);
+    this.send({ type: "stopped", button: this.stopped, report: !!this.report && !!this.reports });
   }
 
   send(message: SetupMessage) {
@@ -190,7 +219,7 @@ class SetupView {
   // what a test run reads: whether the installer runs, the button's words and the box's
   // lines as the page holds them
   facts() {
-    return { shown: !!this.view, running: this.running !== null, button: this.stopped };
+    return { shown: !!this.view, running: this.running !== null, button: this.stopped, report: !!this.report };
   }
 }
 

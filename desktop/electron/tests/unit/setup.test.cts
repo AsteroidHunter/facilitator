@@ -129,7 +129,7 @@ test("a setup page that could not start shows its line with the window's Try aga
 });
 
 // setup-view.js with stand-ins for electron and the shells: the handlers it gives the page
-function setupView() {
+function setupView(reports: AppReportsApi | null = null) {
   const handlers = new Map<string, Function>();
   const reloads: string[] = [];
   const opened: string[] = [];
@@ -153,7 +153,7 @@ function setupView() {
     process: { env: {}, resourcesPath: "/app/Resources" }, setTimeout, Error, String, Number,
   });
   const win = { on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {}, removeChildView() {} } };
-  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {},
+  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {}, reports,
                                                    openOutside: (url: string, why: string) => opened.push(`${url} ${why}`) });
   view.show();
   return { view, handlers, page, reloads, opened, started };
@@ -203,10 +203,143 @@ test("the box opens the two official install pages outside the app and nothing e
   assert.ok(install.includes(`printf '\\033]8;;%s\\007%s\\033]8;;\\007' "$1" "\${1#https://}"`), "the shown address");
 });
 
+test("a run that stopped with Try again offers its report, built from its own output, to its own page alone", async () => {
+  const asked: { fields: ReportFields; kind?: string }[] = [];
+  const reports: AppReportsApi = {
+    preview: fields => { asked.push({ fields }); return { step: String(fields.step) } as unknown as ReportProperties; },
+    send: async (fields, kind) => { asked.push({ fields, kind }); return { ok: true, report: {} as ReportProperties }; },
+  };
+  const { view, handlers, page } = setupView(reports);
+  const sent: SetupMessage[] = [];
+  page.send = (channel: string, message: SetupMessage) => sent.push(message);
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  view.output = "2. Python\n─────────\n⚠ uv could not install Python.\n  error: timed out\n";
+  view.exited(7, 1, 0);
+  assert.deepEqual({ ...sent.at(-1) }, { type: "stopped", button: "Try again", report: true });
+  const preview = handlers.get("facilitator-setup-report-preview")!;
+  assert.equal(await preview({ sender: {} }), null, "another page asked");
+  assert.deepEqual(await preview({ sender: page }), { step: "setup: 2. Python" });
+  await handlers.get("facilitator-setup-report-send")!({ sender: page });
+  assert.equal(asked.at(-1)!.kind, "setup");
+  assert.equal(asked.at(-1)!.fields.reason, "uv could not install Python.");
+  // a run the person cancelled offers nothing, and the next run starts with nothing to report
+  handlers.get("facilitator-setup-again")!({ sender: page }, { cols: 40, rows: 20 });
+  view.output = "⚠ interrupted\n";
+  view.exited(7, 130, 0);
+  assert.deepEqual({ ...sent.at(-1) }, { type: "stopped", button: "Try again", report: false });
+  assert.equal(await preview({ sender: page }), null);
+});
+
 test("once the installer has stopped, the box hides its cursor; the next run's clear shows it again", () => {
   const page = fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8");
   assert.match(page, /message\.type === "stopped"\) \{ term\.write\("\\x1b\[\?25l"\);/);
   assert.match(page, /message\.type === "clear"\) \{ wrap\.reset\(\); term\.reset\(\);/);
+});
+
+// setup.js on a page whose xterm.js loads, with a stand-in for xterm that keeps what the
+// page writes to it, in a box cols cells wide; the installer's text is handed to it as the
+// app hands it, and what was written comes back once the page has let it all out
+async function setupBox(cols: number) {
+  const els: Record<string, any> = {};
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again"]) els[id] = fakeElement(id);
+  Object.assign(els.term, { clientWidth: cols * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} } });
+  const written: string[] = [];
+  let listen: (message: unknown) => void = () => {};
+  class Terminal {
+    cols = 80;
+    rows = 24;
+    _core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
+    open() {}
+    resize(c: number, r: number) { this.cols = c; this.rows = r; }
+    write(text: string) { written.push(text); }
+    onData() {}
+    focus() {}
+    reset() {}
+  }
+  const bridge = { start: async () => true, write() {}, resize() {}, again() {}, reload() {}, open() {},
+                   on: (f: (message: unknown) => void) => { listen = f; } };
+  const document = {
+    getElementById: (id: string) => els[id],
+    createElement: (tag: string) => fakeElement(tag),
+    head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+    document, location: { search: "?vendor=/vendor&version=v0.0.0" }, URLSearchParams, setTimeout, clearTimeout,
+    window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
+    ResizeObserver: class { observe() {} },
+  });
+  await new Promise(done => setTimeout(done, 20));
+  return async (text: string) => {
+    written.length = 0;
+    listen({ type: "data", text: text.replace(/\n/g, "\r\n") });
+    await new Promise(done => setTimeout(done, 60));
+    return written.join("");
+  };
+}
+
+// what a terminal cols cells wide shows for text: each row's characters and which of its
+// cells are on a background colour, and whether a row was carried on by the terminal's own
+// wrap. it knows only what the box is sent: text, CR, LF, a colour sequence setting or taking
+// off a background, and erase to the end of the line (which colours the cells it erases)
+function drawn(text: string, cols: number) {
+  const rows: { chars: string[]; tinted: boolean[]; carried: boolean }[] = [];
+  const row = (n: number) => (rows[n] ||= { chars: Array(cols).fill(" "), tinted: Array(cols).fill(false), carried: false });
+  let x = 0, y = 0, tint = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\x1b") {
+      const m = /^\x1b\[([0-9;]*)([A-Za-z])/.exec(text.slice(i))!;
+      assert.ok(m, JSON.stringify(text.slice(i, i + 12)));
+      i += m[0].length - 1;
+      const ps = m[1].split(";");
+      if (m[2] === "m") {
+        for (let k = 0; k < ps.length; k++) {
+          if (ps[k] === "" || ps[k] === "0" || ps[k] === "49") tint = false;
+          else if (ps[k] === "48") { tint = true; k += ps[k + 1] === "2" ? 4 : 2; }
+          else if (ps[k] === "38") k += ps[k + 1] === "2" ? 4 : 2;
+        }
+      } else if (m[2] === "K") for (let k = x; k < cols; k++) { row(y).chars[k] = " "; row(y).tinted[k] = tint; }
+      continue;
+    }
+    if (c === "\r") { x = 0; continue; }
+    if (c === "\n") { y += 1; continue; }
+    if (x >= cols) { x = 0; y += 1; row(y).carried = true; }
+    row(y).chars[x] = c;
+    row(y).tinted[x] = tint;
+    x += 1;
+  }
+  return rows;
+}
+
+test("a raw line longer than the setup box stays one even block: every line begins at its first line's edge and is coloured to the box's", async () => {
+  const COLS = 47;   // the box at its full 520px, as the app draws it
+  const TINT = "\x1b[48;2;245;244;241m";
+  const write = await setupBox(COLS);
+  const stop = (raw: string) => `⚠ Facilitator could not set up the board's Python.\n  ${TINT} ${raw} \x1b[0m\n`;
+  const cases = [
+    // a path longer than a line of the block is broken where the block's line ends
+    { raw: "/Users/you/PycharmProjects/facilitator/Facilitator.app/Contents/Resources/python/bin/python3 is not there.", joined: "" },
+    // words go on to the next line whole
+    { raw: "PermissionError: [Errno 1] Operation not permitted: '/Users/you/Library/Application Support/Facilitator/board'", joined: " " },
+  ];
+  for (const { raw, joined } of cases) {
+    const rows = drawn(await write(stop(raw)), COLS);
+    assert.ok(rows.every(r => !r.carried), "the box broke no line of it itself");
+    const block = rows.filter(r => r.tinted.includes(true));
+    assert.ok(block.length >= 3, raw);
+    for (const r of block) {
+      // uncoloured up to the cell the block began on, then coloured to the box's edge, with
+      // a space at each end
+      assert.deepEqual(r.tinted, [false, false, ...Array(COLS - 2).fill(true)], r.chars.join(""));
+      assert.equal(r.chars.slice(0, 3).join(""), "   ");
+      assert.equal(r.chars[COLS - 1], " ");
+    }
+    // the raw line's text, as it was
+    assert.equal(block.map(r => r.chars.slice(3).join("").trimEnd()).join(joined), raw);
+  }
+  // a raw line that fits is written exactly as the installer wrote it, its colour round its words
+  const short = "  " + TINT + " python3 -m venv ended with 1. \x1b[0m\r\n";
+  assert.ok((await write(stop("python3 -m venv ended with 1."))).endsWith(short));
 });
 
 // status.js with the query a step's failure gives it
@@ -249,7 +382,7 @@ test("the status view hands the raw line to its page, and main hands it a step's
   vm.runInNewContext(fs.readFileSync(path.join(SRC, "status-view.js"), "utf8"), {
     require: (name: string) => ({ "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" },
                                    electron: { WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
-                                               app: { isPackaged: false }, ipcMain: { on() {} } } } as Record<string, unknown>)[name],
+                                               app: { isPackaged: false }, ipcMain: { on() {}, handle() {} } } } as Record<string, unknown>)[name],
     module, __dirname: "/app/src", process: { resourcesPath: "/app/Resources" },
   });
   const status = new module.exports.StatusView({ on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {} } });
@@ -259,5 +392,5 @@ test("the status view hands the raw line to its page, and main hands it a step's
     { state: "error", text: "Could not set up the board's Python.", button: "Try again", code: "python3 -m venv ended with 1." },
     { state: "starting", text: "Starting the board", button: "Try again", code: "" },
   ]);
-  assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code\)/);
+  assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code, \{/);
 });

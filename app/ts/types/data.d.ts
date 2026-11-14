@@ -82,6 +82,8 @@ interface BoardBox {
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // where a reply that says a failure failed, and the raw error (_reply_report_reading)
+  replyReport?: { step: string; error: string };
   ws: unknown;
   task: unknown;
   worktree: string;
@@ -232,6 +234,8 @@ interface BoardState {
   // the card each lane's agent is writing words on now (_agent_typing_reading); a board
   // from before it sends none
   agentTyping?: Record<string, string>;
+  // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
+  crashes?: CrashNotice[];
   onboarding?: boolean;
   update?: UpdateReading;
   // speech to text in the reply box: the provider whose key the board keeps, on
@@ -239,6 +243,9 @@ interface BoardState {
   speech?: SpeechFlag;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
+  // the mark of the files the board's page is made of (_board_code_mark); a board from
+  // before it sends none
+  code?: string;
 }
 // the reading's speech to text flag (speech)
 interface SpeechFlag {
@@ -287,6 +294,8 @@ interface PhoneBox {
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // where a reply that says a failure failed, and the raw error (_reply_report_reading)
+  replyReport?: { step: string; error: string };
   agentTs: number;
   agent: string;
   seen: number;
@@ -332,6 +341,7 @@ interface PhoneLive {
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
   agentTyping?: Record<string, string>;
+  crashes?: CrashNotice[];
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and

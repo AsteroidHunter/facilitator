@@ -12,8 +12,8 @@
  * (ComposeFormat.insertWords), so it is undone, kept as a draft and holds the
  * card back from the agents exactly as typed words are. Letting go stops it.
  * Nothing is ever sent by itself. While the microphone is open the box's
- * paperclip is the record button, a red dot, and a tap on it stops the
- * listening (record).
+ * paperclip is the record button, a microphone that fills with red as loud as
+ * the voice is (FILL_BASE), and a tap on it stops the listening (record).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -100,6 +100,48 @@
   };
   // The record button's name, for a screen reader; it is never shown.
   const RECORD_LABEL = "Stop listening";
+
+  // The record button's red. While a reply box listens its record button is
+  // a microphone in black, with red filling it from its lowest point up to a
+  // level, 0 to 1, that the page's css reads as --fill. The level is FILL_BASE
+  // and the voice over it, FILL_BASE + (1 - FILL_BASE) x voice, and each frame
+  // the voice moves FILL_RISE of the way toward how loud the newest piece of
+  // audio is when that is louder, and FILL_FALL of the way when it is quieter.
+  // How loud a piece is comes from the audio speech to text already takes, a
+  // piece of about 100 ms (dictation-worklet.js): its root mean square in
+  // decibels, from QUIET_DB (0) to LOUD_DB (1), so ordinary speech reaches near
+  // the top. No piece for HEARD_MS is no voice, and the red settles to the
+  // base. With reduced motion the red stands still at FILL_STILL.
+  const FILL_BASE = 0;
+  const FILL_RISE = 0.1;
+  const FILL_FALL = 0.1;
+  const FILL_STILL = 0.5;
+  const QUIET_DB = -55;
+  const LOUD_DB = -20;
+  const HEARD_MS = 300;
+  // how loud a piece's root mean square is, 0 to 1
+  function loudness(rms) {
+    if (!(rms > 0)) return 0;
+    const db = 20 * Math.log10(rms);
+    return Math.max(0, Math.min(1, (db - QUIET_DB) / (LOUD_DB - QUIET_DB)));
+  }
+  // one frame of the voice, toward how loud the audio is
+  function fillStep(voice, target) {
+    return voice + (target - voice) * (target > voice ? FILL_RISE : FILL_FALL);
+  }
+  // the red's level for a voice
+  function fillLevel(voice) {
+    return FILL_BASE + (1 - FILL_BASE) * voice;
+  }
+
+  // The two lines that go with "Report to developer" (the board's pages,
+  // reportNote in card-logic.js): the provider could not transcribe, and a
+  // listening that ended for a reason the person cannot act on. A note with one
+  // of them names its kind as the third argument, which the page reports
+  const REPORTED = new Set([LINES.failed, LINES.dropped]);
+  function reported(said, kind) {
+    return said && REPORTED.has(said) ? kind || "dropped" : "";
+  }
 
   // The line for a kind. quiet (a microphone that failed for any reason but a
   // refusal) shows nothing; a kind with no line of its own (ended, for a
@@ -360,7 +402,10 @@
   // end the microphone is closed at once, the rest of the audio goes with the
   // end, and the listening lasts until the board has answered the end and
   // every post before it, or END_MS has passed. Every way out goes through
-  // close, once, which puts in every final that has come.
+  // close, once, which puts in every final that has come, and then the words
+  // heard so far in a phrase the provider did not finish, so no way of ending
+  // takes away words that stood faint. The page is told a listening is open
+  // (listens) from its start until close has put its words in.
   function session(o) {
     let cur = null;
 
@@ -409,17 +454,27 @@
         show(r);
       }
     }
-    // the one way out: every final that has come goes in, in the board's order
-    // and past a number that never came, the box is left with the words that
-    // landed, and the board is told the session is over unless it has said so
-    // itself
+    // the one way out: every word that has come is applied, in the board's
+    // order and past a number that never came, and the words heard so far in a
+    // phrase the provider did not finish go in as a phrase does. Words past a
+    // missing number are newer than the faint ones, so the newest heard stand
+    // for the phrase, and nothing heard is put in twice: whatever comes for
+    // this listening after it is over is dropped. The box is left with the
+    // words that landed, the board is told the session is over unless it has
+    // said so itself, and the page that its listening is over
     function close(r, kind) {
       if (cur !== r) return;
       for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
         const event = r.ahead.get(n);
-        if (event.kind === "final") o.compose.insertWords(r.target.ta, String(event.text || ""));
+        if (event.kind === "update") r.words = String(event.text || "");
+        else if (event.kind === "final") {
+          o.compose.insertWords(r.target.ta, String(event.text || ""));
+          r.words = "";
+        }
       }
       r.ahead.clear();
+      if (r.words) o.compose.insertWords(r.target.ta, r.words);
+      r.words = "";
       cur = null;
       clear(r);
       closeMic(r);
@@ -429,7 +484,8 @@
       }
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
-      if (said) o.note(r.target, said);
+      if (said) o.note(r.target, said, reported(said, kind));
+      if (o.listens) o.listens(false);
     }
 
     function start(to) {
@@ -442,6 +498,7 @@
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
       };
       cur = r;
+      if (o.listens) o.listens(true);
       // whether the browser will ask the person first, read beside the opening
       // and never waited for
       if (o.permission) {
@@ -495,6 +552,7 @@
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
+        if (o.sound) o.sound(loud);
         r.queue.push(pcm);
         r.queued += pcm.byteLength;
       });
@@ -640,7 +698,9 @@
 
     return {
       state: () => (cur ? cur.state : "idle"),
-      latched: () => !!cur && cur.latched && cur.state === "listening",
+      // listening on after its hold, or waiting on the answer to the question
+      // that ended the hold, whose Allow would listen on
+      latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
       start, end,
     };
   }
@@ -764,16 +824,19 @@
       clock,
       platform: page.platform,
       mic: () => openMic(win, audio),
+      // the newest piece's loudness, for the record button's red (record)
+      sound: loud => { heardRms = loud; heardAt = clock.now(); },
       permission: () => micPermission(win),
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
       },
-      note: (to, text) => page.note(to, text),
+      note: (to, text, report) => page.note(to, text, report),
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
       recording: (to, rec) => record(to, rec),
+      listens: page.listens,
     });
     const space = spaceHold({
       clock,
@@ -850,13 +913,42 @@
 
     // The record button: while the microphone is open, the paperclip of the
     // reply box that listens (recordButton) wears .rec, and the page's css
-    // fades the paperclip out and a red dot in at its place. Its label says
-    // what a tap on it does, and the tooltip and hover label that name the
+    // fades the paperclip out and the microphone in at its place. Its label
+    // says what a tap on it does, and the tooltip and hover label that name the
     // paperclip are taken off it, each put back as it was once the microphone
     // closes. A press on it stops the listening (pointerdown), and its click
     // is kept from the paperclip, so it never opens the file picker.
+    // Its red (FILL_BASE) is set on it as --fill: at the base as it fades in,
+    // then each frame from the newest piece of audio heard (heardRms, at
+    // heardAt), or still at FILL_STILL with reduced motion. Once the microphone
+    // closes the frames stop, and the red it has fades out with it.
     let recButton = null, recNames = {};
+    let heardRms = 0, heardAt = -Infinity, voice = 0, fillFrame = 0;
+    const paintFill = (el, level) => {
+      const style = (el).style;
+      if (style && typeof style.setProperty === "function") style.setProperty("--fill", level.toFixed(3));
+    };
+    const still = () => {
+      try { return typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+      catch (error) { return false; }
+    };
+    const fillOn = (el) => {
+      heardRms = 0;
+      heardAt = -Infinity;
+      voice = 0;
+      if (still()) { paintFill(el, FILL_STILL); return; }
+      paintFill(el, fillLevel(voice));
+      if (typeof win.requestAnimationFrame === "function") fillFrame = win.requestAnimationFrame(fillNext);
+    };
+    function fillNext() {
+      fillFrame = 0;
+      if (!recButton) return;
+      voice = fillStep(voice, clock.now() - heardAt < HEARD_MS ? loudness(heardRms) : 0);
+      paintFill(recButton, fillLevel(voice));
+      fillFrame = win.requestAnimationFrame(fillNext);
+    }
     function record(to, rec) {
+      if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
       if (recButton) {
         recButton.classList.remove("rec");
         for (const name of Object.keys(recNames)) {
@@ -875,14 +967,27 @@
       el.removeAttribute("title");
       el.removeAttribute("data-tip");
       recButton = el;
+      fillOn(el);
     }
 
+    // the Space that stopped a listening that went on after its hold, still
+    // held: its repeats come until it is let go, after the listening is over
+    // too, and type nothing either
+    let stopper = false;
     const keydown = (event) => {
+      if (stopper && isSpace(event)) {
+        if (event.repeat) { event.preventDefault(); return; }
+        stopper = false;
+      }
       if (space.state() === "idle" && talk.state() !== "idle") {
         // a hold of the paperclip or the reply box is on, or a listening that
         // goes on after its hold: another key typed stops it. Space stops the
-        // second too, and is then the person stopping it, so it types nothing
-        if (talk.latched() && plainSpace(event) && !event.repeat) event.preventDefault();
+        // second too, pressed or still held from the hold the question ended,
+        // and is then the person stopping it, so it types nothing
+        if (talk.latched() && plainSpace(event)) {
+          event.preventDefault();
+          stopper = true;
+        }
         if (!MODIFIERS.has(event.key)) stopAll("key");
         return;
       }
@@ -891,7 +996,10 @@
       if (space.state() === "held" && isSpace(event)) audio.prime();
       space.keydown(event);
     };
-    const keyup = (event) => space.keyup(event);
+    const keyup = (event) => {
+      if (isSpace(event)) stopper = false;
+      space.keyup(event);
+    };
     const clipOf = (event) => {
       const at = event.target;
       return at && typeof at.closest === "function" ? at.closest(".clipbtn") : null;
@@ -1046,6 +1154,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
-    RECORD_LABEL, line, resampler, toPcm16, level, spaceHold, pressHold, session, wire, settings,
+    RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS,
+    line, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
 });

@@ -92,9 +92,11 @@ function point(extra: any = {}) {
 function touch(extra: any = {}) {
   return point({ pointerType: "touch", ...extra });
 }
-// a button as the page holds it: its place, its classes and its attributes
+// a button as the page holds it: its place, its classes, its attributes and the
+// properties set in its style
 function fakeButton(attrs: Record<string, string> = {}) {
   const classes = new Set<string>(), kept: Record<string, string> = { ...attrs };
+  const props: Record<string, string> = {};
   const el: any = {
     rect: { left: 0, top: 0, right: 20, bottom: 20 }, getBoundingClientRect() { return el.rect; },
     closest: (sel: string) => (sel === ".clipbtn" ? el : null),
@@ -103,6 +105,7 @@ function fakeButton(attrs: Record<string, string> = {}) {
     getAttribute: (name: string) => (name in kept ? kept[name] : null),
     setAttribute: (name: string, value: string) => { kept[name] = String(value); },
     removeAttribute: (name: string) => { delete kept[name]; },
+    style: { props, setProperty: (name: string, value: string) => { props[name] = String(value); } },
   };
   return el;
 }
@@ -206,7 +209,21 @@ function fakePage(over: any = {}) {
     connect() {}
     disconnect() {}
   }
-  const win: any = Object.assign(target(), {
+  // the page's animation frames, with over.frames: each one waits until a test runs
+  // the frame (win.paint, which says how many it ran; win.painting, how many wait), and
+  // with over.reduced the person asks for reduced motion
+  const painting = new Map<number, () => void>();
+  let painted = 0;
+  const frames = over.frames ? {
+    requestAnimationFrame: (fn: () => void) => { const id = ++painted; painting.set(id, fn); return id; },
+    cancelAnimationFrame: (id: number) => { painting.delete(id); },
+    paint: () => { const due = [...painting.values()]; painting.clear(); for (const fn of due) fn(); return due.length; },
+    painting: () => painting.size,
+  } : {};
+  const motion = over.reduced !== undefined ? {
+    matchMedia: (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" && !!over.reduced }),
+  } : {};
+  const win: any = Object.assign(target(), frames, motion, {
     performance: { now: clock.now },
     setTimeout: (fn: () => void, ms: number) => clock.wait(ms, fn),
     clearTimeout: (id: number) => clock.cancel(id),
@@ -230,6 +247,10 @@ function fakePage(over: any = {}) {
   const state = { focused: true, titleEdited: false, shown: "b1", kb: false };
   // the page's own step while a finger holds the reply box, each call written down
   const holds: boolean[] = [];
+  // the page's own step while a listening is open, each call written down with the
+  // words in the box and the faint words at the caret as it came
+  const listens: { on: boolean; words: string[]; faint: (string | null)[] }[] = [];
+  const listensStep = (on: boolean) => { listens.push({ on, words: compose.words(), faint: compose.faint() }); };
   const to = { box: "b1", ta: ta as any };
   // the Mac holds its paperclip, the phone its reply box while its keyboard is down
   const page: DictationPage = (over.platform || "mac") === "phone" ? {
@@ -240,6 +261,7 @@ function fakePage(over: any = {}) {
     recordButton: () => clip,
     shown: () => state.shown,
     note: (target, text) => notes.push(text),
+    listens: listensStep,
   } : {
     platform: "mac",
     focusedBox: () => (state.focused && !state.kb ? to : null),
@@ -247,11 +269,12 @@ function fakePage(over: any = {}) {
     recordButton: () => clip,
     shown: () => state.shown,
     note: (target, text) => notes.push(text),
+    listens: listensStep,
   };
   const wiring = D.wire(over.page || page, { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
-  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, wiring, frame, classes,
+  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes,
     keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
     listeners: () => doc.kept.length + win.kept.length };
 }
@@ -784,6 +807,8 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
     flagNote: (box: string, text: string) => said.push("card " + box + ": " + text),
     projNote: (text: string) => said.push("bar: " + text),
     shownId: "b1", miniId: "f1", setTimeout: () => 0,
+    // the page's restart cover, which waits while a reply box listens
+    restart: { listens() {} },
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
@@ -864,13 +889,14 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
-    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {}, pageListens() {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
   const page: DictationPage = context.page;
   const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
   assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
+  assert.equal(page.listens, context.pageListens, "a listening is told to the page's reload, which waits for it");
   for (const [id, el] of [["a1", first], ["a2", second]] as const) {
     focused = el.ta;
     assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
@@ -919,7 +945,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   const context: any = vm.createContext({
     els: { a1: card }, pickPhase: "", macHost: {},
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
-    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {},
+    ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {}, pageListens() {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
@@ -940,7 +966,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   assert.deepEqual(seen(page.focusedBox()), ["a1", ta], "the space bar, with the caret in the box");
   kb = true;
   assert.equal(page.focusedBox(), null);
-  // the red dot fade stays, as on the Mac page
+  // the paperclip is the record button there too, the same microphone as on the phone and the Mac page
   assert.equal(page.recordButton!({ box: "a1", ta: ta as any }), clip);
   // wired, a mouse held on the paperclip listens and a finger held on the box does not
   focused = null;
@@ -957,7 +983,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   run.clock.advance(D.HOLD_MS);
   await settle();
   assert.deepEqual(run.board.urls(), ["/speech/start?box=a1"], "the paperclip held with the mouse listens");
-  assert.ok(run.clip.classList.contains("rec"), "and wears the red dot");
+  assert.ok(run.clip.classList.contains("rec"), "and is the record button");
   // the Settings line is the Mac page's own words
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const macLine = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
@@ -1176,6 +1202,170 @@ test("words arriving after END_MS are dropped", async () => {
   end.resolve({ status: 200, data: { events: [{ kind: "final", text: "too late" }], done: true } });
   await settle();
   assert.deepEqual(s.compose.words(), []);
+});
+
+// ---- the words heard so far, when a listening ends early ---------------------------
+
+// a listening whose first post brings faint words, and whose second post the board
+// answers with `answer`
+async function heardThenAnswered(answer: any, over: any = {}) {
+  const s = oneSession({ ...over, reply: (url: string) => {
+    if (url === "/speech/audio?session=s1&seq=0")
+      return { status: 200, data: { events: [{ kind: "update", text: "So the build is green and the", n: 1 }] } };
+    if (url === "/speech/audio?session=s1&seq=1") return answer;
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.compose.faint().at(-1), "So the build is green and the", "the words stand faint");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  return s;
+}
+
+test("when the board ends a listening early, the words heard so far go into the box instead of going away", async () => {
+  const cases: [string, any, string, string[]][] = [
+    // the board ended the session as idle after the audio stalled: the next post is told so
+    ["the session ended as idle", { status: 410, data: { kind: "ended" } }, "So the build is green and the", [DRAFTS.dropped]],
+    ["Cartesia failed", { status: 200, data: { events: [], error: "failed" } }, "So the build is green and the", [DRAFTS.failed]],
+    ["Cartesia unreachable, with newer words", { status: 200, data: {
+      events: [{ kind: "update", text: "So the build is green and the tests", n: 2 }], error: "unreachable" } },
+     "So the build is green and the tests", [DRAFTS.unreachable]],
+    ["the board out of reach", "network", "So the build is green and the", [DRAFTS.offlineMac]],
+  ];
+  for (const [name, answer, landed, lines] of cases) {
+    const s = await heardThenAnswered(answer);
+    assert.equal(s.talk.state(), "idle", name);
+    assert.deepEqual(s.compose.words(), [landed], name + ": the words heard so far are in the box");
+    assert.equal(s.compose.faint().at(-1), null, name + ": and no longer faint");
+    const order = s.compose.calls.map((c: any[]) => c[0]);
+    assert.ok(order.lastIndexOf("insert") < order.lastIndexOf("listening"), name + ": they land before the faint words go");
+    assert.deepEqual(s.notes, lines, name);
+  }
+});
+
+test("the words heard so far land however a listening ends with no finished phrase for them", async () => {
+  for (const why of ["release", "stop", "hidden", "blur", "card", "key", "off"]) {
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [], done: true } };
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end(why);
+    await settle();
+    assert.equal(s.talk.state(), "idle", why);
+    assert.deepEqual(s.compose.words(), ["the plan"], why + ": the faint words land");
+    assert.equal(s.compose.faint().at(-1), null, why);
+  }
+  // the end's answer brings newer words, still not a finished phrase: those land
+  const newer = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 2 }], done: true } };
+    return undefined;
+  } });
+  newer.start();
+  await settle();
+  newer.push(3200);
+  newer.clock.advance(D.PIECE_MS);
+  await settle();
+  newer.talk.end("release");
+  await settle();
+  assert.deepEqual(newer.compose.words(), ["the plan works"]);
+  // the end's answer never comes: past END_MS the faint words land
+  const end = deferred();
+  const stalled = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return end.promise;
+    return undefined;
+  } });
+  stalled.start();
+  await settle();
+  stalled.push(3200);
+  stalled.clock.advance(D.PIECE_MS);
+  await settle();
+  stalled.talk.end("release");
+  await settle();
+  stalled.clock.advance(D.END_MS - 1);
+  assert.deepEqual(stalled.compose.words(), [], "nothing lands while the end's answer may still bring the phrase");
+  stalled.clock.advance(1);
+  assert.deepEqual(stalled.compose.words(), ["the plan"]);
+  assert.equal(stalled.compose.faint().at(-1), null);
+  // never twice: the phrase the provider finishes after that is not put in again
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
+  await settle();
+  assert.deepEqual(stalled.compose.words(), ["the plan"], "the phrase finished later was put in again");
+});
+
+test("faint words never land beside the phrase they became, and past a missing number the newest words stand for it", async () => {
+  // the end's answer finishes the phrase: only the finished phrase goes in
+  const s = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [
+      { kind: "update", text: "the plan works", n: 2 }, { kind: "final", text: "The plan works.", n: 3 }], done: true } };
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.talk.end("release");
+  await settle();
+  assert.deepEqual(s.compose.words(), ["The plan works."]);
+  // the answer to the second post never comes, and the third brought newer words of
+  // the same phrase: those land, once, and the older ones do not land beside them
+  const { s: gap, held } = await heldPosts(3);
+  held["0"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the", n: 1 }] } });
+  await settle();
+  assert.ok(held["2"], "the third piece went once a slot came free");
+  held["2"].resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 3 }] } });
+  await settle();
+  assert.equal(gap.compose.faint().at(-1), "the", "words past the missing number wait for it");
+  gap.talk.end("release");
+  await settle();
+  gap.clock.advance(D.END_MS);
+  assert.equal(gap.talk.state(), "idle");
+  assert.deepEqual(gap.compose.words(), ["the plan works"]);
+});
+
+test("the page is told a listening is open from its hold until its words have landed and the faint words have gone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const page = fakePage({ platform, reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return { status: 410, data: { kind: "ended" } };
+      return undefined;
+    } });
+    page.wiring.setOn(true);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    assert.deepEqual(page.listens.map(l => l.on), [true], platform + ": told at the hold");
+    await settle();
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.keyup(key(" "));
+    await settle();
+    assert.deepEqual(page.listens.map(l => l.on), [true, false], platform);
+    const over = page.listens[1];
+    assert.deepEqual(over.words, ["the plan"], platform + ": the words had landed when the page was told");
+    assert.equal(over.faint.at(-1), null, platform + ": and the faint words had gone");
+    // a hold that listened for nothing is told too
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    page.keyup(key(" "));
+    await settle();
+    page.clock.advance(D.OPEN_MS);
+    assert.deepEqual(page.listens.map(l => l.on), [true, false, true, false], platform);
+  }
 });
 
 test("the phrase goes in a space apart from a word before it, through the field, as the reader's own change", () => {
@@ -1548,6 +1738,31 @@ test("a listening that cannot start says why, and the microphone is closed in ev
   }
 });
 
+test("only the two lines Report to developer goes with name their kind beside the note", async () => {
+  const cases: [string, any, string][] = [
+    ["any other error from Cartesia", { status: 200, data: { events: [], error: "failed" } }, "failed"],
+    ["the session gone", { status: 410, data: { kind: "ended" } }, "ended"],
+    ["the key refused", { status: 200, data: { events: [], error: "refused" } }, ""],
+    ["no credit left", { status: 200, data: { events: [], error: "no-credit" } }, ""],
+    ["the board out of reach", "network", ""],
+  ];
+  for (const [name, answer, kind] of cases) {
+    const clock = fakeClock(), board = fakeBoard((u: string) => (u.startsWith("/speech/audio") ? answer : undefined));
+    const { mic, push } = fakeMic();
+    const reports: (string | undefined)[] = [];
+    const talk = D.session({
+      fetch: board.fetch, clock, platform: "mac", mic: async () => mic, compose: fakeCompose(),
+      note: (to, text, report) => reports.push(report), shown: () => "b1",
+    });
+    talk.start({ box: "b1", ta: {} as any });
+    await settle();
+    push(3200);
+    clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(reports, [kind], name);
+  }
+});
+
 test("a listening the board or the provider ends says why", async () => {
   const cases: [string, any, string[]][] = [
     ["Cartesia unreachable", { status: 200, data: { events: [], error: "unreachable" } }, [DRAFTS.unreachable]],
@@ -1710,6 +1925,76 @@ test("the microphone allowed after Space was let go with the question up listens
   }
 });
 
+// The Mac's question about the microphone takes the window's focus as it comes up, and
+// the hold with it (the board's own window says the microphone is allowed, so only the
+// lost focus tells the question was up); the phone's says it will ask. A Space held
+// down after the Allow, to stop the listening or to talk again, or one held through the
+// question, comes as its press and then a repeat about every 35 ms until it is let go
+test("a Space held to stop a listening allowed after its hold, or held through the question, types nothing however long it is held", async () => {
+  // a Space held for `ms`, from its press or from its repeats alone, the board answering
+  // between them: each keydown that would type, by when it came
+  const holdSpace = async (page: any, ms: number, press: boolean) => {
+    const typed: string[] = [];
+    if (press && !page.keydown(key(" ")).prevented) typed.push("press");
+    for (let at = 35; at <= ms; at += 35) {
+      page.clock.advance(35);
+      await settle();
+      if (!page.keydown(key(" ", { repeat: true })).prevented) typed.push("repeat at " + at + " ms");
+    }
+    return typed;
+  };
+  // the hold, and the question coming up over it
+  const asked = async (platform: string, by: string) => {
+    const page = askingPage(platform === "mac" ? { platform, permission: "granted" } : { platform });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (platform === "mac") page.win.fire("blur", {});
+    else page.letGo(by);
+    page.clock.advance(2000);
+    return page;
+  };
+  const allowed = async (page: any, name: string) => {
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening from the Allow");
+  };
+  const stopped = (page: any, name: string) => {
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.compose.words(), [], name + ": nothing was put in the box");
+    assert.deepEqual(page.notes, [], name);
+    // let go, the next Space is a press of its own and types as ever
+    page.keyup(key(" "));
+    assert.equal(page.keydown(key(" ")).prevented, false, name + ": the next Space types");
+    page.keyup(key(" "));
+  };
+  for (const [platform, by] of [["mac", "space"], ["mac", "paperclip"], ["phone", "space"]]) {
+    const name = platform + ", " + by + " let go, allowed, Space held again";
+    const page = await asked(platform, by);
+    await allowed(page, name);
+    assert.deepEqual(await holdSpace(page, 1500, true), [], name + ": no keydown of the held Space types");
+    stopped(page, name);
+  }
+  {
+    const name = "mac, Space held through the question and its Allow";
+    const page = await asked("mac", "space");
+    await allowed(page, name);
+    assert.deepEqual(await holdSpace(page, 1500, false), [], name + ": no repeat of the held Space types");
+    stopped(page, name);
+  }
+  {
+    const name = "mac, Space held through the question, its repeats back before the microphone opens";
+    const page = await asked("mac", "space");
+    assert.deepEqual(await holdSpace(page, 300, false), [], name + ": no repeat types while the answer is waited for");
+    page.allow();
+    await settle();
+    assert.deepEqual(await holdSpace(page, 1000, false), [], name + ": nor any repeat after it");
+    stopped(page, name);
+  }
+});
+
 test("a listening allowed after its hold still stops for a hidden page, another card, another key, a lost focus and the five minute cap", async () => {
   const stops: [string, (page: any) => void][] = [
     ["hidden", page => { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }],
@@ -1832,6 +2117,109 @@ test("samples clip at 16 bits, and the level is the root mean square", () => {
     [0, 32767, -32768, 32767, -32768, 16384, -16384, 0]);
   assert.equal(D.level(new Float32Array(0)), 0);
   assert.ok(Math.abs(D.level(Float32Array.from([0.5, -0.5, 0.5, -0.5])) - 0.5) < 1e-9);
+});
+
+// ---- the record button's red ---------------------------------------------------------
+
+test("the record button's red is the base and the voice over it, the voice moving its share of the way each frame, and a piece's loudness its decibels", () => {
+  // no red when it is quiet, a tenth of the way a frame up and down, and half full held still
+  assert.equal(D.FILL_BASE, 0);
+  assert.equal(D.FILL_RISE, 0.1);
+  assert.equal(D.FILL_FALL, 0.1);
+  assert.equal(D.FILL_STILL, 0.5);
+  for (const voice of [0, 0.25, 1]) assert.equal(D.fillLevel(voice), D.FILL_BASE + (1 - D.FILL_BASE) * voice);
+  assert.ok(Math.abs(D.fillStep(0, 1) - D.FILL_RISE) < 1e-12, "rising");
+  assert.ok(Math.abs(D.fillStep(1, 0) - (1 - D.FILL_FALL)) < 1e-12, "falling");
+  assert.equal(D.fillStep(0.5, 0.5), 0.5);
+  // a piece's root mean square in decibels from full scale, QUIET_DB at 0 and LOUD_DB at 1
+  const rms = (db: number) => Math.pow(10, db / 20);
+  assert.equal(D.loudness(0), 0);
+  assert.equal(D.loudness(NaN), 0);
+  assert.equal(D.loudness(rms(D.QUIET_DB - 10)), 0, "a quiet room");
+  assert.ok(Math.abs(D.loudness(rms((D.QUIET_DB + D.LOUD_DB) / 2)) - 0.5) < 1e-9);
+  assert.equal(D.loudness(rms(D.LOUD_DB)), 1);
+  assert.equal(D.loudness(1), 1);
+  // ordinary speech, about 26 dB under full scale over a piece, comes near the top
+  assert.ok(D.loudness(rms(-26)) > 0.8);
+});
+
+test("while a reply box listens its record button's red follows the audio speech to text already takes, frame by frame, and settles to the base with none", async () => {
+  const LOUD = 2 * Math.pow(10, D.LOUD_DB / 20), HALF = Math.pow(10, (D.QUIET_DB + D.LOUD_DB) / 40);
+  // a piece the worklet hands the page, 100 ms of a square wave whose root mean square is loud
+  const piece = (page: any, loud: number) => {
+    const data = new Float32Array(4800);
+    for (let i = 0; i < data.length; i++) data[i] = i % 2 ? -loud : loud;
+    for (const node of page.audio.nodes) if (node.port.onmessage) node.port.onmessage({ data });
+  };
+  for (const platform of ["mac", "phone"]) {
+    const page = await listeningPage({ platform, frames: true, reduced: false });
+    const fill = () => Number(page.clip.style.props["--fill"]);
+    assert.ok(page.clip.classList.contains("rec"), platform);
+    assert.equal(page.clip.style.props["--fill"], D.fillLevel(0).toFixed(3), platform + ": it comes in at the base");
+    assert.equal(page.win.painting(), 1, platform + ": and is painted each frame");
+    // a loud piece: each frame the voice rises its share of the way to it
+    piece(page, LOUD);
+    let voice = 0;
+    for (let i = 0; i < 85; i++) {
+      assert.equal(page.win.paint(), 1);
+      voice = D.fillStep(voice, 1);
+      assert.equal(page.clip.style.props["--fill"], D.fillLevel(voice).toFixed(3), platform + ": frame " + i);
+    }
+    assert.ok(fill() > 0.99, platform + ": a loud voice fills it: " + fill());
+    // a piece half way up the scale, and the voice falls its share of the way to it each frame
+    piece(page, HALF);
+    page.win.paint();
+    assert.ok(Math.abs(fill() - D.fillLevel(D.fillStep(voice, 0.5))) < 0.002, platform + ": " + fill());
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(Math.abs(fill() - D.fillLevel(0.5)) < 0.005, platform + ": half: " + fill());
+    // silent pieces, and the red goes down to the base
+    piece(page, 0);
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(fill() - D.FILL_BASE < 0.005, platform + ": silence: " + fill());
+    // loud again, then no piece at all for HEARD_MS: no voice, and the red settles to the base
+    piece(page, LOUD);
+    for (let i = 0; i < 40; i++) page.win.paint();
+    assert.ok(fill() > 0.95);
+    page.clock.advance(D.HEARD_MS);
+    await settle();
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(fill() - D.FILL_BASE < 0.005, platform + ": no audio: " + fill());
+    // the listening ends: the frames stop, and the red it had fades out with it
+    piece(page, LOUD);
+    page.win.paint();
+    const last = page.clip.style.props["--fill"];
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(!page.clip.classList.contains("rec"));
+    assert.equal(page.win.painting(), 0, platform + ": no frames once the microphone is closed");
+    assert.equal(page.clip.style.props["--fill"], last);
+    // the next listening starts again at the base
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.ok(page.clip.classList.contains("rec"));
+    assert.equal(page.clip.style.props["--fill"], D.fillLevel(0).toFixed(3));
+    assert.equal(page.win.painting(), 1);
+    page.keyup(key(" "));
+    await settle();
+    // the audio is the one microphone and worklet speech to text opens, and nothing goes
+    // anywhere but the board's speech routes it already posts to
+    assert.equal(page.audio.opened, 2, platform + ": one microphone a listening");
+    assert.equal(page.audio.nodes.length, 2, platform + ": and one worklet");
+    assert.ok(page.board.urls().every((u: string) => /^\/speech\/(start|audio|end)\?/.test(u)), platform + ": " + page.board.urls().join(" "));
+  }
+  // with reduced motion the red stands still, half way up, and no frame paints it
+  const still = await listeningPage({ frames: true, reduced: true });
+  assert.ok(still.clip.classList.contains("rec"));
+  assert.equal(still.clip.style.props["--fill"], D.FILL_STILL.toFixed(3));
+  assert.equal(still.win.painting(), 0);
+  piece(still, LOUD);
+  assert.equal(still.win.paint(), 0);
+  assert.equal(still.clip.style.props["--fill"], D.FILL_STILL.toFixed(3));
+  // and a page with no frames to paint on keeps its record button as it was
+  const plain = await listeningPage();
+  assert.ok(plain.clip.classList.contains("rec"));
+  assert.equal(plain.clip.style.props["--fill"], D.fillLevel(0).toFixed(3));
 });
 
 // The audio thread's half (dictation-worklet.js) on a stand-in of the audio thread, at
@@ -2007,10 +2395,24 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   assert.match(fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8"), /"clipboard-read; clipboard-write; microphone"/);
 });
 
-test("the record button is the paperclip faded out and a red dot faded in at its place, on both pages, and nothing else moves", () => {
+test("the record button is the paperclip faded out and the microphone faded in at its place, on both pages, and nothing else moves", () => {
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  for (const [name, page, at] of [["mac", mac, "body.focus .box.sel .clipbtn"], ["phone", phone, ".clipbtn"]] as const) {
+  // Phosphor's microphone-fill, its path as the set publishes it
+  const PHOSPHOR = "M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0," +
+    "8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z";
+  // the paperclip's own drawing in its 24 unit box, as the browser draws it at 1.9: 0.44 to
+  // 22.95 down and 1.05 to 22.39 across. at the paperclip's 17 the microphone is as tall as
+  // that drawing, its width from its own 160 by 232, and its middle where that drawing's is
+  const tall = 17 * (22.95 - 0.44) / 24, wide = tall * 160 / 232;
+  const down = 17 * ((0.44 + 22.95) / 2 - 12) / 24, across = 17 * ((1.05 + 22.39) / 2 - 12) / 24;
+  const near = (got: string, want: number, what: string) =>
+    assert.ok(Math.abs(Number(got) - want) < 0.01, what + ": " + got + ", not " + want.toFixed(3));
+  for (const [name, page, at, size] of [
+    ["mac", mac, "body.focus .box.sel .clipbtn", /width:([\d.]+)px; height:([\d.]+)px; margin:(-[\d.]+)px 0 0 (-[\d.]+)px;/],
+    ["phone", phone, ".clipbtn",
+      /width:calc\(([\d.]+) \* var\(--u\)\); height:calc\(([\d.]+) \* var\(--u\)\);\s*margin:calc\((-[\d.]+) \* var\(--u\)\) 0 0 calc\((-[\d.]+) \* var\(--u\)\);/],
+  ] as const) {
     const rules = (sel: string) => {
       const found: string[] = [];
       for (let i = page.indexOf(sel); i >= 0; i = page.indexOf(sel, i + 1)) {
@@ -2019,33 +2421,47 @@ test("the record button is the paperclip faded out and a red dot faded in at its
       }
       return found.join(";");
     };
-    const dot = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
-    assert.match(dot, /background:#ff3b30/, name + ": a red dot");
-    assert.match(dot, /border-radius:50%/, name);
-    assert.match(dot, /opacity:0/, name + ": out of sight until it records");
-    assert.match(dot, /pointer-events:none/, name + ": the press is the button's");
-    assert.match(dot, /transition:opacity \.18s/, name + ": a short fade");
+    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    // one solid shape with no outline, cut to its own bounds, so the red runs from its lowest
+    // point to its highest
+    const shape = decodeURIComponent(/--micshape:url\("data:image\/svg\+xml,([^"]+)"\);/.exec(mic)![1]);
+    assert.equal(shape, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' preserveAspectRatio='none'>" +
+      "<path d='" + PHOSPHOR + "'/></svg>", name + ": Phosphor's microphone, unchanged");
+    assert.ok(mic.includes("-webkit-mask:var(--micshape) center / 100% 100% no-repeat; mask:var(--micshape) center / 100% 100% no-repeat;"),
+      name + ": the shape is the whole box");
+    // red from the foot up to --fill, with a hard edge, and black over it
+    assert.ok(mic.includes("background:linear-gradient(to top, #ff3b30 calc(var(--fill, 0) * 100%), #000 0);"), name + ": red under black");
+    assert.doesNotMatch(mic, /border|stroke|radius|transform|animation|#432BFF/i, name + ": it never moves and has no outline");
+    const [, w, h, top, left] = size.exec(mic)!;
+    near(h, tall, name + ": as tall as the paperclip's drawing");
+    near(w, wide, name + ": as wide as its own shape makes it");
+    near(top, -tall / 2 + down, name + ": its middle where the paperclip's is, down");
+    near(left, -wide / 2 + across, name + ": and across");
+    assert.match(mic, /position:absolute; left:50%; top:50%;/, name + ": over the button, taking no room");
+    assert.match(mic, /opacity:0/, name + ": out of sight until it records");
+    assert.match(mic, /pointer-events:none/, name + ": the press is the button's");
+    assert.match(mic, /transition:opacity \.18s/, name + ": a short fade");
     assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
     assert.equal(on, "opacity:1", name);
     assert.equal(clipOn, "opacity:0", name);
     // with reduced motion the two swap at once
     assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
   }
-  // on the phone the mark that fades in is the microphone drawn for the speech bubble, in the dot's
-  // red, as big as the paperclip's own drawing; the Mac's narrow window (body.machost) keeps the dot
-  const micRule = (() => {
-    const sel = "body:not(.machost) .clipbtn::after", open = phone.indexOf("{", phone.indexOf(sel));
-    assert.ok(phone.includes(sel), "the phone's microphone rule is for everything but the Mac's narrow window");
-    return phone.slice(open + 1, phone.indexOf("\n  }", open));
-  })();
-  const drawing = decodeURIComponent(/url\("data:image\/svg\+xml,([^"]+)"\)/.exec(micRule)![1]);
-  assert.match(drawing, /viewBox='0 0 24 24'/);
-  assert.match(drawing, /fill='none' stroke='#ff3b30' stroke-width='1\.8' stroke-linecap='round' stroke-linejoin='round'/, "stroked in the dot's red");
-  assert.ok(drawing.includes("<rect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/><path d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/><path d='M12 17.8v3.4'/>"), "the speech bubble's microphone");
-  assert.match(micRule, /width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)/, "the paperclip's own size");
-  assert.match(micRule, /border-radius:0/, "no longer a round dot");
-  assert.doesNotMatch(micRule, /opacity|transition/, "the dot's own cross-fade, nothing of its own");
-  assert.match(phone, /const macHost = [^]*?\nif \(macHost\) document\.body\.classList\.add\("machost"\);/, "the Mac's narrow window is marked");
+  // the paperclip it stands in for is drawn at 17 on both pages
+  assert.match(phone, /\.clipbtn svg\{width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)\}/);
+  for (const page of [mac, phone]) assert.match(page, /const CLIP_ICON = '<svg width="17" height="17" viewBox="0 0 24 24"/);
+  // the red dot and the line microphone are gone, and the Mac's narrow window, which kept the
+  // dot, has the phone's microphone with nothing of its own
+  for (const page of [mac, phone]) {
+    assert.doesNotMatch(page, /border-radius:50%; background:#ff3b30/);
+    assert.doesNotMatch(page, /stroke='%23ff3b30'/);
+    assert.doesNotMatch(page, /machost/);
+  }
+  // Phosphor is credited with its licence line
+  const notices = fs.readFileSync(path.join(ROOT, "..", "THIRD-PARTY-NOTICES.md"), "utf8");
+  assert.match(notices, /## Phosphor icons/);
+  assert.ok(notices.includes("`assets/fill/microphone-fill.svg`") && notices.includes("`https://github.com/phosphor-icons/core`"));
+  assert.match(notices, /Phosphor is distributed under the MIT License, whose text is given above, with\nthis copyright notice: Copyright \(c\) 2023 Phosphor Icons\./);
   // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
   // to itself only while the caret is not in it, and nothing in it can be picked only while a
   // finger holds it (holdBox), so a tap still puts the caret under the finger

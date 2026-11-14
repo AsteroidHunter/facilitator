@@ -36,12 +36,26 @@ then comes (since, in the board's answer). The lane's other cards wait until the
 An agent that fails while it holds a card (its program ends or breaks in the
 middle of the card's turn) leaves the lane's claim on it, which the board
 takes back after 15 minutes; the card then makes the lane wanted again, and the
-agent is picked up again and handed it. The record counts the failures on the
+agent is picked up again and handed it. A crash is the exception, confirmed
+only by the agent's program exiting or its pipe closing (acp.AcpClosed), never
+by a slow turn or a long silence: the operator tells the board at once (POST
+/crash, a pop-up on the Mac board and the phone that says Facilitator is
+restarting the agent), starts that lane's agent again at once on the same
+conversation, and hands it the card straight back under the same claim, with
+a line saying its program stopped and why, to check what it already did
+before redoing anything, and the subagents that stopped with it by name
+(cards.crash_text; Lanes.crashed). The record keeps the card as working and
+the crash (its card, the reason and the subagents' names) until the card is
+handed back. When it cannot be started again (its sign-in, its download or
+its program; the Claude plan's usage limit reached), the pop-up says why and
+the one step that fixes it, and the card is answered as for a start that
+failed. The record counts the failures on the
 card (failures: the card and how many times running), and once the agent has
 failed FAILS_PER_CARD times on the same card it is not handed it again: the
 operator posts what the agent last wrote on it, or lets the claim go with
 nothing posted (POST /release) when it wrote nothing, and starts the lane again
-only once something newer than that comes, as after a failed start. A turn on
+only once something newer than that comes, as after a failed start; a second
+crash on the same card says so in a pop-up too. A turn on
 the card that ends without a failure clears the count, and a new conversation
 started for the lane (the agent no longer knew the old one) keeps it.
 
@@ -157,7 +171,9 @@ turns are open now (working, ids only), when it started (epoch seconds), the
 model (by its name), the effort (None when the model's own default stays), the
 mode, the agent model setting it was set up by (follows), the last token use,
 whether it was told what it is (introduced), the
-card it last failed on and how many times running (failures, or None), whether
+card it last failed on and how many times running (failures, or None), the
+card its program stopped on, why and the names of the subagents that stopped
+with it until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
 where a handoff of its conversation stands (handoff, below, or None), and its
 state (running, stopped, failed with the reason). It holds no key and no
@@ -529,6 +545,11 @@ DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agen
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
+# where a start failed, by its refusal's kind, as the reply's report says it ("Report to developer").
+START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder"}
+# why an agent whose program stopped could not be started again, by the refusal's kind, as the
+# board words it for its pop-up (server.py, CRASH_WHY)
+CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program"}
 HOST_KIND = "host"              # a start the app's agent host could not make, away or not named: nothing is posted
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
@@ -841,6 +862,7 @@ class Orchestrator:
         self.reloaded_by = None         # "resume" or "load" once this agent was brought back
         self._intro = None              # what the agent is, for the top of the first card it is handed
         self._cut_off = []              # cards whose turns a restart cut off, to hand over again
+        self._crash = None              # the record's crash: the card the program stopped on, why, its lost subagents
         self._threads = []
         self._last_use = None
         self._handed = {}               # card -> the number of its newest hand-over whose turn is not finished
@@ -1054,6 +1076,9 @@ class Orchestrator:
             self.owner.record.update(self.lane, working=list(self._cut_off))
         known = [c for c in entry.get("cards") or [] if isinstance(c, str)]
         self._last_card = known[-1] if known else None
+        # the card the program stopped on, handed straight back with what happened (_take_up_again)
+        crash = entry.get("crash") if isinstance(entry.get("crash"), dict) else None
+        self._crash = crash if crash is not None and crash.get("card") in self._cut_off else None
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1332,10 +1357,15 @@ class Orchestrator:
         else:
             return
         self._cut_off = []
-        self.owner.record.update(self.lane, working=[])      # the hand-over below marks its own turn
+        crash, self._crash = self._crash, None
+        self.owner.record.update(self.lane, working=[], crash=None)      # the hand-over below marks its own turn
         if claim is None and not told:
             self.owner.note("did not re-send interrupted cards (lane %s): already answered or left to the board" % self.lane)
-        if claim is not None:
+        if claim is not None and crash is not None and claim.get("box") == crash.get("card"):
+            # after a crash: what happened, and the subagents that stopped with it
+            self.owner.note("handed the card the agent's program stopped on straight back to it (lane %s)" % self.lane)
+            self._hand_over(claim, cards.crash_text(claim, crash.get("reason") or "", crash.get("subagents") or ()))
+        elif claim is not None:
             self._hand_over(claim, cards.again_text(claim))
         for card in told:
             self._tell_worker_ended(card)
@@ -1566,7 +1596,7 @@ class Orchestrator:
         try:
             first = self._prompt(hand, text)
         except acp.AcpError as problem:
-            self._fail(str(problem), hand)
+            self._fail(str(problem), hand, crash=isinstance(problem, acp.AcpClosed))
             self._finished(hand)
             return
         if intro:
@@ -1619,7 +1649,8 @@ class Orchestrator:
                                          released=lambda: hand.asked)
             except acp.AcpError as problem:
                 if not self.stopping.is_set():
-                    self._fail(str(problem), hand)
+                    # only the program ending, or its pipe closing, is a crash: never a slow turn
+                    self._fail(str(problem), hand, crash=isinstance(problem, acp.AcpClosed))
                 return
             except cards.BoardError as problem:
                 unreached = problem
@@ -1808,7 +1839,7 @@ class Orchestrator:
                 try:
                     self.client.answer_permission(request.id, reject["optionId"])
                 except acp.AcpError as broke:
-                    self._fail(str(broke))
+                    self._fail(str(broke), crash=isinstance(broke, acp.AcpClosed))
                 return False
             except cards.BoardError as problem:
                 if fails == 0:
@@ -1880,7 +1911,7 @@ class Orchestrator:
         try:
             sent = self.client.answer_permission(request.id, option["optionId"])
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
             return True
         if not sent:
             self.owner.note("a request for an OK ended before the person's answer reached it (lane %s)" % self.lane)
@@ -1943,7 +1974,7 @@ class Orchestrator:
         try:
             return self.client.answer_permission(request.id, option_id)
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
             return True
 
     def _stop(self, hand):
@@ -1960,7 +1991,7 @@ class Orchestrator:
         try:
             self.client.cancel()
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
 
     def _bind(self, hand, claim):
         """The person's answer to a request came as a claim: it becomes the claim
@@ -2640,7 +2671,7 @@ class Orchestrator:
             self.client.close_session()
 
     # -- the end
-    def _fail(self, reason, hand=None):
+    def _fail(self, reason, hand=None, crash=False):
         """The agent's program ended or broke on its own: recorded as failed,
         with the reason, and the listening stops. hand is the hand-over the
         failure came in, when known. The card it failed on (_failing) is
@@ -2648,7 +2679,22 @@ class Orchestrator:
         the agent failed on it); at FAILS_PER_CARD the operator answers that
         card itself and lets its claim go (Lanes.give_up), so the card is not
         handed to the agent again and again. An agent the app's agent host's
-        going ended has not failed (_cut_off_by_host)."""
+        going ended has not failed (_cut_off_by_host).
+
+        crash says the failure is a crash: its program exited, or its pipe
+        closed, while it worked on the card (acp.AcpClosed), never a turn that
+        took too long. A crash on a card is told to the board (a pop-up on the
+        Mac and the phone) and, below FAILS_PER_CARD, the lane's agent is
+        started again at once on the same conversation and handed the card
+        straight back, under the same claim, with what happened and the
+        subagents that stopped with it (Lanes.crashed); the record keeps the
+        card as working and the crash meanwhile. An operator that restarts in
+        between does not start the agent again, because a reload brings back
+        only an agent the record says is running and a crash records failed:
+        the card then waits as it did before, and the record keeps the crash
+        until the lane's agent is next brought back on its conversation. The
+        second crash on the same card gives up on it as before, with a pop-up
+        that says so."""
         if self.client is not None and self.client.host_gone:
             self._cut_off_by_host()
             return
@@ -2659,6 +2705,7 @@ class Orchestrator:
             self.failed = _short(reason)
             self.stopping.set()
         fields = {"state": "failed", "reason": self.failed, "working": []}
+        crashed = None
         if failing is not None:
             before = (self.owner.record.get(self.lane) or {}).get("failures")
             count = 1
@@ -2666,6 +2713,13 @@ class Orchestrator:
                     and isinstance(before.get("count"), int) and not isinstance(before["count"], bool):
                 count = before["count"] + 1
             fields["failures"] = {"card": failing.card, "count": count}
+            if crash and self._pending is None and self.client is not None:
+                crashed = {"card": failing.card, "reason": self.failed, "count": count,
+                           "subagents": self.client.subagents_open(), "lines": self.client.stderr_tail()}
+                if count < FAILS_PER_CARD:
+                    fields["working"] = [failing.card]
+                    fields["crash"] = {"card": failing.card, "reason": _crash_reason(self.failed),
+                                       "subagents": crashed["subagents"]}
         self.owner.record.update(self.lane, **fields)
         self.owner.note("an agent failed: %s" % self.failed)
         if self._pending is not None:
@@ -2673,7 +2727,9 @@ class Orchestrator:
             self.owner.fresh_failed(self.lane, "the new conversation failed before it answered (%s)" % self.failed)
         self.api.abort()
         self.client.close()
-        if failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
+        if crashed is not None:
+            self.owner.crashed(self, failing, crashed)
+        elif failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
             self.owner.give_up(self.lane, failing, fields["failures"]["count"])
 
     def _cut_off_by_host(self):
@@ -2733,6 +2789,16 @@ class Orchestrator:
         for thread in list(self._threads):
             if thread is not threading.current_thread():
                 thread.join(max(0.1, ends - time.monotonic()))
+
+
+def _crash_reason(reason):
+    """Why a program stopped, as the line the agent is told says it: its exit
+    status and its last words when the reason is the client's own (acp,
+    the agent's program ended), else the reason as it is."""
+    found = re.match(r"the agent's program ended(?: \((exit [^)]*)\))?(?:: (.*))?$", str(reason), re.S)
+    if not found:
+        return str(reason)
+    return ": ".join(part for part in found.groups() if part) or "its connection closed with no exit status"
 
 
 def _short(words):
@@ -3261,7 +3327,9 @@ class Lanes:
 
     def _reload_one(self, entry):
         """One agent the record says was running with a turn open or a request
-        for the person's OK waiting, brought back. When the lane's mark keeps
+        for the person's OK waiting, or one whose program stopped while it
+        worked on a card (crashed), brought back: None once it listens, else
+        the Refusal saying why not. When the lane's mark keeps
         the own fields of a conversation started from a handoff that had not
         answered yet (_first_turn), the open work is that conversation's: it
         is the one brought back, and the record stays on the previous
@@ -3277,7 +3345,7 @@ class Lanes:
             if why is not None:
                 self.record.update(lane, state="failed", reason=why, working=[])
                 self.note("could not reload an agent (lane %s): %s" % (lane, why))
-                return
+                return Refusal(why)
             top = self.home if self.home is not None else folders.top()
             mine = Orchestrator(self, lane, entry["agent"], entry["name"], entry["model"], entry["folder"], lane)
             previous = None
@@ -3297,7 +3365,7 @@ class Lanes:
                 elif not mine.stopping.is_set():
                     self.note("could not reload an agent (lane %s): %s" % (lane, refused))
                 mine = None
-                return
+                return refused
             with self._lock:
                 self._loading.pop(lane, None)
                 self._running[lane] = mine
@@ -3314,6 +3382,7 @@ class Lanes:
             if not ended:
                 self.record.update(lane, state="failed", reason="reload failed: unexpected %s" % type(problem).__name__,
                                    working=[])
+            return Refusal("reload failed: unexpected %s" % type(problem).__name__)
         finally:
             with self._lock:
                 self._starting.discard(lane)
@@ -3887,9 +3956,11 @@ class Lanes:
                 self.note("no card waited to answer with why the agent did not start (lane %s)" % lane)
                 return
             again = refused.kind in AGAIN_KINDS or getattr(refused, "again", False)
+            # the reply carries what "Report to developer" under it sends: where the start failed and why
+            report = ("agent start: %s" % (START_STEPS.get(refused.kind) or "other"), str(refused))
             for text in cards.start_failed_texts(str(refused), again):
                 try:
-                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack")):
+                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack"), report=report):
                         self.note("answered a card with why the agent did not start (lane %s)" % lane)
                     return
                 except cards.Refused:
@@ -3953,6 +4024,143 @@ class Lanes:
                               % (lane, problem))
             self._closing.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
             fails += 1
+
+    # -- an agent whose program stopped while it worked on a card
+    def crashed(self, mine, hand, info):
+        """mine's program exited, or its pipe closed, while it worked on hand's
+        card (Orchestrator._fail, a crash): the board is told at once, which
+        the Mac board and the phone show as a pop-up (POST /crash), and, below
+        FAILS_PER_CARD on that card, only this lane's agent is started again,
+        at once, on the same conversation, and handed the card straight back
+        under the same claim with what happened (Orchestrator._take_up_again,
+        cards.crash_text). The board and the other lanes' agents are not
+        touched. It is not started again, and the pop-up says why and the one
+        step that fixes it, when the program will not start (its sign-in, its
+        download or its program; the card is then answered with why, as a
+        start that failed is, _answer_held), when the Claude plan's usage limit
+        is reached (the limits file says a window is full), and on the second
+        crash on the same card (give_up, as for any agent that keeps failing
+        on a card). A start already in progress on the lane (a reload, or one
+        a waiting card began) is waited for, never cut short: once it ends,
+        mine is started again unless that start replaced it, which is then the
+        restart (_after_start). info is the card, the reason, the count on the
+        card, the subagents that stopped with it and the program's last lines.
+        On a thread of its own; returns it, which a test can join."""
+        lane = mine.lane
+        with self._lock:
+            restart = info["count"] < FAILS_PER_CARD and not self._closing.is_set()
+            later = restart and lane in self._starting
+            if restart and not later:
+                self._starting.add(lane)
+        thread = threading.Thread(target=self._crashed, args=(mine, hand, info, restart, later), daemon=True)
+        thread.start()
+        return thread
+
+    def _after_start(self, mine):
+        """Wait for the start in progress on mine's lane to end. True, with the
+        lane marked starting for the caller, who starts mine's agent again;
+        False when the operator ends first, or when that start replaced mine
+        (a conversation picked up again is the restart)."""
+        lane = mine.lane
+        while not self._closing.is_set():
+            with self._lock:
+                if lane not in self._starting:
+                    current = self._running.get(lane)
+                    if current is not None and current is not mine:
+                        return False
+                    self._starting.add(lane)
+                    return True
+            self._closing.wait(0.1)
+        return False
+
+    def _crashed(self, mine, hand, info, restart, later=False):
+        lane = mine.lane
+        marked = restart and not later      # this thread holds the lane's starting mark
+        try:
+            if not restart:
+                if info["count"] >= FAILS_PER_CARD:
+                    self._tell_crash(lane, hand.card, False, "again", mine.agent, info)
+                    self.give_up(lane, hand, info["count"])
+                return
+            if later:
+                self._tell_crash(lane, hand.card, True, "", mine.agent, info)      # a start may take a while
+                marked = self._after_start(mine)
+                if not marked:
+                    return
+            if mine._limit_near(100) is not None:
+                self.record.update(lane, working=[], crash=None)
+                self.note("the agent's program stopped while its plan's usage limit is reached, so it is not started "
+                          "again (lane %s)" % lane)
+                self._tell_crash(lane, hand.card, False, "limit", mine.agent, info)
+                self.give_up(lane, hand, info["count"])
+                return
+            self.note("the agent's program stopped while it worked on a card (lane %s): %s; starting it again on the "
+                      "same conversation" % (lane, info["reason"]))
+            if not later:
+                self._tell_crash(lane, hand.card, True, "", mine.agent, info)
+            with self._lock:
+                old = self._running.pop(lane, None)
+            if old is not None:
+                old.end()
+            entry = self.record.get(lane)
+            refused = self._reload_one(entry) if entry is not None else Refusal("the lane's record is gone")
+            if refused is None:
+                return
+            self.record.update(lane, working=[], crash=None)
+            if getattr(refused, "kind", None) == HOST_KIND or self._closing.is_set():
+                return      # the app closed, or the operator ends: nothing to tell the person
+            # a start refused for any other reason (its program not there, say) is its program not starting
+            why = CRASH_WHY.get(getattr(refused, "kind", None), "program")
+            self._tell_crash(lane, hand.card, False, why, mine.agent, {**info, "reason": str(refused)})
+            self._answer_held(lane, hand, self._on_server(refused) if isinstance(refused, Refusal) else refused)
+        except Exception as problem:
+            self.note("restarting an agent after its program stopped broke (lane %s): unexpected %s"
+                      % (lane, type(problem).__name__))
+        finally:
+            if marked:
+                with self._lock:
+                    self._starting.discard(lane)
+
+    def _tell_crash(self, lane, card, restartable, why, agent, info):
+        """The board's pop-up for a crash on card (POST /crash): whether the
+        agent is being started again, else why not (a kind the board words,
+        server.py CRASH_WHY), which agent, and the raw reason and the program's
+        last lines, which its "Report to developer" sends."""
+        body = {"restartable": restartable, "why": why, "agent": agent if agent in ("claude", "codex") else "",
+                "error": str(info.get("reason") or ""), "lines": str(info.get("lines") or "")}
+        try:
+            status, said = self.board_for(lane).call("POST", "/crash", {"box": card}, body=json.dumps(body).encode())
+            if status != 200:
+                self.note("the board did not take the word that an agent stopped (lane %s): %s"
+                          % (lane, (said or {}).get("error") if isinstance(said, dict) else status))
+        except cards.BoardError as problem:
+            self.note("could not tell the board that an agent stopped (lane %s): %s" % (lane, problem))
+
+    def _answer_held(self, lane, hand, refused):
+        """An agent that could not be started again after its program stopped
+        on hand's card: the card is answered with why, under the claim it still
+        holds, as a start that failed answers a card (cards.start_failed_texts,
+        with "Report to developer" under it), or let go with nothing posted when
+        the board turns each reply down; and the lane is not started again
+        until something newer comes, as after a start that failed."""
+        with self._lock:
+            self._held_off[lane] = now()
+        api = self.board_for(lane)
+        again = getattr(refused, "kind", None) in AGAIN_KINDS or getattr(refused, "again", False)
+        report = ("agent start: %s" % (START_STEPS.get(getattr(refused, "kind", None)) or "other"), str(refused))
+        receipt = hand.claim.get("ack")
+        try:
+            for text in cards.start_failed_texts(str(refused), again):
+                try:
+                    if cards.let_go(api, lane, hand.card, text, receipt, report=report):
+                        self.note("answered a card with why its agent could not be started again (lane %s)" % lane)
+                    return
+                except cards.Refused:
+                    continue
+            cards.release(api, hand.card, receipt)
+        except cards.BoardError as problem:
+            self.note("could not answer a card with why its agent could not be started again (lane %s): %s"
+                      % (lane, problem))
 
     # -- going off after a quiet time
     def went_off(self, mine):
