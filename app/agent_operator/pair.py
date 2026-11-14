@@ -15,7 +15,8 @@ unless that seal checks (see pair_with). It checks the
 files that come with the key against FILES_SHA256, puts the skill, the runbook
 and the docs in ~/.facilitator/skill and the operator in
 ~/.facilitator/operator (keeping the Node and the agent copies an earlier pairing
-downloaded there and the operator's record of the agents it started, but not the
+downloaded there, the operator's record of the agents it started and the
+projects' handoff docs (handoffs/), but not the
 lanes' keys it held, which pairing again ends; and noting which agents the Mac's
 setup chose, in agents/chosen.json), links the skill where Claude Code and Codex look for
 skills (never over anything else), stops the link program of an earlier
@@ -345,12 +346,15 @@ def keep_installed(held, fresh):
     of a pin the new lockfile has replaced is not kept. Each is read by its own stamp
     before it is used, so a copy that does not match is never started. The
     operator's record of the agents it started (agents.json, which holds no key)
-    goes along, so their conversations carry on; the lanes' keys (lanes/) do not,
+    goes along, so their conversations carry on, and so do the projects' handoff
+    docs (handoffs/), which are the person's; the lanes' keys (lanes/) do not,
     since the board takes them only from the pairing that made them."""
     def plain(path):
         return path.is_dir() and not path.is_symlink()
     if plain(held / "node"):
         os.rename(str(held / "node"), str(fresh / "node"))
+    if plain(held / "handoffs"):
+        os.rename(str(held / "handoffs"), str(fresh / "handoffs"))
     record = held / "agents.json"
     if record.is_file() and not record.is_symlink():
         os.rename(str(record), str(fresh / "agents.json"))

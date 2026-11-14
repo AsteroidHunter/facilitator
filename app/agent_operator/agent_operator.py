@@ -79,7 +79,8 @@ the Mac uses (agents.install), into agents/. How far each one is, and why one
 failed, goes in operator.state ("downloads") and is what `status` says. A start
 finds what is done and downloads only what is missing. When the board says, in an
 answer it sealed, that it forgot this server, the agents are ended and then node/,
-agents/ and lanes/ are removed.
+agents/ and lanes/ are removed; the projects' handoff docs (handoffs/, lanes.py)
+are the person's and stay.
 FACILITATOR_TEST_NO_DOWNLOADS, set by the tests, keeps a test's operator off the network.
 
 It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
@@ -322,7 +323,7 @@ def server_lanes(rec):
 
 def remove_downloads(folder=None):
     """node/, agents/ and lanes/ of this operator's folder, removed (the server
-    was forgotten)."""
+    was forgotten). The projects' handoff docs (handoffs/) stay."""
     folder = folder or HERE
     FORGOTTEN.set()
     held = []

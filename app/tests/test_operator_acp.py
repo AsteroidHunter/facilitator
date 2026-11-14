@@ -336,6 +336,31 @@ class Client(FakeAgent):
                 self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("opus", "auto", "xhigh"))
                 again.close()
 
+    def test_added_folders_go_with_a_new_session_and_a_pick_up_only_when_given(self):
+        added = str(self.dir / "operator" / "handoffs" / "demo")
+        for way in ("resume", "load"):
+            with self.subTest(way):
+                log = self.dir / ("log-%s" % way)
+                argv, extra = agents.launch("fake", fake_table(FAKE_ACP_WAY=way, FAKE_ACP_LOG=str(log)))
+                client = acp.Client(argv, self.dir, extra)
+                self.clients.append(client)
+                client.start()
+                client.initialize()
+                self.assertTrue(acp.offers_directories(client.capabilities))
+                client.new_session(str(self.dir), directories=[added])
+                client.new_session(str(self.dir))
+                client.resume_session("fake-session-1", str(self.dir), way, directories=[added])
+                with self.assertRaises(acp.AcpError):
+                    client.new_session(str(self.dir), directories=["relative/folder"])
+                seen = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual([entry["directories"] for entry in seen if "directories" in entry],
+                                 [{"how": "new", "folders": [added]}, {"how": way, "folders": [added]}])
+                client.close()
+        self.assertFalse(acp.offers_directories({"sessionCapabilities": {"resume": {}}}))
+        self.assertFalse(acp.offers_directories({"sessionCapabilities": {"additionalDirectories": True}}))
+        self.assertFalse(acp.offers_directories(None))
+        self.assertTrue(acp.offers_directories({"sessionCapabilities": {"additionalDirectories": {}}}))
+
     def test_the_model_is_chosen_and_an_unknown_one_stops_before_any_prompt(self):
         client = self.client()
         self.assertEqual(client.model(), ("opus", "Opus"))

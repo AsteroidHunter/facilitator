@@ -266,14 +266,28 @@ writes its handoff doc at the safe moment, in a turn of the operator's own
 (Orchestrator.write_handoff) on the listen thread, so the lane takes no card
 while it runs. The doc is written by the person's own handoff skill (its file,
 Lanes.handoff_skill, else HANDOFF_SKILL in the home folder) into the project's
-internal folder: <folder>/<name>-internal, else <folder's parent>/<name>-internal,
-name being the project folder's own (internal_folder), as the board's file
-navigator and its sample project name it inside a project's folder and as a
-checkout beside its internal folder has it. The operator names the file, one
-that does not exist yet (handoff-<date>-<lane>-<class>-auto-<time>.md, local
-time, _doc_path), the turn asks for exactly that file (cards.handoff_text), and
+own handoffs folder in the operator's folder, handoffs/<lane> (handoff_folder;
+the board's data/operator/handoffs/<lane> on the Mac, and
+~/.facilitator/operator/handoffs/<lane> on a server), which holds that
+project's handoff docs and nothing of another project's. Every level is for
+this account alone (0700), and it is made, with its handover.md, when the
+lane's agent starts: its session is opened, or picked up again, with that
+folder and no other beside the project's (Orchestrator._directories,
+acp.offers_directories), so the agent writes there as in its own project, in
+auto mode and in Codex's workspace-write sandbox alike. handover.md (HANDOFF_MOC,
+0600) is the list of the project's handoff docs, with the person's
+frontmatter (status perpetual); once a doc is kept the operator adds the line
+[[its name]] to it (list_doc), once, and makes the doc 0600. A doc kept before
+an operator restart is listed when it is read again. Nothing is written in a
+project's internal folder (<folder>-internal), nor is anything in one moved: a
+doc an earlier operator wrote there is read where it is, and listed nowhere.
+The operator names the file, one that does not exist yet
+(handoff-<date>-<lane>-<class>-auto-<time>.md, local time, _doc_path), the
+turn asks for exactly that file and for the person's frontmatter with
+[[handover]] in its links, whatever the skill says (cards.handoff_text), and
 only that file counts. No handoff starts, with a line in the log once each time
-the conversation becomes due, in a project with no internal folder or with the
+the conversation becomes due, when the agent was not given the folder (one that
+offers no added folders, or a folder that could not be made), or with the
 skill's file missing (such a lane listens as any does), nor, for Claude Code on
 the Mac, while the limits file shows the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
@@ -547,7 +561,11 @@ HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or week
                                 # The mark is the person's own standing rule for their plan: start nothing new at 98
 HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
-INTERNAL_END = "-internal"      # how a project's internal folder's name ends (internal_folder)
+HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane for its project's handoff docs
+                                # (handoff_folder), which can hold more of the project's files later
+HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
+                                # list_doc), the map of content each doc's frontmatter links as [[handover]]
+HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
 LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits file's windows, as the log names them
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
@@ -860,6 +878,8 @@ class Orchestrator:
         self._held_back = False         # at its last look for the moment, something waited for the lane all the same
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
         self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
+        self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
+        self._handoffs_why = None       # why its session was opened without it, or None
 
     # -- starting
     def start(self, table, previous=None):
@@ -881,7 +901,7 @@ class Orchestrator:
             pick = self.owner.pick_for(self.agent, self._follows)
             self.client.start()
             self.client.initialize()
-            self.client.new_session(self.folder, meta=self._meta(entry, pick))
+            self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
             model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
             started = int(now())
             self.name = agent_name(self.lane, self.word, started)
@@ -1100,7 +1120,8 @@ class Orchestrator:
                     return Refusal("%s offers neither session/resume nor session/load" % self._label(table),
                                    "stopped", gone=True)
                 try:
-                    self.client.resume_session(entry.get("session"), self.folder, how, meta=meta)
+                    self.client.resume_session(entry.get("session"), self.folder, how, meta=meta,
+                                               directories=self._directories())
                 except acp.AcpError as problem:
                     if self.client.host_gone:
                         return Refusal(_short(problem), HOST_KIND)
@@ -1188,6 +1209,25 @@ class Orchestrator:
         by_id, by_name = (pick[0], None), (pick[2], pick[3])
         first, then = (by_name, by_id) if pick[3] else (by_id, by_name)
         return acp.model_named(options, *first) or acp.model_named(options, *then)
+
+    def _directories(self):
+        """The folders a session is opened with beside the project's, after
+        initialize: the lane's own handoffs folder and no other, made when it
+        is not there yet (handoff_folder), when the agent offers added folders
+        (acp.offers_directories); else None. The folder given is kept
+        (handoffs), and why none was (_handoffs_why), for the handoff
+        (_handoff_places)."""
+        self.handoffs = None
+        if not acp.offers_directories(self.client.capabilities):
+            self._handoffs_why = "its agent offers no added folders for a session, so it was not given the " \
+                                 "project's handoffs folder"
+            return None
+        path, why = handoff_folder(self.owner.folder, self.lane, self.project, now())
+        if path is None:
+            self._handoffs_why = why
+            return None
+        self.handoffs, self._handoffs_why = path, None
+        return [path]
 
     def _meta(self, entry, pick):
         """What a session is opened with: the Lanes' session_meta, and, when the
@@ -2293,24 +2333,25 @@ class Orchestrator:
         lane taking no card (Lanes.hand_off): the conversation writes its
         handoff doc with the person's handoff skill, in a turn of the
         operator's own, into the file the operator names in the project's
-        internal folder. (path, text) of the doc once it is kept, with the
-        record saying written; None when no turn went (nothing is due, no
-        internal folder, no skill, the plan's limit near) or the doc was
-        refused, which rolled the handoff back (_handoff_back)."""
+        handoffs folder. (path, text) of the doc once it is kept, with the
+        record saying written, the doc made 0600 and listed in handover.md
+        (Lanes.list_doc); None when no turn went (nothing is due, no handoffs
+        folder, no skill, the plan's limit near) or the doc was refused, which
+        rolled the handoff back (_handoff_back)."""
         with self._handoff_lock:
             marks = self._own().get("handoff")
             if not (isinstance(marks, dict) and marks.get("stage") == "due"):
                 return None
             tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
             since = marks["since"] if _whole(marks.get("since")) else int(now())
-        internal, skill, why = self._handoff_places()
+        handoffs, skill, why = self._handoff_places()
         near = self._limit_near() if why is None else None
         if near is not None:
             why = "the Claude plan's %s limit is at %d%%, at or above %d%%" % (LIMIT_NAMES.get(near[0], near[0]),
                                                                             near[1], HANDOFF_LIMIT_MARK)
-        path = _doc_path(internal, self.lane, self.word, now()) if why is None else None
+        path = _doc_path(handoffs, self.lane, self.word, now()) if why is None else None
         if why is None and path is None:
-            why = "no free name for its doc in the project's internal folder"
+            why = "no free name for its doc in the project's handoffs folder"
         if why is not None:
             if why not in self._handoff_skips:
                 self._handoff_skips.add(why)
@@ -2329,7 +2370,7 @@ class Orchestrator:
                         % (self.lane, tries, HANDOFF_TRIES))
         tag = _HandoffTurn()
         try:
-            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path), tag=tag)
+            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path, _day(now())), tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -2363,22 +2404,28 @@ class Orchestrator:
             return None
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": tries})
-        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's internal folder"
+        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's handoffs folder"
                         % (self.lane, os.path.basename(path), len(text.encode("utf-8"))))
+        _owner_only(path)
+        self.owner.list_doc(self.lane, path)
         return path, text
 
     def _handoff_places(self):
-        """(the project's internal folder, the handoff skill's file, None) when
-        a handoff doc can be written for this conversation; (None, None, why)
-        when it cannot."""
-        top = getattr(self.owner, "home", None) or folders.top()
-        internal = internal_folder(self.folder, top)
-        if internal is None:
-            return None, None, "the project has no internal folder"
+        """(the lane's handoffs folder, the handoff skill's file, None) when a
+        handoff doc can be written for this conversation: its session was
+        opened with the folder (_directories), which is still there or is made
+        again in the same place; (None, None, why) when it cannot."""
+        if self.handoffs is None:
+            return None, None, self._handoffs_why or "its session was opened without the project's handoffs folder"
+        handoffs, why = handoff_folder(self.owner.folder, self.lane, self.project, now())
+        if handoffs is None:
+            return None, None, why
+        if handoffs != self.handoffs:
+            return None, None, "the project's handoffs folder is not the one its session was opened with"
         skill = _skill_file(self.owner)
         if not os.path.isfile(skill):
             return None, None, "the handoff skill is not installed"
-        return internal, skill, None
+        return handoffs, skill, None
 
     def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
         """(window, percent used) of the Claude plan's five-hour or weekly
@@ -2753,20 +2800,131 @@ def _threshold(owner):
     return percent if _whole(percent) else agent_names.HANDOFF_DEFAULT
 
 
-def internal_folder(folder, top):
-    """The real path of a project's internal folder, for the project folder
-    folder: <folder>/<name>-internal, else <folder's parent>/<name>-internal,
-    name being the folder's own; the first that is a folder inside top (the
-    home folder) and not hidden (folders.named). None when neither is."""
-    folder = str(folder).rstrip("/")
-    name = os.path.basename(folder)
-    if not name:
+def handoff_folder(folder, lane, project, at):
+    """(the real path of the lane's own handoffs folder, None): <folder>/
+    HANDOFFS/<lane>, folder being the operator's, made when it is not there
+    yet, each level for this account alone (0700), with its list of handoff
+    docs (HANDOFF_MOC, 0600, _moc_text) made in it when that is not there,
+    dated by the epoch seconds at and named for the project. (None, why) when
+    the lane's name cannot name a folder, a link or something other than a
+    folder is in the place of either level, or it cannot be made. A link or
+    anything else at handover.md is left as it is (list_doc refuses it)."""
+    if not isinstance(lane, str) or not LANE.fullmatch(lane):
+        return None, "the lane's name cannot name its handoffs folder"
+    top = os.path.join(str(folder), HANDOFFS)
+    place = os.path.join(top, lane)
+    try:
+        for level in (top, place):
+            try:
+                os.mkdir(level, 0o700)
+            except FileExistsError:
+                pass
+            seen = os.lstat(level)
+            if not stat.S_ISDIR(seen.st_mode):
+                return None, "something other than a folder is in the place of %s" % level
+            if stat.S_IMODE(seen.st_mode) != 0o700:
+                os.chmod(level, 0o700)
+        moc = os.path.join(place, HANDOFF_MOC)
+        if not os.path.lexists(moc):
+            try:
+                fd = os.open(moc, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            except FileExistsError:
+                fd = None
+            if fd is not None:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    os.fchmod(f.fileno(), 0o600)
+                    f.write(_moc_text(project or lane, _day(at)))
+    except OSError as problem:
+        return None, "the project's handoffs folder could not be made (%s)" % (problem.strerror or type(problem).__name__)
+    return os.path.realpath(place), None
+
+
+def _day(at):
+    """The local date at the epoch seconds at, as the frontmatter writes it (yyyymmdd)."""
+    return time.strftime("%Y%m%d", time.localtime(at))
+
+
+def _moc_text(project, day):
+    """A new handover.md for the project's handoffs folder, dated day: the
+    person's frontmatter (status perpetual) and a title; list_doc adds each
+    kept doc below it."""
+    name = " ".join(str(project).split())
+    description = ("The list of the handoff docs written for the project %s, one link per doc, oldest first. "
+                   "Facilitator's operator adds each doc once it is written." % name)
+    return ("---\ntags:\nlinks:\ncreated: %s\nupdated: %s\nstatus: perpetual\nimportance: medium\n"
+            "description: %s\n---\n\n# Handoffs of %s\n\n" % (day, day, json.dumps(description, ensure_ascii=False),
+                                                              name))
+
+
+def list_doc(path, project, at):
+    """Add the line linking the kept handoff doc at path ("- [[its name]]",
+    the name without .md) to the end of handover.md beside it, once, and set
+    that file's updated to the date at the epoch seconds at. A handover.md
+    that is gone is made again first (_moc_text, for project). The file is
+    written whole, 0600, in place of the old one. None once the line is
+    there; else why: a link or anything but a file at handover.md, one over
+    HANDOFF_MOC_MOST bytes or not UTF-8 text, or a write that failed."""
+    folder = os.path.dirname(path)
+    moc = os.path.join(folder, HANDOFF_MOC)
+    name = os.path.basename(path)
+    line = "- [[%s]]" % (name[:-len(".md")] if name.endswith(".md") else name)
+    day = _day(at)
+    try:
+        fd = os.open(moc, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        text = _moc_text(project, day)
+    except OSError as problem:
+        if os.path.islink(moc):
+            return "a link, not a file, is at %s" % HANDOFF_MOC
+        return "%s could not be read (%s)" % (HANDOFF_MOC, problem.strerror or type(problem).__name__)
+    else:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return "what is at %s is not a file" % HANDOFF_MOC
+            data = f.read(HANDOFF_MOC_MOST + 1)
+        if len(data) > HANDOFF_MOC_MOST:
+            return "%s is over %d KB" % (HANDOFF_MOC, HANDOFF_MOC_MOST // 1024)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return "%s is not UTF-8 text" % HANDOFF_MOC
+    if line in (each.strip() for each in text.splitlines()):
         return None
-    for place in (os.path.join(folder, name + INTERNAL_END), os.path.join(os.path.dirname(folder), name + INTERNAL_END)):
-        real, _ = folders.named(place, "", top)
-        if real is not None:
-            return real
+    if text.startswith("---\n"):
+        end = text.find("\n---", 3)
+        if end > 0:
+            head = re.sub(r"(?m)^updated:.*$", "updated: " + day, text[:end], count=1)
+            text = head + text[end:]
+    text = (text if text.endswith("\n") or not text else text + "\n") + line + "\n"
+    tmp = os.path.join(folder, "." + HANDOFF_MOC + ".tmp")
+    try:
+        try:
+            os.unlink(tmp)      # one a cut-off write left, or a link, which is never followed
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(text)
+        os.replace(tmp, moc)
+    except OSError as problem:
+        return "%s could not be written (%s)" % (HANDOFF_MOC, problem.strerror or type(problem).__name__)
     return None
+
+
+def _owner_only(path):
+    """The kept doc at path made 0600, as the operator's other files are; a
+    link is never followed, and a doc that cannot be changed stays as it is."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _skill_file(owner):
@@ -2782,7 +2940,7 @@ def _skill_file(owner):
 
 
 def _doc_path(folder, lane, word, at):
-    """The path of a new handoff doc in the internal folder folder, at the
+    """The path of a new handoff doc in the handoffs folder folder, at the
     epoch seconds at, local time: handoff-<yyyymmdd>-<lane>-<class>-auto-<hhmm>.md,
     with -2, -3, ... before .md when the name is taken. None when no name is
     free."""
@@ -3282,7 +3440,24 @@ class Lanes:
         text, why = _handoff_doc(path)
         if text is None:
             return None, "its handoff doc %s can no longer be used (%s)" % (os.path.basename(path), why)
+        self.list_doc(lane, path)       # a doc kept before a restart cut its listing off
         return text, None
+
+    def list_doc(self, lane, path):
+        """The kept handoff doc at path listed in handover.md in the lane's
+        handoffs folder (list_doc), once. A doc outside that folder, as one an
+        earlier operator wrote into a project's internal folder, is listed
+        nowhere and nothing is written beside it. A line in the log when the
+        list cannot be written; the doc is kept all the same."""
+        own = os.path.realpath(os.path.join(str(self.folder), HANDOFFS, lane))
+        if not isinstance(path, str) or os.path.dirname(path) != own:
+            return
+        with self._lock:
+            one = self._running.get(lane)
+        why = list_doc(path, (one.project if one is not None else None) or lane, now())
+        if why is not None:
+            self.note("the handoff doc %s of lane %s is kept, but it was not added to %s: %s"
+                      % (os.path.basename(path), lane, HANDOFF_MOC, why))
 
     def _doc_lost(self, lane, why):
         """The kept handoff doc of the lane's conversation can no longer be
