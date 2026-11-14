@@ -140,12 +140,13 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "30"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "32"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
+QUIET_PUBLISH = 5              # seconds between the Mac operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 
 
@@ -192,7 +193,8 @@ def private_write(path, text):
 def files(rec):
     home = Path(rec["home"])
     return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
-            "log": home / "operator.log", "secret": home / KEY_FILE, "successor": home / "operator.successor.lock"}
+            "log": home / "operator.log", "secret": home / KEY_FILE, "successor": home / "operator.successor.lock",
+            "quiet": home / "quiet.json"}
 
 
 def note(rec, words):
@@ -216,6 +218,35 @@ def write_state(rec, connected, refused=False):
             state["downloads"] = {k: dict(v) for k, v in DOWNLOADS.items()}
         try:
             private_write(files(rec)["state"], json.dumps(state) + "\n")
+        except OSError:
+            pass
+
+
+def write_quiet(rec, lanes):
+    """The Mac operator's word that nothing of its agents runs, in quiet.json beside the record: {t, quiet, pid}.
+    quiet is the test going off and a handoff's safe moment use, asked of every agent it runs (Lanes.nothing_running),
+    so a turn, a subagent, a command or a request for the person's OK of any one of them is work. The board reads
+    it (server.py, _agents_quiet) to pick the moment a downloaded update's pop-up may come up, and counts it only
+    while it is fresh."""
+    try:
+        said = {"t": time.time(), "quiet": bool(lanes.nothing_running()), "pid": os.getpid()}
+        private_write(files(rec)["quiet"], json.dumps(said) + "\n")
+    except Exception:
+        pass    # the board then finds no fresh word and takes it that something may run
+
+
+def publish_quiet(rec, lanes, ending, every=None):
+    """write_quiet every QUIET_PUBLISH seconds (every, for a test) until ending is set; then the word is removed,
+    since the agents it speaks for end with the operator."""
+    wait = QUIET_PUBLISH if every is None else every
+    try:
+        while True:
+            write_quiet(rec, lanes)
+            if ending.wait(wait):
+                return
+    finally:
+        try:
+            files(rec)["quiet"].unlink()
         except OSError:
             pass
 
@@ -472,9 +503,13 @@ def run(rec, lanes=None, stopping=None):
                 lanes.finish_installs()
             lanes.reload()     # the agents the record says were running, brought back on threads of their own
         forgotten = threading.Event()
+        ending = threading.Event()
+        if mac and lanes is not None:
+            threading.Thread(target=publish_quiet, args=(rec, lanes, ending), name="quiet-word", daemon=True).start()
         try:
             return poll_loop(rec, mac, lanes, stopping, forgotten)
         finally:
+            ending.set()
             if lanes is not None:
                 lanes.close_all()
             if forgotten.is_set():

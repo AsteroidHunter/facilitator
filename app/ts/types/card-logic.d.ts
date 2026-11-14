@@ -1031,6 +1031,14 @@ interface UpdateViewOptions {
   start: () => Promise<UpdateStart | null>;
   later: () => unknown;
   reload: () => void;
+  // the downloaded app's ready line: hands() is the ms since the person last pressed a key or
+  // talked to speech to text (0 while one is going), covered() whether the restart cover or
+  // another pop-up is up, and restart() the app's Restart now, which answers "restarting",
+  // "kept" (Quit's question was answered Cancel) or "none" (no download is held). Outside
+  // the app there is no restart(), and the ready line is not shown
+  hands?: () => number;
+  covered?: () => boolean;
+  restart?: () => Promise<string | null> | null;
 }
 // the update's pop-up for its page (updateView): each reading's update shown, where it
 // stands, and its veil

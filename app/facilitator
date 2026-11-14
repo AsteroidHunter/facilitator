@@ -4085,8 +4085,10 @@ def bridge_note(port):
     return None
 
 
-# the next step a removal that failed names. cleanup names its own launcher by its
-# path, since by then it may have taken the facilitator command's link away
+# the next step a removal that failed names. cleanup names the copy of the app's
+# Python and its own program by their paths, since by then it may have taken the
+# facilitator command's link and data/.venv away, and the launcher needs one of them
+# or a python3 on PATH, which a Mac without Apple's developer tools does not have
 REMOVE_AGAIN = "Fix that, then run uninstall again."
 
 
@@ -4461,20 +4463,34 @@ def cmd_uninstall(args):
 # uninstall's own questions and functions, restricted to what the drag leaves. It works
 # only on the folder it runs from, found from its own path and checked to be the
 # downloaded app's own, so a cloned folder, another account's or another app's folder
-# (Facilitator Uno's) is never touched; and it refuses while a downloaded app is still
-# outside the Trash, since then nothing was dragged.
+# (Facilitator Uno's) is never touched; outside it, only the updater's own folder for
+# the downloaded app's ID (UPDATER_CACHE) goes. And it refuses while a downloaded app
+# is still outside the Trash, since then nothing was dragged.
 TRASHES = (".Trash", ".Trashes")
 # beside the board folder: the copy of the app's Python, the one data/.venv is made
 # from; keep in step with pythonCopyOf in desktop/electron/ts/pure/board-folder.ts
 PYTHON_COPY = "python"
 PYTHON_STAGING = (".python-new", ".python-old")   # a copy of it the app left half way
+# in data/: the mark that the app's setup has run, which the app writes and reads
+# (desktop/electron/ts/board-folder.ts, SETUP_MARKER). cleanup takes it away even when
+# the data is kept, so an app downloaded again sets up the facilitator command, the
+# PATH lines and the skill links again, which cleanup removed
+APP_SETUP_MARKER = ".facilitator-app-setup.json"
+# Squirrel.Mac's own folder for the downloaded app's ID, where Electron's updater keeps
+# the update it downloaded until the app next starts, and ShipIt its state and logs:
+# <home>/Library/Caches/<app ID>.ShipIt. The ID is the release build's (keep in step
+# with KINDS.release in desktop/electron/ts/scripts/kinds.mts); Facilitator Uno's ID
+# names another folder, which is never touched
+RELEASE_APP_ID = "com.theonetrueakash.facilitator"
+UPDATER_CACHE = Path.home() / "Library" / "Caches" / (RELEASE_APP_ID + ".ShipIt")
 CLEANUP_HELP = """usage: facilitator cleanup [--keep-data | --delete-data]
 
 For the Facilitator app you downloaded, once you have dragged it to the Trash.
 Removes what the app leaves behind in
   ~/Library/Application Support/Facilitator
 and in your home folder: the facilitator command and its PATH lines in your
-shell profile, the agent skill links, and the board's program and its Python.
+shell profile, the agent skill links, the board's program and its Python, and
+an update the app downloaded.
 It does not run while a Facilitator app is still outside the Trash, or while
 Facilitator is open.
 
@@ -4542,11 +4558,12 @@ def remove_app_files(library):
 
 def remove_program_copy():
     """The board's program the app copied into this folder: every entry at its
-    top but data/, the launcher and the program itself last. A link is
-    unlinked, never followed."""
-    last = ("app", "facilitator", "facilitator-command")
+    top but data/, the launchers next and the program itself (app/) last, since
+    the line that runs cleanup again after a failed removal runs app/facilitator.
+    A link is unlinked, never followed."""
+    last = ("facilitator", "facilitator-command", "app")
     removed = False
-    for path in sorted(CLONE.iterdir(), key=lambda p: (p.name in last, p.name)):
+    for path in sorted(CLONE.iterdir(), key=lambda p: (last.index(p.name) if p.name in last else -1, p.name)):
         if path.name != "data":
             removed = remove_path(path) or removed
     if removed:
@@ -4592,9 +4609,10 @@ def cmd_cleanup(args):
     the command link and the PATH block, each only when it is this board's own;
     the install record's artifacts; the data only after "Are you sure?", and
     the app's own files with it while no Facilitator app is installed; the
-    app's record and data/.venv; the program copy; then say how to take
-    Facilitator out of Login Items, and remove the Python copy last, since this
-    command may be running on it."""
+    app's record and its setup mark, so an app downloaded again sets up again;
+    the update the app downloaded (UPDATER_CACHE); data/.venv; the program
+    copy; then say how to take Facilitator out of Login Items, and remove the
+    Python copy last, since this command may be running on it."""
     global REMOVE_AGAIN
     words = args[1:]
     if any(w in ("-h", "--help") for w in words):
@@ -4633,7 +4651,8 @@ def cmd_cleanup(args):
     # loaded before the program copy, which holds it, goes
     import shell_integration
     REMOVE_AGAIN = ("Fix that, then run cleanup again: "
-                    + shlex.quote(str(CLONE / "facilitator-command")) + " cleanup")
+                    + shlex.quote(str(library / PYTHON_COPY / "bin" / "python3")) + " "
+                    + shlex.quote(str(HERE / "facilitator")) + " cleanup")
     remove_shell_integration(shell_integration)
     # only what a record names: in the app's board folder the rest is the app's, not
     # an install's, and data/.venv goes below whatever the record says
@@ -4650,6 +4669,10 @@ def cmd_cleanup(args):
     if keep and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
+    if keep:
+        remove_path(DATA / APP_SETUP_MARKER)
+    if remove_path(UPDATER_CACHE):
+        ok(f"Removed the update the Facilitator app downloaded, in {UPDATER_CACHE}.")
     if remove_path(VENV):
         ok("Removed the board's Python.")
     remove_program_copy()
@@ -4687,7 +4710,17 @@ UPDATE_RECORD_TMP = DATA / ".facilitator-updates.tmp"
 UPDATE_STEP_NAME = re.compile(r"^\d{4}-[A-Za-z0-9._-]+\.(?:py|sh)$")
 UPDATE_HELP = """usage: facilitator update
 
-Bring this checkout up to date. Stops, changing nothing, when the checkout has
+In the board folder of the Facilitator app you downloaded, there is no git
+checkout, because the app updates itself: update asks the board to look for a
+newer version at once, whatever "Check for updates" in Settings says, and prints
+one line: that Facilitator is up to date, that a newer version was found and the
+app is downloading it or will start within a minute, that it is downloaded, or
+that GitHub could not be reached. A downloaded version is used the next time you quit and open Facilitator;
+nothing restarts. It needs the app open, since the app does the download; with
+the app closed it says so and changes nothing. On a Facilitator Uno board it
+changes nothing, since Uno's program is copied in from its cloned folder.
+
+In a cloned folder: bring this checkout up to date. Stops, changing nothing, when the checkout has
 uncommitted changes, is not on a branch, or has no upstream. Fetches that
 upstream and moves forward only (a fast-forward), and only as far as the newest
 commit on its first-parent line signed by a key in app/update-signers, as that
@@ -5032,8 +5065,49 @@ def cmd_release_check(args):
     print(json.dumps({"ok": True, "commit": commit, "version": label, "base": base, "base_tag": base_tag}))
 
 
+# In the downloaded app's board folder there is no git: the app replaces itself
+# (desktop/electron/ts/app-update.ts), and update asks the board to look for a
+# newer version at once (POST /update/look), which the app then downloads by
+# itself, and says in one line what came of it. It asks nothing.
+UPDATE_LOOK_WAIT = 40    # seconds the board's look may take: its read of the update file waits 20
+# the lines update prints in the downloaded app's board folder. The board reports the
+# app's download as it last heard it, so "downloading" is said only once the app has
+# reported that version's download started; before that the app has yet to start it
+UPDATE_CURRENT_LINE = "Facilitator is up to date ({version})."
+UPDATE_DOWNLOADING_LINE = ("Facilitator {latest} was found and the app is downloading it. "
+                           "It is used the next time you quit and open Facilitator.")
+UPDATE_FOUND_LINE = ("Facilitator {latest} was found. The app will start downloading it within a minute. "
+                     "It is used the next time you quit and open Facilitator.")
+UPDATE_DOWNLOADED_LINE = "Facilitator {latest} is downloaded. It is used the next time you quit and open Facilitator."
+UPDATE_CLOSED_LINE = "Facilitator is not open, so it cannot look for an update. Open Facilitator, then run facilitator update again."
+UPDATE_LOOK_FAILED_LINE = "Facilitator could not reach GitHub to look for an update. Try again later."
+UPDATE_REFUSED_LINE = "The board did not look for an update: {reason}."
+
+
+def update_downloaded_app():
+    """facilitator update in the downloaded app's board folder: the board looks
+    at once, and one line says what it found."""
+    status, said = board_call("POST", "/update/look", timeout=UPDATE_LOOK_WAIT)
+    if status is None:
+        sys.exit(problem(UPDATE_CLOSED_LINE, blank=False))
+    if status != 200 or not isinstance(said, dict):
+        reason = (said or {}).get("error") if isinstance(said, dict) else None
+        sys.exit(problem(UPDATE_REFUSED_LINE.format(reason=reason or f"it answered {status}"), blank=False))
+    if said.get("outcome") == "failed":
+        sys.exit(problem(UPDATE_LOOK_FAILED_LINE, blank=False))
+    latest = said.get("latest")
+    if not isinstance(latest, str):
+        print(UPDATE_CURRENT_LINE.format(version=said.get("version") or board_version()))
+        return
+    download = said.get("download") if isinstance(said.get("download"), dict) else {}
+    state = download.get("state") if download.get("version") == latest else None
+    line = {"downloaded": UPDATE_DOWNLOADED_LINE, "downloading": UPDATE_DOWNLOADING_LINE}.get(state, UPDATE_FOUND_LINE)
+    print(line.format(latest=latest))
+
+
 def cmd_update(args):
-    """Check, pull, then hand over to the pulled code's _update-steps in a new process."""
+    """Check, pull, then hand over to the pulled code's _update-steps in a new
+    process; in the downloaded app's board folder, the board's look at once."""
     words = args[1:]
     if any(w in ("-h", "--help") for w in words):
         print(UPDATE_HELP)
@@ -5045,6 +5119,9 @@ def cmd_update(args):
     # after each merge. This stays before anything a later kind of board adds here
     if UNO_CHECKOUT:
         print(UNO_NOTHING_TO_UPDATE.format(folder=UNO_CHECKOUT))
+        return
+    if app_layout():
+        update_downloaded_app()
         return
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)

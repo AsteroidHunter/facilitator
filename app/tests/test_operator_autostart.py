@@ -633,6 +633,7 @@ class Autostart(unittest.TestCase):
     # -- helpers
     def setUp(self):
         self.table["fake"].update(program=sys.executable, args=[FAKE], env={})
+        self.table["fake"].pop("background_subagents", None)
         self.prompts = self.root / ("prompts-%s.log" % secrets.token_hex(3))
         self.log = self.root / ("agent-%s.log" % secrets.token_hex(3))
         self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log))
@@ -867,6 +868,8 @@ class Autostart(unittest.TestCase):
         once = self.root / ("crashed-%s" % secrets.token_hex(3))
         self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once),
                      FAKE_ACP_CRASH_SUBAGENT="1")
+        # as the Claude agent's entry: its sessions ask for Claude Code's own messages, which name each subagent
+        self.table["fake"]["background_subagents"] = True
         lane = self.lane("crash-once")
         fine = self.say(lane, "Fine", "hello")
         self.assertEqual(self.reply_of(fine), "ECHO: hello")

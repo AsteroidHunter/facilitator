@@ -20,7 +20,10 @@ Codex entry, with the scripted agent as its program.
             gets the lines for its blocked steps alone, and the claim is let go
   late      a background command or a subagent that ends after its turn closed
             wakes Codex with one message naming the card the turn was for and
-            the work that ended; the operator posts nothing for it
+            the work that ended, and what Codex writes in answer is posted on
+            that card; when the person wrote on the card before that answer
+            could be posted, it is not posted, the card's next hand-over says
+            so, and the reply to the person's words is the only new one
   env       no API key, CODEX_PATH, CODEX_CONFIG, MODEL_PROVIDER,
             DEFAULT_AUTH_REQUEST or APP_SERVER_LOGS reaches the agent;
             INITIAL_AGENT_MODE and NO_BROWSER do, and CODEX_HOME only when set
@@ -284,7 +287,10 @@ class Codex(unittest.TestCase):
         self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
         self.assertEqual(self.prompts_seen().count(told), 1)        # its output while it ran woke nothing
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        self.assertEqual(self.rows(card), ["The tests run in the background."])    # nothing posted for it
+        # what Codex wrote in answer is posted on the card the work was started for
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["The tests run in the background.", answer], 20),
+                        self.rows(card))
         self.assertTrue(self.free(lane))
 
     def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):
@@ -296,7 +302,30 @@ class Codex(unittest.TestCase):
         told = cards.late_text(card, [("Complete subagent worker", "completed")])
         self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
         self.assertFalse([p for p in self.prompts_seen() if "answering card %s" % other in p])
-        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20),
+                        self.rows(card))
+        self.assertEqual(self.rows(other), ["ECHO: another card"])
+
+    def test_an_answer_to_a_wake_is_not_posted_when_the_person_wrote_on_the_card_first(self):
+        # the wake's turn takes a second; the person writes on the card meanwhile, and the board holds the
+        # words back a few seconds while the person may write more, so they wait on the card as the turn ends
+        lane, mine = self.running("wake-words", FAKE_CODEX_LATE_DELAY="1", FAKE_CODEX_WAKE_SECONDS="1")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        told = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.board.say(card, "what did it find")
+        # the person's words reach Codex with a line saying the answer to the wake was not posted, and the
+        # reply to them is the only one posted after the first
+        asked = "Card %s: Docs\n\n%s\n\n" % (card, cards.RESULT_HELD)
+        self.assertTrue(until(lambda: any(p.startswith(asked) and p.endswith("what did it find")
+                                          for p in self.prompts_seen()), 30), self.prompts_seen()[-2:])
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", "ECHO: what did it find"],
+                              30), self.rows(card))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        self.assertEqual(self.rows(card), ["A subagent checks the docs.", "ECHO: what did it find"])
+        self.assertTrue(any("words came on a card before what an agent wrote" in n for n in mine.notes), mine.notes)
 
     def test_claude_is_never_woken(self):
         mine = lanes.Orchestrator(SimpleNamespace(base="http://127.0.0.1:9", key_file="/nowhere", seal_file=None),
