@@ -4598,7 +4598,7 @@ if (MB.el){
   MB.view = magicView(MB.el, { placed: () => magicPlace(), openSite: magicOpenSite, sized: true,
     back: () => magicBack(),
     create: () => { if (FOCUS && boardKeysLive()) newCardHere(); },
-    key: ev => magicPageKey(ev),
+    key: ev => { if (ev.type === "keydown") handsKeyed(); magicPageKey(ev); },
     escape: () => magicEscape(),
     expand: from => { magicBig(from); return MB.view!.big; },
     moving: () => !!MB.move,
@@ -10568,6 +10568,11 @@ function setEditMode(on: boolean){
 // any key in any box, and speech to text, which counts as pressing for as long as a
 // reply box listens and from the moment it lets go
 let handsAt = 0;
+// a key pressed where this page does not hear it itself: in an agent's page in the magic box, which says
+// each key typed in it (magicView's key hook)
+function handsKeyed(){
+  handsAt = Date.now();
+}
 document.addEventListener("keydown", () => { handsAt = Date.now(); }, true);
 // a key pressed in the app's terminal, which the page cannot see, is told to it by the app (board-preload.js)
 document.addEventListener("facilitator-terminal-key", () => { handsAt = Date.now(); });
@@ -10587,9 +10592,11 @@ const updates = updateView(document.body, {
   // ms since the last key pressed or speech to text; 0 while a reply box listens
   hands: () => (restart.listening() ? 0 : Date.now() - handsAt),
   // the restart cover, a reload onto new files, or another pop-up of the page (the settings,
-  // a report, a crash notice) is up; the update's own veil is not another
+  // a report, a crash notice) is up; the update's own veil is not another. the phone view
+  // holding the window covers it too: its page has the keys and the screen, and the box
+  // would stand inert behind it
   covered: () => restart.root.classList.contains("on") || restart.reloading()
-    || !!document.querySelector(".qn-veil.open:not(.up-veil)"),
+    || !!document.querySelector(".qn-veil.open:not(.up-veil)") || !!window.macPhoneHost?.active(),
   // Restart now is the app's: only its window has the bridge
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });

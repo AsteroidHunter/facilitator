@@ -1,7 +1,8 @@
 // The Mac board page's hands on the downloaded app's "Update ready" pop-up (index.html, the
 // update section, from app/ts/pages/board/5-board.ts): what it hands updateView so the box
 // comes up only when the person has pressed no key and is not talking to speech to text for a
-// few seconds, never over the restart cover or another pop-up, and with the app's Restart now
+// few seconds (keys typed in the app's terminal and in an agent's page in the magic box among
+// them), never over the restart cover, another pop-up or the phone view, and with the app's Restart now
 // only inside the Facilitator app; and that the restart cover stays back while the box is up
 // and a crash notice waits for it. The page's blocks run in a vm with fakes and a clock of the
 // test's own; no browser, no server, and port 8877 is never touched.
@@ -26,12 +27,13 @@ interface Captured { hands(): number; covered(): boolean; restart?: () => Promis
 
 // the block as the page runs it: updateView captured for the options it is given, the restart
 // cover a fake that says whether it is up and whether a reply box listens
-function page({ app = true, covers = false, listening = false, veils = 0, asked = "kept" } = {}){
+function page({ app = true, covers = false, listening = false, veils = 0, asked = "kept", phone = false } = {}){
   const keys: ((e: object) => void)[] = [];
   const terminalKeys: ((e: object) => void)[] = [];
   let now = 1_000_000;
   const invoked: string[] = [];
-  const state = { covers, listening, veils, mode: "shut" };
+  const state = { covers, listening, veils, mode: "shut", phone };
+  const macPhoneHost = { active: () => state.phone };
   const document = {
     body: {},
     addEventListener(type: string, fn: (e: object) => void, capture?: boolean){
@@ -43,7 +45,8 @@ function page({ app = true, covers = false, listening = false, veils = 0, asked 
   let opts: Captured | null = null;
   const ctx = vm.createContext({
     document, Date: { now: () => now },
-    window: app ? { facilitatorApp: { restartForUpdate: async () => { invoked.push("restart"); return asked; } } } : {},
+    window: app ? { macPhoneHost, facilitatorApp: { restartForUpdate: async () => { invoked.push("restart"); return asked; } } }
+                : { macPhoneHost },
     restart: { root: { classList: { contains: (c: string) => c === "on" && state.covers } }, listening: () => state.listening,
                reloading: () => false, listens(){}, recheck(){}, retry(){} },
     updateView(_host: unknown, given: Captured){ opts = given; return { mode: () => state.mode, see(){} }; },
@@ -99,6 +102,27 @@ test("the box is covered by the restart cover and by any other pop-up of the pag
   p.state.veils = 1;
   assert.equal(p.opts.covered(), true, "another pop-up is up");
   assert.match(HANDS, /\.qn-veil\.open:not\(\.up-veil\)/, "the update's own veil counted as another pop-up");
+});
+
+test("the box waits while the phone view holds the window, whose keys and pop-ups are its own page's", () => {
+  const p = page({ phone: true });
+  assert.equal(p.opts.covered(), true, "the box came up behind the phone view, where it cannot be used");
+  p.state.phone = false;
+  assert.equal(p.opts.covered(), false);
+});
+
+test("a key typed in an agent's page in the magic box, which the page cannot see, counts as a key pressed", () => {
+  const p = page();
+  assert.ok(p.opts.hands() >= 5000);
+  assert.equal(typeof p.ctx.handsKeyed, "function", "nothing takes a key the page hears of from elsewhere");
+  p.ctx.handsKeyed();
+  assert.equal(p.opts.hands(), 0, "typing in the magic box did not keep the box away");
+  p.advance(5000);
+  assert.equal(p.opts.hands(), 5000);
+  // the box's page says each key it is typed (magic-box.js, PAGE_SCROLL), and the board's hook passes the
+  // ones pressed down on, never a key let go of or a page losing the focus
+  assert.match(BOARD, /key: ev => \{ if \(ev\.type === "keydown"\) handsKeyed\(\); magicPageKey\(ev\); \}/,
+    "the magic box's keys are not counted as the person's hands");
 });
 
 test("Restart now is the app's alone: inside the Facilitator app it asks the app, in a browser there is none", async () => {
