@@ -154,6 +154,11 @@ interface UpdateReading {
   running?: boolean;
   offer?: string;
   version?: string;
+  // the downloaded app's board: nothing offered, the version the app downloaded, or
+  // could not
+  app?: boolean;
+  ready?: string;
+  failed?: string;
 }
 
 // a quick note without its words (_quicknote_meta)

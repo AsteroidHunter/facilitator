@@ -292,3 +292,15 @@ interface MoveFacts {
   testRun: boolean;
   inApplications: boolean;
 }
+
+// where the downloaded app's updater stands (app-update.js): idle, a check asked of
+// Squirrel.Mac, a download under way, downloaded (applied the next time the app starts),
+// failed, or told there was nothing newer; the version it acts on, and the look it last
+// tried for (pure/app-update.js, nextStep)
+interface UpdaterState {
+  state: "idle" | "checking" | "downloading" | "downloaded" | "failed" | "current";
+  version: string | null;
+  tried: string | null;
+}
+// what one answer of the board asks of the updater (pure/app-update.js, nextStep)
+type UpdaterStep = { do: "none" } | { do: "check"; version: string; key: string };

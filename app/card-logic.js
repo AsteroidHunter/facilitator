@@ -11816,7 +11816,12 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // update's own one-line message in the pop-up's place, with Close, and changes
 // nothing; a message that names the command to try again shows it under the
 // line, on a line of its own, as code. another window whose readings say an
-// update is running shows the same progress and reloads the same way
+// update is running shows the same progress and reloads the same way. on the
+// downloaded app's board (update.app) nothing is offered: the app downloads the
+// new version by itself, and the same box says once it is ready, to be used the
+// next time Facilitator opens, or that it could not be downloaded, each with one
+// button that puts the box away until the board's next day's look (POST
+// /update/later), as Remind me later does
 const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
 const UPDATE_FILL = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
@@ -11824,6 +11829,12 @@ const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
 const UPDATE_LOST = "The board did not come back after the update. Start it with: facilitator run";
+// DRAFT-WORDS: the downloaded app's ready box (title, line, button) and its
+// error box (its title and button are the refusal's)
+const UPDATE_READY = { title: "Update ready", button: "OK",
+                       line: (v) => v + " is downloaded. It is used the next time you quit and open Facilitator." };
+const UPDATE_FAILED = { title: "The update stopped", button: "Close",
+                        line: (v) => v + " could not be downloaded. Facilitator will try again tomorrow." };
 
 // what the progress view does with one answer to GET /update. epoch is the run
 // of the board that started the update (null while it is not known yet, in a
@@ -11901,8 +11912,9 @@ function updateView(host, opts){
   veil.append(box, work);
   host.appendChild(veil);
 
-  // shut, ask (the pop-up), work (the progress view) or told (a message and Close)
-  let mode = "shut", offer = null, epoch = null, heard = 0, timer = 0, spinner = 0, turn = 0, back = null;
+  // shut, ask (the pop-up), work (the progress view), told (a message and Close) or
+  // note (the downloaded app's ready or error box)
+  let mode = "shut", noted = "", offer = null, epoch = null, heard = 0, timer = 0, spinner = 0, turn = 0, back = null;
   const putAway = new Set();   // the offers this page was told no more about
   function show(){
     back = document.activeElement;
@@ -11944,6 +11956,18 @@ function updateView(host, opts){
     veil.classList.remove("frost");
     if (!veil.classList.contains("open")) show();
     box.focus({ preventScroll: true });
+  }
+  // the downloaded app's box: what it says and its one button; key names it among
+  // what this page put away
+  function note(words, version, key){
+    mode = "note";
+    noted = key;
+    title.textContent = words.title;
+    line.textContent = words.line(version);
+    code.hidden = true;
+    later.hidden = true;
+    yes.textContent = words.button;
+    show();
   }
   function stage(name){
     words.textContent = UPDATE_WORDS[name];
@@ -11987,6 +12011,12 @@ function updateView(host, opts){
   // before the update started is read as one about it
   yes.addEventListener("click", async () => {
     if (mode === "told"){ shut(); return; }
+    if (mode === "note"){
+      putAway.add(noted);
+      opts.later();
+      shut();
+      return;
+    }
     if (mode !== "ask") return;
     putAway.add(offer);
     startWork();
@@ -12012,7 +12042,7 @@ function updateView(host, opts){
     if (e.key !== "Escape" || imeKey(e)) return;
     e.preventDefault();
     if (mode === "ask") later.click();
-    else if (mode === "told") shut();
+    else if (mode === "told" || mode === "note") yes.click();
   });
   // and focus cannot wander onto the board behind it
   document.addEventListener("focusin", e => {
@@ -12023,6 +12053,13 @@ function updateView(host, opts){
     see(update, held){
       if (mode !== "shut" || held || !update || typeof update !== "object") return;
       if (update.running){ startWork(); watch(); return; }
+      if (update.app){
+        if (typeof update.ready === "string" && !putAway.has("ready " + update.ready))
+          note(UPDATE_READY, update.ready, "ready " + update.ready);
+        else if (typeof update.failed === "string" && !putAway.has("failed " + update.failed))
+          note(UPDATE_FAILED, update.failed, "failed " + update.failed);
+        return;
+      }
       if (typeof update.offer === "string" && !putAway.has(update.offer)) ask(update);
     },
     mode: () => mode,

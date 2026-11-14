@@ -4941,8 +4941,53 @@ def cmd_release_check(args):
     print(json.dumps({"ok": True, "commit": commit, "version": label, "base": base, "base_tag": base_tag}))
 
 
+# In the downloaded app's board folder there is no git: the app replaces itself
+# (desktop/electron/ts/app-update.ts), and update asks the board to look for a
+# newer version at once (POST /update/look), which the app then downloads by
+# itself, and says in one line what came of it. It asks nothing.
+UPDATE_LOOK_WAIT = 40    # seconds the board's look may take: its read of the update file waits 20
+# DRAFT-WORDS: the lines update prints in the downloaded app's board folder
+UPDATE_CURRENT_LINE = "Facilitator is up to date ({version})."
+UPDATE_DOWNLOADING_LINE = "Facilitator {latest} is downloading. It is used the next time you quit and open Facilitator."
+UPDATE_DOWNLOADED_LINE = "Facilitator {latest} is downloaded. It is used the next time you quit and open Facilitator."
+UPDATE_CLOSED_LINE = "Facilitator is not open, so it cannot look for an update. Open Facilitator, then run facilitator update again."
+UPDATE_LOOK_FAILED_LINE = "Facilitator could not reach GitHub to look for an update. Try again later."
+UPDATE_REFUSED_LINE = "The board did not look for an update: {reason}."
+
+
+def downloaded_app():
+    """Whether this is the downloaded app's board folder (app_layout), and not a
+    Facilitator Uno board, whose uno.json names a cloned folder: the one place
+    update tells the downloaded app apart."""
+    if not app_layout():
+        return False
+    import uno
+    return uno.checkout_of(CLONE) is None
+
+
+def update_downloaded_app():
+    """facilitator update in the downloaded app's board folder: the board looks
+    at once, and one line says what it found."""
+    status, said = board_call("POST", "/update/look", timeout=UPDATE_LOOK_WAIT)
+    if status is None:
+        sys.exit(problem(UPDATE_CLOSED_LINE, blank=False))
+    if status != 200 or not isinstance(said, dict):
+        reason = (said or {}).get("error") if isinstance(said, dict) else None
+        sys.exit(problem(UPDATE_REFUSED_LINE.format(reason=reason or f"it answered {status}"), blank=False))
+    if said.get("outcome") == "failed":
+        sys.exit(problem(UPDATE_LOOK_FAILED_LINE, blank=False))
+    latest = said.get("latest")
+    if not isinstance(latest, str):
+        print(UPDATE_CURRENT_LINE.format(version=said.get("version") or board_version()))
+        return
+    download = said.get("download") if isinstance(said.get("download"), dict) else {}
+    done = download.get("state") == "downloaded" and download.get("version") == latest
+    print((UPDATE_DOWNLOADED_LINE if done else UPDATE_DOWNLOADING_LINE).format(latest=latest))
+
+
 def cmd_update(args):
-    """Check, pull, then hand over to the pulled code's _update-steps in a new process."""
+    """Check, pull, then hand over to the pulled code's _update-steps in a new
+    process; in the downloaded app's board folder, the board's look at once."""
     words = args[1:]
     if any(w in ("-h", "--help") for w in words):
         print(UPDATE_HELP)
@@ -4950,6 +4995,9 @@ def cmd_update(args):
     if words:
         sys.exit(problem("update takes no options; got " + " ".join(words) + ".")
                  + "\n\n" + UPDATE_HELP)
+    if downloaded_app():
+        update_downloaded_app()
+        return
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     banner("updater")

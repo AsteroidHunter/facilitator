@@ -322,3 +322,31 @@ interface AgentHostOptions {
   graceMs?: number;
   socket?: string;
 }
+
+// what the downloaded app's update is given (app-update.js): electron's updater (or a
+// stand-in), the app's own version, the release feed's address for this chip, whether
+// this is a test run and the loopback address it names, the board's address and the
+// key's header (each read at use), and the log; how often the board is asked and the
+// fetch are the tests' to replace
+interface AppUpdateOptions {
+  updater: UpdaterLike;
+  appVersion: string;
+  expected: string | null;
+  testRun: boolean;
+  named: string;
+  origin: () => string | null;
+  headers: () => Record<string, string>;
+  log: Logger;
+  everyMs?: number;
+  fetch?: typeof fetch;
+}
+// what of electron's autoUpdater the update uses: never quitAndInstall
+interface UpdaterLike {
+  setFeedURL(options: { url: string; serverType: "json" }): void;
+  checkForUpdates(): void;
+  on(event: "checking-for-update", listener: () => void): unknown;
+  on(event: "update-available", listener: () => void): unknown;
+  on(event: "update-not-available", listener: () => void): unknown;
+  on(event: "update-downloaded", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+}

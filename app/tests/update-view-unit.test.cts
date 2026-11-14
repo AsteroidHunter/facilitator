@@ -278,6 +278,66 @@ test("nothing goes up while the onboarding covers the board, and another window'
   assert.equal(h.calls.reload, 1);
 });
 
+test("on the downloaded app's board nothing is offered, and a clone's offer and Yes are as they were", async () => {
+  const h = harness();
+  h.view.see({ app: true, offer: "v0.5.0", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "shut", "the app's board offered an update");
+  h.view.see({ offer: "v0.5.0", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "ask");
+  assert.equal(h.title.textContent, "Update Facilitator?");
+  assert.equal(h.later.hidden, false);
+  h.yes.click();
+  await h.settle();
+  assert.equal(h.calls.start, 1, "a clone's Yes did not start the update");
+});
+
+test("the downloaded app's ready line, once, with one button that puts it away until the next day's look", () => {
+  const h = harness();
+  const ready = { app: true, ready: "v0.5.0", version: "v0.4.102" };
+  h.view.see(ready, true);
+  assert.equal(h.view.mode(), "shut", "it went up over the onboarding");
+  h.view.see(ready, false);
+  assert.equal(h.view.mode(), "note");
+  assert.ok(h.veil.classList.contains("open"));
+  assert.equal(h.veil.classList.contains("frost"), false);
+  assert.equal(h.title.textContent, "Update ready");
+  assert.equal(h.line.textContent, "v0.5.0 is downloaded. It is used the next time you quit and open Facilitator.");
+  assert.equal(h.yes.textContent, "OK");
+  assert.equal(h.later.hidden, true, "a second button");
+  assert.equal(h.code.hidden, true);
+  assert.equal(h.document.activeElement, h.box);
+  h.yes.click();
+  assert.equal(h.view.mode(), "shut");
+  assert.equal(h.calls.later, 1, "the board was not told to keep it down");
+  assert.equal(h.calls.start, 0, "an update was started");
+  assert.equal(h.calls.reload, 0, "the page reloaded");
+  h.view.see(ready, false);
+  assert.equal(h.view.mode(), "shut", "the same line came back on the next reading");
+  // Escape puts it away too
+  h.view.see({ app: true, ready: "v0.5.1", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "note");
+  h.veil.on.keydown({ key: "Escape", stopPropagation() {}, preventDefault() {} });
+  assert.equal(h.view.mode(), "shut");
+  assert.equal(h.calls.later, 2);
+});
+
+test("the downloaded app's error line, with the refusal's title and Close", () => {
+  const h = harness();
+  h.view.see({ app: true, failed: "v0.5.0", version: "v0.4.102" }, false);
+  assert.equal(h.view.mode(), "note");
+  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.line.textContent, "v0.5.0 could not be downloaded. Facilitator will try again tomorrow.");
+  assert.equal(h.yes.textContent, "Close");
+  assert.equal(h.later.hidden, true);
+  h.yes.click();
+  assert.equal(h.view.mode(), "shut");
+  assert.equal(h.calls.later, 1);
+  assert.equal(h.calls.start, 0);
+  // once downloaded after all, the ready line still says so
+  h.view.see({ app: true, ready: "v0.5.0", version: "v0.4.102" }, false);
+  assert.equal(h.title.textContent, "Update ready");
+});
+
 test("the phone reloads onto a new version, once, and not while a box holds the caret", () => {
   const block = between(PHONE, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get");
   const listeners: Record<string, () => void> = {};

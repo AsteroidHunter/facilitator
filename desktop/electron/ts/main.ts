@@ -134,6 +134,7 @@ function run() {
   let leaving = false;              // the app's own load of another address, for the question's why
   let guard: InstanceType<typeof GuardClient> | null = null;
   let agentHost: InstanceType<typeof AgentHost> | null = null;   // runs the board's agents (agent-host.js)
+  let appUpdate: InstanceType<import("./app-update").Api["AppUpdate"]> | null = null;   // a release build's own update (app-update.js)
   let windowPass: InstanceType<typeof WindowPass> | null = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
   let lockRetries = 0;              // new passes tried since the board last loaded
@@ -297,6 +298,7 @@ function run() {
     if (boardState !== before) updateTray();
     if (event.event === "ready") {
       lastRefusal = null;
+      startAppUpdate();
       const now = originFromReady(event.url);
       const moved = !!now && now !== origin;
       const wasAt = origin;
@@ -455,6 +457,34 @@ function run() {
       log,
     });
     agentHost.start().catch(() => {});
+  }
+
+  // a release build's own update (app-update.js), once its board is first ready: it asks
+  // the board what its look found and has electron's updater download a newer version,
+  // applied the next time the app opens; it never quits the app. a test run starts it
+  // only when FACILITATOR_APP_UPDATE_FEED names a loopback address for the updater
+  function startAppUpdate() {
+    if (appUpdate || layout !== "app" || !config.folder) return;
+    const { AppUpdate }: import("./app-update").Api = require("./app-update");
+    const { feedAddress, loopback }: import("./pure/app-update").Api = require("./pure/app-update");
+    const named = testRun ? process.env.FACILITATOR_APP_UPDATE_FEED || "" : "";
+    if (testRun && !loopback(named)) return;
+    let feed = null;
+    try {
+      feed = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, "board", "app", "release-feed.json"), "utf8"));
+    } catch (e) { /* no address: the updater is never pointed anywhere, which the log says */ }
+    appUpdate = new AppUpdate({
+      updater: require("electron").autoUpdater,
+      appVersion: app.getVersion(),
+      expected: feedAddress(feed, process.arch),
+      testRun,
+      named,
+      origin: boardOrigin,
+      headers: () => keyHeaders(config.folder!),
+      log,
+    });
+    appUpdate.start();
+    log({ kind: "update", event: "started", test: testRun || undefined });
   }
 
   function wireBoardPage(w: Electron.BrowserWindow) {
@@ -677,9 +707,10 @@ function run() {
     return { kept: false };
   }
 
-  // whatever ended the app, its shells are told to hang up, its menu bar item goes and
-  // its agent host's socket is taken away
+  // whatever ended the app, its update stops asking the board, its shells are told to
+  // hang up, its menu bar item goes and its agent host's socket is taken away
   app.on("will-quit", () => {
+    if (appUpdate) appUpdate.stop();
     if (terminal) terminal.endAllNow();
     if (setup) setup.endAllNow();
     if (tray) tray.destroy();

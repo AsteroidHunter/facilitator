@@ -3,6 +3,7 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, test }: typeof import("node:test") = require("node:test");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
 const { createServer }: typeof import("node:net") = require("node:net");
+const { createServer: createHttpServer }: typeof import("node:http") = require("node:http");
 const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { existsSync }: typeof import("node:fs") = require("node:fs");
 const { tmpdir }: typeof import("node:os") = require("node:os");
@@ -1295,4 +1296,85 @@ print(json.dumps({"out": out.getvalue()}))`);
   assert.match(t.out, /⚠ Facilitator was not rebuilt, so the copy you have was left as it is\.\n  Last lines from npm:/);
   assert.doesNotMatch(t.out, /could not be rebuilt/);
   assert.doesNotMatch(t.out, /@stage/);
+});
+
+// the downloaded app's board folder (program.json says "layout": "app"): update runs no
+// git, asks the board to look at once (POST /update/look, with the folder's agent key)
+// and says in one line what came of it; with the board down it says to open the app.
+// The board is a stand-in on a free port that answers the look as the test says
+async function appLayoutBoard(answer: object | null, status = 200) {
+  const base = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-cli-update-app-")));
+  dirs.push(base);
+  const board = path.join(base, "Application Support", "Facilitator", "board");
+  await mkdir(path.join(board, "app"), { recursive: true });
+  await mkdir(path.join(board, "data"));
+  await copyFile(path.join(ROOT, "..", "facilitator"), path.join(board, "facilitator"));
+  for (const name of ["facilitator", "data_folder.py", "mac_tools.py", "uno.py"])
+    await copyFile(path.join(ROOT, name), path.join(board, "app", name));
+  await writeFile(path.join(board, "program.json"), JSON.stringify({ layout: "app", version: "0.4.102", files: {} }));
+  await writeFile(path.join(board, "app", "index.html"), '<html><body><span id="npversion">v0.4.102</span></body></html>\n');
+  const port = await freePort();
+  await writeFile(path.join(board, "data", "run.config.json"), JSON.stringify({ port, lanes: [] }));
+  const key = "k".repeat(43);
+  await writeFile(path.join(board, "data", "agent.key"), key + "\n");
+  // git that is never to be run
+  const bin = path.join(base, "bin");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "git"), `#!/bin/sh\necho "git $*" >> "${path.join(base, "git-calls.txt")}"\nexit 1\n`);
+  await chmod(path.join(bin, "git"), 0o755);
+  const asked: { method?: string; url?: string; auth?: string }[] = [];
+  let server: import("node:http").Server | null = null;
+  if (answer) {
+    server = createHttpServer((req, res) => {
+      asked.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(answer));
+    });
+    await new Promise<void>(resolve => server!.listen(port, "127.0.0.1", resolve));
+  }
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base,
+                FACILITATOR_LOG_DIR: path.join(base, "logs") };
+  const result = await run("python3", [path.join(board, "facilitator"), "update"], { cwd: base, env });
+  if (server) await new Promise(resolve => server!.close(resolve));
+  return { result, asked, key, gitCalls: existsSync(path.join(base, "git-calls.txt")) };
+}
+
+test("in the downloaded app's board folder, update asks the board to look, runs no git and says one line", async () => {
+  const LOOK = { ok: true, outcome: "ok", version: "v0.4.102", app: true, download: null };
+  const current = await appLayoutBoard({ ...LOOK, latest: null });
+  assert.equal(current.result.code, 0, current.result.stderr);
+  assert.equal(current.result.stdout, "Facilitator is up to date (v0.4.102).\n");
+  assert.equal(current.result.stderr, "");
+  assert.deepEqual(current.asked, [{ method: "POST", url: "/update/look", auth: "Bearer " + current.key }]);
+  assert.equal(current.gitCalls, false, "git was run");
+
+  const downloading = await appLayoutBoard({ ...LOOK, latest: "v0.5.0" });
+  assert.equal(downloading.result.code, 0, downloading.result.stderr);
+  assert.equal(downloading.result.stdout,
+    "Facilitator v0.5.0 is downloading. It is used the next time you quit and open Facilitator.\n");
+
+  const downloaded = await appLayoutBoard({ ...LOOK, latest: "v0.5.0", download: { state: "downloaded", version: "v0.5.0" } });
+  assert.equal(downloaded.result.stdout,
+    "Facilitator v0.5.0 is downloaded. It is used the next time you quit and open Facilitator.\n");
+  // a download of an older version than the one just found is still to come
+  const older = await appLayoutBoard({ ...LOOK, latest: "v0.5.1", download: { state: "downloaded", version: "v0.5.0" } });
+  assert.match(older.result.stdout, /^Facilitator v0\.5\.1 is downloading\./);
+
+  const failed = await appLayoutBoard({ ...LOOK, outcome: "failed", latest: null });
+  assert.equal(failed.result.code, 1);
+  assert.equal(failed.result.stderr.trim(), "⚠ Facilitator could not reach GitHub to look for an update. Try again later.");
+  assert.equal(failed.result.stdout, "");
+
+  const refused = await appLayoutBoard({ error: "not found" }, 404);
+  assert.equal(refused.result.code, 1);
+  assert.equal(refused.result.stderr.trim(), "⚠ The board did not look for an update: not found.");
+});
+
+test("in the downloaded app's board folder with the board down, update says to open the app and changes nothing", async () => {
+  const down = await appLayoutBoard(null);
+  assert.equal(down.result.code, 1);
+  assert.equal(down.result.stdout, "");
+  assert.equal(down.result.stderr.trim(),
+    "⚠ Facilitator is not open, so it cannot look for an update. Open Facilitator, then run facilitator update again.");
+  assert.equal(down.gitCalls, false, "git was run");
 });
