@@ -822,6 +822,20 @@ Endpoints:
                                otherwise) and to a signed-in phone, body capped
                                at 40960 bytes; the log line holds the outcome
                                and a character count, never a word of it
+  POST /report[?preview=1]  -> body = {"step", "reason", "error", "lines"}:
+                               "Report to developer" where something failed
+                               on the Mac board or the phone. Sends one
+                               "something failed" event to PostHog now
+                               (usage_counts.Sender.send_report), in the shape
+                               failure-report.json defines, with the version
+                               and the macOS version added; preview=1 sends
+                               nothing and answers {report}, the properties
+                               exactly as they would go. Answers {ok, report};
+                               400 for a body that is not those texts (step
+                               needed); 502 {error, report} when PostHog could
+                               not take it (nothing is kept or tried another
+                               way). Asked as POST /feedback is, body capped at
+                               65536 bytes; the log line holds the outcome only
   GET  /speech              -> {provider, providers: [{value, title, key,
                                refused}]}: the speech to text providers
                                Settings lists (speech_to_text.PROVIDERS), the
@@ -15260,6 +15274,58 @@ def _post_feedback(q: Query, text: str):
     return 502, {"error": "did not send"}
 
 
+# ---- "Report to developer" -----------------------------------------------------------
+# Where something fails on the board's pages (the Mac board and the phone), a
+# "Report to developer" button sends one "something failed" event to PostHog,
+# through the usage sender (send_report in usage_counts.py), in the one shape
+# failure-report.json defines. The page sends the fields it saw: where it failed
+# (step), the reason it showed, the raw error and the last lines of the step's
+# output; the board adds the version and the macOS version. preview=1 answers the
+# properties exactly as they would go, sending nothing, which the page shows
+# with its seconds to cancel; without it the report goes. This is the one route
+# a report takes while the board runs: a send that does not get through says
+# why, and nothing is kept or tried another way. The app's own reports, before
+# the board exists, go from the app (desktop/electron/ts/failure-report.ts) and
+# never through here. The log line holds the outcome, never a word of it.
+REPORT_BODY_MAX = 65536     # bytes: the four texts at their most, up to 4 bytes each, and the JSON round them
+REPORT_FIELDS = ("step", "reason", "error", "lines")
+
+
+def _post_report(q: Query, text: str):
+    """{"step", "reason", "error", "lines"}, each text (lines may be a list of
+    them), from a page on this Mac that names its own origin or the signed-in
+    phone. preview=1 answers {report: the properties}; else the event goes
+    and the answer is {ok, report}, or 502 {error, report} with the reason it
+    did not get through."""
+    if _usage_sender is None:
+        return 404, {"error": "not found"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    try:
+        rec = json.loads(text) if text else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or not set(rec) <= set(REPORT_FIELDS) or not isinstance(rec.get("step"), str) \
+            or not rec["step"].strip() or any(not isinstance(rec.get(k, ""), (str, list)) for k in REPORT_FIELDS):
+        return 400, {"error": "bad request"}
+    report = _usage_sender.report_preview(rec)
+    if report is None:
+        _error("report", outcome="unshaped")
+        return 500, {"error": "the report's shape could not be read"}
+    if q.one("preview") == "1":
+        return 200, {"report": report}
+    outcome, why = _usage_sender.send_report(rec)
+    _info("report", outcome=outcome)
+    if outcome == "sent":
+        return 200, {"ok": True, "report": report}
+    if outcome == "unshaped":
+        return 500, {"error": "the report's shape could not be read"}
+    # DRAFT-WORDS: the reasons the page shows after "Report not sent:"
+    if outcome == "refused":
+        return 502, {"error": f"PostHog turned it down (status {why})", "report": report}
+    return 502, {"error": f"PostHog could not be reached ({why})", "report": report}
+
+
 # ---- the profile -------------------------------------------------------------------
 # Who uses this board, in their own words: the name, the email with its yes to
 # feedback mail, what they will mostly use Facilitator for and the time zone
@@ -17255,6 +17321,7 @@ ROUTES = [
     Route("/spotify/session", _endpoint(_post_spotify_session, "text"), methods=["POST"]),
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
+    Route("/report", _endpoint(_post_report, "text", REPORT_BODY_MAX), methods=["POST"]),
     # speech to text: the key, kept in settings.json and never answered, and
     # the listening sessions, on the board's loop where their provider
     # connections live

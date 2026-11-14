@@ -109,15 +109,24 @@ on, since sending feedback is its own choice, and it needs a name and an email
 in the profile. Text only, at most FEEDBACK_MAX characters, never an empty one,
 and never anything the person did not press send on.
 
+A failure report is the other message with words: when the person presses
+"Report to developer" where something failed and lets the seconds to cancel
+pass (POST /report in server.py), send_report sends one "something failed"
+event in the shape failure-report.json defines (report_properties): where it
+failed, the reason the person was shown, the raw error, the last lines of the
+step's output, the version and the macOS version, under the install id when
+there is one. It goes whether or not the daily counts switch is on, with no
+name and no email, and the person sees all of it before it goes.
+
 The server starts Sender.run on a thread of its own once the board is up, and
 every failure is caught and written down. Only link_person, link_email,
-unlink_email and send_feedback run on a request (POST /profile, POST
-/usage/email and POST /feedback in server.py), and each sends at most one
+unlink_email, send_feedback and send_report run on a request (POST /profile,
+POST /usage/email, POST /feedback and POST /report in server.py), and each sends at most one
 message; POST /profile asks link_person not to wait, so its identify goes on
 a thread of its own (identify_soon) and the save never waits on PostHog.
 phone_opened runs on POST /clientlog and switched_on on POST /settings, and
 neither sends anything. No log line ever holds an email address, any other
-answer, a feedback message, an install id or the token.
+answer, a feedback message, a word of a failure report, an install id or the token.
 
 For tests, FACILITATOR_POSTHOG_ENDPOINT points every send at a local stub. It
 is honoured only for an http address on this Mac (127.0.0.1 or localhost), so
@@ -532,6 +541,100 @@ def feedback_payload(install_id: str, message: str, version: str, person: dict) 
     }
 
 
+# ---- the failure report ---------------------------------------------------------
+# "Report to developer" (the board's pages, and the Facilitator app before the
+# board exists) sends one "something failed" event saying where something
+# failed. Its shape is defined once, in failure-report.json beside this file:
+# the event's name, its properties in order, how many characters each text may
+# hold, how many of the last lines are kept, and the PostHog flags it carries.
+# The app builds the same event in TypeScript (desktop/electron/ts/pure/
+# failure-report.ts) from the same file's values, and a test holds both to it,
+# so two reports of the same failure read the same in PostHog. A report holds
+# what the person saw (reason), the raw error, the last lines of the step's
+# output when there are any, the version and the macOS version; never a name,
+# an email, a card's words or the install id in a log line. The raw lines can
+# hold folder names, which is why the person sees the whole report first.
+REPORT_FILE = Path(__file__).resolve().with_name("failure-report.json")
+REPORT_ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
+REPORT_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+REPORT_BLANKS = " \t\n"
+REPORT_CUT = "…"
+
+
+def report_shape() -> dict | None:
+    """The report's shape, read from failure-report.json, or None when the file
+    cannot be read or is not the shape this code knows, which stops every
+    report with a reason of its own (send_report) rather than sending another
+    shape."""
+    try:
+        shape = json.loads(REPORT_FILE.read_text())
+        most, flags = shape["most"], shape["flags"]
+        props = shape["properties"]
+        ok = (isinstance(shape["event"], str) and isinstance(props, list)
+              and props[:4] == ["step", "reason", "error", "lines"] and len(props) == 6
+              and all(isinstance(most[k], int) and most[k] > 1 for k in props[:4])
+              and isinstance(shape["line_count"], int) and shape["line_count"] > 0 and isinstance(flags, dict))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return shape if ok else None
+
+
+def _report_text(value) -> str:
+    """One field's text as a report holds it: escape sequences out, every new
+    line a \\n, each tab a space, every other control character out, and
+    blanks off both ends."""
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    text = REPORT_CONTROL.sub("", REPORT_ESCAPES.sub("", text).replace("\t", " "))
+    return text.strip(REPORT_BLANKS)
+
+
+def _report_head(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most - 1].rstrip(REPORT_BLANKS) + REPORT_CUT
+
+
+def report_lines(value, shape: dict) -> str:
+    """The last lines of a step's output as a report holds them: each line
+    cleaned as a field is and blank ones left out, the last line_count of
+    them, and from those, past the most characters, the end."""
+    if isinstance(value, list):
+        value = "\n".join(v for v in value if isinstance(v, str))
+    lines = [line.rstrip(REPORT_BLANKS) for line in _report_text(value).split("\n")]
+    text = "\n".join([line for line in lines if line.strip(REPORT_BLANKS)][-shape["line_count"]:])
+    most = shape["most"]["lines"]
+    return text if len(text) <= most else REPORT_CUT + text[len(text) - most + 1:]
+
+
+def report_properties(fields: dict, version: str, macos: str, shape: dict) -> dict:
+    """The report's own properties, in the shape's order: step, reason and
+    error cut at their ends past their most characters, lines kept from their
+    end, then the version and the macOS version. Exactly what the person is
+    shown before it goes."""
+    fields = fields if isinstance(fields, dict) else {}
+    out = {key: _report_head(_report_text(fields.get(key)), shape["most"][key]) for key in ("step", "reason", "error")}
+    out["lines"] = report_lines(fields.get("lines"), shape)
+    out["facilitator_version"] = str(version)
+    out["macos_version"] = str(macos)
+    return {key: out[key] for key in shape["properties"]}
+
+
+def report_payload(install_id: str, properties: dict, shape: dict) -> dict:
+    """The "something failed" event: the install id, the shape's flags (no
+    person profile, no location) and the report's properties."""
+    return {
+        "api_key": TOKEN,
+        "event": shape["event"],
+        "distinct_id": install_id,
+        "properties": {**shape["flags"], **properties},
+    }
+
+
+def macos_version() -> str:
+    """The macOS version as the Mac reports it (26.5, say), or "" off a Mac."""
+    return platform.mac_ver()[0] or ""
+
+
 def post(body: dict, opener=None, timeout: float = TIMEOUT) -> tuple[str, str]:
     """One message to PostHog: ("sent", ""), ("refused", status) when PostHog
     turned it down for good, or ("failed", why) when it could not get there
@@ -868,6 +971,37 @@ class Sender:
         outcome, why = post(body, self.opener)
         self.log("usage", what="feedback", outcome=outcome, **({"reason": why} if why else {}))
         return outcome
+
+    def report_preview(self, fields) -> dict | None:
+        """The properties a failure report of these fields would carry, exactly
+        as send_report sends them, or None when the report's shape cannot be
+        read."""
+        shape = report_shape()
+        if shape is None:
+            return None
+        return report_properties(fields, app_version(self.index_html), macos_version(), shape)
+
+    def send_report(self, fields) -> tuple[str, str]:
+        """One "something failed" event, now, whether or not the daily counts
+        switch is on: the person pressed "Report to developer" and let the
+        seconds to cancel pass. It goes under the install id when the install
+        file holds one, else under a new random id kept for this report alone,
+        as the app's own reports go before the board exists; nothing is written
+        for it. Answers (outcome, why): ("sent", ""), ("unshaped", "") when
+        the report's shape cannot be read, ("refused", status) when PostHog
+        turned it down, or ("failed", why) when it could not get there; nothing
+        is kept to send later and nothing is tried another way. The log line
+        says the outcome, never a word of the report."""
+        shape = report_shape()
+        if shape is None:
+            self.log("usage", what="report", outcome="unshaped")
+            return "unshaped", ""
+        rec = self.install.read()
+        install_id = rec["install_id"] if rec is not None else str(self.new_id())
+        props = report_properties(fields, app_version(self.index_html), macos_version(), shape)
+        outcome, why = post(report_payload(install_id, props, shape), self.opener)
+        self.log("usage", what="report", outcome=outcome, **({"reason": why} if why else {}))
+        return outcome, why
 
     def phone_opened(self, now: float | None = None) -> None:
         """The phone app opened or came back: kept in usage-phone.json for the
