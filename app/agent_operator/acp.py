@@ -42,7 +42,8 @@ them to the writable folders of its workspace-write sandbox.
 A prompt can also be sent without waiting for its turn to end (start_prompt),
 which is how the operator hands a second card to an agent whose first turn is
 still open: the Claude agent queues the prompt and, if the first turn is only
-held open for a worker it started, ends that turn first. The agent works its
+held open for a worker it started (a client that does not take background
+subagents, below), ends that turn first. The agent works its
 prompts in the order they were sent, so what it streams belongs to the oldest
 turn that has not ended. Each piece of the agent's message that comes for that
 turn (an agent_message_chunk with text; never its thinking, a tool call, or its
@@ -80,20 +81,24 @@ background command, or a subagent. The agent then reports a tool call ending
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
 
-The client keeps the subagents running now (subagents_open), each by an exact
-id: a Claude subagent by the id of the Agent call that started it, a Codex one
-by its thread. The Claude agent names them in messages of Claude Code's own
-that it passes on as they come (RAW_SDK, the session option emitRawSDKMessages
-asking for SDK_MESSAGES, which the operator opens each session with): a
-subagent's task starts (task_started, naming its task, the call that started
-it, its run and whether it runs in the background), may move to the background
-(task_updated), and ends (task_notification, or a task_updated whose status is
-an end; whichever comes first). A subagent another subagent started is its
-starter's business and not kept. A Codex call naming the threads it hands work
-to (receiverThreadIds) starts a subagent on each thread, named by the call's
+The client keeps the subagents running now (subagents), each by an exact id,
+never by matching a tool's name or a line of text: a Claude subagent by the id
+of the Agent call that started it, a Codex one by its thread. The Claude agent
+names them in messages of Claude Code's own that it passes on as they come
+(RAW_SDK, the session option emitRawSDKMessages asking for SDK_MESSAGES, which
+the operator opens each session with): a subagent's task starts (task_started,
+naming its task, the call that started it, its run and whether it runs in the
+background), may move to the background (task_updated), and ends
+(task_notification, or a task_updated whose status is an end; whichever comes
+first). A task that is no subagent's (a background command's) is never kept,
+so its end never ends a subagent's entry, and two subagents' ends each name
+their own call. A subagent another subagent started is its starter's business
+and not kept. A Codex call naming the threads it hands work to
+(receiverThreadIds) starts a subagent on each thread, named by the call's
 prompt, which runs until an update names that thread (agentThreadId) as ended.
-The operator names the ones running to the conversation it picks up again after
-its program stopped (lanes.py, a crash).
+The same entries serve the operator twice: the ones running are named to the
+conversation it picks up again after its program stopped (lanes.py, a crash),
+and the workers among them (below) are followed to their ends.
 
 A client made with background_subagents declares, at initialize, that it takes
 background subagents (BACKGROUND_SUBAGENTS_META): the Claude agent then answers
@@ -109,8 +114,10 @@ the same call can come without it): a subagent's own words never count as the
 agent's, and a permission request (Request.worker) or a blocked step (its
 "worker") from a tool call of a worker, or of a subagent below one, names that
 worker. When background tasks end, Claude Code runs a model cycle of its own
-with no prompt open: what the agent writes and does then is a Cycle, from its
-first update until the result that ends it, which names the run of the task
+with no prompt open: for such a client, what the agent writes and does then is
+a Cycle, from its first update until the result that ends it (a client that
+does not take background subagents keeps no cycles, since no result would end
+one), which names the run of the task
 whose end started it (the result's origin, kind task-notification, runId).
 Several ends answered by one model call come with one result each, all but the
 last a placeholder (num_turns 0) that comes before the cycle: the cycle's runs
@@ -744,17 +751,13 @@ class Cycle(Turn):
     this file): what it wrote, as a Turn holds it; runs, the runs of the tasks
     whose ends it answered, which its result named; taken, the turn of a
     prompt sent while it was open, which took it over (it then holds no words
-    of its own); and the operator's: card, the card it was found to be for,
-    and refs, the cards' last replies as it began (None until read, or when
-    they could not be), refs_ready set once that read is over."""
+    of its own); and the operator's card, the card it was found to be for."""
 
     def __init__(self):
         super().__init__()
         self.runs = []
         self.taken = None
         self.card = None
-        self.refs = None
-        self.refs_ready = threading.Event()
 
 
 class Request:
@@ -999,8 +1002,7 @@ class HostProcess:
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None,
-                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None,
-                 on_cycle_start=None):
+                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
         self.on_worker = on_worker          # called with (its key, {name, tag, task, run}) as a subagent comes to
@@ -1008,7 +1010,6 @@ class Client:
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
                                             # ends, on the reader thread
         self.on_cycle = on_cycle            # called with each Cycle once its result came, on the reader thread
-        self.on_cycle_start = on_cycle_start    # called with a Cycle as it opens, on the reader thread
         # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
         self.host_gone = False              # the program ended because the host went, or the app's quit ended it
@@ -1047,6 +1048,7 @@ class Client:
                                             # the turn the call was started in, the newest CALLS_KEPT
         self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
         self._seen_at = clock()             # when the last session/update came
+        self._own_at = clock()              # when the last one of the main conversation came (own_idle_seconds)
         self._baseline = None               # the pids below the program when it was ready
         self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
         self._subagents = {}                # a subagent running now -> {name, tag, task, run, background}: a Claude
@@ -1212,13 +1214,16 @@ class Client:
                 if self.limits_file and update.get("sessionUpdate") == "usage_update":
                     write_limit(self.limits_file, update)
                 parent = self._parent(update)
+                if parent is None:
+                    with self._lock:
+                        self._own_at = clock()
                 late = self._late(update, turn)
                 self._seen(update)
                 self._follow(update)
                 step = self._step(update)
                 if step is not None:
                     worker = self._worker_of(step["id"])
-                if turn is None and parent is None:
+                if turn is None and parent is None and self.background_subagents:
                     cycle = self._in_cycle(update)
             if cycle is not None:
                 cycle.add(update)
@@ -1327,24 +1332,13 @@ class Client:
             self._subagents.pop("thread " + thread, None)
         _trim(self._subagents)
 
-    def subagents_open(self):
-        """The names of the subagents running now, oldest first: what a program
-        that stops takes with it, which the operator names to the conversation
-        it picks up again (lanes.py, a crash)."""
-        return [name for name, _ in self.subagents()]
-
     def subagents(self):
         """[(name, tag)] of each subagent running now, oldest first, tag being
-        that of the turn (or cycle) it was started in, when known."""
+        that of the turn (or cycle) it was started in, when known: what a
+        program that stops takes with it, which the operator names to the
+        conversation it picks up again (lanes.py, a crash)."""
         with self._lock:
             return [(one["name"], one["tag"]) for one in self._subagents.values()]
-
-    def workers(self):
-        """[(key, {name, tag, task, run})] of each worker running now (a
-        subagent in the background, see the top of this file), oldest first."""
-        with self._lock:
-            return [(key, {k: one[k] for k in ("name", "tag", "task", "run")})
-                    for key, one in self._subagents.items() if one["background"]]
 
     def cycle_open(self):
         """Whether a cycle of the agent's own is open: it writes, or runs a
@@ -1384,20 +1378,12 @@ class Client:
     def _in_cycle(self, update):
         """The cycle an update of the main conversation with no turn open goes
         to: the one open, or a new one when the agent writes, thinks or starts
-        a tool call (see the top of this file), which on_cycle_start is told
-        of; else None."""
-        opened = None
+        a tool call (see the top of this file); else None."""
         with self._lock:
             if self._cycle is None and update.get("sessionUpdate") in ("agent_message_chunk", "agent_thought_chunk",
                                                                       "tool_call"):
-                opened = self._cycle = Cycle()
-            cycle = self._cycle
-        if opened is not None and self.on_cycle_start is not None:
-            try:
-                self.on_cycle_start(opened)
-            except Exception:
-                pass
-        return cycle
+                self._cycle = Cycle()
+            return self._cycle
 
     def _raw(self, params):
         """One of Claude Code's own messages, which the Claude agent passed on
@@ -1410,6 +1396,8 @@ class Client:
             if self._replaying:
                 return
             self._seen_at = clock()
+            if message.get("type") == "result":
+                self._own_at = self._seen_at
         if message.get("type") == "system" and message.get("subtype") in ("task_started", "task_updated",
                                                                           "task_notification"):
             self._task(message)
@@ -1549,11 +1537,18 @@ class Client:
         with self._lock:
             return clock() - self._seen_at
 
+    def own_idle_seconds(self):
+        """Seconds since the main conversation's last session/update, or the
+        last result of a model cycle (or since it was ready): what its
+        subagents do does not count."""
+        with self._lock:
+            return clock() - self._own_at
+
     def mark_ready(self):
         """The program is set up: its quiet clock starts, and the processes below
         it now are the ones it needs."""
         with self._lock:
-            self._seen_at = clock()
+            self._seen_at = self._own_at = clock()
         self._baseline = descendant_pids(self._proc.pid) if self._walked() else None
 
     def _walked(self):

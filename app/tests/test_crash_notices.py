@@ -18,10 +18,12 @@ that need no board.
             reply takes it away; a page cannot set it
   routes    /crash is sealed for this Mac's operator, let through the agent door
             by the card, and counts as the lane heard
-  operator  the ACP client keeps the subagents running by name (the Claude
-            agent's Agent call, a Codex thread) until each ends; the line the
-            agent is told after its program stopped names why and the
-            subagents; the reason is said by its exit status and last words
+  operator  the ACP client keeps the subagents running by the exact id that
+            started each (the Claude agent's Agent call, as Claude Code's own
+            task messages name it; a Codex thread) until each ends, and a
+            command's task is none of them; the line the agent is told after
+            its program stopped names why and the subagents; the reason is said
+            by its exit status and last words
 
     python3 -B -m unittest tests/test_crash_notices.py -v
 """
@@ -225,27 +227,46 @@ class Operator(unittest.TestCase):
     def update(client, **update):
         client._on_update({"sessionId": "s1", "update": update})
 
-    def test_the_subagents_running_are_kept_by_name_until_each_ends(self):
+    @staticmethod
+    def task(client, session="s1", **message):
+        client._dispatch({"jsonrpc": "2.0", "method": acp.RAW_SDK,
+                          "params": {"sessionId": session, "message": dict(message, type="system")}})
+
+    @staticmethod
+    def names(client):
+        return [name for name, _ in client.subagents()]
+
+    def test_the_subagents_running_are_kept_by_the_exact_id_that_started_each_until_each_ends(self):
         c = self.client()
         self.update(c, sessionUpdate="tool_call", toolCallId="a1", title="Check the docs", status="in_progress",
                     rawInput={"description": "Check the docs"}, _meta={"claudeCode": {"toolName": "Agent"}})
-        self.update(c, sessionUpdate="tool_call", toolCallId="t1", title="Older task", status="in_progress",
-                    _meta={"claudeCode": {"toolName": "Task"}})
-        self.update(c, sessionUpdate="tool_call", toolCallId="b1", title="ls", status="in_progress", kind="execute",
-                    _meta={"claudeCode": {"toolName": "Bash"}})
+        self.task(c, subtype="task_started", task_id="ta1", tool_use_id="a1", run_id="r1", description="Check the docs",
+                  subagent_type="general-purpose", is_backgrounded=False)
+        self.task(c, subtype="task_started", task_id="tt1", tool_use_id="t1", run_id="r2", description="Older task",
+                  subagent_type="general-purpose", is_backgrounded=True)
+        # a command's task is no subagent's, and neither is one a subagent started
+        self.task(c, subtype="task_started", task_id="tb1", tool_use_id="b1", run_id="r3", description="npm test",
+                  task_type="local_bash", is_backgrounded=True)
+        self.task(c, subtype="task_started", task_id="tn1", tool_use_id="n1", run_id="r4", description="Inner",
+                  subagent_type="general-purpose", parent_task_id="ta1")
         self.update(c, sessionUpdate="tool_call", toolCallId="sp", title="spawnAgent", status="completed",
                     rawInput={"receiverThreadIds": ["th1"], "prompt": "Read the logs"})
-        self.assertEqual(c.subagents_open(), ["Check the docs", "Older task", "Read the logs"])
+        self.assertEqual(self.names(c), ["Check the docs", "Older task", "Read the logs"])
+        # the command's end, and the Agent call's own tool call ending, end no subagent
+        self.task(c, subtype="task_notification", task_id="tb1", tool_use_id="b1", run_id="r3", status="completed")
         self.update(c, sessionUpdate="tool_call_update", toolCallId="a1", status="completed",
                     _meta={"claudeCode": {"toolName": "Agent"}})
+        self.assertEqual(self.names(c), ["Check the docs", "Older task", "Read the logs"])
+        self.task(c, subtype="task_updated", task_id="ta1", run_id="r1", patch={"status": "completed"})
         self.update(c, sessionUpdate="tool_call_update", toolCallId="w", status="completed",
                     rawInput={"agentThreadId": "th1", "activityKind": "completed"})
-        self.assertEqual(c.subagents_open(), ["Older task"])
-        # another session's updates are not this one's
-        c._on_update({"sessionId": "other", "update": {"sessionUpdate": "tool_call", "toolCallId": "x", "title": "x",
-                                                       "status": "in_progress",
-                                                       "_meta": {"claudeCode": {"toolName": "Agent"}}}})
-        self.assertEqual(c.subagents_open(), ["Older task"])
+        self.assertEqual(self.names(c), ["Older task"])
+        # another session's messages are not this one's
+        self.task(c, session="other", subtype="task_notification", task_id="tt1", tool_use_id="t1", run_id="r2",
+                  status="completed")
+        self.assertEqual(self.names(c), ["Older task"])
+        self.task(c, subtype="task_notification", task_id="tt1", tool_use_id="t1", run_id="r2", status="completed")
+        self.assertEqual(self.names(c), [])
 
     def test_the_agent_is_told_why_its_program_stopped_and_the_subagents_it_lost(self):
         claim = {"box": "m1", "title": "stt", "messages": ["fix it"]}

@@ -15,16 +15,20 @@ folder.
             worker: a background command's end posts nothing, and two workers of
             two cards each post on their own card, whichever ends first
   itself    a result the agent posted on the card itself is not posted again
-  lost      a result posted again after the board's answer was lost shows once
+  lost      a result posted again after the board's answer was lost shows once,
+            and counts as posted
   words     a result is not posted when the person wrote on the card first; the
             card's next hand-over says the result was not posted, and the reply
             to the words is the only one
   folded    an end taken into a turn on another card, and one whose cycle names
             no run, is told to the agent in a message naming its card, and the
             answer is posted on that card
-  asks      a worker's request for an OK is asked on the card it was started
-            for, while another card's turn is open and asks too; neither waits
-            for the other, and both are answered
+  asks      a worker's request for an OK is asked at once on the card it was
+            started for, though the lane holds that card for a turn queued
+            behind another card's turn that asks too: neither request waits
+            for the other, and both are answered; one asked as the request of
+            its card's open turn, which does not wait for it, is asked again
+            after that turn's reply, so it stays the card's last reply
   handoff   at a due handoff with workers running, the agent is told to let the
             ones nearly done finish and to stop the others with a note in the
             project's handoffs folder: a nearly done worker's result is posted on
@@ -269,11 +273,19 @@ class Workers(unittest.TestCase):
         mine = lanes.Orchestrator(owner, lane, "fake", None, "", str(self.allowed), "lost")
         mine.api = Lossy()
         result = lanes._Result(card)
+        mine._results.append(result)
         with mock.patch.object(lanes, "BACKOFF", (0.1,)):
-            mine._post_result(card, "The worker's result.", last, [result])
+            mine._post_result(card, "The worker's result.", last, mine._take_results([result]))
+        # the post sent again under the same operation id is answered as the first was: posted, once
         self.assertEqual(result.state, "posted")
         self.assertEqual(Lossy.lost, 1)
         self.assertEqual(self.rows(card), ["The worker's result."])
+        # the board stores nothing for an operation id it answered already, whatever else holds
+        status, said = real.call("POST", "/reply", {"box": card, "op": "f" * 32}, body=b"Once.")
+        self.assertEqual((status, said), (200, {"ok": True}))
+        status, said = real.call("POST", "/reply", {"box": card, "op": "f" * 32}, body=b"Once.")
+        self.assertEqual((status, said), (200, {"ok": True, "replayed": True}))
+        self.assertEqual(self.rows(card), ["The worker's result.", "Once."])
 
     # -- words
     def test_a_result_is_not_posted_when_the_person_wrote_on_the_card_first(self):
@@ -316,26 +328,48 @@ class Workers(unittest.TestCase):
                              "ECHO: " + told.splitlines()[-1]])
 
     # -- asks
-    def test_a_workers_request_is_asked_on_its_own_card_and_neither_request_waits_for_the_other(self):
+    def test_a_workers_request_and_another_cards_request_never_wait_on_each_other(self):
         mine, lane, _ = self.started("asks", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="alpha")
         card = self.worker(lane, "alpha")
-        other = self.say(lane, "Other", "please run something")
-        # the worker's request is asked first, on the worker's card, while the other card's turn is open
+        # the other card's turn answers its card itself, which lets the card go, and works on
+        other = self.say(lane, "Other", "please run something after the next card")
+        self.assertTrue(until(lambda: self.board.card(other).get("reply") == "Working on it.", 30),
+                        self.board.card(other).get("reply"))
+        # so the person's words on the worker's card are handed over: the lane holds that card, for a turn
+        # the agent works only after the other card's, and then the worker and the other card's turn both ask
+        self.board.say(card, "how is it going")
+        # the worker's request is asked at once on its own card, though the lane holds that card for a turn
+        # that waits behind the other card's
         self.assertTrue(until(lambda: "Worker step" in (self.board.card(card).get("reply") or ""), 30),
-                        self.board.card(card).get("reply"))
-        self.assertNotIn("Worker step", self.board.card(other).get("reply") or "")
+                        (self.board.card(card).get("reply"), mine.notes[-5:]))
         self.board.say(card, "1")
         # then the other card's own request, on its card
         self.assertTrue(until(lambda: "Run a command" in (self.board.card(other).get("reply") or ""), 30),
                         self.board.card(other).get("reply"))
         self.board.say(other, "1")
-        answered = "Picked allow and allow. ECHO: please run something"
+        answered = "Picked allow and allow. ECHO: please run something after the next card"
         self.assertTrue(until(lambda: self.board.card(other).get("reply") == answered, 40),
                         self.board.card(other).get("reply"))
         self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "allow"}] * 2)
-        # the person's number on the worker's card reaches the agent too, as an answer passed on
-        self.assertTrue(until(lambda: len(self.rows(card)) == 3, 40), self.rows(card))
-        self.assertTrue(self.rows(card)[2].startswith("ECHO: "), self.rows(card))
+        # and the turn on the worker's card, which waited behind it, is answered on that card
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "ECHO: how is it going", 40),
+                        self.rows(card))
+        self.assertTrue(until(lambda: self.settled(lane), 20), self.entry(lane))
+
+    def test_a_workers_request_the_cards_reply_came_after_is_asked_again_below_it(self):
+        mine, lane, _ = self.started("again", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="alpha")
+        card = self.worker(lane, "alpha")
+        self.board.say(card, "please let the worker ask")
+        # the turn's reply lands after the worker's request, which is asked again below it
+        self.assertTrue(until(lambda: "ECHO: please let the worker ask" in self.rows(card), 30), self.rows(card))
+        self.assertTrue(until(lambda: "Worker step" in (self.board.card(card).get("reply") or ""), 30), self.rows(card))
+        rows = self.rows(card)
+        self.assertEqual(rows[1:], [rows[-1], "ECHO: please let the worker ask", rows[-1]])
+        # the person's number answers it, and reaches the agent as an answer passed on
+        self.board.say(card, "1")
+        answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
+        self.assertTrue(until(lambda: (self.board.card(card).get("reply") or "").startswith(answered), 30),
+                        self.rows(card))
 
     # -- handoff
     def handing_off(self, name, **env):
@@ -404,6 +438,7 @@ class Workers(unittest.TestCase):
         doc = self.entry(lane)["handoff"]["doc"]
         self.assertIn(note, Path(doc).read_text())
         # the next conversation starts from the doc, which names the note
+        self.assertTrue(until(lambda: lane not in mine.running(), 20), mine.notes[-5:])
         card = self.say(lane, "Next", "words after the handoff")
         wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
         with mock.patch.object(lanes, "now", lambda: LATER):

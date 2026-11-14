@@ -189,25 +189,27 @@ WIND_DOWN = ("This message is from Facilitator's operator, not from a card. This
              "description:\n---\n\n"
              "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
              "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
-             "- End your turn once every worker still running is one you expect to finish soon. The handoff doc is "
-             "asked for once no worker runs; until then the conversation goes on past the threshold.")
+             "- End your turn once each worker has been told what to do. Workers still finishing or stopping go on "
+             "in the background, and cards reach you again meanwhile. The handoff doc is asked for once no worker "
+             "runs; going past the auto-handoff threshold until then is expected.")
 WIND_DOWN_SOON = ("Bring each one to a close before the handoff:\n"
                   "- A worker you expect to finish within %d minutes: let it run. What you write about its result "
                   "when it ends is posted on its card, as for any worker.\n"
                   "- Every other worker: stop it at a clean point. Have it commit its work and write a short note "
-                  "to the file named after it above, holding where its work is (branch and files), what is done, "
-                  "what is left and the next step, so that a fresh worker can carry on from the note alone. Then "
-                  "stop it. Nothing about a worker stopped this way is posted on its card.")
+                  "to the note file listed for it above, holding where its work is (branch and files), what is "
+                  "done, what is left and the next step, so that a fresh worker can carry on from the note alone. "
+                  "Then stop it. Nothing about a worker stopped this way is posted on its card.")
 WIND_DOWN_LATE = ("These workers were given %d minutes to finish and are still running. Stop each one now at a clean "
-                  "point: have it commit its work and write a short note to the file named after it above, holding "
-                  "where its work is (branch and files), what is done, what is left and the next step, so that a "
-                  "fresh worker can carry on from the note alone. Then stop it. Nothing about a worker stopped this "
-                  "way is posted on its card.")
+                  "point: have it commit its work and write a short note to the note file listed for it above, "
+                  "holding where its work is (branch and files), what is done, what is left and the next step, so "
+                  "that a fresh worker can carry on from the note alone. Then stop it. Nothing about a worker "
+                  "stopped this way is posted on its card.")
 WIND_DOWN_WORKER = "- %s, started for card %s: note to %s"
 # added to the handoff doc's message when workers stopped for the handoff left notes
 HANDOFF_NOTES = ("\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and "
                  "say that the next conversation starts a fresh worker from each note:\n%s")
 HANDOFF_NOTES_ITEM = "- %s, for card %s: %s"
+UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card the operator could not tell
 
 # what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
@@ -704,7 +706,8 @@ def handoff_text(filled, threshold, skill, path, day, notes=()):
     doc is to name (HANDOFF_NOTES). Nothing the turn writes is posted."""
     text = HANDOFF_NOTE % (filled, threshold, skill, path, day, day)
     if notes:
-        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card, place) for name, card, place in notes)
+        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
+                                          for name, card, place in notes)
     return text
 
 
@@ -715,7 +718,7 @@ def wind_down_text(filled, threshold, workers, minutes, late, day):
     other one writes its note and stops (WIND_DOWN_SOON), or, late, each one
     still running stops now (WIND_DOWN_LATE). The notes take the person's
     frontmatter dated day (yyyymmdd). Nothing the turn writes is posted."""
-    listed = "\n".join(WIND_DOWN_WORKER % (name, card, place) for name, card, place in workers)
+    listed = "\n".join(WIND_DOWN_WORKER % (name, card or UNKNOWN_CARD, place) for name, card, place in workers)
     rule = WIND_DOWN_LATE % minutes if late else WIND_DOWN_SOON % minutes
     return WIND_DOWN % (filled, threshold, listed, rule, day, day)
 

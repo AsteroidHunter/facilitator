@@ -43,8 +43,10 @@ by a slow turn or a long silence: the operator tells the board at once (POST
 restarting the agent), starts that lane's agent again at once on the same
 conversation, and hands it the card straight back under the same claim, with
 a line saying its program stopped and why, to check what it already did
-before redoing anything, and the subagents that stopped with it by name
-(cards.crash_text; Lanes.crashed). The record keeps the card as working and
+before redoing anything, and the subagents of that card (or of no card known)
+that stopped with it by name (cards.crash_text; Lanes.crashed); a worker of
+another card that stopped with it is told of on its own card, as after a
+restart (below). The record keeps the card as working and
 the crash (its card, the reason and the subagents' names) until the card is
 handed back. When it cannot be started again (its sign-in, its download or
 its program; the Claude plan's usage limit reached), the pop-up says why and
@@ -169,7 +171,8 @@ conversation id, the lane and folder, the folder its program was started from
 (program_folder), the cards it has been handed (ids only), the cards whose
 turns are open now (working, ids only), when it started (epoch seconds), the
 model (by its name), the effort (None when the model's own default stays), the
-mode, the agent model setting it was set up by (follows), the last token use,
+mode, the agent model setting it was set up by (follows), the workers running
+now (workers: each one's card and name, below), the last token use,
 whether it was told what it is (introduced), the
 card it last failed on and how many times running (failures, or None), the
 card its program stopped on, why and the names of the subagents that stopped
@@ -191,9 +194,10 @@ Going off. An agent that is quiet for QUIET_SECONDS (33 minutes), checked every
 QUIET_EVERY seconds, is ended and the record says off, keeping its conversation,
 name, model and effort; nothing is posted on any card for it, and the lane's
 next card or reminder starts it again on the same conversation as any wanted
-lane does. Quiet means nothing is running: no turn open (the Claude agent holds
-one open while a background subagent runs), no card being handed over or
-answered, no request for the person's OK, no step the operator owes a card, no
+lane does. Quiet means nothing is running: no turn open, no worker running and
+no cycle of the agent's own open (below), no worker's result waiting to be
+posted, no card being handed over or answered, no request for the person's OK,
+no step the operator owes a card, no
 tool call the agent reported starting and not ending (a subagent's and a
 background terminal's included), no session/update for the whole time, and for
 an agent whose entry says group_check (Claude Code, which reports no end of a
@@ -253,7 +257,8 @@ under the threshold is due no more, with a line in the log: its agent compacted
 it, or the threshold was raised, which clears it at once for a running agent and
 at the next look for one picked up again. The safe moment is the first moment
 after that when nothing of the agent runs, by the test going off uses
-(Orchestrator._nothing_running) with no quiet time, and with nothing waiting
+(Orchestrator._nothing_running) with no quiet time, workers running and their
+own steps left out (they are brought to a close first, below), and with nothing waiting
 for the lane on the board: it is looked for at the top of each listen call,
 after the agent model setting, where a listen call that does not wait first
 asks the board whether it hands the lane a card now, and GET /unread whether
@@ -276,6 +281,29 @@ to the log, once each time the conversation becomes due, and on to
 Lanes.hand_off; while a handoff cannot go ahead (HANDOFF_GOES_AHEAD is off) the
 agent takes cards again at once (stay_on), and its listen calls wait as long as
 any, so a due lane takes and answers its cards as before.
+
+Workers at a handoff. The new conversation cannot reach the workers the old one
+started, so at the safe moment of a due handoff with workers running, the doc
+is not asked for yet: in a turn of the operator's own, with no card attached
+(cards.wind_down_text, Orchestrator._wind_down), the agent is told which
+workers still run, each with its card and a note file the operator names in
+the project's handoffs folder (worker-<date>-<lane>-<time>-<n>.md, local time,
+_note_path), and to let each one it expects to end within HANDOFF_FINISH run
+on, its result posted on its card as any worker's is, and to stop every other
+one at a clean point, its work committed and a note written to its file with
+the person's frontmatter (where the work is, what is done, what is left and
+the next step). How near done a worker is, is the agent's own judgement, the
+only one that knows the work; the operator bounds it: workers still running
+HANDOFF_FINISH later are told once more, to stop now. Nothing of that turn is
+posted, and a request for the person's OK in it is asked on no card but stops
+it, as in the handoff turn below; a worker's own request is asked on its card
+as any worker's. The record's handoff says winding, with each note's worker,
+card and file (notes), and the conversation takes cards again meanwhile, past
+the threshold. No result is posted for a worker that ended stopped, or that
+left its note. Once no worker runs and their results are posted, the next safe
+moment asks for the doc, naming each note that is there with its card
+(cards.handoff_text's notes), so the doc names them and the next conversation
+starts a fresh worker from each; the notes are made 0600 with the doc.
 
 The handoff turn and the doc. Once a handoff can go ahead, the conversation
 writes its handoff doc at the safe moment, in a turn of the operator's own
@@ -388,17 +416,28 @@ it, so that card is handed to the agent again, with a line saying its earlier
 turn was lost. A card the lane no longer holds, with no words waiting on it, was
 answered by the agent itself before its turn was held open for a worker, which
 the restart ended: the agent is told so, in a message with no card attached, and
-finishes the card itself (cards.py). A card with words waiting is left to the
-board, which hands it out on its own. A program that cannot come back, a folder
+finishes the card itself (cards.py); so is it for each card the record's
+workers were started for, since the restart ended those workers too, and an
+agent whose record names workers is brought back for that alone. A card with
+words waiting is left to the board, which hands it out on its own. A program that cannot come back, a folder
 that cannot be used any more and a conversation the agent no longer knows are
 each recorded as failed, with the reason.
 
 A request the agent makes for the person's OK (session/request_permission) is
-asked on a card, one at a time; later ones wait in order. The card is the one
-whose turn was the oldest open when the request came; with no turn open (the
-Claude agent can start work of its own after a background task ends) it is the
-project's newest free Omni ticket (nothing waiting on it, no claim on it, not
-in Done, Docked or Deferred), or a new one. The request is posted there as a
+asked on a card, one at a time; later ones wait in order. A worker's request
+(a step of a worker's, or of a subagent below one, acp.py) is asked at once on
+the card the worker was started for, as the request of that card's open turn
+when the lane holds the card for one (that turn does not wait on it, so a
+request still open once the turn's reply was posted after it is posted again,
+_ask_again), else on its own, with no turn waiting on it: it never waits for a
+card to be free, so no request waits on another
+card's turn, which could wait on a request queued behind it. Words in answer
+to it refuse the worker's step (its option that rejects once) and stop no
+turn. Any other request is asked on the card whose turn was the oldest open
+when the request came; with no turn open (the Claude agent can start work of
+its own after a background task ends) on the project's newest free Omni
+ticket (nothing waiting on it, no claim on it, not in Done, Docked or
+Deferred), or a new one. The request is posted there as a
 reply (cards.ask_text), which turns the card to the person and pushes to the
 phone like any reply, and lets go of the lane's claim on it. The record keeps
 asking: that card and the number of options, never the step's words.
@@ -437,8 +476,36 @@ card (cards.blocked_lines). A turn that wrote nothing posts those lines alone,
 and a reply the board kept refusing takes them with it. Steps from a turn whose
 card got no post from it (the agent answered the card itself) go out on their
 own on the same card when the turn ends, or with the card's next reply when
-the card was handed over again. Steps that come with no turn open are gathered
-for GATHER_SECONDS and posted on the agent's most recent card.
+the card was handed over again. Steps that come with no turn open, and a
+worker's steps whatever turn is open, are gathered for GATHER_SECONDS and
+posted on the worker's card, else on the agent's most recent card.
+
+Workers. The Claude agent's entry takes background subagents (agents.py,
+background_subagents): its turns end when the model is done writing, while a
+subagent it started in the background goes on, so the turn's reply is posted
+at once and the lane takes its next card and words. Such a subagent is a
+worker, kept by the exact id of the Agent call that started it from Claude
+Code's own task messages (acp.py), never by matching text, and tied to the
+card of the turn that call was started in (or of the cycle, below); the record
+keeps each running worker's card and name (workers). When a worker ends,
+Claude Code runs a model cycle of the agent's own with no prompt open, whose
+result names the run of each end it answers: what the agent wrote last in it
+is posted on each such worker's card (_cycle_ended). An end a turn took in
+(a prompt sent while the cycle ran) is carried by that turn's reply when the
+turn was on the worker's card; any other end no cycle answered is told to the
+agent, once its own conversation has been quiet WORKER_SETTLE seconds, in one
+message per card naming the card and the work (cards.late_text), whose answer
+is posted on the card. Nothing is posted for a worker that was stopped. A
+result is posted with no claim (cards.post_result) under one operation id for
+every try, so a post sent again after the board's answer to it was lost shows
+once; only while the card's last reply is the one read when the worker ended,
+once no hand-over of the card was being posted (_ref_of), so a reply the agent
+posted there itself, or any other since, means it is not posted; and only
+while no words of the person's, widget message or reminder wait on the card
+and the lane does not hold it, since the result never saw them, as the turn's
+check for new words does for a reply. A result not posted for such words is
+said, with the words, in the card's next hand-over (cards.result_held_text),
+whose answer carries it.
 
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
@@ -446,9 +513,10 @@ until its next message. Such an end comes as a tool call ending with no turn
 open; for an agent whose entry says late_work "wake", the ends are gathered for
 LATE_SECONDS and the agent is sent one message per card, naming the card the
 turn was for (the agent's most recent card when that turn is not known) and
-each piece of work that ended, telling it to post on that card itself if the
-person needs to know (cards.late_text). The operator posts nothing for that
-message, as for a worker's result the Claude agent reports in a turn of its own.
+each piece of work that ended (cards.late_text). What it writes in answer is
+posted on that card by the rules for a worker's result above, the card's last
+reply read before the message goes: never when the person's words came on the
+card first, nor after a reply the agent posted there itself.
 
 A turn cut short has what it wrote posted (cards.finish_card). A turn that
 leaves nothing to post (it wrote nothing, or the board kept refusing its reply)
@@ -556,10 +624,10 @@ STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
 GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
 LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
-WORKER_SETTLE = 20              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
+WORKER_SETTLE = 60              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
                                 # worker's end that no cycle answered is told to it in a message (_settle_ends)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
-REFS_WAIT = 60                  # seconds a cycle's post waits for the read of the cards' last replies as it began
+STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
@@ -854,7 +922,8 @@ class _Result:
         self.card, self.run, self.key, self.name, self.status = card, run, key, name, status
         self.at = acp.clock()
         self.state = "pending"
-        self.ref = None         # the card's last reply as the agent began writing about it (_tell_late)
+        self.ref = None         # the card's last reply before the agent wrote about it (_ref_of), None if unread
+        self.ref_ready = threading.Event()      # set once ref was read, or could not be
 
 
 class _HandoffTurn:
@@ -1031,8 +1100,10 @@ class Orchestrator:
             old = before.get("session")
             if isinstance(old, str) and old != entry["session"] and old not in past:
                 past.append(old)
-            # handoff is this conversation's own too: the previous one's goes with it
+            # handoff is this conversation's own too: the previous one's goes with it, and so do the workers
+            # it started meanwhile, which a restart is to tell it of
             fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
+            fields["workers"] = list(entry.get("workers") or [])
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -1068,8 +1139,7 @@ class Orchestrator:
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
-                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
-                          on_cycle_start=self._cycle_began)
+                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended)
 
     def _program_ended(self, client):
         """The program's output ended. One the app's agent host's going ended is
@@ -1455,7 +1525,8 @@ class Orchestrator:
                 turn = self._prompt(hand, hand.text).wait()
             if not self.stopping.is_set():
                 if hand.result is not None:
-                    self._post_result(hand.card, turn.last_message(), hand.result.ref, [hand.result])
+                    self._post_result(hand.card, turn.last_message(), hand.result.ref,
+                                      self._take_results([hand.result]))
                 steps = cards.steps_of(hand.turns)
                 if steps:
                     self._post_steps(hand.card, steps)
@@ -1747,6 +1818,8 @@ class Orchestrator:
                     self._owe(card, done["unposted"])       # they go with the newer turn's reply
                 elif done["unposted"]:
                     self._post_steps(card, done["unposted"])
+                if done["reply"] is not None:
+                    self._ask_again(hand)
         finally:
             # the turn is over once its answer is posted or given up on, a later post included: until
             # then the listen calls keep naming its claim and the record keeps it open, so an operator
@@ -1870,6 +1943,20 @@ class Orchestrator:
             self._asking = None
             self._ended.add(card)
         self.owner.note("a request for an OK ended before an answer came (%s, lane %s)" % (request.ended, self.lane))
+
+    def _ask_again(self, hand):
+        """A worker's request asked on its card as the request of hand's turn,
+        which does not wait on it, is still open once that turn's reply was
+        posted after it: the request is posted on the card again, so it is the
+        card's last reply, which the person answers."""
+        with self._ask_lock:
+            asking = self._asking
+        if asking is None or asking.hand is not hand or getattr(asking.request, "worker", None) is None \
+                or asking.request.done.is_set():
+            return
+        if self._post_ask(asking.card, asking.request):
+            self.owner.note("asked a worker's request for an OK on its card again, after the reply posted there "
+                            "(lane %s)" % self.lane)
 
     def _omni(self, request):
         """The card for a request no turn was open for: the project's newest free
@@ -2027,9 +2114,12 @@ class Orchestrator:
         """Words count as No: the agent's turn is stopped the way the agents
         table says (words): session/cancel, which answers its open requests too,
         or the request answered with the option that ends the turn. The words go
-        to it next."""
-        if asking.hand is None and getattr(asking.request, "worker", None) is not None:
-            # a worker's request with no turn waiting on it: its step is refused, and nothing else is stopped
+        to it next. A worker's request is answered with its option that
+        rejects once: its step is refused, and no turn is stopped, since none
+        waits on it (a turn of the card it was asked on as its request is
+        answered by the words, handed over as the card again)."""
+        if getattr(asking.request, "worker", None) is not None:
+            # a worker's request: its step is refused, and nothing else is stopped
             reject = next((o for o in asking.request.options if o.get("kind") == "reject_once"), None)
             if reject is not None:
                 try:
@@ -2269,19 +2359,12 @@ class Orchestrator:
     def _tell_late(self, card, works):
         """Tell the agent, in one message with no card attached (cards.late_text),
         that work it started for the card ended after the card's turn (works:
-        (title, status) of each). The card's last reply is read first, so what
-        the agent writes in answer is posted on the card by _post_result's rules
-        when its turn ends (_finish_told): never after a reply posted there
-        since, nor while words wait on the card. False when the agent failed,
-        or was stopped, first."""
-        ref, fails = None, 0
-        while not self.stopping.is_set():
-            try:
-                ref = cards.last_reply(self.api, card)
-                break
-            except cards.BoardError:
-                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
-                fails += 1
+        (title, status) of each). The card's last reply is read first (_ref_of),
+        so what the agent writes in answer is posted on the card by
+        _post_result's rules when its turn ends (_finish_told): never after a
+        reply posted there since, the agent's own included, nor while words
+        wait on the card. False when the agent failed, or was stopped, first."""
+        ref = self._ref_of(card)
         if self.stopping.is_set():
             return False
         if ref is None:
@@ -2293,6 +2376,7 @@ class Orchestrator:
         hand = _Hand({"box": card}, None, cards.late_text(card, works))
         hand.result = _Result(card)
         hand.result.ref = ref
+        hand.result.ref_ready.set()
         with self._results_cv:
             self._results.append(hand.result)
         with self._handed_lock:
@@ -2341,17 +2425,20 @@ class Orchestrator:
         self._record_own(workers=[one for one in kept if one["card"] is not None])
 
     def _worker_ended(self, key, info, status):
-        """A worker ended (on the client's reader thread). Nothing is posted
-        for one that was stopped, nor for one stopped for a handoff that left
-        its note (_note_of); for any other, what the agent writes about it is
-        to be posted on its card: the agent's own cycle that answers its end
-        (_cycle_ended), else a message telling the agent of it once it is
-        quiet (_settle_ends)."""
+        """A worker ended (on the client's reader thread), matched by the
+        exact id of the call that started it (acp.py). Nothing is posted for
+        one that was stopped (STOPPED), nor for one stopped for a handoff that
+        left its note (_note_of); for any other, what the agent writes about
+        it is to be posted on its card: the agent's own cycle that answers its
+        end (_cycle_ended), else a message telling the agent of it once it is
+        quiet (_settle_ends). The card's last reply is read at once, on a
+        thread of its own (_read_ref), before the agent can write about the
+        end, so a reply the agent then posts there itself is told apart."""
         with self._ask_lock:
             self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
         self._record_workers()
-        if status == "stopped":
+        if status in STOPPED:
             self.owner.note("a worker was stopped, so nothing is posted for it (lane %s)" % self.lane)
             return
         note = self._note_of(key)
@@ -2363,36 +2450,40 @@ class Orchestrator:
         with self._results_cv:
             self._results.append(result)
             start, self._settling_ends = not self._settling_ends, True
-        if start:
-            thread = threading.Thread(target=self._settle_ends, daemon=True)
+        targets = [(self._read_ref, (result,))] + ([(self._settle_ends, ())] if start else [])
+        for target, args in targets:
+            thread = threading.Thread(target=target, args=args, daemon=True)
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _cycle_began(self, cycle):
-        """A cycle of the agent's own opened (on the client's reader thread):
-        while a worker's end waits for what the agent writes about it, the
-        cards' last replies are read now, on a thread of their own, before the
-        agent can post anything in the cycle, so a reply it posts itself is
-        told from the state before it (_post_result)."""
-        with self._ask_lock:
-            due = any(r.state == "pending" and r.key is not None for r in self._results)
-        if not due:
-            cycle.refs_ready.set()
-            return
-        thread = threading.Thread(target=self._read_refs, args=(cycle,), daemon=True)
-        thread.start()
-        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
-
-    def _read_refs(self, cycle):
+    def _read_ref(self, result):
+        """A worker's result's ref: its card's last reply, read once no
+        hand-over of the card that holds a claim is open (_ref_of)."""
         try:
-            status, state = self.api.call("GET", "/state", timeout=REFS_WAIT)
-            if status == 200 and isinstance(state, dict):
-                cycle.refs = {b.get("id"): b.get("replyId") for b in state.get("boxes") or []
-                              if isinstance(b, dict) and isinstance(b.get("replyId"), str)}
-        except cards.BoardError:
-            pass
+            if result.card is not None:
+                result.ref = self._ref_of(result.card)
         finally:
-            cycle.refs_ready.set()
+            result.ref_ready.set()
+
+    def _ref_of(self, card):
+        """The id of the card's last reply ("" for a card with none), read off
+        the board once no hand-over of the card that holds a claim is open, so
+        the reply of a turn on the card that was being posted counts as
+        before; None when the card is gone or the agent was stopped first.
+        Tries until the board answers."""
+        fails = 0
+        while not self.stopping.is_set():
+            with self._handed_lock:
+                busy = any(h.card == card and h.mine is not None and not h.finished for h in self._open_hands)
+            if busy:
+                self.stopping.wait(0.5)
+                continue
+            try:
+                return cards.last_reply(self.api, card)
+            except cards.BoardError:
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        return None
 
     def _cycle_ended(self, cycle):
         """A cycle of the agent's own ended (on the client's reader thread). Its
@@ -2434,39 +2525,58 @@ class Orchestrator:
             if result.card is not None:     # one with no card is told to the agent (_settle_ends)
                 by_card.setdefault(result.card, []).append(result)
         for card, results in by_card.items():
-            thread = threading.Thread(target=self._post_cycle, args=(cycle, card, text, results), daemon=True)
+            live = self._take_results(results)
+            if not live:
+                continue
+            thread = threading.Thread(target=self._post_cycle, args=(card, text, live), daemon=True)
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _post_cycle(self, cycle, card, text, results):
+    def _post_cycle(self, card, text, results):
         """Post what a cycle wrote on a worker's card, by _post_result's rules,
-        measured against the card's last reply as the cycle began. When that
-        could not be read, nothing is posted: the end is told to the agent
-        once it is quiet (_settle_ends), as one no cycle answered."""
-        cycle.refs_ready.wait(REFS_WAIT)
-        ref = (cycle.refs or {}).get(card)
+        measured against the card's last reply as it was when the newest of
+        those workers ended (_read_ref). When that could not be read (the card
+        is gone, or the agent was stopped), nothing is posted: the results go
+        back to pending, and are told to the agent once it is quiet
+        (_settle_ends)."""
+        for result in results:
+            while not result.ref_ready.wait(1):
+                if self.stopping.is_set():
+                    return
+        ref = results[-1].ref
         if ref is None:
-            self.owner.note("the cards could not be read as an agent began writing about a worker's end, so it is "
-                            "told in a message instead (lane %s)" % self.lane)
+            with self._results_cv:
+                for result in results:
+                    if result.state == "posting":
+                        result.state = "pending"
+                self._results_cv.notify_all()
+            self.owner.note("a card's last reply could not be read when a worker ended, so its end is told to the "
+                            "agent in a message instead (lane %s)" % self.lane)
             return
         self._post_result(card, text, ref, results)
 
-    def _post_result(self, card, text, ref, results):
-        """Post text, what the agent wrote about work for the card that ended
-        after the card's turn, for results (each still pending; one that a
-        hand-over of the card or a message settled first is not posted again)
-        with cards.post_result: under one operation id for every try, so a
-        post sent again after its answer was lost shows once; only while the
-        card's last reply is still ref, so nothing goes after a reply posted
-        there since (the agent's own, say); and only while nothing waits on
-        the card and the lane does not hold it, as new words mean the text is
-        not posted: the card's next hand-over then says so (_take_held). Tries
-        until the board answers or the agent is stopped."""
+    def _take_results(self, results):
+        """The results still pending, now posting, so nothing else takes them."""
         with self._results_cv:
             live = [r for r in results if r.state == "pending"]
             for result in live:
                 result.state = "posting"
             self._results_cv.notify_all()
+        return live
+
+    def _post_result(self, card, text, ref, results):
+        """Post text, what the agent wrote about work for the card that ended
+        after the card's turn, for results (taken for posting, _take_results;
+        one a hand-over of the card settled meanwhile is not posted), with
+        cards.post_result: under one operation id for every try, so a post sent
+        again after its answer was lost shows once; only while the card's last
+        reply is still ref, so nothing goes after a reply posted there since
+        (the agent's own, say); and only while nothing waits on the card and
+        the lane does not hold it, as new words mean the text is not posted:
+        the card's next hand-over then says so (_take_held). Tries until the
+        board answers or the agent is stopped."""
+        with self._results_cv:
+            live = [r for r in results if r.state == "posting"]
         if not live:
             return
         if not text.strip():
@@ -2484,7 +2594,8 @@ class Orchestrator:
             except cards.BoardError:
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
-        moved = self._settle(live, "held" if outcome == "waiting" else outcome)
+        # held results and the card's mark change together, so a hand-over waiting on this post sees both
+        moved = self._settle(live, "held" if outcome == "waiting" else outcome, card if outcome == "waiting" else None)
         if outcome == "posted":
             self.owner.note("posted what an agent wrote about work that ended after its turn on the card it was "
                             "for (lane %s)" % self.lane)
@@ -2492,17 +2603,19 @@ class Orchestrator:
             self.owner.note("a card had another reply before what an agent wrote about work that ended after its "
                             "turn could be posted, so it was not posted (lane %s)" % self.lane)
         elif outcome == "waiting" and moved:
-            with self._ask_lock:
-                self._held_cards.add(card)
             self.owner.note("words came on a card before what an agent wrote about work for it could be posted, so "
                             "it was not posted, and the card's next hand-over says so (lane %s)" % self.lane)
 
-    def _settle(self, results, state):
-        """The results still pending or posting take state; the ones moved."""
+    def _settle(self, results, state, held=None):
+        """The results still pending or posting take state; the ones moved.
+        held, when given and any moved, is a card whose next hand-over says a
+        result for it was not posted (_take_held), marked in the same step."""
         with self._results_cv:
             moved = [r for r in results if r.state in ("pending", "posting")]
             for result in moved:
                 result.state = state
+            if held is not None and moved:
+                self._held_cards.add(held)
             self._results = [r for r in self._results if r.state in ("pending", "posting")]
             self._results_cv.notify_all()
         return moved
@@ -2533,9 +2646,10 @@ class Orchestrator:
         """Workers' ends that no cycle of the agent's own answered (a turn took
         them in, the cycle's result named no run, or the card's last reply
         could not be read): once the agent is quiet, no turn and no cycle of
-        its own open for WORKER_SETTLE seconds, it is told of them in one
-        message per card (_tell_late), whose answer is posted on the card. An
-        end with no card known is told on the agent's most recent card."""
+        its own open and nothing of its own (a worker's steps do not count)
+        for WORKER_SETTLE seconds, it is told of them in one message per card
+        (_tell_late), whose answer is posted on the card. An end with no card
+        known is told on the agent's most recent card."""
         try:
             while not self.stopping.wait(1):
                 with self._ask_lock:
@@ -2544,7 +2658,7 @@ class Orchestrator:
                         return
                 client = self.client
                 if client is None or client.turns_open() or client.cycle_open() \
-                        or client.idle_seconds() < WORKER_SETTLE:
+                        or client.own_idle_seconds() < WORKER_SETTLE:
                     continue
                 due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE], "woken")
                 by_card = {}
@@ -2557,16 +2671,15 @@ class Orchestrator:
                     if not self._tell_late(card, [(r.name, r.status) for r in results]):
                         return
         finally:
-            with self._ask_lock:
-                self._settling_ends = False
             # an end that came as this thread was ending starts it again
             with self._ask_lock:
-                again = any(r.state == "pending" and r.key is not None for r in self._results) \
-                    and not self.stopping.is_set() and not self._settling_ends
-                if again:
-                    self._settling_ends = True
+                self._settling_ends = any(r.state == "pending" and r.key is not None for r in self._results) \
+                    and not self.stopping.is_set()
+                again = self._settling_ends
             if again:
-                threading.Thread(target=self._settle_ends, daemon=True).start()
+                thread = threading.Thread(target=self._settle_ends, daemon=True)
+                thread.start()
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
@@ -2836,6 +2949,8 @@ class Orchestrator:
         self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's handoffs folder"
                         % (self.lane, os.path.basename(path), len(text.encode("utf-8"))))
         _owner_only(path)
+        for one in notes:
+            _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
         return path, text
 
@@ -3135,7 +3250,7 @@ class Orchestrator:
         with self._ask_lock:
             if self._asking is not None or self._requests or self._early or self._owed or self._stray \
                     or self._gathering or self._late_gathering or self._late_work or self._results \
-                    or self._settling_ends or self._held_cards or (self._workers and not workers_ok):
+                    or self._settling_ends or (self._workers and not workers_ok):
                 return False
         with self._ask_lock:
             apart = workers_ok and bool(self._workers)      # the workers' own steps are left out
