@@ -166,7 +166,13 @@ type OpenOutside = (url: string, why: string, kind?: string) => void;
 // what the first-open setup view is given (setup-view.js): the board folder the installer
 // runs in, the app's version, the log, what runs once the setup ended well, and how one of
 // the official install pages is opened outside the app
-type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside };
+type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside; reports?: AppReportsApi | null };
+// the app's own failure reports as the views use them (failure-report.js): the report shown
+// first, and the send
+interface AppReportsApi {
+  preview: (fields: ReportFields) => ReportProperties;
+  send: (fields: ReportFields, kind: string) => Promise<ReportSent>;
+}
 
 // what the routing is wired with (routing-wiring.js)
 interface RouteWiring {
@@ -325,3 +331,18 @@ interface AgentHostOptions {
   graceMs?: number;
   socket?: string;
 }
+
+// what the app's own failure reports are given (failure-report.js): the board folder, the
+// app's version and the Mac's, and the log; the environment, the network and the id made for
+// a report with no install id are the tests' to replace. What a send came to: sent, or not
+// with the reason, and the report either way
+interface AppReportsOptions {
+  folder: string;
+  version: string;
+  macos: string;
+  log: Logger;
+  env?: Record<string, string | undefined>;
+  fetcher?: typeof fetch;
+  newId?: () => string;
+}
+type ReportSent = { ok: true; report: ReportProperties } | { ok: false; error: string; report: ReportProperties };

@@ -30,7 +30,8 @@ of the board on a free port in a /tmp folder, never 8877.
   clean     no API key and no CLAUDE_CODE_* variable reaches the agent; the
             entry's own variables do
   close     the agent's whole process group is gone after close()
-  ends      a program that ends says why, with a tail of its error output
+  ends      a program that ends says why, with a tail of its error output, also
+            when its output or input closes before it is reaped
   card      on the scratch board the answer lands on the card, credited to
             the agent's name, the lane's claim is released, and words that
             come meanwhile are handed over before anything is posted
@@ -695,6 +696,32 @@ class Client(FakeAgent):
         self.clients.append(client)
         client.start()
         with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\): boom: no login"):
+            client.initialize()
+
+    def test_an_end_told_before_the_program_is_reaped_still_says_its_exit_and_last_words(self):
+        # the order forced: the output closes first, the last words and the exit come half a second later
+        script = self.dir / "slow-end.py"
+        script.write_text("import os, sys, time\nos.close(1)\ntime.sleep(0.5)\nsys.stderr.write('boom: late')\n"
+                          "sys.stderr.flush()\ntime.sleep(0.2)\nos._exit(3)\n")
+        argv, extra = agents.launch("d", {"d": {"program": sys.executable, "args": [str(script)]}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\): boom: late"):
+            client.initialize()
+
+    def test_a_broken_input_says_the_exit_of_a_program_that_has_not_been_reaped_yet(self):
+        # the order forced: the input is closed and known to be before the send, and the exit comes later
+        marker = self.dir / "input-closed"
+        script = self.dir / "slow-exit.py"
+        script.write_text("import os, sys, time\nos.close(0)\nopen(sys.argv[1], 'w').close()\ntime.sleep(0.5)\n"
+                          "os._exit(3)\n")
+        argv, extra = agents.launch("d", {"d": {"program": sys.executable, "args": [str(script), str(marker)]}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        self.assertTrue(until(marker.exists, 10), "the program did not close its input")
+        with self.assertRaisesRegex(acp.AcpClosed, r"ended \(exit 3\)"):
             client.initialize()
 
 

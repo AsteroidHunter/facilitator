@@ -101,6 +101,15 @@
   // The record button's name, for a screen reader; it is never shown.
   const RECORD_LABEL = "Stop listening";
 
+  // The two lines that go with "Report to developer" (the board's pages,
+  // reportNote in card-logic.js): the provider could not transcribe, and a
+  // listening that ended for a reason the person cannot act on. A note with one
+  // of them names its kind as the third argument, which the page reports
+  const REPORTED = new Set([LINES.failed, LINES.dropped]);
+  function reported(said, kind) {
+    return said && REPORTED.has(said) ? kind || "dropped" : "";
+  }
+
   // The line for a kind. quiet (a microphone that failed for any reason but a
   // refusal) shows nothing; a kind with no line of its own (ended, for a
   // session the board no longer has, or one the board may add later) is a
@@ -429,7 +438,7 @@
       }
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
-      if (said) o.note(r.target, said);
+      if (said) o.note(r.target, said, reported(said, kind));
     }
 
     function start(to) {
@@ -769,7 +778,7 @@
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
       },
-      note: (to, text) => page.note(to, text),
+      note: (to, text, report) => page.note(to, text, report),
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,

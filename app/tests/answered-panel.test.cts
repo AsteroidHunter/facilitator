@@ -2633,7 +2633,7 @@ test("the arrow sends the held message again under its own id, and lands it once
   assert.equal(el.sendsOut, 0);
 });
 
-test("the arrow on a refused message does nothing and shows no reason", async () => {
+test("a refused message is never sent again, and its mark holds Report to developer in the arrow's place", async () => {
   const { context } = sandbox();
   const el = fullCard("c1");
   const item = context.sentLaunch(el, "Invented refused.", "/send?box=c1");
@@ -2642,10 +2642,24 @@ test("the arrow on a refused message does nothing and shows no reason", async ()
   context.fetch = async () => { asked++; return reply(200, {}); };
   await context.sentRetry(el, item);
   assert.equal(asked, 0, "the arrow sent a refused message again");
-  assert.equal(item.badge, "fail");
+  assert.equal(item.badge, "refused");
   assert.equal(el.sentHeld!.length, 1);
-  assert.ok(el.sent!.querySelector(".answmark"));
-  assert.equal(textsOf(el.sent!.querySelector(".answmark")!).length, 0);
+  const mark = el.sent!.querySelector(".answmark")!;
+  assert.ok(mark);
+  assert.equal(textsOf(mark).length, 0);
+  assert.deepEqual([...mark.querySelectorAll("button")].map(b => b.dataset.act), ["cross", "report"]);
+  assert.equal(mark.querySelector(".answreport")!.getAttribute("aria-label"), "Report to developer");
+});
+
+test("a refused try keeps the board's reason for the report, and the report never holds the words", async () => {
+  const { context } = sandbox();
+  const item: { text: string; op: string; route: string; why?: string } = { text: "Invented private words.", op: "op-y", route: "/send?box=c1" };
+  context.fetch = async () => reply(400, { error: "message too long" });
+  assert.equal(await context.sentTry(item), "refused");
+  assert.equal(item.why, "message too long");
+  const fields = context.sentRefusedReport(item.why);
+  assert.equal(fields.error, "message too long");
+  assert.ok(!JSON.stringify(fields).includes("Invented private words."));
 });
 
 test("a try is told landed, refused or failed by what the board answers", async () => {
@@ -4345,6 +4359,68 @@ test("the sheet draws the robot before an agent's message's first word, at the d
   assert.match(body, /%3Crect x='4\.5' y='7' width='15' height='12\.5' rx='3\.2'\/%3E/);
   // the mark is the message's alone: no rule marks a bubble or its word
   assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.agent|\.agent[^{,]*::after/);
+});
+
+// "Report to developer" (card-logic.js): what the sheet shows, what the board is asked, and
+// the button where a reply or a note says a failure
+test("a report reads as its properties under their labels, in the board's order", () => {
+  const { context } = sandbox();
+  const shown = context.reportShown({ step: "setup: 2. Python", reason: "uv could not install Python.", error: "timed out",
+                                      lines: "one\ntwo", facilitator_version: "v0.4.98", macos_version: "26.5" });
+  assert.equal(shown, "Where it failed: setup: 2. Python\nWhat you saw: uv could not install Python.\nError: timed out\n" +
+                      "Last lines:\none\ntwo\nFacilitator version: v0.4.98\nmacOS version: 26.5");
+});
+
+test("a report asks the board alone, with the four fields and nothing else, and says why it did not go", async () => {
+  const { context } = sandbox();
+  const seen: unknown[][] = [];
+  context.fetch = async (url: string, init: RequestInit) => { seen.push([url, init.method, JSON.parse(String(init.body))]); return reply(200, { report: { step: "s" } }); };
+  const asked = await context.reportAsk({ step: "speech to text: failed", reason: "r", error: "e", extra: "x" }, true);
+  assert.deepEqual({ ...asked }, { ok: true, report: { step: "s" } });
+  assert.deepEqual(seen, [["/report?preview=1", "POST", { step: "speech to text: failed", reason: "r", error: "e" }]]);
+  context.fetch = async () => reply(502, { error: "the report service could not be reached (URLError)", report: { step: "s" } });
+  const failed = await context.reportAsk({ step: "s" }, false);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, "the report service could not be reached (URLError)");
+  context.fetch = async () => { throw new Error("offline"); };
+  assert.deepEqual({ ...(await context.reportAsk({ step: "s" }, false)) }, { ok: false, error: "the board could not be reached" });
+});
+
+test("a reply that says a failure carries the button under its words, and every other reply none", () => {
+  const { context } = sandbox();
+  const el = { reply: element("div") };
+  context.replyDraw(el, { id: "c1", replyReport: { step: "agent start: sign-in", error: "not signed in" } }, "Claude Code is not signed in.");
+  const button = el.reply.querySelector(".rptrow .rptbtn")!;
+  assert.ok(button, "no button under the reply");
+  assert.equal(button.textContent, "Report to developer");
+  assert.equal(el.reply.dataset.report, JSON.stringify({ step: "agent start: sign-in", error: "not signed in" }));
+  context.replyDraw(el, { id: "c1" }, "An ordinary reply.");
+  assert.equal(el.reply.querySelector(".rptbtn"), null);
+  assert.equal(el.reply.dataset.report, "");
+});
+
+test("a note that says a failure keeps its words for its timer and carries the button only with a report", () => {
+  const { context } = sandbox();
+  const note = element("div");
+  context.reportNote(note, "Cartesia couldn't transcribe that. Hold again.", { step: "speech to text: failed" });
+  assert.equal(note.dataset.said, "Cartesia couldn't transcribe that. Hold again.");
+  assert.ok(note.querySelector(".rptbtn.rptnote"));
+  context.reportNote(note, "Listening stops after 5 minutes.", null);
+  assert.equal(note.querySelector(".rptbtn"), null);
+  context.reportNote(note, "", null);
+  assert.equal(note.dataset.said, undefined);
+});
+
+test("the pop-ups for stopped agents show oldest first, one at a time, each once", () => {
+  const { context } = sandbox();
+  const opened: string[] = [];
+  context.openReport = (_fields: unknown, opts: { notice: string }) => { opened.push(opts.notice); return null; };
+  const list = [{ id: 1, text: "Invented older notice.", report: { step: "a" } }, { id: 2, text: "Invented newer notice.", report: { step: "b" } }];
+  context.crashNotices(list);
+  assert.deepEqual(opened, ["Invented older notice."]);
+  context.crashNotices(list);
+  context.crashNotices(list);
+  assert.deepEqual(opened, ["Invented older notice.", "Invented newer notice."]);
 });
 
 // ---- the messages the reader sent with dictated words in them -------------------------

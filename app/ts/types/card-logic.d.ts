@@ -119,6 +119,8 @@ interface SentItem {
   // card-logic.js's, for a send held under the fail mark (sentFailed, sentCross): the
   // board refused it, the board has been asked about it since, and an ask is on its way
   refused?: boolean;
+  // the board's reason for refusing it (sentTry), which "Report to developer" sends
+  why?: string;
   checked?: boolean;
   asking?: boolean;
   // who sent it, where it was not the reader (sentFrom, pendingBy)
@@ -1166,4 +1168,34 @@ interface CardTrail {
 interface HandMadeView {
   shown: () => string[];
   more: (id: string) => boolean;
+}
+
+// "Report to developer" (card-logic.js): what failed, as a place hands it in (step, where;
+// reason, what the person saw; error, the raw error; lines, the last lines of the step's
+// output); what the board answered a report, its properties as they go and, on a send,
+// whether it went; the sheet that shows it, one at a time; and an agent that stopped
+// unexpectedly, as a reading carries it (crashes, _crash_reading in server.py)
+interface ReportFieldsIn {
+  step: string;
+  reason?: string;
+  error?: string;
+  lines?: string | string[];
+}
+interface ReportAnswer {
+  ok: boolean;
+  report?: Record<string, string> | null;
+  error?: string;
+}
+interface ReportSheet {
+  close: () => void;
+  id: string;
+  root: HTMLElement;
+}
+interface CrashNotice {
+  id: number;
+  box: string;
+  owner: string;
+  restartable: boolean;
+  text: string;
+  report: ReportFieldsIn;
 }

@@ -142,6 +142,14 @@ WORKER_ENDED = ("The operator restarted, so any worker you started for card %s w
                 "Nothing you write in answer to this message is posted for you, so post what the person needs "
                 "on that card yourself, with the two calls the runbook gives for a reply.")
 
+# what the agent is told with a card handed straight back to it after its program stopped while it
+# worked on it (lanes.py, a crash), and the subagents that stopped with it, by name
+CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
+              "already did, such as files, branches and posts, before redoing anything, then carry on.")
+CRASH_LOST = ("These subagents were running when it stopped, and stopped with it. Start again any the card "
+              "still needs:\n%s")
+CRASH_LOST_ITEM = "- %s"
+
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
 
@@ -431,6 +439,18 @@ def again_text(claim):
     ended: the card as prompt_text gives it, with any words typed in its widget,
     and a last line saying so."""
     return prompt_text(claim) + "\n\n" + AGAIN_NOTE
+
+
+def crash_text(claim, reason, subagents=()):
+    """The prompt for a card handed straight back after the agent's program
+    stopped while it worked on it: the card as prompt_text gives it, then
+    CRASH_NOTE with why it stopped, and the subagents that stopped with it,
+    each on a line of its own, when there were any."""
+    text = prompt_text(claim) + "\n\n" + CRASH_NOTE % reason
+    lost = [str(name) for name in subagents or () if str(name).strip()]
+    if lost:
+        text += "\n\n" + CRASH_LOST % "\n".join(CRASH_LOST_ITEM % name for name in lost)
+    return text
 
 
 def worker_ended_text(card):
@@ -728,21 +748,24 @@ def holding(board, lane):
     return held if isinstance(held, str) else None
 
 
-def let_go(board, lane, card, text, claim=None):
+def let_go(board, lane, card, text, claim=None, report=None):
     """Post text on the card when the lane still holds it, which lets the claim
     go. claim, when given, is the claim's receipt (ack): the post then names it,
     and the board takes it only while the lane holds the card under that same
     claim, so text sent again after its answer was lost never lands twice, nor
-    on a newer claim made by words that came since. True when it was posted,
+    on a newer claim made by words that came since. report, when given, is
+    (where it failed, the raw error) of a failure the reply says (an agent
+    that could not start): the board then shows "Report to developer" under
+    the reply. True when it was posted,
     False when the lane holds no claim on the card, or not that one (it was
     answered, or taken back). Raises Refused when the board turns the text
     down, and BoardError when it cannot be reached."""
     if not claim:
         if holding(board, lane) != card:
             return False
-        _line(board, card, text)
+        _refused_unless_ok(*_post(board, card, text, report=report))
         return True
-    status, posted = _post(board, card, text, claim)
+    status, posted = _post(board, card, text, claim, report)
     if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
         return False
     _refused_unless_ok(status, posted)
@@ -930,8 +953,13 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
         turn = ask(text)
 
 
-def _post(board, card, reply, claim=None):
+REPORT_ERROR_MOST = 1500  # characters of a failure's raw error a reply's report carries
+
+
+def _post(board, card, reply, claim=None, report=None):
     query = {"box": card, "claim": claim} if claim else {"box": card}
+    if report is not None:
+        query["report"], query["error"] = str(report[0]), _cut(report[1], REPORT_ERROR_MOST)
     return board.call("POST", "/reply", query, body=reply.encode("utf-8"))
 
 

@@ -153,11 +153,12 @@ PAIR_TARGET = "/remote/pair"
 # board seals: its poll, and the listen, confirm, check and reply it makes for an agent,
 # the release of a claim whose turn left nothing to post, its word that the agent is
 # writing on the card it holds, the read of the board's state it makes to hand a card
-# whose turn was lost anew, and the lane's count of what waits, read with the state
-# while a request waits for an answer
+# whose turn was lost anew, the lane's count of what waits, read with the state
+# while a request waits for an answer, and its word that its agent stopped
+# unexpectedly on a card (/crash), which the pages show as a pop-up
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
                            ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
-                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread")})
+                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from owner=, from the card box= names, or the key's own lane
@@ -182,7 +183,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # a card deleted for good included). The server's operator lets a claim go
 # with nothing posted (/release, by the card), as this Mac's does, says that
 # the agent is writing on the card it holds (/agent-typing, by the card), as
-# this Mac's does too, and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
+# this Mac's does too, says its agent stopped unexpectedly on one of its lane's cards
+# (/crash, by the card), as this Mac's does,
+# and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
     ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
@@ -195,7 +198,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
-    ("POST", "/agent-typing"): "box",
+    ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
     ("GET", "/schedules/all"): "owner", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }

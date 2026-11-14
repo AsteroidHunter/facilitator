@@ -829,6 +829,20 @@ Endpoints:
                                otherwise) and to a signed-in phone, body capped
                                at 40960 bytes; the log line holds the outcome
                                and a character count, never a word of it
+  POST /report[?preview=1]  -> body = {"step", "reason", "error", "lines"}:
+                               "Report to developer" where something failed
+                               on the Mac board or the phone. Sends one
+                               "something failed" event to PostHog now
+                               (usage_counts.Sender.send_report), in the shape
+                               failure-report.json defines, with the version
+                               and the macOS version added; preview=1 sends
+                               nothing and answers {report}, the properties
+                               exactly as they would go. Answers {ok, report};
+                               400 for a body that is not those texts (step
+                               needed); 502 {error, report} when PostHog could
+                               not take it (nothing is kept or tried another
+                               way). Asked as POST /feedback is, body capped at
+                               65536 bytes; the log line holds the outcome only
   GET  /speech              -> {provider, providers: [{value, title, key,
                                refused}]}: the speech to text providers
                                Settings lists (speech_to_text.PROVIDERS), the
@@ -1527,6 +1541,21 @@ Endpoints:
                                Nothing is saved. 409
                                (held false) when the lane holds no claim on the
                                card, or not that one. Agents only. {"ok": true}
+  POST /crash?box=ID        -> body = {"restartable", "why", "agent", "error",
+                               "lines"}: the lane's operator confirmed its
+                               agent's program stopped on its own while it
+                               worked on the card (it exited, or its pipe
+                               closed). The readings carry the notice
+                               (crashes) for CRASH_SHOWN, which the Mac board
+                               and the phone show as a pop-up with OK and
+                               "Report to developer": Facilitator is
+                               restarting the agent, or why it could not be
+                               restarted and the one step that fixes it
+                               (CRASH_WHY). Kept in memory, nothing saved.
+                               Agents only. {"ok": true, "id": N}
+  POST /crash/seen?id=N     -> OK on a crash's pop-up, on the Mac board or the
+                               phone: no page shows it again. Asked as POST
+                               /feedback is. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -1565,8 +1594,9 @@ said yes to feedback mail (POST /profile); usage-phone.json beside it holds the
 five-minute stretches the phone app was opened in, and usage-baseline.json
 says the baseline has gone. With the switch off nothing
 is sent at all, except a message the person writes in the feedback box and
-sends (POST /feedback), which is their own choice and the only one with words
-in it.
+sends (POST /feedback) and a failure report the person sends with "Report to
+developer" (POST /report), each their own choice and the only ones with words
+in them; a report is shown whole before it goes.
 
 At start and once a day, unless the updatecheck setting is "0", another thread
 reads the version label in index.html on GitHub's main, with no token and
@@ -3195,7 +3225,7 @@ LANE_ROUTES = {
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
-    "/work-done": "box",
+    "/work-done": "box", "/crash": "box",
 }
 
 
@@ -5374,6 +5404,18 @@ def _refs_out(record: dict | None, field: str = "refs", owner: str | None = None
     return _refs_live(_refs_of(record, field), owner)
 
 
+REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
+REPLY_REPORT_ERROR = 2000    # and of its raw error
+
+
+def _reply_report_reading(b: dict) -> dict:
+    """{replyReport: {step, error}} for a card whose reply says a failure, the
+    pages' "Report to developer" under it; nothing for every other card, so a
+    card reads as it always did."""
+    report = b.get("reply_report")
+    return {"replyReport": dict(report)} if isinstance(report, dict) else {}
+
+
 def _card_refs_reading(b: dict) -> dict:
     """The refs of a card as a reading carries them, only where there are any, so
     a card that names no other reads exactly as it always did: pendingRefs, one
@@ -6899,6 +6941,7 @@ def _phone_box(b: dict) -> dict:
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
+        **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -6955,6 +6998,8 @@ def _live_section() -> dict:
         "remote": _remote_reading(),
         # and the card each lane's agent is writing words on, which moves without it too
         "agentTyping": _agent_typing_reading(),
+        # and the agents that stopped unexpectedly, whose pop-ups are still to show
+        "crashes": _crash_reading(),
     }
 
 
@@ -7202,6 +7247,7 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
+                **_reply_report_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
                 # been moved; the bar reads the lane's standing branch then
@@ -7278,6 +7324,9 @@ def _ui_state() -> dict:
         # pages draw a turning symbol and a word under the person's last message
         # there
         "agentTyping": _agent_typing_reading(),
+        # the agents that stopped unexpectedly while working on a card, whose
+        # pop-ups are still to show (_crash_reading)
+        "crashes": _crash_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7607,6 +7656,7 @@ def _quiet_fields() -> dict:
         "agents": _agents_reading(),
         "remote": _remote_reading(),
         "agentTyping": _agent_typing_reading(),
+        "crashes": _crash_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "onboarding": _profile_needed(),
@@ -12940,6 +12990,15 @@ def _post_reply(q: Query, text: str):
             box["reply_refs"] = refs
         else:
             box.pop("reply_refs", None)
+        # a reply that says a failure (the operator's, for an agent that could not
+        # start) names where it failed and the raw error: the pages show "Report to
+        # developer" under it, which sends those with the reply's words (POST
+        # /report). The next reply replaces it, as with the refs above
+        report = q.one("report").strip()[:REPLY_REPORT_STEP] if q.agent else ""
+        if report:
+            box["reply_report"] = {"step": report, "error": q.one("error")[:REPLY_REPORT_ERROR]}
+        else:
+            box.pop("reply_report", None)
         box["replies"] += 1
         # and the count the history arrows walk, which the aggregate above
         # cannot be: it counts progress notes too. The card is showing this
@@ -13070,6 +13129,129 @@ def _post_release(q: Query, text: str):
         _move_after(box)   # the turn ended with no answer: a move it asked for is made
         _save()
         return 200, {"ok": True}
+
+
+# ---- an agent that stopped unexpectedly ------------------------------------------------
+# The lane's operator tells the board the moment it has confirmed that its agent's
+# program stopped on its own while working on a card (its program exited, or its
+# connection closed; a slow turn or a long silence never counts): POST /crash, by the
+# card. The board keeps each agent's newest notice for CRASH_SHOWN (a later one for the
+# same agent replaces the earlier, which it makes untrue), and the Mac board and the
+# phone each show the oldest one they have not shown as a pop-up with OK and "Report
+# to developer" (crashes on every reading). OK on either takes it off both (POST
+# /crash/seen). Kept in memory only: a board restart drops them, and with it what
+# it was about. The words are the board's: restartable says Facilitator is
+# restarting the agent; otherwise the reason the operator names (why) and the one
+# step that fixes it, by the agent (CRASH_WHY). The log line names the card and the
+# kind, never a word of the notice.
+CRASH_SHOWN = 900            # seconds a notice waits to be shown
+CRASH_KEPT = 20              # notices kept at most, the newest
+CRASH_BODY_MAX = 16384
+_crashes: list = []          # newest last: {id, at, box, owner, restartable, text, report}
+_crash_count = 0
+# the approved words of the two pop-ups
+CRASH_RESTARTING = ("Your agent for {project} stopped unexpectedly while working on \"{title}\". Facilitator is "
+                    "restarting it, and it will pick up where it left off. You don't need to do anything.")
+CRASH_STOPPED = "Your agent for {project} stopped and couldn't be restarted: {why}. {fix}"
+CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex"}
+# why an agent could not be restarted, and the one step that fixes it, by the operator's
+# kind and the agent. "sign-in" for Claude Code is the approved example
+CRASH_WHY = {
+    ("sign-in", "claude"): ("Claude Code isn't signed in", "Sign in to Claude Code, and Facilitator will start it again."),
+    ("sign-in", "codex"): ("Codex isn't signed in with ChatGPT",
+                           "Sign in to Codex with ChatGPT, and Facilitator will start it again."),
+    ("program", ""): ("{agent}'s program won't start",
+                      "Send a new message on the card, and Facilitator will try to start it again."),
+    ("download", ""): ("Facilitator couldn't download {agent}",
+                       "Check your internet connection, then send a new message on the card."),
+    ("limit", "claude"): ("your Claude plan's usage limit is reached",
+                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
+    ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
+                         "Send a new message on the card once the limit resets, and Facilitator will start it again."),
+    ("again", ""): ("it stopped a second time while working on \"{title}\"",
+                    "Send a new message on the card, and Facilitator will start it again."),
+    ("other", ""): ("{agent} couldn't be started again",
+                    "Send a new message on the card, and Facilitator will try to start it again."),
+}
+
+
+def _lane_name(ow: str) -> str:
+    """The project's name as the board shows it on the project's pill (labelOf in
+    the pages): the last name of its folder, or the lane's own when it has none.
+    Callers hold _lock."""
+    parts = [part for part in (_lane_pwds().get(ow) or "").split("/") if part]
+    return parts[-1] if parts else ow
+
+
+def _crash_words(restartable: bool, why: str, agent: str, project: str, title: str) -> str:
+    """The pop-up's words for a crash: the approved two, filled in."""
+    if restartable:
+        return CRASH_RESTARTING.format(project=project, title=title)
+    found = CRASH_WHY.get((why, agent)) or CRASH_WHY.get((why, "")) or CRASH_WHY[("other", "")]
+    name = CRASH_AGENTS.get(agent, "the agent")
+    reason, fix = (part.format(agent=name, title=title) for part in found)
+    return CRASH_STOPPED.format(project=project, why=reason, fix=fix)
+
+
+def _post_crash(q: Query, text: str):
+    """{"restartable": bool, "why": kind, "agent": "claude"|"codex", "error":
+    the raw reason, "lines": the program's last lines}, by the card the agent
+    was working on, from the lane's operator alone. Answers {ok, id}."""
+    global _crash_count
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    try:
+        rec = json.loads(text) if text else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or not isinstance(rec.get("restartable"), bool) \
+            or any(not isinstance(rec.get(k, ""), str) for k in ("why", "agent", "error")) \
+            or not isinstance(rec.get("lines", ""), (str, list)):
+        return 400, {"error": "bad request"}
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        ow = box.get("owner", "facilitator")
+        title = (box.get("title") or "").strip() or "…"
+        words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
+        _crash_count += 1
+        _crashes[:] = [c for c in _crashes if c["owner"] != ow]    # a later notice for the same agent replaces the earlier
+        step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
+        _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "owner": ow,
+                         "restartable": rec["restartable"], "text": words,
+                         "report": {"step": f"{step}: {rec.get('agent') or 'agent'}", "reason": words,
+                                    "error": rec.get("error", "")[:2000], "lines": rec.get("lines", "")}})
+        del _crashes[:-CRASH_KEPT]
+        _ring_quiet()
+        crash_id = _crash_count
+    _info("crash", bid, restartable=rec["restartable"], why=(rec.get("why") or "")[:20])
+    return 200, {"ok": True, "id": crash_id}
+
+
+def _post_crash_seen(q: Query, text: str):
+    """A page's OK on a crash's pop-up: it is shown on no page again."""
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    try:
+        crash = int(q.one("id"))
+    except ValueError:
+        return 400, {"error": "bad id"}
+    with _lock:
+        _crashes[:] = [c for c in _crashes if c["id"] != crash]
+        _ring_quiet()
+    return 200, {"ok": True}
+
+
+def _crash_reading() -> list:
+    """The crash notices still to show, oldest first: id, the card, the project,
+    whether the agent is being restarted, the pop-up's words and the report
+    "Report to developer" sends. Callers hold _lock."""
+    now = time.time()
+    _crashes[:] = [c for c in _crashes if now - c["at"] < CRASH_SHOWN]
+    return [{"id": c["id"], "box": c["box"], "owner": c["owner"], "restartable": c["restartable"],
+             "text": c["text"], "report": dict(c["report"])} for c in _crashes]
 
 
 def _post_agent_typing(q: Query, text: str):
@@ -15313,6 +15495,57 @@ def _post_feedback(q: Query, text: str):
     return 502, {"error": "did not send"}
 
 
+# ---- "Report to developer" -----------------------------------------------------------
+# Where something fails on the board's pages (the Mac board and the phone), a
+# "Report to developer" button sends one "something failed" event to PostHog,
+# through the usage sender (send_report in usage_counts.py), in the one shape
+# failure-report.json defines. The page sends the fields it saw: where it failed
+# (step), the reason it showed, the raw error and the last lines of the step's
+# output; the board adds the version and the macOS version. preview=1 answers the
+# properties exactly as they would go, sending nothing, which the page shows
+# with its seconds to cancel; without it the report goes. This is the one route
+# a report takes while the board runs: a send that does not get through says
+# why, and nothing is kept or tried another way. The app's own reports, before
+# the board exists, go from the app (desktop/electron/ts/failure-report.ts) and
+# never through here. The log line holds the outcome, never a word of it.
+REPORT_BODY_MAX = 65536     # bytes: the four texts at their most, up to 4 bytes each, and the JSON round them
+REPORT_FIELDS = ("step", "reason", "error", "lines")
+
+
+def _post_report(q: Query, text: str):
+    """{"step", "reason", "error", "lines"}, each text (lines may be a list of
+    them), from a page on this Mac that names its own origin or the signed-in
+    phone. preview=1 answers {report: the properties}; else the event goes
+    and the answer is {ok, report}, or 502 {error, report} with the reason it
+    did not get through."""
+    if _usage_sender is None:
+        return 404, {"error": "not found"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    try:
+        rec = json.loads(text) if text else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or not set(rec) <= set(REPORT_FIELDS) or not isinstance(rec.get("step"), str) \
+            or not rec["step"].strip() or any(not isinstance(rec.get(k, ""), (str, list)) for k in REPORT_FIELDS):
+        return 400, {"error": "bad request"}
+    report = _usage_sender.report_preview(rec)
+    if report is None:
+        _error("report", outcome="unshaped")
+        return 500, {"error": "the report's shape could not be read"}
+    if q.one("preview") == "1":
+        return 200, {"report": report}
+    outcome, why = _usage_sender.send_report(rec)
+    _info("report", outcome=outcome)
+    if outcome == "sent":
+        return 200, {"ok": True, "report": report}
+    if outcome == "unshaped":
+        return 500, {"error": "the report's shape could not be read"}
+    if outcome == "refused":
+        return 502, {"error": f"the report service turned it down (status {why})", "report": report}
+    return 502, {"error": f"the report service could not be reached ({why})", "report": report}
+
+
 # ---- the profile -------------------------------------------------------------------
 # Who uses this board, in their own words: the name, the email with its yes to
 # feedback mail, what they will mostly use Facilitator for and the time zone
@@ -17312,6 +17545,9 @@ ROUTES = [
     Route("/spotify/session", _endpoint(_post_spotify_session, "text"), methods=["POST"]),
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
+    Route("/report", _endpoint(_post_report, "text", REPORT_BODY_MAX), methods=["POST"]),
+    Route("/crash", _endpoint(_post_crash, "text", CRASH_BODY_MAX), methods=["POST"]),
+    Route("/crash/seen", _endpoint(_post_crash_seen), methods=["POST"]),
     # speech to text: the key, kept in settings.json and never answered, and
     # the listening sessions, on the board's loop where their provider
     # connections live

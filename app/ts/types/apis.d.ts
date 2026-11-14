@@ -648,7 +648,7 @@ interface DictationSessionOptions {
   mic(): Promise<DictationMic>;
   permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
-  note(target: DictationTarget, text: string): void;
+  note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
@@ -729,7 +729,8 @@ interface DictationPage {
   holdBox?(target: DictationTarget, on: boolean): void;
   recordButton?(target: DictationTarget): Element | null;
   shown(target: DictationTarget): string | null;
-  note(target: DictationTarget, text: string): void;
+  // report, when given, is the problem's kind of a line "Report to developer" goes with
+  note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
 }

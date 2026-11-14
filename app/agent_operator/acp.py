@@ -80,6 +80,12 @@ background command, or a subagent. The agent then reports a tool call ending
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
 
+The client keeps the subagents running now, by name (subagents_open): the
+Claude agent's Agent or Task calls from their start to their end, and the
+threads a Codex call hands work to until an update says that thread ended,
+which the operator names to the conversation it picks up again after its
+program stopped (lanes.py).
+
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
 tool calls seen starting whose end has not come (open_calls, a subagent's and a
@@ -182,8 +188,17 @@ HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host
 HOST_START_SECONDS = 30     # how long the host may take to answer a start
 HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
 HOST_CHALLENGE = re.compile(r"[0-9a-f]{32}")     # the shape of the host's challenge
+EXIT_SECONDS = 5            # how long the program's exit status is waited for once its output has closed, or its
+                            # input has broken: the pipe closes a moment before the system lets the program be reaped
+STDERR_SECONDS = 1          # and how long its last error words are waited for after it has exited
 HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
                             # grace of 4 seconds after SIGTERM, then sends SIGKILL)
+
+
+# the Claude agent's tools that start a subagent (its native subagents' Agent, Task in older
+# versions), and the activities of a Codex subagent's thread that end it
+SUBAGENT_TOOLS = ("Agent", "Task")
+SUBAGENT_ENDS = ("completed", "failed", "errored", "interrupted", "cancelled", "shutdown")
 
 
 class AcpError(Exception):
@@ -924,6 +939,7 @@ class Client:
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
         self._stderr = ""
+        self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
         self._asking = {}                   # the permission requests open now, by id, oldest first
         self._untold = []                   # requests not handed to on_permission yet, oldest first
@@ -936,6 +952,7 @@ class Client:
         self._seen_at = clock()             # when the last session/update came
         self._baseline = None               # the pids below the program when it was ready
         self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
+        self._subagents = {}                # a subagent running now -> its name (subagents_open), the newest CALLS_KEPT
 
     # -- the program
     def start(self):
@@ -964,11 +981,20 @@ class Client:
         with self._lock:
             return self._stderr[-STDERR_SHOWN:].strip()
 
-    def _ended_words(self):
+    def _ended_words(self, wait=0):
+        """Why the program ended. wait is how many seconds to wait for its exit
+        status when it is not known yet (a broken input is seen before the
+        program is reaped; the reader has waited already when it ended)."""
         if self.host_gone:
             return "the Facilitator app closed, which ended the agent's program"
+        proc = self._proc
+        code = proc.poll() if proc else None
+        if code is None and wait and proc:
+            try:
+                code = proc.wait(wait)
+            except subprocess.TimeoutExpired:
+                pass
         tail = self.stderr_tail()
-        code = self._proc.poll() if self._proc else None
         words = "the agent's program ended" + (" (exit %s)" % code if code is not None else "")
         return words + (": " + tail if tail else "")
 
@@ -979,6 +1005,8 @@ class Client:
                     self._stderr = (self._stderr + line.decode("utf-8", "replace"))[-STDERR_KEPT:]
         except (OSError, ValueError):
             pass
+        finally:
+            self._stderr_done.set()
 
     def _read(self):
         proc = self._proc
@@ -995,14 +1023,17 @@ class Client:
                         pass    # one message the client could not follow does not end the reading
         except (OSError, ValueError):
             pass
-        # the program has closed its output: whatever waits is told, once
-        proc.poll()
+        # the program has closed its output: whatever waits is told, once, and says why. Its exit
+        # status and its last words on standard error can come a moment after its output closes,
+        # so they are waited for first
+        try:
+            proc.wait(HOST_END_SECONDS if self.host is not None else EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
         if self.host is not None:
-            try:
-                proc.wait(HOST_END_SECONDS)
-            except subprocess.TimeoutExpired:
-                pass
             self.host_gone = bool(proc.gone)
+        if proc.poll() is not None:
+            self._stderr_done.wait(STDERR_SECONDS)
         with self._lock:
             self._ended = True
             waiting, self._pending = list(self._pending.values()), {}
@@ -1131,14 +1162,16 @@ class Client:
 
     def _seen(self, update):
         """An update of the session: the quiet's clock starts again, a tool
-        call is open from its start to its end (completed or failed), and a
-        command's times are kept (see the top of this file)."""
+        call is open from its start to its end (completed or failed), a
+        command's times are kept (see the top of this file), and the subagents
+        running are kept with their names (_subagent)."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
             if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
                     or not ident or ident.startswith(REVIEW):
                 return
+            self._subagent(ident, update)
             status = update.get("status")
             if status in ENDED:
                 self._open.pop(ident, None)
@@ -1151,6 +1184,40 @@ class Client:
                 _trim(self._commands, COMMANDS_KEPT)
             if command is not None and status in ENDED and command[1] is None:
                 command[1] = time.time()
+
+    def _subagent(self, ident, update):
+        """Keeps the subagents running now, by what the operator already reads
+        of each tool call: the Claude agent's Agent (or Task) call is a subagent
+        from its start to its end, named by its description (its title); a
+        Codex call naming the threads it hands work to (receiverThreadIds) starts
+        a subagent on each thread, named by the call's prompt, which runs until
+        an update names that thread (agentThreadId) as ended. Callers hold
+        _lock."""
+        claude = update.get("_meta", {}).get("claudeCode") if isinstance(update.get("_meta"), dict) else None
+        raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        ended = update.get("status") in ENDED
+        if isinstance(claude, dict) and claude.get("toolName") in SUBAGENT_TOOLS:
+            if ended:
+                self._subagents.pop(ident, None)
+            else:
+                named = raw.get("description") if isinstance(raw.get("description"), str) else update.get("title")
+                if ident not in self._subagents or named:
+                    self._subagents[ident] = one_line(named or "a subagent", TITLE_SHOWN)
+        for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
+            if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
+                named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
+                self._subagents["thread " + thread] = one_line(named or "a subagent", TITLE_SHOWN)
+        thread = raw.get("agentThreadId")
+        if isinstance(thread, str) and thread and ended and raw.get("activityKind") in SUBAGENT_ENDS:
+            self._subagents.pop("thread " + thread, None)
+        _trim(self._subagents)
+
+    def subagents_open(self):
+        """The names of the subagents running now, oldest first: what a program
+        that stops takes with it, which the operator names to the conversation
+        it picks up again (lanes.py, a crash)."""
+        with self._lock:
+            return list(self._subagents.values())
 
     def turns_open(self):
         """How many prompts were sent and not ended."""
@@ -1342,8 +1409,12 @@ class Client:
             try:
                 self._proc.stdin.write(line)
                 self._proc.stdin.flush()
-            except (OSError, ValueError):
-                raise AcpClosed(self._ended_words())
+                return
+            except OSError:
+                wait = EXIT_SECONDS     # a broken pipe: the program has gone, and its exit status is a moment behind
+            except ValueError:
+                wait = 0                # its input was closed by close()
+        raise AcpClosed(self._ended_words(wait))
 
     def request(self, method, params, timeout=60):
         """The result of one request, or AcpError: the agent refused, the

@@ -317,3 +317,35 @@ interface MoveFacts {
   testRun: boolean;
   inApplications: boolean;
 }
+
+// the failure report (pure/failure-report.js): its one shape, as the board's
+// app/failure-report.json defines it; the fields a place hands in, each text (lines may be
+// a list of them); the properties as they go, in the shape's order; and the whole event
+interface ReportShape {
+  event: string;
+  properties: string[];
+  most: { step: number; reason: number; error: number; lines: number };
+  line_count: number;
+  flags: Record<string, boolean>;
+}
+interface ReportFields {
+  step?: unknown;
+  reason?: unknown;
+  error?: unknown;
+  lines?: unknown;
+}
+// error is left out when it is the reason's own text, and lines when there are none
+interface ReportProperties {
+  step: string;
+  reason: string;
+  error?: string;
+  lines?: string;
+  facilitator_version: string;
+  macos_version: string;
+}
+interface ReportPayload {
+  api_key: string;
+  event: string;
+  distinct_id: string;
+  properties: Record<string, string | boolean>;
+}
