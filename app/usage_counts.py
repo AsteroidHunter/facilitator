@@ -2,8 +2,8 @@
 counts about the day before to the Facilitator project in PostHog, unless the
 board's "Share daily usage counts" setting (Settings, Improvements) is off.
 
-What is counted comes out of these two files beside state.json and the
-board's token counter, and nothing else:
+What is counted comes out of these files beside state.json and the board's
+token counter, and nothing else:
 
   transcript.jsonl   the board's own record of what happened, one row per
                      event with its time. Rows are counted by kind and never
@@ -11,11 +11,24 @@ board's token counter, and nothing else:
                      ("create"), cards closed ("done"), projects added
                      ("project") and completed agent replies ("agent"), each
                      reply split by the agent_kind the board writes on it
-                     (claude, codex or other).
-  usage-phone.json   when the phone app opened or came back, which is phone
-                     use: the start of each five-minute stretch that held
-                     one, kept by the server when it takes the phone's
-                     notifycheck report (PhoneUse), at every log level.
+                     (claude, codex or other). Each message the person sent
+                     also carries three things the board worked out itself
+                     when it saved the message, which are all that is read of
+                     it: the device it came from (DEVICES), how it was sent
+                     (METHODS) and its number of words, a whole number. The
+                     words are counted by the board once and the text is
+                     never read here. A row is read once per kind and
+                     operation id, so a row written twice by a crash counts
+                     once.
+  usage-active.json  the minutes the person was active, by device: a minute
+                     counts for the phone or the Mac when a page of that
+                     device was in front and had a touch, key or scroll in the
+                     last two minutes. The server notes them when a page
+                     reports (ActiveMinutes, POST /active in server.py), at
+                     every log level and with the switch off, and keeps the
+                     minutes of the current day only, as a day's two totals
+                     after it, with the time the file was first made
+                     (since). Nothing in it says what was done.
   tokens.py          the tokens Claude Code and Codex spent each day, read
                      from their own logs on this Mac by the counter the home
                      page's token chart uses (TokenLedger.tally), which the
@@ -36,13 +49,22 @@ board's first day, the day of the transcript's first stamped row (handed in by
 the server too), to the day counted. It is left out while there is no such
 row.
 
+On the days that start after `since` (every day from the first full day this
+code ran, so a day only partly recorded never goes as a low one) the message
+also holds MESSAGE_FIELDS (messages_phone_typed, messages_mac_small_dictation,
+messages_voice and the rest: messages by device and method), WORD_FIELDS (the
+same names with words_: their words) and MINUTE_FIELDS (active_minutes_phone
+and active_minutes_mac). The nine message fields add up to messages_sent on a
+fully recorded day, and the two minute fields to the minutes used. Every name
+comes from the fixed tuples below, never from a row's own value: a row whose
+device or method is not in them counts toward no field. Before each send every
+property is checked against DAILY_FIELDS and its kind (checked): a day that
+does not pass is not sent, and a log line says so without any value.
+
 A day is sent when it was used or when an agent spent tokens in it: one of the
-person's own actions is in the transcript that day, the phone app was opened,
+person's own actions is in the transcript that day, a minute of it was active,
 or Claude Code or Codex logged tokens that day, with the board open or not. A
-day of tokens alone carries zeros for the board's own counts. Minutes used are
-rough: every five-minute stretch of the day holding one of those actions or
-phone openings counts as five minutes, so reading on the Mac without doing
-anything is not seen.
+day of tokens alone carries zeros for the board's own counts.
 
 Once per install one more message goes, token_baseline, stamped noon UTC on
 the board's first day: how many days back before that day each tool's logs
@@ -124,9 +146,12 @@ unlink_email, send_feedback and send_report run on a request (POST /profile,
 POST /usage/email, POST /feedback and POST /report in server.py), and each sends at most one
 message; POST /profile asks link_person not to wait, so its identify goes on
 a thread of its own (identify_soon) and the save never waits on PostHog.
-phone_opened runs on POST /clientlog and switched_on on POST /settings, and
-neither sends anything. No log line ever holds an email address, any other
-answer, a feedback message, a word of a failure report, an install id or the token.
+active runs on POST /active and switched_on on POST /settings, and neither
+sends anything. begin runs once as the board starts: it makes the since time
+and takes away usage-phone.json, the file an earlier version kept of when the
+phone app opened, which nothing reads any more. No log line ever holds an
+email address, any other answer, a feedback message, a word of a failure
+report, a message's words, an install id or the token.
 
 For tests, FACILITATOR_POSTHOG_ENDPOINT points every send at a local stub. It
 is honoured only for an http address on this Mac (127.0.0.1 or localhost), so
@@ -174,10 +199,34 @@ FIRST_LOOK = 300          # seconds after the board starts before the first look
 LOOK_EVERY = 900          # seconds between looks, so a day goes out within this of midnight
 RETRY_AFTER = 3600        # seconds before trying again after a send that failed
 BACKLOG_DAYS = 7          # the most missed days sent at once; older ones are dropped
-BLOCK = 300               # seconds in one stretch of minutes used
 SLACK = 3600              # seconds of transcript read past the oldest day, for rows a little out of order
-PHONE_KEEP = (BACKLOG_DAYS + 2) * 86400   # seconds of phone openings kept: every day a look can still send
 READ_CHUNK = 65536        # bytes the transcript is read backwards in
+WORDS_MAX = 1_000_000     # the most words one message counts for, whatever its row says
+
+# where the person's messages came from and how they were sent, as the server
+# stores them on each message it saves (server.py _send_device and
+# _send_method), and the fixed lists every new field's name is built from: a
+# row's own value only picks one of these cells, it never makes a name
+DEVICES = ("phone", "mac", "mac-small", "mac-narrow")   # the phone, the Mac's board, its small card, its narrow window
+METHODS = ("typed", "dictation")
+VOICE = ("unknown", "voice")   # the voice layer: its words, from a device the board cannot know
+CELLS = tuple((device, method) for device in DEVICES for method in METHODS) + (VOICE,)
+ACTIVE_DEVICES = ("phone", "mac")   # the devices a minute can belong to
+ACTIVE_MAX_AGE = 120                # seconds old the last input of an active minute may be
+ACTIVE_FILE = "usage-active.json"
+OLD_PHONE_FILE = "usage-phone.json"   # an earlier version's phone openings, taken away at start
+
+
+def cell_name(device: str, method: str) -> str:
+    """A cell's name in a field: voice, or the device (hyphens as underscores)
+    and the method: mac_small_dictation."""
+    return "voice" if (device, method) == VOICE else f"{device.replace('-', '_')}_{method}"
+
+
+MESSAGE_FIELDS = tuple(f"messages_{cell_name(*cell)}" for cell in CELLS)
+WORD_FIELDS = tuple(f"words_{cell_name(*cell)}" for cell in CELLS)
+MINUTE_FIELDS = tuple(f"active_minutes_{device}" for device in ACTIVE_DEVICES)
+RECORDED_FIELDS = MESSAGE_FIELDS + WORD_FIELDS + MINUTE_FIELDS   # the fields only a fully recorded day carries
 
 # the transcript kinds that are the person's own doing: a message sent, a card
 # made, closed, reopened or removed, a project or a page added or taken away,
@@ -286,64 +335,162 @@ def _row(line: bytes):
     return row
 
 
-class PhoneUse:
-    """When the phone app opened or came back, for the counts alone, in one
-    file readable only by this account: {"opened": [...]}, the start of each five-minute stretch
-    (epoch seconds) that held an opening. The server notes one when it takes
-    the phone's notifycheck report, whatever the log level, so a board logging
-    errors only still counts phone use. Only the last PHONE_KEEP seconds are
-    kept, and nothing else ever: no words, no card, no path, nobody's details.
-    A file that is missing or unreadable reads as no openings."""
+class ActiveMinutes:
+    """The minutes the person was active, by device, for the counts alone, in
+    one file readable only by this account (usage-active.json):
+
+      since    when this file was first made (epoch seconds). The new fields
+               go only on days that start after it, since the day before was
+               not fully recorded
+      minutes  the current day's active minutes, {"<minute>": [device, last]}:
+               the minute is whole minutes since 1970 on the board's clock,
+               device is "phone" or "mac", and last is the time (epoch
+               seconds) of the latest input that made the minute active
+      days     every earlier day's two totals, {"2026-11-15": {"phone": 34,
+               "mac": 210}}, kept for good; no minute-by-minute timeline is
+               kept past the day it was in
+
+    A minute belongs to exactly one device: the one whose input was the latest
+    (the largest last), a tie staying with the device that already holds it,
+    so the two totals always add up to the minutes used. A report from the
+    same device only raises last. Minutes from earlier days are folded into
+    days on every read and write. Nothing else is kept, ever: no words, no
+    card, no path. A file that is missing or unreadable reads as no minutes
+    and has no since, which the next write (or begin) makes anew."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
 
-    def read(self) -> list[int]:
+    def _load(self) -> dict:
+        """The file's own record, each part kept only when it has its exact
+        shape: since a whole number, every minute a device and a whole time,
+        every day's two totals whole numbers."""
+        out = {"since": None, "minutes": {}, "days": {}}
         try:
-            opened = json.loads(self.path.read_text())["opened"]
-        except (OSError, ValueError, KeyError, TypeError):
-            return []
-        return [t for t in opened if type(t) is int] if isinstance(opened, list) else []
-
-    def note(self, now: float) -> None:
-        """Keeps the stretch now falls in, once. Raises OSError and leaves the
-        file as it was when it cannot be written."""
-        block = int(now // BLOCK) * BLOCK
-        with self.lock:
-            opened = self.read()
-            if block in opened:
-                return
-            body = {"opened": sorted(t for t in {*opened, block} if t >= now - PHONE_KEEP)}
-            tmp = self.path.with_name(self.path.name + ".tmp")
+            body = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return out
+        if not isinstance(body, dict):
+            return out
+        since = body.get("since")
+        if type(since) is int and since > 0:
+            out["since"] = since
+        minutes = body.get("minutes")
+        for key, held in (minutes.items() if isinstance(minutes, dict) else ()):
+            if (isinstance(key, str) and key.isdigit() and len(key) <= 9 and isinstance(held, list) and len(held) == 2
+                    and held[0] in ACTIVE_DEVICES and type(held[1]) is int):
+                out["minutes"][int(key)] = (held[0], held[1])
+        days = body.get("days")
+        for key, held in (days.items() if isinstance(days, dict) else ()):
             try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w") as f:
-                    f.write(json.dumps(body) + "\n")
-                os.replace(tmp, self.path)
+                day = dt.date.fromisoformat(key).isoformat()
+            except (TypeError, ValueError):
+                continue
+            if isinstance(held, dict) and all(type(held.get(d)) is int and held[d] >= 0 for d in ACTIVE_DEVICES):
+                out["days"][day] = {d: held[d] for d in ACTIVE_DEVICES}
+        return out
+
+    @staticmethod
+    def _fold(state: dict, today: dt.date) -> dict:
+        """The record with every minute before today moved into its day's two
+        totals."""
+        for minute in list(state["minutes"]):
+            day = _minute_day(minute)
+            if day != today:
+                device, _ = state["minutes"].pop(minute)
+                state["days"].setdefault(day.isoformat(), {d: 0 for d in ACTIVE_DEVICES})[device] += 1
+        return state
+
+    def read(self, today: dt.date | None = None) -> dict:
+        """The record as it stands, with the minutes before today (the board's
+        clock when not given) folded into their days."""
+        with self.lock:
+            return self._fold(self._load(), today or dt.date.today())
+
+    def _save(self, state: dict, now: float) -> None:
+        body = {"since": state["since"] if state["since"] is not None else int(now),
+                "minutes": {str(m): list(held) for m, held in sorted(state["minutes"].items())},
+                "days": dict(sorted(state["days"].items()))}
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                os.fchmod(f.fileno(), 0o600)   # a copy left readable by an earlier run is tightened, not kept
+                f.write(json.dumps(body) + "\n")
+            os.replace(tmp, self.path)
+        except OSError:
+            try:
+                tmp.unlink()
             except OSError:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-                raise
+                pass
+            raise
+
+    def begin(self, now: float) -> None:
+        """Makes the file's since time the first time the board runs this code,
+        or again after a file that was missing or unreadable. Raises OSError
+        and leaves the file as it was when it cannot be written."""
+        with self.lock:
+            state = self._fold(self._load(), dt.date.fromtimestamp(now))
+            if state["since"] is None:
+                self._save(state, now)
+
+    def note(self, device: str, age: int, now: float) -> None:
+        """The current minute is active for this device, its last input age
+        seconds ago. A device or an age outside the fixed lists is ignored.
+        Raises OSError and leaves the file as it was when it cannot be
+        written."""
+        if device not in ACTIVE_DEVICES or type(age) is not int or not 0 <= age <= ACTIVE_MAX_AGE:
+            return
+        minute, last = int(now // 60), int(now) - age
+        with self.lock:
+            state = self._fold(self._load(), dt.date.fromtimestamp(now))
+            held = state["minutes"].get(minute)
+            if held is not None and last <= held[1]:
+                return   # nothing later than the holder's input: a tie stays with it too
+            state["minutes"][minute] = (device, last)
+            self._save(state, now)
+
+
+def _minute_day(minute: int) -> dt.date:
+    """The board's local day a whole minute since 1970 falls in."""
+    return dt.date.fromtimestamp(minute * 60)
+
+
+def minutes_of(state: dict, day: dt.date) -> dict:
+    """{device: minutes} of one day out of an ActiveMinutes record: its folded
+    totals and any of the current day's minutes still listed."""
+    out = dict(state["days"].get(day.isoformat(), {d: 0 for d in ACTIVE_DEVICES}))
+    for minute, (device, _) in state["minutes"].items():
+        if _minute_day(minute) == day:
+            out[device] += 1
+    return out
+
+
+def recorded(day: dt.date, state: dict | None) -> bool:
+    """Whether the day was fully recorded: it starts at or after the time the
+    active minutes file was first made."""
+    since = state.get("since") if state else None
+    return since is not None and _day_bounds(day)[0] >= since
 
 
 # a day's counts when the board was not used that day
-NOT_USED = {"minutes_used": 0, "cards_created": 0, "cards_closed": 0, "projects_created": 0,
-            "messages_sent": 0, "replies_claude": 0, "replies_codex": 0, "replies_other": 0,
-            "phone_used": False}
+NOT_USED = {"cards_created": 0, "cards_closed": 0, "projects_created": 0,
+            "messages_sent": 0, "replies_claude": 0, "replies_codex": 0, "replies_other": 0}
+NOT_USED_RECORDED = {name: 0 for name in RECORDED_FIELDS}   # and a fully recorded one's new fields
 
 
-def day_counts(days: list[dt.date], transcript: Path, phone_file: Path) -> dict:
+def day_counts(days: list[dt.date], transcript: Path, active: dict | None = None) -> dict:
     """{day: counts} for each of these days that was used; a day nobody used
-    is left out. One pass over the transcript serves every day asked for."""
+    is left out. One pass over the transcript serves every day asked for.
+    active is an ActiveMinutes record (read): a day it holds an active minute
+    for is used, and the days it has fully recorded carry the new fields."""
     if not days:
         return {}
-    opened = PhoneUse(phone_file).read()
-    tally = {day: {"owner": [], "user": 0, "create": set(), "done": set(), "project": 0,
-                   "claude": 0, "codex": 0, "other": 0} for day in days}
+    tally = {day: {"used": False, "user": 0, "create": set(), "done": set(), "project": 0,
+                   "claude": 0, "codex": 0, "other": 0, "cells": {}} for day in days}
     since = _day_bounds(min(days))[0] - SLACK
+    seen = set()
     for row in _rows_back_to(transcript, since):
         try:
             day = dt.date.fromtimestamp(row["ts"])
@@ -353,12 +500,27 @@ def day_counts(days: list[dt.date], transcript: Path, phone_file: Path) -> dict:
         if t is None:
             continue
         kind = row.get("kind")
+        if not isinstance(kind, str):
+            continue
+        op = row.get("op")
+        if isinstance(op, str) and op:
+            # a row written twice under one operation id (a crash between the
+            # append and the save, then a retry) is one event: read once
+            if (kind, op) in seen:
+                continue
+            seen.add((kind, op))
         if kind == "user" and row.get("by") == "agent":
             continue   # an agent put this message on the card: not his message, not his time
         if kind in OWNER_KINDS:
-            t["owner"].append(row["ts"])
+            t["used"] = True
         if kind == "user" or kind == "widget":
             t["user"] += 1
+            device, method = row.get("device"), row.get("method")
+            if isinstance(device, str) and isinstance(method, str) and (device, method) in CELLS:
+                words = row.get("words")
+                cell = t["cells"].setdefault((device, method), [0, 0])
+                cell[0] += 1
+                cell[1] += min(words, WORDS_MAX) if type(words) is int and words > 0 else 0
         elif kind == "create":
             t["create"].add(row.get("box"))
         elif kind == "done":
@@ -369,13 +531,10 @@ def day_counts(days: list[dt.date], transcript: Path, phone_file: Path) -> dict:
             t[agent_kind(row.get("agent_kind"))] += 1
     out = {}
     for day, t in tally.items():
-        start, end = _day_bounds(day)
-        phone = [when for when in opened if start <= when < end]
-        used = t["owner"] + phone
-        if not used:
+        minutes = minutes_of(active, day) if active else {d: 0 for d in ACTIVE_DEVICES}
+        if not (t["used"] or any(minutes.values())):
             continue
-        out[day] = {
-            "minutes_used": len({int(when // BLOCK) for when in used}) * BLOCK // 60,
+        counts = {
             "cards_created": len(t["create"]),
             "cards_closed": len(t["done"]),
             "projects_created": t["project"],
@@ -383,8 +542,15 @@ def day_counts(days: list[dt.date], transcript: Path, phone_file: Path) -> dict:
             "replies_claude": t["claude"],
             "replies_codex": t["codex"],
             "replies_other": t["other"],
-            "phone_used": bool(phone),
         }
+        if recorded(day, active):
+            for cell in CELLS:
+                messages, words = t["cells"].get(cell, (0, 0))
+                counts[f"messages_{cell_name(*cell)}"] = messages
+                counts[f"words_{cell_name(*cell)}"] = words
+            for device in ACTIVE_DEVICES:
+                counts[f"active_minutes_{device}"] = minutes[device]
+        out[day] = counts
     return out
 
 
@@ -417,6 +583,42 @@ def token_counts(days: list[dt.date], tally) -> dict:
             fields[f"tokens_{share}_new"] = sum(row) - row[TOKEN_KINDS.index("cache_read")]
         out[day] = fields
     return out
+
+
+# every name a day's message may hold, and the kind of value each carries: the
+# day's own counts, the token numbers (the token counter's names less
+# UNSENT_TOKENS), days_since_install and the new fields, all of them whole
+# numbers or yes and no; the two privacy flags; and the version and the
+# system's words
+COUNT_FIELDS = ("cards_created", "cards_closed", "projects_created", "messages_sent",
+                "replies_claude", "replies_codex", "replies_other")
+TOKEN_FIELDS = tuple(name for name in token_counts([dt.date.min], {})[dt.date.min] if name not in UNSENT_TOKENS)
+DAILY_FIELDS = frozenset(COUNT_FIELDS + TOKEN_FIELDS + ("days_since_install",) + RECORDED_FIELDS)
+FLAG_PROPERTIES = frozenset(("$process_person_profile", "$geoip_disable"))
+TEXT_PROPERTIES = frozenset(("facilitator_version", "os", "os_version"))
+PLAIN_TEXT = re.compile(r"[A-Za-z0-9._ -]{0,32}")
+
+
+def checked(properties) -> bool:
+    """Whether a day's message holds nothing a person typed or the board keeps
+    in words: every property is one of the fixed names above and carries its
+    kind of value (a whole number for a count, yes or no for a flag, a short
+    plain word for the version and the system). The one check before each
+    send; a message that fails it is never sent."""
+    if not isinstance(properties, dict):
+        return False
+    for name, value in properties.items():
+        if name in DAILY_FIELDS:
+            ok = type(value) is int and value >= 0
+        elif name in FLAG_PROPERTIES:
+            ok = type(value) is bool
+        elif name in TEXT_PROPERTIES:
+            ok = isinstance(value, str) and PLAIN_TEXT.fullmatch(value) is not None
+        else:
+            ok = False
+        if not ok:
+            return False
+    return True
 
 
 def baseline_counts(first_day: dt.date, tally) -> dict:
@@ -796,14 +998,16 @@ class Sender:
                  sharing: Callable[[], bool], log: Callable = lambda *a, **k: None,
                  opener=None, today: Callable[[], dt.date] = dt.date.today,
                  new_id: Callable[[], uuid.UUID] = uuid.uuid4, install_file: Path | None = None,
-                 phone_file: Path | None = None, tokens: Callable[[], dict] | None = None,
+                 active_file: Path | None = None, tokens: Callable[[], dict] | None = None,
                  installed: Callable[[], str | None] | None = None,
-                 baseline_file: Path | None = None) -> None:
+                 baseline_file: Path | None = None, clock: Callable[[], float] = time.time) -> None:
         self.transcript, self.marker, self.index_html = transcript, marker, index_html
         self.sharing, self.log, self.opener, self.today, self.new_id = sharing, log, opener, today, new_id
         self.tokens, self.installed = tokens, installed
         self.install = Install(install_file or marker.with_name("usage-install.json"), new_id)
-        self.phone = PhoneUse(phone_file or marker.with_name("usage-phone.json"))
+        self.active_minutes = ActiveMinutes(active_file or marker.with_name(ACTIVE_FILE))
+        self.old_phone = marker.with_name(OLD_PHONE_FILE)
+        self.clock = clock
         self.baseline = baseline_file or marker.with_name("usage-baseline.json")
         self.identifying = threading.Lock()   # one identify at a time: a request's and a look's
         self.through: dt.date | None = None   # every day up to this one is dealt with
@@ -1011,14 +1215,42 @@ class Sender:
         self.log("usage", what="report", outcome=outcome, **({"reason": why} if why else {}))
         return outcome, why
 
-    def phone_opened(self, now: float | None = None) -> None:
-        """The phone app opened or came back: kept in usage-phone.json for the
-        day's counts. Sends nothing; a file that cannot be written is said in
-        a log line and the opening goes uncounted."""
+    def begin(self) -> None:
+        """Run once as the board starts: makes the active minutes file's since
+        time when it has none, and takes away usage-phone.json (and its half-
+        written copy), the file an earlier version kept of when the phone app
+        opened and nothing reads any more, with one log line when one was
+        there. A file that cannot be written or removed is said in a log line
+        and tried again at the next start."""
         try:
-            self.phone.note(time.time() if now is None else now)
+            self.active_minutes.begin(self.clock())
         except OSError as e:
-            self.log("usage", what="phone", outcome="unsaved", reason=e.strerror or type(e).__name__)
+            self.log("usage", what="active", outcome="unsaved", reason=e.strerror or type(e).__name__)
+        gone, failed = False, None
+        for path in (self.old_phone, self.old_phone.with_name(self.old_phone.name + ".tmp")):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                failed = failed or e.strerror or type(e).__name__
+                continue
+            gone = True
+        if gone:
+            self.log("usage", what="phone", outcome="removed")
+        if failed:
+            self.log("usage", what="phone", outcome="unremoved", reason=failed)
+
+    def active(self, device, age) -> None:
+        """A page on this device is in front and its last input was age
+        seconds ago: the current minute is active, kept in usage-active.json
+        for the day's counts. Sends nothing, whatever the switch says; a file
+        that cannot be written is said in a log line and the minute goes
+        uncounted."""
+        try:
+            self.active_minutes.note(device, age, self.clock())
+        except OSError as e:
+            self.log("usage", what="active", outcome="unsaved", reason=e.strerror or type(e).__name__)
 
     def switched_on(self) -> None:
         """The switch was just turned on: the days through yesterday are marked
@@ -1062,7 +1294,8 @@ class Sender:
             return True
         first = max(self.through + dt.timedelta(days=1), yesterday - dt.timedelta(days=BACKLOG_DAYS - 1))
         days = [first + dt.timedelta(days=n) for n in range((yesterday - first).days + 1)]
-        counts = day_counts(days, self.transcript, self.phone.path)
+        record = self.active_minutes.read(self.today())
+        counts = day_counts(days, self.transcript, record)
         tally = self._tally()
         spent = token_counts(days, tally) if tally is not None else {}
         first_day = self._first_day()
@@ -1082,11 +1315,16 @@ class Sender:
             # marked first, so a board stopped mid-send never sends this day again
             if not self._write_marker(day):
                 return False
-            fields = {**counts.get(day, NOT_USED),
+            fields = {**counts.get(day, {**NOT_USED, **(NOT_USED_RECORDED if recorded(day, record) else {})}),
                       **{name: n for name, n in day_tokens.items() if name not in UNSENT_TOKENS}}
             if first_day is not None:
                 fields["days_since_install"] = (day - first_day).days
             body = payload(day, fields, version, system, rec["install_id"], rec["email"] is not None)
+            if not checked(body["properties"]):
+                # a name or a value the fixed lists do not hold: nothing goes,
+                # the day stays marked, and the line says so without a value
+                self.log("usage", outcome="unchecked", day=day.isoformat())
+                continue
             outcome, why = post(body, self.opener)
             if outcome == "failed":
                 self._write_marker(before)
