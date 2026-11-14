@@ -871,12 +871,19 @@ function boxHasSelection(el: Node){
 // read, the board's own record), and after them this phone's own that the board
 // has not confirmed yet, faded like any message the board has not saved, and
 // with a badge in its row only when the sending is not getting through.
+// a send the board's list already holds under its id is drawn from that list
+// alone: a reading asked before the press can reach the board after the send,
+// over a link that holds requests back, and bring the message while its answer
+// is still on the way, and the phone's own copy beside it drew the message twice.
 // arrive is what tells a send from a reading, as it does on the desktop
 function sentOf(el: CardParts, id: string){
   const batch = el.sentItems.slice();
-  for (const op of localSends(id))
+  const onBoard = new Set(batch.map(m => m.op).filter(Boolean));
+  for (const op of localSends(id)){
+    if (onBoard.has(op.id)) continue;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}) });
+  }
   return batch;
 }
 function drawSent(el: CardParts, id: string, arrive?: boolean){
@@ -1352,9 +1359,11 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // saved by the board now: sent, which reads Delivered, until a reading says
   // more. it keeps its operation id, so the reading that brings the words as
   // saved, which can differ from the typed ones (_curse_free), finds it in the
-  // bubble it flew into (sentGroups)
-  el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-    op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}) }];
+  // bubble it flew into (sentGroups). a reading that already brought it under
+  // that id (sentOf) has it where the board has it, and it is not added again
+  if (!el.sentItems.some(m => m.op === op.id))
+    el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
