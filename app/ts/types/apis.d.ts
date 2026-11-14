@@ -565,7 +565,8 @@ interface SpaceHold {
 }
 // the paperclip hold (clipHold): the clock, the reply box a press may listen into now,
 // whether a point is still on the paperclip, the press itself and a press that ended
-// before it was a hold, and what a hold starts and ends
+// before it was a hold, what a hold starts and ends, and whether a press now stops a
+// listening that goes on after its hold, and that stop
 interface ClipHoldOptions {
   clock: DictationClock;
   armed(clip: Element): DictationTarget | null;
@@ -574,6 +575,8 @@ interface ClipHoldOptions {
   onLetGo?(target: DictationTarget): void;
   onHold(target: DictationTarget): void;
   onEnd(why: string): void;
+  stops?(): boolean;
+  onStop?(): void;
 }
 interface ClipHold {
   state(): HoldState;
@@ -616,13 +619,15 @@ interface SpeechReply {
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
-// goes, which card is on screen where that reply box is, and the page's own steps
-// around the microphone
+// goes, which card is on screen where that reply box is, the page's own steps
+// around the microphone, and whether the browser will ask the person before it opens
+// the microphone ("prompt", "granted", "denied", or null where it cannot say)
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
+  permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
   note(target: DictationTarget, text: string): void;
   shown?(target: DictationTarget): string | null;
@@ -632,18 +637,25 @@ interface DictationSessionOptions {
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
+// latched: listening on after a hold the browser's question about the microphone ended,
+// until the person stops it
 interface DictationSession {
   state(): SessionState;
+  latched(): boolean;
   start(target: DictationTarget): void;
   end(why: string): void;
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
-// opened, the card on screen when it began, the audio gathered and not yet posted,
-// the posts numbered and on their way, the number of the next words to apply,
-// the words come ahead of one still on its way, how the board said the listening is
-// over (null until it has), the words heard so far, the level, its timers, whether the
-// end has been posted, and whether the page's step after the microphone has run
+// opened, whether the browser said it would ask about the microphone, whether the
+// window lost its focus while the microphone opened, whether the hold ended while the
+// microphone was still opening (its answer is then waited for), whether it listens on
+// after its hold until stopped, the card on screen when it began, the audio gathered
+// and not yet posted, the posts numbered and on their way, the number of the next
+// words to apply, the words come ahead of one still on its way, how the board said the
+// listening is over (null until it has), the words heard so far, the level, its
+// timers, whether the end has been posted, and whether the page's step after the
+// microphone has run
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -651,6 +663,10 @@ interface DictationRun {
   id: string;
   mic: DictationMic | null;
   micReady: boolean;
+  asks: boolean;
+  lost: boolean;
+  waits: boolean;
+  latched: boolean;
   shownAt: string | null;
   queue: Int16Array[];
   queued: number;

@@ -1073,34 +1073,144 @@ test("the microphone allowed while the space or the paperclip is still held list
   }
 });
 
-test("the microphone allowed after the hold ended says nothing, however long the question was up", async () => {
-  for (const by of ["space", "paperclip"]) {
-    for (const wait of [1000, D.OPEN_MS + 5000]) {
-      const name = by + ", allowed " + wait + " ms after letting go";
-      const page = askingPage({ platform: "phone" });
-      page.wiring.setOn(true);
-      page.hold(by);
-      page.clock.advance(D.HOLD_MS);
-      await settle();
-      page.letGo(by);
-      page.clock.advance(wait);
-      await settle();
-      assert.deepEqual(page.notes, [], name + ": nothing while the question is up");
-      page.allow();
-      await settle();
-      page.clock.advance(D.END_MS);
-      await settle();
-      assert.deepEqual(page.notes, [], name + ": nothing after it");
-      assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing was listened for");
-      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed at once");
-      assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the session the board opened is closed");
-      // and the next hold listens
-      page.hold(by);
-      page.clock.advance(D.HOLD_MS);
-      await settle();
-      assert.equal(page.compose.faint().at(-1), "", name + ": the next hold listens");
-    }
+// the phone's question about the microphone takes the window's focus as it comes up,
+// which ends the hold there, and the finger comes off the paperclip to answer it
+function questionEndsTheHold(page: any, by: string) {
+  page.hold(by);
+  page.clock.advance(D.HOLD_MS);
+  if (by === "paperclip") {
+    page.win.fire("blur", {});
+    page.doc.fire("pointercancel", point());
+  } else page.letGo(by);
+}
+
+test("the microphone allowed after the question ended the hold listens at once, and on until the paperclip is pressed again, whose click opens no picker", async () => {
+  for (const wait of [1000, D.OPEN_MS + 5000]) {
+    const name = "allowed " + wait + " ms after the hold ended";
+    const page = askingPage({ platform: "phone",
+      reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : undefined) });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "paperclip");
+    await settle();
+    page.clock.advance(wait);
+    await settle();
+    assert.deepEqual(page.notes, [], name + ": nothing while the question is up");
+    assert.equal(page.compose.faint().length, 0, name + ": nothing listened for before the answer");
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening from the Allow");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), name + ": the audio goes to the board");
+    assert.equal(page.compose.faint().at(-1), "so the", name + ": the words heard stand faint at the caret");
+    // no hold is on, and still it listens, past every time limit but the cap
+    page.clock.advance(D.END_MS + D.OPEN_MS);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), name + ": still listening");
+    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, name);
+    // a tap on the paperclip stops it, and its click never reaches the picker
+    page.doc.fire("pointerdown", { ...point(), target: page.clip });
+    page.clock.advance(80);
+    page.doc.fire("pointerup", point());
+    const click = page.doc.fire("click", clickEvent(page.clip));
+    assert.equal(click.stopped, true, name + ": the tap's click is kept from the picker");
+    assert.equal(click.prevented, true, name);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the tap closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.notes, [], name);
+    // and the next tap is a tap again, which opens the picker
+    page.doc.fire("pointerdown", { ...point(), target: page.clip });
+    page.clock.advance(80);
+    page.doc.fire("pointerup", point());
+    assert.equal(page.doc.fire("click", clickEvent(page.clip)).stopped, false, name + ": the next tap opens the picker");
   }
+});
+
+test("the microphone allowed after Space was let go with the question up listens on until Space is pressed again, which types nothing", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const page = askingPage({ platform });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "space");
+    await settle();
+    page.clock.advance(2000);
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", platform + ": listening from the Allow");
+    page.clock.advance(D.END_MS + D.OPEN_MS);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), platform + ": still listening with Space up");
+    const space = page.keydown(key(" "));
+    assert.equal(space.prevented, true, platform + ": the Space that stops it types nothing");
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": Space closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), platform + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, platform + ": the box stops listening");
+    assert.deepEqual(page.notes, [], platform);
+    // and a Space after it types as ever
+    assert.equal(page.keydown(key(" ")).prevented, false, platform + ": the next Space types");
+  }
+});
+
+test("a listening allowed after its hold still stops for a hidden page, another card, another key, a lost focus and the five minute cap", async () => {
+  const stops: [string, (page: any) => void][] = [
+    ["hidden", page => { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }],
+    ["card", page => { page.state.shown = "b2"; page.clock.advance(D.PIECE_MS); }],
+    ["key", page => page.keydown(key("x"))],
+    ["blur", page => page.win.fire("blur", {})],
+    ["cap", page => page.clock.advance(D.CAP_MS)],
+  ];
+  for (const [name, stop] of stops) {
+    const page = askingPage({ platform: "phone" });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, "paperclip");
+    await settle();
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening");
+    stop(page);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.notes, name === "cap" ? [DRAFTS.cap] : [], name);
+  }
+});
+
+test("a hold that ended while the microphone opened with no question up listened for nothing and says nothing", async () => {
+  for (const by of ["space", "paperclip"]) {
+    // the browser said it would not ask, and the window kept its focus
+    const page = askingPage({ platform: "phone", permission: "granted" });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    page.letGo(by);
+    await settle();
+    page.clock.advance(50);
+    page.allow();
+    await settle();
+    page.clock.advance(D.END_MS);
+    await settle();
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, by + ": nothing was listened for");
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": the microphone is closed at once");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), by + ": the session the board opened is closed");
+    assert.deepEqual(page.notes, [], by);
+  }
+  // a question that was up, given up on for a hidden page before it was answered
+  const hidden = askingPage({ platform: "phone" });
+  hidden.wiring.setOn(true);
+  questionEndsTheHold(hidden, "paperclip");
+  await settle();
+  hidden.doc.hidden = true;
+  hidden.doc.fire("visibilitychange", {});
+  hidden.doc.hidden = false;
+  hidden.allow();
+  await settle();
+  assert.equal(hidden.compose.faint().filter((w: any) => w !== null).length, 0, "hidden: nothing was listened for");
+  assert.ok(hidden.audio.tracks.every((t: any) => t.stopped), "hidden: the microphone is closed at once");
 });
 
 test("the microphone refused says it is off, whenever the question is answered", async () => {
