@@ -74,7 +74,8 @@ class Shells {
     const env = shellEnv(this.env, { shell, home: this.home(), user: account.username, locale: this.locale,
                                      version: this.version });
     env.FACILITATOR_INSTALL_FROM_APP = "1";
-    // the Python the app carries, to make data/.venv again from if it is missing
+    // the copy of the app's Python beside the board folder (setup-view.js), to make
+    // data/.venv again from if it is missing
     if (appPython) env.FACILITATOR_APP_PYTHON = appPython;
     return this.startCommand({
       argv: [shell, "-l", "-i", "-c", 'exec /bin/bash "$1"', "facilitator-setup", path.join(folder, "install.sh")],

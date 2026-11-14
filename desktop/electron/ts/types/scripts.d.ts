@@ -122,6 +122,14 @@ interface PythonProbe {
   outside?: string[];
 }
 
+// Resources/python.json as the signing step writes it (python.mjs, pythonList): the
+// pinned build, the SHA-256 of each file and the target of each link, by path in the Python
+interface PythonList {
+  version: string;
+  files: Record<string, string>;
+  links: Record<string, string>;
+}
+
 // program.json as the release build writes it (program.mjs)
 interface ProgramManifest {
   layout?: string;

@@ -305,9 +305,10 @@ if [ "$(uname -s)" != Darwin ]; then
     'Nothing was changed.'
 fi
 
-# app mode: data/.venv is missing, so it is made again from the Python the app
-# carries (FACILITATOR_APP_PYTHON, set by the app), as the app makes it at every
-# start, and checked to use that Python. Nothing is printed unless it fails.
+# app mode: data/.venv is missing, so it is made again from the copy of the app's
+# Python beside the board folder (FACILITATOR_APP_PYTHON, set by the app), as the
+# app makes it at every start, and checked to use that Python. Nothing is printed
+# unless it fails.
 remake_app_venv() {
   local app_py="${FACILITATOR_APP_PYTHON:-}" venv="$CLONE/data/.venv" out='' home='' var raw='' status=0 why=''
   # the app's Python is not there: the detail goes in a code block under the line
@@ -316,7 +317,7 @@ remake_app_venv() {
   if [ -n "$app_py" ] && [ -x "$app_py" ]; then
     rm -rf "$venv"
     missing=''
-    # the app's own Python alone: none of the person's Python settings
+    # the copy of the app's Python alone: none of the person's Python settings
     out="$(cd "$CLONE" && env -u PYTHONHOME -u PYTHONPATH -u PYTHONSTARTUP -u VIRTUAL_ENV -u __PYVENV_LAUNCHER__ \
         PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
         "$app_py" -m venv --without-pip --system-site-packages "$venv" 2>&1)" || status=$?
@@ -339,7 +340,7 @@ remake_app_venv() {
 
 PY=''
 if [ "$APP_MODE" -eq 1 ]; then
-  # the Python the app carries, which the app made data/.venv from
+  # the environment the app made from the copy of its Python beside the board folder
   PY="$CLONE/data/.venv/bin/python3"
   if [ ! -x "$PY" ]; then remake_app_venv; fi
   # a board set up earlier, in an older cloned Facilitator this Mac's command
