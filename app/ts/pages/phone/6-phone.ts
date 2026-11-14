@@ -459,6 +459,8 @@ function makeBox(b: PhoneBox){
     newline: e => e.shiftKey || document.body.classList.contains("kb"),
     enterTrace: (step, e, branch) => notePhoneEnter(step, e, branch, ta),
     placeholder: () => composeLine(b.id),
+    // the words heard so far take room in the row as typed words do (fitRow)
+    heard: () => tick(),
   });
   // [[ in the row offers the cards' titles (card-logic.js)
   cardLinkPicker(ta, () => b.id);
@@ -4646,7 +4648,10 @@ function fitRow(ta: HTMLTextAreaElement, twin: HTMLTextAreaElement){
     want = field.contentHeight();
   } else {
     twin.style.width = twinWidth(ta) + "px";
-    twin.value = ta.value;
+    // the words as the row draws them: while it listens, with the words heard
+    // so far at the caret, so the row grows the moment they need a new line
+    // and not only once the phrase lands
+    twin.value = ComposeFormat.shownText(ta);
     want = Math.ceil(twinLines(twin, m) * m.lh + m.pt + m.pb);
   }
   const was = parseFloat(ta.style.height) || 0;

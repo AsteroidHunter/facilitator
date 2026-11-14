@@ -2142,6 +2142,7 @@
       placeholder: typeof opts.placeholder === "function" ? opts.placeholder : null,
       newline: typeof opts.newline === "function" ? opts.newline : event => event.shiftKey,
       enterTrace: typeof opts.enterTrace === "function" ? opts.enterTrace : null,
+      heard: typeof opts.heard === "function" ? opts.heard : null,
       // one place a page is told the words changed, whichever face is on;
       // reader says the reader changed them in the editor
       changed(reader?: boolean) {
@@ -2366,6 +2367,13 @@
     };
     follow();
   }
+  // the field's words cut at its caret, and the heard words as they stand there
+  function shadeParts(shade: ComposeShade) {
+    const ta = shade.ta, value = ta.value || "";
+    const at = ta.selectionEnd == null ? value.length : Math.min(ta.selectionEnd, value.length);
+    const before = value.slice(0, at);
+    return { before, words: spaced(before, shade.words), after: value.slice(at) };
+  }
   function drawShade(shade: ComposeShade) {
     const ta = shade.ta, el = shade.el, parent = ta.parentElement;
     if (!parent || !ta.offsetParent) { el.remove(); return; }
@@ -2381,16 +2389,14 @@
     const left = parseFloat(el.style.left) || 0, top = parseFloat(el.style.top) || 0;
     el.style.left = (left + ta.offsetLeft - el.offsetLeft) + "px";
     el.style.top = (top + ta.offsetTop - el.offsetTop) + "px";
-    const value = ta.value || "";
-    const at = ta.selectionEnd == null ? value.length : Math.min(ta.selectionEnd, value.length);
-    const before = value.slice(0, at), after = value.slice(at);
-    const drawn = before + "\u0000" + shade.words + "\u0000" + after;
+    const { before, words, after } = shadeParts(shade);
+    const drawn = before + "\u0000" + words + "\u0000" + after;
     if (drawn !== shade.drawn) {
       shade.drawn = drawn;
       const faint = document.createElement("span");
       faint.className = "cf-faint";
       faint.style.opacity = String(FAINT);
-      faint.textContent = spaced(before, shade.words);
+      faint.textContent = words;
       // a last empty line counts, as it does in the field
       el.replaceChildren(document.createTextNode(before), faint, document.createTextNode(after + "\u200b"));
     }
@@ -2408,7 +2414,9 @@
   }
 
   // The words heard so far at the row's caret, or null to clear them,
-  // whichever face the row is wearing. The focus is never moved.
+  // whichever face the row is wearing. The focus is never moved. A page that
+  // sizes the row to its words is told each time they change (heard), since
+  // the faint words take room in the row as typed words do
   function listening(ta: unknown, state: ListeningState | null) {
     const field = fieldOf(ta);
     const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
@@ -2416,11 +2424,32 @@
     if (field && field.view) {
       if (el) shadeOff(el);
       if (listenEffect) field.view.dispatch({ effects: listenEffect.of(words) });
-      return;
+    } else {
+      if (!el || typeof el.value !== "string") return;
+      if (words) shadeOn(el, words);
+      else shadeOff(el);
     }
-    if (!el || typeof el.value !== "string") return;
-    if (words) shadeOn(el, words);
-    else shadeOff(el);
+    if (field && field.heard) { try { field.heard(); } catch (_) {} }
+  }
+
+  // The row's words as it draws them: while it listens, the words heard so far
+  // stand at the caret, a space apart from a word before them. What a page
+  // that sizes the row to its words measures
+  function shownText(ta: unknown) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
+    if (field && field.view) {
+      const state = field.view.state, text = state.doc.toString();
+      const listen = listenField ? state.field(listenField, false) : null;
+      if (!listen || !listen.words) return text;
+      const at = state.selection.main.head;
+      return text.slice(0, at) + spaced(text.slice(0, at), listen.words) + text.slice(at);
+    }
+    if (!el || typeof el.value !== "string") return "";
+    const shade = shades.get(el);
+    if (!shade) return el.value;
+    const { before, words, after } = shadeParts(shade);
+    return before + words + after;
   }
 
   // The input event the plain field is told a change with when the browser has
@@ -2493,7 +2522,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, insertWords, unType,
+    settled, available, outgoing, listening, shownText, insertWords, unType,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,
