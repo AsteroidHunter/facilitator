@@ -380,7 +380,7 @@ class OnTheBoard(unittest.TestCase):
         record = self.b.fake.sessions[-1]
         self.assertTrue(record["key_ok"])
         self.assertEqual(record["query"], {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
-                                           "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["640"]})
+                                           "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]})
         self.assertEqual(bytes(record["audio"]), tone(0) + tone(1) + tone(2) + tone(9))
         self.assertTrue(record["close_command"])
         self.assertEqual(self.piece(sid, seq + 1), (410, {"kind": "ended"}))

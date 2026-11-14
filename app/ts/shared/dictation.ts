@@ -54,9 +54,6 @@
   const IN_FLIGHT = 2;
   // the one audio format every provider takes: 16 kHz, 16-bit, one channel
   const RATE = 16000;
-  // a microphone that took longer than this to open is taken to have asked the
-  // person first, where the browser cannot say whether it would ask
-  const PROMPT_MS = 1500;
   // the audio thread's half (dictation-worklet.js), and the name it registers
   const WORKLET_URL = "/dictation-worklet.js";
   const WORKLET_NAME = "dictation-capture";
@@ -66,10 +63,8 @@
   // short note. A kind with the page's name after it is that page's own line.
   // The page's own kinds beside the board's: offline (the board could not be
   // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
-  // listening the board ended with no kind of its own), prompt, blocked and
-  // cap.
+  // listening the board ended with no kind of its own), blocked and cap.
   const LINES: Record<string, string> = {
-    prompt: "Allow the microphone, then hold again.",
     "blocked-phone": "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
     "blocked-mac": "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
     "offline-phone": "Can't reach your Mac.",
@@ -327,9 +322,11 @@
   // ---- one listening ----------------------------------------------------------
   // From the hold to the last words: the microphone and the board's session
   // are asked for together; the words are listened for only once both are
-  // open and the hold is still on. A hold that brought the browser's question
-  // about the microphone records nothing: the person answers it, then holds
-  // again. While listening, the audio is posted in order, at most IN_FLIGHT at
+  // open and the hold is still on. A hold that brings the browser's question
+  // about the microphone waits for its answer: allowed while the hold is still
+  // on, it listens on that hold; allowed after the hold ended, nothing is said;
+  // refused, the line says the microphone is off, however late the answer
+  // came. While listening, the audio is posted in order, at most IN_FLIGHT at
   // a time. The board numbers the words it hands out (n) in the order it heard
   // them, and two posts on their way may be answered in either order, so the
   // words are applied by their numbers, never by the order their answers came
@@ -337,7 +334,10 @@
   // end the microphone is closed at once, the rest of the audio goes with the
   // end, and the listening lasts until the board has answered the end and
   // every post before it, or END_MS has passed. Every way out goes through
-  // close, once, which puts in every final that has come.
+  // close, once, which puts in every final that has come. A page that shows the
+  // words somewhere else as well (heard) is handed them at each step, with the
+  // phrases already put in during this hold, from the start of the listening
+  // until close, which hands it null.
   function session(o: DictationSessionOptions): DictationSession {
     let cur: DictationRun | null = null;
 
@@ -357,7 +357,9 @@
       "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
 
     function show(r: DictationRun) {
-      if (cur === r) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (cur !== r) return;
+      o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (o.heard) o.heard(r.target, { said: r.said, words: r.words });
     }
     // the microphone closed, and the page's step after it taken, once each
     function closeMic(r: DictationRun) {
@@ -377,7 +379,11 @@
         r.words = String(event.text || "");
         show(r);
       } else if (event.kind === "final") {
-        o.compose.insertWords(r.target.ta, String(event.text || ""));
+        const text = String(event.text || "");
+        o.compose.insertWords(r.target.ta, text);
+        // the phrases put in during this hold, set apart as the box sets them
+        const said = text.trim();
+        if (said) r.said = r.said ? r.said + " " + said : said;
         r.words = "";
         show(r);
       }
@@ -401,6 +407,7 @@
         ask(route(r, "end", r.seq), null);
       }
       o.compose.listening(r.target.ta, null);
+      if (o.heard) o.heard(r.target, null);
       const said = line(kind, o.platform);
       if (said) o.note(r.target, said);
     }
@@ -409,9 +416,9 @@
       if (cur) return;
       const r: DictationRun = {
         state: "opening", why: "", target: to, id: "", mic: null, micReady: false,
-        began: o.clock.now(), shownAt: o.shown ? o.shown(to) : null,
+        shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
-        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
+        words: "", said: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
       };
       cur = r;
       if (o.beforeMic) o.beforeMic();
@@ -419,8 +426,6 @@
     }
 
     async function open(r: DictationRun) {
-      let asked: string | null = null;
-      if (o.permission) { try { asked = await o.permission(); } catch (error) { asked = null; } }
       const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box), null);
       let heard: DictationMic | null = null, refusal = "";
       try { heard = await o.mic(); r.micReady = true; }
@@ -431,18 +436,23 @@
       const answer = await opened;
       const id = answer && answer.ok && answer.data && typeof answer.data.session === "string" ? answer.data.session : "";
       if (cur !== r) {
-        // given up on while opening: what arrived late is put away
+        // given up on while opening: what arrived late is put away. A refusal
+        // is still said: the person has just answered the browser's question
         if (heard) heard.close();
         if (id) ask("/speech/end?session=" + encodeURIComponent(id) + "&seq=0", null);
+        const said = refusal === "blocked" ? line(refusal, o.platform) : null;
+        if (said) o.note(r.target, said);
         return;
       }
       r.mic = heard;
       r.id = id;
-      const prompted = asked === "prompt" || (asked == null && o.clock.now() - r.began > PROMPT_MS);
       if (refusal) { close(r, refusal); return; }
-      if (r.state !== "opening") { close(r, prompted ? "prompt" : ""); return; }
+      // the hold ended while the microphone and the session opened, perhaps
+      // while the person answered the browser's question: nothing was listened
+      // for, and there is nothing to say
+      if (r.state !== "opening") { close(r, ""); return; }
       if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
-      if (prompted) { close(r, "prompt"); return; }
+      // still held, the browser's question answered if it came: this hold listens
       r.state = "listening";
       show(r);
       heard!.frames((pcm, loud) => {
@@ -562,11 +572,12 @@
       if (why === "offline") { close(r, o.platform === "mac" ? "dropped" : "offline"); return; }
       if (r.state === "opening") {
         // open() finishes it once the microphone and the board have answered;
-        // one still waiting after OPEN_MS is waiting on the person's answer to
-        // the browser's question, or on a board that does not answer
+        // one still waiting after OPEN_MS is waiting on a board that does not
+        // answer, or on the person's answer to the browser's question, which
+        // open() still hears: an Allow says nothing, a refusal says so
         r.state = "ending";
         r.why = why;
-        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : "prompt"); });
+        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : ""); });
         return;
       }
       finish(r, why);
@@ -656,19 +667,6 @@
     }
   }
 
-  // whether opening the microphone will ask the person first: "prompt",
-  // "granted" or "denied", or null where the browser cannot say
-  function micPermission(win: Window & typeof globalThis): Promise<string | null> {
-    try {
-      const permissions = win.navigator.permissions;
-      if (!permissions || typeof permissions.query !== "function") return Promise.resolve(null);
-      return permissions.query({ name: "microphone" as PermissionName })
-        .then(status => status.state, () => null);
-    } catch (error) {
-      return Promise.resolve(null);
-    }
-  }
-
   // ---- a page's wiring ----------------------------------------------------------
   // The holds and the listening put on a page, off until the board's reading
   // turns them on (setOn). On, the page's document carries the listeners in its
@@ -691,7 +689,6 @@
       clock,
       platform: page.platform,
       mic: () => openMic(win, audio),
-      permission: () => micPermission(win),
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
@@ -700,6 +697,11 @@
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
+      // the words a paperclip hold hears, for a page that shows them clear of the
+      // finger on the paperclip; a space hold keeps them at the caret alone
+      heard: page.clipWords
+        ? (to, heard) => { if (to.by === "clip") page.clipWords!(to, heard); }
+        : undefined,
     });
     const space = spaceHold({
       clock,
@@ -712,7 +714,7 @@
       },
       onHold: to => {
         compose().unType(to.ta, " ");
-        talk.start(to);
+        talk.start({ ...to, by: "space" });
       },
       onEnd: why => talk.end(why),
     });
@@ -725,7 +727,7 @@
       },
       onPress: () => audio.prime(),
       onLetGo: () => audio.rest(),
-      onHold: to => talk.start(to),
+      onHold: to => talk.start({ ...to, by: "clip" }),
       onEnd: why => talk.end(why),
     });
     const stopAll = (why: string) => {
@@ -870,7 +872,7 @@
   }
 
   return {
-    HOLD_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, PROMPT_MS, LINES, SETTINGS_WORDS,
+    HOLD_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
     line, resampler, toPcm16, level, spaceHold, clipHold, session, wire, settings,
   };
 });

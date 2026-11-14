@@ -501,6 +501,7 @@ interface ComposeFormatApi {
   listening(ta: unknown, state: ListeningState | null): void;
   insertWords(ta: unknown, text: string): boolean;
   unType(ta: unknown, ch: string): boolean;
+  FAINT: number;
 }
 // what a reply box shows at its caret while it listens (ComposeFormat.listening): the
 // words heard so far in the phrase, and how loud the microphone hears them, 0 to 1,
@@ -536,10 +537,18 @@ type HoldKey = Pick<KeyboardEvent, "key" | "repeat" | "shiftKey" | "ctrlKey" | "
   "isComposing" | "keyCode" | "preventDefault">;
 // a pointer event as the paperclip hold reads it (clipHold)
 type HoldPointer = Pick<PointerEvent, "pointerId" | "button" | "isPrimary" | "clientX" | "clientY">;
-// the reply box a hold listens into: its card and its field
+// the reply box a hold listens into: its card and its field, and the hold that listens
+// into it, the space bar's or the paperclip's (set by wire)
 interface DictationTarget {
   box: string;
   ta: HTMLElement;
+  by?: "space" | "clip";
+}
+// the words a listening has heard so far: the phrases already put into the reply box in
+// this hold, as they went in, and the phrase still being heard
+interface DictationHeard {
+  said: string;
+  words: string;
 }
 // the clock holds and listenings run on: the page's own, or a test's
 interface DictationClock {
@@ -615,20 +624,21 @@ interface SpeechReply {
   done?: boolean;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
-// to open the microphone and ask whether opening it will bring a prompt, the reply
-// box's two calls, where a line for a reply box goes, which card is on screen where
-// that reply box is, and the page's own steps around the microphone
+// to open the microphone, the reply box's two calls, where a line for a reply box
+// goes, which card is on screen where that reply box is, the page's own steps
+// around the microphone, and where the words heard go as well as the reply box, told
+// null when the listening ends
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
-  permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
   note(target: DictationTarget, text: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  heard?(target: DictationTarget, heard: DictationHeard | null): void;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -640,11 +650,12 @@ interface DictationSession {
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
-// opened, when it began and the card on screen then, the audio gathered and not yet
-// posted, the posts numbered and on their way, the number of the next words to apply,
+// opened, the card on screen when it began, the audio gathered and not yet posted,
+// the posts numbered and on their way, the number of the next words to apply,
 // the words come ahead of one still on its way, how the board said the listening is
-// over (null until it has), the words heard so far, the level, its timers, whether the
-// end has been posted, and whether the page's step after the microphone has run
+// over (null until it has), the words heard so far in the phrase and the phrases put in,
+// the level, its timers, whether the end has been posted, and whether the page's step
+// after the microphone has run
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -652,7 +663,6 @@ interface DictationRun {
   id: string;
   mic: DictationMic | null;
   micReady: boolean;
-  began: number;
   shownAt: string | null;
   queue: Int16Array[];
   queued: number;
@@ -662,6 +672,7 @@ interface DictationRun {
   ahead: Map<number, SpeechEvent>;
   over: string | null;
   words: string;
+  said: string;
   level: number;
   pump: number;
   cap: number;
@@ -681,7 +692,9 @@ interface DictationAudio {
 // what a page hands Dictation.wire: where it runs, the card whose reply box has the
 // caret when a held space may listen into it now, the card a paperclip belongs to when
 // a press on it may listen now, the card on screen where a reply box is, where a line
-// for a reply box goes, and the page's own steps around the microphone
+// for a reply box goes, the page's own steps around the microphone, and where a page
+// that shows them clear of the finger on the paperclip is handed the words a paperclip
+// hold hears, and null when it ends
 interface DictationPage {
   platform: DictationPlatform;
   focusedBox(): DictationTarget | null;
@@ -690,6 +703,7 @@ interface DictationPage {
   note(target: DictationTarget, text: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  clipWords?(target: DictationTarget, heard: DictationHeard | null): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
@@ -730,7 +744,6 @@ interface DictationApi {
   PIECE_MAX: number;
   IN_FLIGHT: number;
   RATE: number;
-  PROMPT_MS: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   line(kind: string, platform: DictationPlatform): string | null;

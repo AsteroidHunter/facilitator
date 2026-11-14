@@ -11,14 +11,15 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const D: DictationApi = require(path.join(ROOT, "dictation.js"));
 const CF: ComposeFormatApi = require(path.join(ROOT, "compose-format.js"));
+const WORKLET = fs.readFileSync(path.join(ROOT, "dictation-worklet.js"), "utf8");
 
 // the words as drafted for the person, each kind's own
 const DRAFTS = {
-  prompt: "Allow the microphone, then hold again.",
   blockedPhone: "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
   blockedMac: "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
   offlinePhone: "Can't reach your Mac.",
@@ -71,8 +72,9 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(reso
 
 function deferred() {
   let resolve: (value: any) => void = () => {};
-  const promise = new Promise<any>(r => { resolve = r; });
-  return { promise, resolve };
+  let reject: (error: any) => void = () => {};
+  const promise = new Promise<any>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
 }
 
 // a key as the page hears it
@@ -142,7 +144,6 @@ function oneSession(over: any = {}) {
   const talk = D.session({
     fetch: board.fetch, clock, platform: over.platform || "mac",
     mic: over.mic || (async () => mic),
-    permission: over.permission || (async () => "granted"),
     compose, note: (to, text) => notes.push(text), shown: () => shown,
     beforeMic: () => steps.push("before"), afterMic: () => steps.push("after"),
   });
@@ -213,6 +214,7 @@ function fakePage(over: any = {}) {
     clipBox: el => (el === (clip as any) && !state.titleEdited ? { box: "b1", ta: ta as any } : null),
     shown: () => state.shown,
     note: (to, text) => notes.push(text),
+    clipWords: over.clipWords,
   }, { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
@@ -551,6 +553,142 @@ test("a selection, the title being typed and the phone's on-screen keyboard each
   // the phone page's own rule: no box to listen into while the on-screen keyboard is up
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   assert.match(phone, /focusedBox: \(\) => \{\n\s*if \(document\.body\.classList\.contains\("kb"\)\) return null;/);
+});
+
+// ---- the phone's strip over the typing row -------------------------------------------
+
+test("a paperclip hold hands the page its words for the strip from start to end, a space hold none, and the words still go into the box", async () => {
+  // the board hears one phrase being said, finishes it, starts another, and finishes
+  // that one after the release
+  const said = [
+    [{ kind: "update", text: "so the", n: 1 }],
+    [{ kind: "final", text: "So the plan works.", n: 2 }, { kind: "update", text: "and", n: 3 }],
+  ];
+  let posts = 0;
+  const strip: any[] = [];
+  const page = fakePage({
+    platform: "phone",
+    clipWords: (to: DictationTarget, heard: DictationHeard | null) => strip.push(heard && [to.box, heard.said, heard.words]),
+    reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: said[posts++] || [] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [
+        { kind: "final", text: "And it ships.", n: posts === 2 ? 4 : 1 }], done: true } };
+      return undefined;
+    },
+  });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(D.HOLD_MS - 1);
+  await settle();
+  assert.deepEqual(strip, [], "nothing before the press is a hold");
+  page.clock.advance(1);
+  await settle();
+  assert.deepEqual(strip, [["b1", "", ""]], "the strip comes as the hold starts listening");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(strip.at(-1), ["b1", "", "so the"], "the phrase being heard, to be drawn faint");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(strip.slice(-2), [["b1", "So the plan works.", ""], ["b1", "So the plan works.", "and"]],
+    "a finished phrase stays in the strip, the next one faint after it");
+  page.doc.fire("pointerup", point());
+  page.doc.fire("click", clickEvent(page.clip));
+  await settle();
+  assert.deepEqual(strip.slice(-2), [["b1", "So the plan works. And it ships.", ""], null],
+    "the last phrase after the release, then the strip goes as the listening ends");
+  assert.deepEqual(page.compose.words(), ["So the plan works.", "And it ships."], "the words go into the reply box as before");
+  assert.deepEqual(page.compose.faint().slice(-3), ["and", "", null], "and the faint words stand at the caret as before");
+  // a space hold on the same page: the box gets its words, the strip is never asked for
+  const before = strip.length;
+  posts = 0;
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(D.PIECE_MS * 2);
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(strip.length, before, "a space hold shows no strip");
+  assert.deepEqual(page.compose.words(), ["So the plan works.", "And it ships.", "So the plan works.", "And it ships."]);
+  // the Mac page hands no strip: its paperclip is under a mouse, not a thumb
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  assert.doesNotMatch(mac, /clipWords|heardstrip/);
+});
+
+test("the phone draws the strip over its typing row: the phrases put in, then the one being heard as faint as at the caret, and takes it away", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = phone.indexOf("const phoneDictation");
+  const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
+  assert.ok(from > 0 && code.includes("function heardStrip("));
+  // just enough of the page's elements to hold the strip: children, a class, an
+  // attribute, a style and words
+  const node = (tag: string): any => {
+    const el: any = { tag, className: "", children: [], parentElement: null, attrs: {}, style: {}, textContent: "",
+      setAttribute(name: string, value: string) { el.attrs[name] = value; },
+      appendChild(child: any) { child.remove(); child.parentElement = el; el.children.push(child); return child; },
+      replaceChildren(...kids: any[]) { for (const kid of [...el.children]) kid.remove(); for (const kid of kids) el.appendChild(kid); },
+      remove() {
+        if (!el.parentElement) return;
+        el.parentElement.children.splice(el.parentElement.children.indexOf(el), 1);
+        el.parentElement = null;
+      },
+      get firstElementChild() { return el.children.find((kid: any) => kid.tag !== "#text") || null; },
+    };
+    return el;
+  };
+  const card = () => ({ ta: { selectionStart: 0, selectionEnd: 0 }, clip: {}, titleEl: { isContentEditable: false },
+                        bottombar: node("div") });
+  const first = card(), second = card();
+  const context: any = vm.createContext({
+    els: { a1: first, a2: second }, pickPhase: "", shownId: "a1", navigator: {}, toastNote() {},
+    document: { body: { classList: { contains: () => false } },
+                createTextNode: (text: string) => Object.assign(node("#text"), { textContent: text }) },
+    h: (tag: string, cls?: string, text?: string) => {
+      const el = node(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    },
+    ComposeFormat: { focused: () => false, FAINT: CF.FAINT },
+    Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
+  });
+  vm.runInContext(code, context);
+  const page: DictationPage = context.page;
+  const to = { box: "a1", ta: first.ta as any, by: "clip" as const };
+  const strip = () => first.bottombar.children.find((el: any) => el.className === "heardstrip");
+  const lines = () => strip().firstElementChild.firstElementChild.children
+    .map((el: any) => [el.tag === "#text" ? "text" : el.className, el.textContent, el.style.opacity]);
+  page.clipWords!(to, { said: "", words: "" });
+  assert.ok(strip(), "the strip stands on the card's typing row from the start of the listening");
+  assert.equal(strip().attrs["aria-hidden"], "true");
+  assert.equal(strip().firstElementChild.className, "heardwords");
+  page.clipWords!(to, { said: "", words: "so the" });
+  assert.deepEqual(lines(), [["text", "", undefined], ["cf-faint", "so the", String(CF.FAINT)]],
+    "the phrase being heard, as faint as the words at the caret");
+  page.clipWords!(to, { said: "So the plan works.", words: "and" });
+  assert.deepEqual(lines(), [["text", "So the plan works.", undefined], ["cf-faint", " and", String(CF.FAINT)]],
+    "the finished phrase in the row's ink, the next one faint after it");
+  assert.equal(first.bottombar.children.length, 1, "one strip, drawn again in place");
+  page.clipWords!(to, null);
+  assert.equal(strip(), undefined, "gone when the listening ends");
+  // a card that is no longer the one built for that reply box gets none
+  page.clipWords!({ box: "a2", ta: first.ta as any, by: "clip" }, { said: "", words: "x" });
+  assert.equal(second.bottombar.children.length, 0);
+  // the strip's own rules: over the row, one line to two, clipped from the top, no touch
+  const css = phone.slice(phone.indexOf(".heardstrip{"), phone.indexOf(".clipfile{display:none}"));
+  assert.match(phone, /\.bottombar\{position:relative\}/);
+  assert.match(css, /position:absolute; left:0; right:0; bottom:100%/);
+  assert.match(css, /pointer-events:none/);
+  assert.match(css, /background:var\(--card\)/);
+  assert.match(css, /font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\); color:var\(--ink\)/);
+  assert.match(css, /justify-content:flex-end;\s*min-height:1\.5em; max-height:3em; overflow:hidden; overflow:clip/);
+  assert.doesNotMatch(css, /#432BFF/i);
 });
 
 // ---- the Mac page's reply boxes ----------------------------------------------------
@@ -948,7 +1086,6 @@ test("in the editor the faint words stand at the caret, and a phrase lands as th
 
 test("each kind gives its drafted line, on each page", () => {
   const both = (kind: string) => [D.line(kind, "mac"), D.line(kind, "phone")];
-  assert.deepEqual(both("prompt"), [DRAFTS.prompt, DRAFTS.prompt]);
   assert.deepEqual(both("blocked"), [DRAFTS.blockedMac, DRAFTS.blockedPhone]);
   assert.deepEqual(both("offline"), [DRAFTS.offlineMac, DRAFTS.offlinePhone]);
   assert.deepEqual(both("unreachable"), [DRAFTS.unreachable, DRAFTS.unreachable]);
@@ -978,7 +1115,6 @@ test("a listening that cannot start says why, and the microphone is closed in ev
     ["the microphone refused on the Mac", { mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, [DRAFTS.blockedMac]],
     ["the microphone refused on the phone", { platform: "phone", mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, [DRAFTS.blockedPhone]],
     ["no microphone", { mic: async () => { const e = new Error("no"); e.name = "NotFoundError"; throw e; } }, []],
-    ["the first prompt", { permission: async () => "prompt" }, [DRAFTS.prompt]],
   ];
   for (const [name, over, lines] of cases) {
     const s = oneSession(over);
@@ -1016,32 +1152,104 @@ test("a listening the board or the provider ends says why", async () => {
   }
 });
 
-test("a hold let go while the microphone opens records nothing, and a prompt it brought is said", async () => {
-  // let go before the microphone opened, quickly: nothing is said
-  const quick = deferred();
-  const a = oneSession({ mic: () => quick.promise, permission: async () => null });
-  a.start();
-  await settle();
-  a.talk.end("release");
-  quick.resolve(a.mic);
-  await settle();
-  assert.equal(a.talk.state(), "idle");
-  assert.deepEqual(a.notes, []);
-  assert.equal(a.mic.closed, 1);
-  assert.ok(a.board.urls().some((u: string) => u.startsWith("/speech/end")), "the session the board opened is closed");
-  // the browser's question still up after OPEN_MS: the line asks to hold again, and the
-  // microphone that opens afterwards is closed at once
-  const slow = deferred();
-  const b = oneSession({ mic: () => slow.promise, permission: async () => null });
-  b.start();
-  await settle();
-  b.talk.end("release");
-  b.clock.advance(D.OPEN_MS);
-  assert.equal(b.talk.state(), "idle");
-  assert.deepEqual(b.notes, [DRAFTS.prompt]);
-  slow.resolve(b.mic);
-  await settle();
-  assert.equal(b.mic.closed, 1);
+// a page whose browser asks the person about the microphone at the hold, as the phone
+// does at least once after each launch, and waits until the test answers for them
+function askingPage(over: any = {}) {
+  const question = deferred();
+  const page = fakePage({ permission: "prompt", getUserMedia: () => question.promise, ...over });
+  const hold = (by: string) => {
+    if (by === "space") page.keydown(key(" "));
+    else page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  };
+  const letGo = (by: string) => {
+    if (by === "space") page.keyup(key(" "));
+    else { page.doc.fire("pointerup", point()); page.doc.fire("click", clickEvent(page.clip)); }
+  };
+  const allow = () => {
+    page.audio.opened++;
+    const track = { stopped: false, stop() { track.stopped = true; } };
+    page.audio.tracks.push(track);
+    question.resolve({ getTracks: () => [track] });
+  };
+  const refuse = () => { const e = new Error("no"); e.name = "NotAllowedError"; question.reject(e); };
+  return Object.assign(page, { hold, letGo, allow, refuse });
+}
+
+test("the microphone allowed while the space or the paperclip is still held listens on that hold", async () => {
+  for (const by of ["space", "paperclip"]) {
+    const page = askingPage({ platform: "phone" });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    // the question is read and answered a few seconds into the hold
+    page.clock.advance(4000);
+    page.allow();
+    await settle();
+    assert.deepEqual(page.notes, [], by + ": nothing asks to hold again");
+    assert.equal(page.compose.faint().at(-1), "", by + ": listening");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), by + ": the audio goes to the board");
+    page.letGo(by);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": letting go closes the microphone");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), by + ": the board is told");
+    assert.deepEqual(page.notes, [], by);
+  }
+});
+
+test("the microphone allowed after the hold ended says nothing, however long the question was up", async () => {
+  for (const by of ["space", "paperclip"]) {
+    for (const wait of [1000, D.OPEN_MS + 5000]) {
+      const name = by + ", allowed " + wait + " ms after letting go";
+      const page = askingPage({ platform: "phone" });
+      page.wiring.setOn(true);
+      page.hold(by);
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      page.letGo(by);
+      page.clock.advance(wait);
+      await settle();
+      assert.deepEqual(page.notes, [], name + ": nothing while the question is up");
+      page.allow();
+      await settle();
+      page.clock.advance(D.END_MS);
+      await settle();
+      assert.deepEqual(page.notes, [], name + ": nothing after it");
+      assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing was listened for");
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed at once");
+      assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the session the board opened is closed");
+      // and the next hold listens
+      page.hold(by);
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      assert.equal(page.compose.faint().at(-1), "", name + ": the next hold listens");
+    }
+  }
+});
+
+test("the microphone refused says it is off, whenever the question is answered", async () => {
+  const cases: [string, boolean, number][] = [
+    ["still held", false, 4000],
+    ["let go just before", true, 1000],
+    ["let go long before", true, D.OPEN_MS + 5000],
+  ];
+  for (const [name, letGo, wait] of cases) {
+    const page = askingPage({ platform: "phone" });
+    page.wiring.setOn(true);
+    page.hold("space");
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (letGo) page.letGo("space");
+    page.clock.advance(wait);
+    await settle();
+    page.refuse();
+    await settle();
+    assert.deepEqual(page.notes, [DRAFTS.blockedPhone], name);
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the session the board opened is closed");
+  }
 });
 
 // ---- the audio ---------------------------------------------------------------------
@@ -1086,6 +1294,53 @@ test("samples clip at 16 bits, and the level is the root mean square", () => {
     [0, 32767, -32768, 32767, -32768, 16384, -16384, 0]);
   assert.equal(D.level(new Float32Array(0)), 0);
   assert.ok(Math.abs(D.level(Float32Array.from([0.5, -0.5, 0.5, -0.5])) - 0.5) < 1e-9);
+});
+
+// The audio thread's half (dictation-worklet.js) on a stand-in of the audio thread, at
+// the rate the microphone runs at. Its port hands each piece to the page as the
+// browser does, by moving the piece's memory to the page, which leaves the worklet's
+// own copy of it empty.
+function worklet(rate: number) {
+  const pieces: Float32Array[] = [];
+  class Processor {
+    port = {
+      onmessage: null,
+      postMessage(piece: Float32Array, transfer: Transferable[]) {
+        pieces.push(structuredClone(piece, { transfer }));
+        if (pieces.length > 1000) throw new Error(rate + " Hz: the worklet posts piece after piece without end, " + pieces.length + " so far");
+      },
+    };
+  }
+  let Capture: any = null;
+  vm.runInNewContext(WORKLET, {
+    AudioWorkletProcessor: Processor, sampleRate: rate, Float32Array, Math,
+    registerProcessor: (name: string, made: any) => { Capture = made; },
+  });
+  return { capture: new Capture(), pieces };
+}
+
+test("the audio thread hands the page every 100 ms of the microphone, not only the first", () => {
+  for (const rate of [48000, 44100, 24000, 16000]) {
+    const { capture, pieces } = worklet(rate);
+    // one second of audio, in the audio thread's quanta of 128 samples
+    const input = tone(440, rate, 1);
+    for (let at = 0; at < input.length; at += 128) assert.equal(capture.process([[input.slice(at, at + 128)]]), true);
+    const size = Math.round(rate / 10);
+    assert.equal(pieces.length, Math.floor(input.length / size), rate + " Hz: a piece every 100 ms");
+    for (const piece of pieces) assert.equal(piece.length, size, rate + " Hz: every piece is 100 ms long");
+    // the pieces join with nothing lost or doubled
+    const joined = Float32Array.from(pieces.flatMap(p => Array.from(p)));
+    assert.deepEqual(joined, input.subarray(0, joined.length), rate + " Hz: the pieces are the microphone's audio in order");
+    // and through the page's half, a second of the microphone is a second for the board,
+    // 32000 bytes, not the 3200 of the first piece alone
+    const shrink = D.resampler(rate);
+    const bytes = pieces.reduce((sum, piece) => sum + D.toPcm16(shrink(piece)).byteLength, 0);
+    assert.ok(bytes >= 2 * (D.RATE - Math.ceil(D.RATE / rate)) && bytes <= 2 * D.RATE, rate + " Hz: " + bytes + " bytes for the board");
+  }
+  // a stop from the page ends it
+  const { capture } = worklet(48000);
+  capture.port.onmessage();
+  assert.equal(capture.process([[new Float32Array(128)]]), false);
 });
 
 // ---- Settings, Editor: the Speech to text item -------------------------------------------
