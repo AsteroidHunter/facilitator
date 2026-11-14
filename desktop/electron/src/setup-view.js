@@ -128,6 +128,7 @@ class SetupView {
       this.stopped = BUTTONS["try-again"];
       const detail = error instanceof Error ? error.message : String(error);
       this.log({ kind: "setup", event: "not-started", detail, level: "error" });
+      // DRAFT-WORDS: the step name the report's preview shows
       this.report = { step: "setup: not started", reason: "Facilitator could not run its setup.", error: detail };
       this.send({ type: "data", text: "Facilitator could not run its setup.\r\n" });
       this.send({ type: "stopped", button: this.stopped, report: !!this.reports });
