@@ -2031,6 +2031,21 @@ test("the record button is the paperclip faded out and a red dot faded in at its
     // with reduced motion the two swap at once
     assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
   }
+  // on the phone the mark that fades in is the microphone drawn for the speech bubble, in the dot's
+  // red, as big as the paperclip's own drawing; the Mac's narrow window (body.machost) keeps the dot
+  const micRule = (() => {
+    const sel = "body:not(.machost) .clipbtn::after", open = phone.indexOf("{", phone.indexOf(sel));
+    assert.ok(phone.includes(sel), "the phone's microphone rule is for everything but the Mac's narrow window");
+    return phone.slice(open + 1, phone.indexOf("\n  }", open));
+  })();
+  const drawing = decodeURIComponent(/url\("data:image\/svg\+xml,([^"]+)"\)/.exec(micRule)![1]);
+  assert.match(drawing, /viewBox='0 0 24 24'/);
+  assert.match(drawing, /fill='none' stroke='#ff3b30' stroke-width='1\.8' stroke-linecap='round' stroke-linejoin='round'/, "stroked in the dot's red");
+  assert.ok(drawing.includes("<rect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/><path d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/><path d='M12 17.8v3.4'/>"), "the speech bubble's microphone");
+  assert.match(micRule, /width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)/, "the paperclip's own size");
+  assert.match(micRule, /border-radius:0/, "no longer a round dot");
+  assert.doesNotMatch(micRule, /opacity|transition/, "the dot's own cross-fade, nothing of its own");
+  assert.match(phone, /const macHost = [^]*?\nif \(macHost\) document\.body\.classList\.add\("machost"\);/, "the Mac's narrow window is marked");
   // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
   // to itself only while the caret is not in it, and nothing in it can be picked only while a
   // finger holds it (holdBox), so a tap still puts the caret under the finger

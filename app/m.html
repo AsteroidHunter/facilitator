@@ -628,25 +628,47 @@
      that really is empty says so and a tab nobody has read yet says nothing */
   body:not(.stated) #empty{display:none}
   /* the board restarting, and the page about to reload onto new code (the
-     script's THE BOARD RESTARTING): a white cover over the card's inside, from
-     edge to edge of it, with one line in the middle, in the face, size and ink
-     of the white "server down" screen's words. it stands over everything the
-     card holds and takes every touch that lands on it; it takes no focus, so a
-     box that has the caret keeps it. it fades in and out on the pane's own fade.
-     on Home, where the card gives up its fill and edge, it is the home page's
-     size */
+     script's THE BOARD RESTARTING): a white screen over the whole page, the
+     card, the row of buttons under it, and the side menus with their shade,
+     measured and painted as the startup curtain is (#loading), and a child of
+     the body as the curtain is, since the page is scaled while a menu is out.
+     it stands just under the curtain, so the curtain and the server-down screen
+     still stand over it while the app is being opened. its words are the
+     server-down screen's (#serverdown) in their face, size and ink, and laid
+     out as those are: a sentence to a line, the lines starting at one left
+     edge, and the card's working spinner (.cardspin, card-tokens.css) hanging
+     to the left of the last line at the words' size, out of the lines, the
+     box's margin being its width and its gap. the spinner rides the cover's
+     fade rather than its own, so the words and it come and go as one. the
+     cover fades in and out on the page's gentle curve over .3s, the length the
+     script waits for the fade (COVER_FADE_MS); with less motion asked for it
+     comes and goes at once. it takes every touch that lands on it and no
+     focus, so a box that has the caret keeps it */
   #restarting{
-    display:flex; position:absolute; inset:0; z-index:30;
-    align-items:center; justify-content:center; padding:0 calc(24 * var(--u));
-    background:var(--card); color:var(--ink); font:400 calc(17 * var(--u))/1.4 var(--sans); text-align:center;
+    display:flex; position:fixed; left:0; right:0; top:0; height:var(--screen-h, var(--root-h)); z-index:39;
+    align-items:center; justify-content:center; padding:0 24px;
+    background:#FFFFFF; color:var(--ink); font:400 17px/1.4 var(--sans); text-align:center;
     -webkit-user-select:none; user-select:none;
     opacity:0; visibility:hidden; pointer-events:none;
+    transition:opacity .3s var(--gentle), visibility 0s linear .3s;
+  }
+  #restarting.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .3s var(--gentle)}
+  #restarting .say{position:relative; padding-left:1.4em; text-align:left}
+  #restarting p{margin:0; position:relative}
+  #restarting .cardspin{--cardspin-s:1em; position:absolute; right:100%; top:.225em; margin-right:.4em; transition:none}
+  /* the Mac's narrow view, where the script puts the cover in the card: as it
+     was there, a white cover over the card's inside, from edge to edge of it,
+     with one line in the middle and no spinner, on the pane's own fade. on
+     Home, where the card gives up its fill and edge, it is the home page's size */
+  #pane > #restarting{
+    position:absolute; inset:0; height:auto; z-index:30; padding:0 calc(24 * var(--u));
+    background:var(--card); font:400 calc(17 * var(--u))/1.4 var(--sans);
     transition:opacity .18s ease, visibility 0s linear .18s;
   }
-  #restarting.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .18s ease}
-  #restarting p{margin:0}
-  body.home #restarting{inset:calc(-1 * var(--edge-drawn)); border-radius:calc(7 * var(--u))}
-  @media (prefers-reduced-motion:reduce){ #restarting, #restarting.on{transition:none} }
+  #pane > #restarting.on{transition:opacity .18s ease}
+  #pane > #restarting .say{padding-left:0; text-align:center}
+  body.home #pane > #restarting{inset:calc(-1 * var(--edge-drawn)); border-radius:calc(7 * var(--u))}
+  @media (prefers-reduced-motion:reduce){ #restarting, #restarting.on{transition:none !important} }
   #cards{display:flex; flex-direction:column; flex:1 1 auto; min-height:0; position:relative}
   main.blank #cards{display:none}
   /* a switch to another project crosses the card on the board's own fade, its
@@ -1086,6 +1108,14 @@
   }
   .clipbtn.rec svg{opacity:0}
   .clipbtn.rec::after{opacity:1}
+  /* on the phone the mark that fades in is the microphone drawn for the speech
+     bubble, in the dot's red, at the paperclip's own size and in the same place;
+     the Mac's narrow window (body.machost) keeps the red dot */
+  body:not(.machost) .clipbtn::after{
+    width:calc(17 * var(--u)); height:calc(17 * var(--u));
+    margin:calc(-8.5 * var(--u)) 0 0 calc(-8.5 * var(--u)); border-radius:0;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff3b30' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/%3E%3Cpath d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/%3E%3Cpath d='M12 17.8v3.4'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  }
   @media (prefers-reduced-motion: reduce){ .clipbtn svg, .clipbtn::after{transition:none} }
   /* while speech to text is armed a finger held on a reply box without the caret
      listens (dictation.js). the phone's own long press there, its menu, is kept
@@ -2180,9 +2210,6 @@ for (const type of ["gesturestart", "gesturechange"])
   <main id="pane" class="blank">
     <div id="empty">no cards on this tab yet</div>
     <div id="cards"></div>
-    <!-- the board restarting, and the page reloading onto new code: the
-         script writes the line (THE BOARD RESTARTING) -->
-    <div id="restarting" role="status" aria-live="polite"><p></p></div>
     <!-- the home page, opened by the house: the board's name, mark and version,
          then the token panel, which home-widgets.js builds into #homeplot when
          the page loads, and under it the limits box, #homelimits. The token panel
@@ -2361,6 +2388,11 @@ for (const type of ["gesturestart", "gesturechange"])
   </div>
 </div>
 <div id="diagnostictoast" role="status"></div>
+<!-- the board restarting, and the page reloading onto new code: the script
+     writes the lines and puts the spinner beside the last (THE BOARD RESTARTING).
+     a child of the body, as the curtain is; in the Mac's narrow view the script
+     puts it in the card -->
+<div id="restarting" role="status" aria-live="polite"><div class="say"></div></div>
 <div id="serverdown" role="alert"><div class="say"><p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m6.5 8 3.5 3.5m0-3.5-3.5 3.5m7.5-3.5 3.5 3.5m0-3.5-3.5 3.5"/><path d="M8.5 17c1-1.2 2.2-1.8 3.5-1.8s2.5.6 3.5 1.8"/></svg>Is the Facilitator server down?</p><p class="retry" aria-live="off"><span class="spin" aria-hidden="true"></span>Retrying<span class="in"> in 3 seconds</span></p></div></div>
 
 <script>
@@ -2466,6 +2498,8 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the Mac's narrow window keeps the record button's red dot; the phone has the microphone (css)
+if (macHost) document.body.classList.add("machost");
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes
@@ -2852,6 +2886,8 @@ function makeBox(b){
     newline: e => e.shiftKey || document.body.classList.contains("kb"),
     enterTrace: (step, e, branch) => notePhoneEnter(step, e, branch, ta),
     placeholder: () => composeLine(b.id),
+    // the words heard so far take room in the row as typed words do (fitRow)
+    heard: () => tick(),
   });
   // [[ in the row offers the cards' titles (card-logic.js)
   cardLinkPicker(ta, () => b.id);
@@ -3264,13 +3300,20 @@ function boxHasSelection(el){
 // read, the board's own record), and after them this phone's own that the board
 // has not confirmed yet, faded like any message the board has not saved, and
 // with a badge in its row only when the sending is not getting through.
+// a send the board's list already holds under its id is drawn from that list
+// alone: a reading asked before the press can reach the board after the send,
+// over a link that holds requests back, and bring the message while its answer
+// is still on the way, and the phone's own copy beside it drew the message twice.
 // arrive is what tells a send from a reading, as it does on the desktop
 function sentOf(el, id){
   const batch = el.sentItems.slice();
-  for (const op of localSends(id))
+  const onBoard = new Set(batch.map(m => m.op).filter(Boolean));
+  for (const op of localSends(id)){
+    if (onBoard.has(op.id)) continue;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
       ...(op.via === "dictation" ? { via: op.via } : {}) });
+  }
   return batch;
 }
 function drawSent(el, id, arrive){
@@ -3746,9 +3789,11 @@ function landSend(op, result){
   // saved by the board now: sent, which reads Delivered, until a reading says
   // more. it keeps its operation id, so the reading that brings the words as
   // saved, which can differ from the typed ones (_curse_free), finds it in the
-  // bubble it flew into (sentGroups)
-  el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-    op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
+  // bubble it flew into (sentGroups). a reading that already brought it under
+  // that id (sentOf) has it where the board has it, and it is not added again
+  if (!el.sentItems.some(m => m.op === op.id))
+    el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -6634,15 +6679,22 @@ function versionSeen(version){
 }
 // THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING.
 //
-// While the board is away, a white cover over the card (#restarting) says
+// While the board is away, a white screen over the whole page (#restarting) says
 // "Your board is restarting…", so a page that has stopped working is seen to be
 // waiting and not broken. It comes up after AWAY_READS readings in a row have
 // not been answered, never on one alone, and when an answered reading names
 // another run of the board (epoch) than the last one did: a restart quicker
 // than those readings. It goes when a reading is answered, and once up it
 // stays at least COVER_MIN_MS, so it is never a flicker. A refusal (401, 403)
-// is the board answering. The cover takes every touch on the card while it is
-// up and no focus, so a reply box that has the caret keeps it.
+// is the board answering. The cover takes every touch while it is up and no
+// focus, so a reply box that has the caret keeps it. It fades in and out over
+// COVER_FADE_MS, the sheet's length for it. Its words are written a sentence
+// to a line, with the card's working spinner (makeCardSpinner, card-logic.js)
+// beside the last line, turned on the spinner's own frames and step
+// (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded.
+// The spinner stands on no card, so the cards' own ticker does not turn it. In
+// the Mac's narrow view (macHost) the cover is as it was there: over the card
+// only, its words on one line, with no spinner.
 //
 // Every reading also names the files this page is made of by a mark (page,
 // server.py _phone_code_mark), which moves when a merge changes them with no
@@ -6657,20 +6709,43 @@ function versionSeen(version){
 // still comes up on the old files cannot reload over and over
 const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
+const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
 const PAGE_RELOAD_MARK = "facilitator-page-reload";
 const RESTART_WORDS = "Your board is restarting…";
 const UPDATED_WORDS = "Facilitator was updated. Reloading…";
 let awayReads = 0, boardRun = null;
 let coverWords = "", coverAt = 0, coverTimer = null;
+let coverSpin = null, coverTurn = null, coverFaded = null;
 let pageMark = null, pageWanted = null, pageReloading = false, pageComposing = false;
+// the words, a sentence to a line, the spinner beside the last
+function coverWrite(cover, words){
+  const say = cover.firstElementChild;
+  if (macHost){ say.replaceChildren(h("p", null, words)); return; }
+  say.replaceChildren(...words.replace(/\. /g, ".\n").split("\n").map(line => h("p", null, line)));
+  if (!coverSpin) coverSpin = makeCardSpinner();
+  say.lastElementChild.prepend(coverSpin);
+}
+// the spinner turns from when the cover comes up until it has faded
+function coverTurning(on){
+  const spin = coverSpin;
+  if (!spin || (on && coverTurn !== null)) return;
+  clearInterval(coverTurn); coverTurn = null;
+  spin.classList.toggle("on", on);
+  if (!on) return;
+  const step = () => { spin.dataset.f = SPIN_FRAMES[Math.floor(Date.now() / SPIN_STEP_MS) % SPIN_FRAMES.length]; };
+  step();
+  coverTurn = setInterval(step, SPIN_STEP_MS);
+}
 function coverShow(words){
   const cover = document.getElementById("restarting");
   if (!cover) return;
   clearTimeout(coverTimer); coverTimer = null;
+  clearTimeout(coverFaded); coverFaded = null;
   if (!coverWords) coverAt = Date.now();
+  if (words !== coverWords) coverWrite(cover, words);
   coverWords = words;
-  cover.firstElementChild.textContent = words;
+  coverTurning(true);
   cover.classList.add("on");
 }
 function coverHide(){
@@ -6680,6 +6755,7 @@ function coverHide(){
   if (left > 0){ coverTimer = setTimeout(coverHide, left); return; }
   coverWords = "";
   document.getElementById("restarting")?.classList.remove("on");
+  coverFaded = setTimeout(() => { coverFaded = null; coverTurning(false); }, COVER_FADE_MS);
 }
 // a reading that was not answered: the response, when one came
 function boardAway(response){
@@ -7017,6 +7093,18 @@ function rowMetrics(ta){
 function twinLines(twin, m){
   return Math.max(1, Math.round((twin.scrollHeight - m.pt - m.pb) / m.lh));
 }
+// the width the twin wraps at: the row's own, to the fraction of a pixel it is
+// laid out at, less the room a scrollbar takes from its words. clientWidth is
+// a whole pixel, and a twin up to half a pixel wider than the row keeps on its
+// line a word the row has already carried to the next, so it counts a line
+// fewer and the row grows a letter or a word late; one narrower counts a line
+// early
+function twinWidth(ta){
+  const cs = getComputedStyle(ta);
+  const gutter = Math.max(0, ta.offsetWidth - ta.clientWidth -
+    (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0));
+  return Math.max(0, (parseFloat(cs.width) || 0) - gutter);
+}
 // the row's height from its text; whether it grew, for the blink. a row not on
 // screen has no width to wrap at and keeps the height it had, and is fitted on
 // the frame its card is shown (watchShown)
@@ -7031,8 +7119,11 @@ function fitRow(ta, twin){
   if (field && field.formatted()){
     want = field.contentHeight();
   } else {
-    twin.style.width = ta.clientWidth + "px";
-    twin.value = ta.value;
+    twin.style.width = twinWidth(ta) + "px";
+    // the words as the row draws them: while it listens, with the words heard
+    // so far at the caret, so the row grows the moment they need a new line
+    // and not only once the phrase lands
+    twin.value = ComposeFormat.shownText(ta);
     want = Math.ceil(twinLines(twin, m) * m.lh + m.pt + m.pb);
   }
   const was = parseFloat(ta.style.height) || 0;
@@ -8923,9 +9014,12 @@ if (macHost) {
 // (THE BOARD RESTARTING, with the reading.) the cover takes the touches that land
 // on it, so nothing under it is pressed, swiped or pulled, and it moves the focus
 // nowhere, so a box that has the caret keeps it. a reload waiting for the typing to
-// end tries again whenever a box lets the caret go or an input method is done
+// end tries again whenever a box lets the caret go or an input method is done. in
+// the Mac's narrow view it stands in the card, as it did there before it took the
+// whole page on the phone
 {
   const cover = document.getElementById("restarting");
+  if (macHost) document.getElementById("pane").insertBefore(cover, document.getElementById("home"));
   const hold = (e) => { e.preventDefault(); e.stopPropagation(); };
   for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
   cover.addEventListener("pointerdown", e => e.stopPropagation());
