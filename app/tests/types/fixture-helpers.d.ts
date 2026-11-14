@@ -232,6 +232,7 @@ interface PhoneHistoryFixtureParts {
   now(value: number): void;
   answer(value: PhoneHistoryFixtureAnswer): void;
   tick(ms: number): void;
+  intervals(): number[];
   hidden(value: boolean): void;
   fire(name: string, value?: unknown): void;
   run(): Promise<void>;

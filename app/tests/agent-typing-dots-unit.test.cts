@@ -269,6 +269,42 @@ test("syncSent seats every new bubble before the sign and draws it last", () => 
 const said = (sign: any) => sign.children.map((n: any) => n.textContent).join("");
 const wordOf = (el: any) => /^\S+ (\S+) …$/u.exec(said(el.sentSign))![1];
 const SYMBOLS = ["·", "✢", "✳", "✶", "✻", "✽"];
+// the moments in a round, from the sign's coming, at which the symbol changes: where
+// (1 - cos(2πt/2s)) / 2 crosses halfway between two of its six frames, out and back
+const STEPS = [1, 2, 3, 4, 5].map(k => Math.acos(1 - 2 * (k - 0.5) / 5) / (2 * Math.PI) * 2000);
+STEPS.push(...STEPS.map(t => 2000 - t).reverse());
+// a page's timers on the test's clock (timersOn): run(to) moves the clock to `to` and
+// runs each timer that comes due on the way at its own time; count is how many are
+// set; restore puts the page's own back
+function timersOn(on: Record<string, any>){
+  const set = new Map<number, { fn: () => void; at: number }>();
+  let serial = 0;
+  const saved = { setTimeout: on.setTimeout, clearTimeout: on.clearTimeout };
+  on.setTimeout = (fn: () => void, ms: number) => { set.set(++serial, { fn, at: clock + ms }); return serial; };
+  on.clearTimeout = (id: number) => { set.delete(id); };
+  return {
+    run(to: number){
+      for (;;){
+        let first: [number, { fn: () => void; at: number }] | null = null;
+        for (const one of set) if (!first || one[1].at < first[1].at) first = one;
+        if (!first || first[1].at > to) break;
+        set.delete(first[0]);
+        clock = first[1].at;
+        first[1].fn();
+      }
+      clock = to;
+    },
+    count: () => set.size,
+    restore(){ Object.assign(on, saved); },
+  };
+}
+// each write of a symbol, with the clock's time
+function writes(sym: any){
+  const log: [number, string][] = [];
+  let text = sym.textContent;
+  Object.defineProperty(sym, "textContent", { get: () => text, set: (value: string) => { text = value; log.push([clock, value]); } });
+  return log;
+}
 
 test("the words are Facilitator's own list, the 34 picked for it, worded as picked", () => {
   assert.deepEqual(WORDS, [
@@ -410,7 +446,8 @@ test("the sign comes and goes gently: its row opens from nothing as it fades in,
   let live: any = null;   // the values a running motion stands at, until it is called off
   const saved = { getComputedStyle: sandbox.getComputedStyle, setTimeout: sandbox.setTimeout, createElement: sandbox.document.createElement };
   sandbox.getComputedStyle = () => ({ ...(live || whole), visibility: "visible", display: "block" });
-  sandbox.setTimeout = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; };
+  // the motion's own timers; the symbol's turn has its tests above
+  sandbox.setTimeout = (fn: () => void, ms: number) => { if (fn !== sandbox.typingTurn) timers.push({ fn, ms }); return timers.length; };
   sandbox.document.createElement = (tag: string) => {
     const made = node(tag);
     made.animate = (keys: any[], timing: any) => {
@@ -503,39 +540,109 @@ test("only the symbol moves: · ✢ ✳ ✶ ✻ ✽ and back over 2 s, the word 
   }
   assert.deepEqual(order, ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]);
 
-  // on the page: the frames write the symbol and leave the words alone
+  // on the page: a timer writes the symbol at each of its own steps, the ten changes of
+  // a round each within 2 ms after its moment, and leaves the words alone. no frame is
+  // asked for, and one timer stands for the page at a time
+  const timers = timersOn(sandbox);
   try {
-    // the cards of the tests above leave the page, and what is still asked for runs
-    // and lets go of their symbols, so the frames counted here are this card's own
+    // the cards of the tests above leave the page, and their symbols are let go
     for (const seat of seats) seat.page = false;
-    frame(10000);
+    clock = 10000;
     const el = card("m1");
     sentTyping(el, true, box("t1"));
     const [sym, words] = el.sentSign.children;
     const text = words.textContent;
-    const shown: string[] = [];
-    for (let t = 0; t <= 2000; t += 50){
-      frame(10000 + t);
-      shown.push(sym.textContent);
-      assert.equal(words.textContent, text, "the word was written again");
-      assert.equal(words.style.color, undefined);
-    }
-    assert.ok(new Set(shown).size >= 6, "the symbol did not turn: " + [...new Set(shown)].join(" "));
-    assert.equal(frames.length, 1, "more than one frame asked for at a time");
+    const log = writes(sym);
+    timers.run(12000);
+    assert.deepEqual(log.map(([, glyph]) => glyph[0]), ["✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢", "·"]);
+    log.forEach(([at, glyph], i) => {
+      assert.ok(at - 10000 >= STEPS[i] && at - 10000 <= STEPS[i] + 2, "step " + i + " written at " + (at - 10000) + " ms");
+      assert.equal(glyph, typingFrame(at - 10000));
+    });
+    assert.equal(words.textContent, text, "the word was written again");
+    assert.equal(words.style.color, undefined);
+    assert.equal(timers.count(), 1, "more than one timer at a time");
+    assert.equal(frames.length, 0, "a frame asked for: the symbol turns on its own steps");
     // less motion changes nothing: the symbol keeps turning
     calm.matches = true;
-    const calmShown: string[] = [];
-    for (let t = 3000; t <= 5000; t += 50){
-      frame(10000 + t);
-      calmShown.push(sym.textContent);
-    }
-    assert.ok(new Set(calmShown).size >= 6 && !calmShown.includes("●"), "the symbol stopped for less motion: " + [...new Set(calmShown)].join(" "));
+    log.length = 0;
+    timers.run(14000);
+    assert.equal(log.length, 10, "the symbol stopped for less motion: " + log.map(([, glyph]) => glyph[0]).join(" "));
     calm.matches = false;
-    // the sign gone, the frames stop
+    // the sign gone, the timer stops
     sentTyping(el, false, box("t1"));
-    frame(14000);
-    assert.equal(frames.length, 0, "the frames ran on with no sign");
-  } finally { calm.matches = false; }
+    timers.run(16000);
+    assert.equal(timers.count(), 0, "the timer ran on with no sign");
+  } finally { calm.matches = false; timers.restore(); }
+});
+
+test("the symbol's timer runs only while its card is in view and the page is shown, and it comes back on its turn", () => {
+  // a page whose watcher of what is in view the test plays: it says when a symbol came
+  // into view or went out of it, and the page's hidden and shown
+  const other = page();
+  let watcher: any = null;
+  other.IntersectionObserver = class {
+    fn: (seen: unknown[]) => void; watched = new Set<unknown>();
+    constructor(fn: (seen: unknown[]) => void){ this.fn = fn; watcher = this; }
+    observe(target: unknown){ this.watched.add(target); }
+    unobserve(target: unknown){ this.watched.delete(target); }
+  };
+  const events: Record<string, () => void> = {};
+  other.document.addEventListener = (type: string, fn: () => void) => { events[type] = fn; };
+  const view = (sym: any, on: boolean) => watcher.fn([{ target: sym, isIntersecting: on }]);
+  const timers = timersOn(other);
+  try {
+    clock = 20000;
+    const el = card("m1");
+    other.sentTyping(el, true, box("v1"));
+    const sym = el.sentSign.children[0];
+    const log = writes(sym);
+    assert.ok(watcher.watched.has(sym), "the symbol is not watched");
+    assert.equal(timers.count(), 0, "a timer before the symbol is known to be in view");
+    // in view: it turns on its steps
+    view(sym, true);
+    assert.equal(timers.count(), 1);
+    timers.run(22000);
+    assert.equal(log.length, 10);
+    // out of view (another card on show, or this one scrolled away): no timer, nothing written
+    view(sym, false);
+    assert.equal(timers.count(), 0, "a timer for a symbol out of view");
+    log.length = 0;
+    timers.run(25000);
+    assert.equal(log.length, 0, "a symbol out of view was written");
+    // back in view part way through a round: the frame of its turn at that moment, at
+    // once, and its steps from there
+    clock = 25300;
+    view(sym, true);
+    assert.deepEqual(log, [[25300, typingFrame(5300)]]);
+    assert.equal(timers.count(), 1);
+    // the page hidden: no timer, nothing written; shown again, the frame of that moment
+    other.document.hidden = true; events.visibilitychange();
+    assert.equal(timers.count(), 0, "a timer on a hidden page");
+    log.length = 0;
+    timers.run(28000);
+    assert.equal(log.length, 0, "a hidden page's symbol was written");
+    clock = 28100;
+    other.document.hidden = false; events.visibilitychange();
+    assert.deepEqual(log, [[28100, typingFrame(8100)]]);
+    assert.equal(timers.count(), 1);
+    // laid out in view but hidden under a page drawn over the card: nothing written, and
+    // the timer goes on, so the symbol turns again as soon as that page goes
+    sym.checkVisibility = () => false;
+    log.length = 0;
+    timers.run(30000);
+    assert.equal(log.length, 0, "a symbol under a page drawn over its card was written");
+    assert.equal(timers.count(), 1);
+    sym.checkVisibility = () => true;
+    timers.run(30600);
+    assert.ok(log.length >= 1);
+    assert.equal(log.at(-1)![1], typingFrame(log.at(-1)![0] - 20000));
+    // the sign gone: the watch lets go of the symbol and the timer stops
+    other.sentTyping(el, false, box("v1"));
+    timers.run(32000);
+    assert.equal(timers.count(), 0, "the timer ran on with no sign");
+    assert.equal(watcher.watched.size, 0, "the symbol is still watched");
+  } finally { timers.restore(); }
 });
 
 test("a reader who asked for less motion sees the symbol come as the first of its turn", () => {
