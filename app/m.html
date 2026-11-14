@@ -1785,12 +1785,13 @@
   /* Centred on the panel, as a percentage of the panel itself, so the offset and
      the box it is measured against are the same box. A viewport-height unit is a
      different quantity and need not match the panel. Sizes stay in vmin, which
-     is the width in portrait. */
+     is the width in portrait. The circle is as thick as the coastline where the
+     ball's face draws it thinnest, beside the rim: 0.44 of its 0.2vmin. */
   #loading .globe{
     position:absolute; left:50%; top:50%;
     box-sizing:border-box;
     width:14vmin; height:14vmin; margin:-7vmin 0 0 -7vmin;
-    border:0.4vmin solid #000000; border-radius:50%; overflow:hidden;
+    border:0.088vmin solid #000000; border-radius:50%; overflow:hidden;
   }
   /* the strip the circle looks at: the world twice over, four circles wide, so
      the circle shows half a world and sliding by half the strip puts the second
@@ -1800,14 +1801,16 @@
     animation:ld-spin 5200ms linear infinite;
     will-change:transform;
   }
-  /* the sphere curve. a ball shows the same half world as the flat strip, with the
-     sides squeezed toward the rim and the middle a little larger. the face is that
-     picture, drawn on a canvas over the strip by the script after the curtain, on
-     a thread of its own so the turn goes on while the page is busy. the strip
-     under it is still laid out and turned here, as the face's coastline, colour
-     and clock, and is hidden while the face is drawn (.round); a browser that
-     cannot draw the face shows the strip flat */
+  /* the ball. the face is the same world as a ball, turning on a tilted axis, its
+     rim shaded and its coastline thinning toward the rim, drawn on a canvas over
+     the strip by the script after the curtain, on a thread of its own so the turn
+     goes on while the page is busy. the face draws its own circle, so the border
+     comes off while it is drawn (.round) and the face fills the whole globe. the
+     strip under it is still laid out and turned here, as the face's coastline,
+     colour and clock, and is hidden while the face is drawn; a browser that
+     cannot draw the face shows the strip flat, in this border */
   #loading .face{position:absolute; left:0; top:0; width:100%; height:100%}
+  #loading .globe.round{border-width:0}
   #loading .globe.round .earth{visibility:hidden}
   /* the stroke is held on the SCREEN rather than in the map's coordinates, and
      that effect is set on the shape itself in the markup, since it is not
@@ -1973,23 +1976,29 @@
     document.documentElement.style.setProperty("--screen-h", screen.height + "px");
   }
 
-  // THE GLOBE'S FACE. The strip in the curtain is the world as a flat map, and a
-  // ball shows the same half world with its sides squeezed toward the rim and its
-  // middle a little larger. The face is that picture: a canvas over the strip,
-  // each of its pixels taken from the strip 77 percent of the way from the flat
-  // map to the ball. The strip stays, laid out and turned by the
-  // sheet as before, as the face's coastline, colour and clock, and is hidden
-  // while the face is drawn, so a browser this cannot run in still shows a globe,
-  // flat. This script is the same on the phone (m.html) and the Mac board
-  // (index.html).
+  // THE GLOBE'S FACE. The strip in the curtain is the world as a flat map; the
+  // face is the same world as a ball, drawn on a canvas over the strip. Every
+  // point of the coastline is put on a sphere and the sphere is seen straight on
+  // (an orthographic projection), so only the half facing out shows, the far
+  // half is hidden, and a line going round the back is cut where it meets the
+  // rim. The ball turns on an axis tilted as the Earth's is in its orbit: 17.12
+  // degrees from upright, leaning 59 degrees of the way from sideways toward the
+  // viewer. It is lit from the upper left, so its rim greys, to 32 of 100 where
+  // it is turned furthest from the light, and the coastline thins toward the rim
+  // in five steps by depth, to 0.44 of its width in the step nearest the rim.
+  // The circle round it is as thick as that nearest step. The strip stays, laid
+  // out and turned by the sheet as before, as the face's coastline, colour and
+  // clock, and is hidden while the face is drawn, so a browser this cannot run
+  // in still shows a globe, flat. This script is the same on the phone (m.html)
+  // and the Mac board (index.html).
   //
   // The face is drawn on a thread of its own, a worker that holds the canvas, so
   // the globe keeps turning while the page's own thread is busy, as the sheet's
   // turn did. The worker's code is written here and handed to it as text, so the
   // curtain still fetches nothing.
   //
-  // It is drawn rather than filtered. The curve was a displacement filter over
-  // the strip, and WebKit, the iPhone's engine, applies such a filter only to
+  // It is drawn rather than filtered. A displacement filter over the strip was
+  // tried first, and WebKit, the iPhone's engine, applies such a filter only to
   // what is painted in the filtered box itself. The turning strip is drawn apart
   // from that box, so on the iPhone it showed flat.
   (() => {
@@ -2024,9 +2033,11 @@
         address = URL.createObjectURL(new Blob(["(" + String(faceWorker) + ")()"], { type: "text/javascript" }));
         worker = new Worker(address);
         worker.onerror = fail;
+        // the face draws its own circle, so the sheet's comes off (.round) before the
+        // face is measured, and the face is the whole globe
+        globe.classList.add("round");
         const first = { canvas: offscreen, land, look: look(face), turn: turn() };
         worker.postMessage(first, [offscreen]);
-        globe.classList.add("round");
       } catch {
         fail();
       }
@@ -2070,88 +2081,181 @@
     // the face's own thread. it is handed the canvas, the coastline, how the face
     // looks and where the turn is, and draws every frame itself from then on
     function faceWorker(){
-      const CURVE = 0.77;   // of the way from the flat strip to the ball
+      const RAD = Math.PI / 180;
+      // the axis: TILT from upright, leaning LEAN of the way from sideways (to the
+      // right in the picture) toward the viewer
+      const TILT = 17.12 * RAD, LEAN = 59 * RAD;
+      // the rim's grey where it is darkest, out of 1, and the light it is turned
+      // away from: up, to the left and in front
+      const SHADE = 0.32;
+      const LIGHT = (() => { const n = Math.hypot(-0.45, 0.5, 0.74); return [-0.45 / n, 0.5 / n, 0.74 / n]; })();
+      // the coastline is drawn in BANDS bands by depth, each thinner the nearer the
+      // rim; the band nearest it is RIM of the line, and the circle is that wide too
+      const BANDS = 5;
+      const thinned = (band) => 0.3 + 0.7 * (band + 1) / BANDS;
+      const RIM = thinned(0);
       let canvas = null, pen = null;
-      let shape = null, picture = null;
-      let side = 0, stroke = 0, colour = "";
-      // one world of the strip, two sides wide and one high: how much ink each pixel holds
-      let ink = new Uint8ClampedArray(0);
-      // where on that world each pixel of the face comes from, in its pixels
-      let fromX = new Float32Array(0), fromY = new Float32Array(0);
+      let shade = null;
+      let side = 0, stroke = 0, colour = "#000000";
+      // the coastline as rings of points on a ball of radius 1: x to the right, y up
+      // to the North Pole and z toward the viewer, where longitude 0 faces out
+      let rings = [];
+      // the tilt, which never changes: a turn by TILT about the level line across
+      // the picture that LEAN sets, which takes straight up to the axis
+      const tilt = (() => {
+        const kx = Math.sin(LEAN), kz = -Math.cos(LEAN), c = Math.cos(TILT), s = Math.sin(TILT), C = 1 - c;
+        return [c + kx * kx * C, -kz * s, kx * kz * C,
+                kz * s, c, -kx * s,
+                kz * kx * C, kx * s, c + kz * kz * C];
+      })();
       // the turn: how far round it was at since, out of 1, and whether it goes on from there
       let progress = 0, since = 0, duration = 5200, running = false, asked = false;
       const turned = (time) => running ? (progress + (time - since) / duration) % 1 : progress;
+      // the land's path is one world of the flat map, 800 by 400 (x 0 at 180 degrees
+      // west, y 0 at the North Pole), in moves and lines; each of its shapes becomes
+      // a ring of points on the ball, a closed one ending where it began
+      function onBall(path) {
+        const tokens = path.match(/[MmLlZz]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+        const flat = [];
+        let ring = null, x = 0, y = 0, x0 = 0, y0 = 0, relative = true;
+        for (let k = 0; k < tokens.length;){
+          const t = tokens[k];
+          if (t === "M" || t === "m"){
+            relative = t === "m";
+            x = (relative ? x : 0) + Number(tokens[k + 1]);
+            y = (relative ? y : 0) + Number(tokens[k + 2]);
+            k += 3;
+            x0 = x; y0 = y;
+            ring = [x, y];
+            flat.push(ring);
+          } else if (t === "Z" || t === "z"){
+            k++;
+            if (ring && ring.length > 2) ring.push(x0, y0);
+            x = x0; y = y0;
+          } else if (t === "L" || t === "l"){
+            k++;
+            relative = t === "l";
+          } else {
+            x = (relative ? x : 0) + Number(t);
+            y = (relative ? y : 0) + Number(tokens[k + 1]);
+            k += 2;
+            ring?.push(x, y);
+          }
+        }
+        return flat.filter(points => points.length > 2).map(points => {
+          const out = new Float32Array(points.length / 2 * 3);
+          for (let k = 0; k < points.length / 2; k++){
+            const lon = points[k * 2] / 800 * 2 * Math.PI - Math.PI, lat = Math.PI / 2 - points[k * 2 + 1] / 400 * Math.PI;
+            out[k * 3] = Math.cos(lat) * Math.sin(lon);
+            out[k * 3 + 1] = Math.sin(lat);
+            out[k * 3 + 2] = Math.cos(lat) * Math.cos(lon);
+          }
+          return out;
+        });
+      }
+      // the ball as it stands at this point of the turn, the tilt after the spin. it
+      // turns eastward, so the face toward the viewer moves left to right as the
+      // strip does, and at the strip's start it faces 90 degrees west, as the
+      // strip's middle does, so the longitude facing out on both is the same all the
+      // way round, to within the degree or so the tilt moves it
+      function standing(turn) {
+        const a = (90 + 360 * turn) * RAD, cs = Math.cos(a), ss = Math.sin(a), t = tilt;
+        return [t[0] * cs - t[2] * ss, t[1], t[0] * ss + t[2] * cs,
+                t[3] * cs - t[5] * ss, t[4], t[3] * ss + t[5] * cs,
+                t[6] * cs - t[8] * ss, t[7], t[6] * ss + t[8] * cs];
+      }
+      // the coastline as the ball shows it: every ring turned by m onto a circle of
+      // radius r about (c, c), the far half (z at or below 0) left out, a line crossing
+      // the rim cut where it meets it, and each piece put in the band of its depth
+      function shores(m, c, r) {
+        const paths = Array.from({ length: BANDS }, () => new Path2D());
+        const ends = new Float64Array(BANDS * 2).fill(NaN);
+        const piece = (ax, ay, az, bx, by, bz) => {
+          const x0 = c + r * ax, y0 = c - r * ay, x1 = c + r * bx, y1 = c - r * by;
+          const band = Math.min(BANDS - 1, Math.max(0, Math.floor((az + bz) / 2 * BANDS)));
+          const path = paths[band];
+          if (ends[band * 2] !== x0 || ends[band * 2 + 1] !== y0) path.moveTo(x0, y0);
+          path.lineTo(x1, y1);
+          ends[band * 2] = x1;
+          ends[band * 2 + 1] = y1;
+        };
+        for (const ring of rings){
+          let px = 0, py = 0, pz = -1;
+          for (let k = 0; k < ring.length; k += 3){
+            const x = ring[k], y = ring[k + 1], z = ring[k + 2];
+            const X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z;
+            if (k > 0 && (Z > 0 || pz > 0)){
+              if (Z > 0 && pz > 0) piece(px, py, pz, X, Y, Z);
+              else {
+                // where the line meets z = 0, put out onto the rim
+                const f = pz / (pz - Z);
+                let hx = px + (X - px) * f, hy = py + (Y - py) * f;
+                const n = Math.hypot(hx, hy) || 1;
+                hx /= n;
+                hy /= n;
+                if (Z > 0) piece(hx, hy, 0, X, Y, Z);
+                else piece(px, py, pz, hx, hy, 0);
+              }
+            }
+            px = X; py = Y; pz = Z;
+          }
+        }
+        return paths;
+      }
+      // the rim's grey: each spot of the ball as grey as it is turned away from the
+      // light, the lit middle left white so the coastline reads on white. drawn once
+      // for each size of the face and laid under the coastline every frame
+      function shaded(r) {
+        if (!(r > 0)) return null;
+        const wide = Math.ceil(r * 2) + 2, o = wide / 2;
+        const sheet = new OffscreenCanvas(wide, wide), ink = sheet.getContext("2d");
+        if (!ink) return null;
+        const picture = ink.createImageData(wide, wide), data = picture.data;
+        for (let j = 0; j < wide; j++) for (let i = 0; i < wide; i++){
+          const nx = (i + 0.5 - o) / r, ny = -(j + 0.5 - o) / r, rr = nx * nx + ny * ny;
+          if (rr > 1.02) continue;
+          const nz = Math.sqrt(Math.max(0, 1 - rr));
+          const lit = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+          data[(j * wide + i) * 4 + 3] = Math.round(255 * SHADE * Math.pow(Math.min(1, Math.max(0, (0.8 - lit) / 0.8)), 1.6));
+        }
+        ink.putImageData(picture, 0, 0);
+        return sheet;
+      }
       function lay(look){
-        if (!canvas || !pen || !shape || look.side < 1) return;
+        if (!canvas || look.side < 1) return;
         if (look.side !== side || look.stroke !== stroke){
           side = look.side;
           stroke = look.stroke;
           canvas.width = canvas.height = side;
-          // the strip's coastline at the face's own scale, its line as wide on the
-          // screen as the sheet sets it, and a world each side of it as well, so a
-          // line crossing the seam is whole on both sides
-          const wide = side * 2, scale = side / 400;
-          const strip = new OffscreenCanvas(wide, side).getContext("2d");
-          if (!strip) return;
-          strip.lineWidth = stroke / scale;
-          strip.miterLimit = 4;
-          for (const shift of [-800, 0, 800]){
-            strip.setTransform(scale, 0, 0, scale, shift * scale, 0);
-            strip.stroke(shape);
-          }
-          const rgba = strip.getImageData(0, 0, wide, side).data;
-          ink = new Uint8ClampedArray(wide * side);
-          for (let k = 0; k < ink.length; k++) ink[k] = rgba[k * 4 + 3];
-          // a spot at (x, y) on the face, in radii from its centre, shows the
-          // longitude asin(x / cos(lat)) and the latitude asin(y) of the half world
-          // facing out; it is taken from CURVE of the way from the strip's own (x, y)
-          // to that place, and the rim, the circle's edge and beyond, is not moved
-          fromX = new Float32Array(side * side);
-          fromY = new Float32Array(side * side);
-          for (let j = 0; j < side; j++) for (let i = 0; i < side; i++){
-            const x = (i + 0.5) / side * 2 - 1, y = (j + 0.5) / side * 2 - 1;
-            let fx = x, fy = y;
-            if (x * x + y * y < 1){
-              fx += CURVE * (2 / Math.PI * Math.asin(Math.min(1, Math.max(-1, x / Math.sqrt(1 - y * y)))) - x);
-              fy += CURVE * (2 / Math.PI * Math.asin(y) - y);
-            }
-            fromX[j * side + i] = (fx + 1) / 2 * side - 0.5;
-            fromY[j * side + i] = (fy + 1) / 2 * side - 0.5;
-          }
-          picture = pen.createImageData(side, side);
-          colour = "";
+          shade = shaded(side / 2 - stroke * RIM);
         }
-        if (picture && look.colour !== colour){
-          colour = look.colour;
-          pen.fillStyle = colour;
-          const hex = /^#([0-9a-f]{6})$/i.exec(String(pen.fillStyle));
-          const rgb = hex ? parseInt(hex[1], 16) : 0;
-          const data = picture.data;
-          for (let k = 0; k < data.length; k += 4){
-            data[k] = rgb >> 16;
-            data[k + 1] = rgb >> 8 & 255;
-            data[k + 2] = rgb & 255;
-          }
-        }
+        colour = look.colour;
       }
-      // one frame: the sheet slides the strip from half its width to the left back to
-      // where it started, so a spot of the face shows the strip's own spot plus
-      // what is left of the turn in worlds, read between the strip's four nearest pixels
+      // one frame: the grey and the coastline inside the circle, then the circle.
+      // the grey stays grey when the coastline and the circle are red
       function draw(){
-        if (!pen || !picture) return;
-        const wide = side * 2, shift = wide * (1 - turned(performance.timeOrigin + performance.now()));
-        const data = picture.data;
-        for (let k = 0, n = side * side; k < n; k++){
-          let u = fromX[k] + shift;
-          u -= Math.floor(u / wide) * wide;
-          const v = Math.max(0, fromY[k]);
-          const u0 = Math.floor(u), u1 = u0 + 1 < wide ? u0 + 1 : 0, du = u - u0;
-          const v0 = Math.floor(v), v1 = v0 + 1 < side ? v0 + 1 : v0, dv = v - v0;
-          const top = ink[v0 * wide + u0] + (ink[v0 * wide + u1] - ink[v0 * wide + u0]) * du;
-          const bottom = ink[v1 * wide + u0] + (ink[v1 * wide + u1] - ink[v1 * wide + u0]) * du;
-          data[k * 4 + 3] = top + (bottom - top) * dv;
+        if (!pen || side < 1) return;
+        const c = side / 2, ring = stroke * RIM, r = c - ring;
+        pen.clearRect(0, 0, side, side);
+        pen.save();
+        pen.beginPath();
+        pen.arc(c, c, r, 0, Math.PI * 2);
+        pen.clip();
+        if (shade) pen.drawImage(shade, c - shade.width / 2, c - shade.height / 2);
+        pen.strokeStyle = colour;
+        pen.lineCap = "round";
+        pen.lineJoin = "round";
+        const paths = shores(standing(turned(performance.timeOrigin + performance.now())), c, r);
+        for (let band = 0; band < BANDS; band++){
+          pen.lineWidth = stroke * thinned(band);
+          pen.stroke(paths[band]);
         }
-        pen.putImageData(picture, 0, 0);
+        pen.restore();
+        pen.beginPath();
+        pen.arc(c, c, c - ring / 2, 0, Math.PI * 2);
+        pen.lineWidth = ring;
+        pen.strokeStyle = colour;
+        pen.stroke();
       }
       function frame(){
         asked = false;
@@ -2168,7 +2272,7 @@
         if (said.canvas && said.land){
           canvas = said.canvas;
           pen = canvas.getContext("2d");
-          shape = new Path2D(said.land);
+          rings = onBall(said.land);
         }
         if (said.turn){
           // the first message says where the sheet's turn is; a change of state
