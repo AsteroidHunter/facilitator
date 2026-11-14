@@ -11,6 +11,7 @@ interface PhoneDrawerHost {
   magicView: (el: MagicBoxElement, hooks?: MagicHooks) => MagicViewMade;
   cardPictureShown: CardPictureView | null;
   trailPhone: <K extends keyof InputTrail>(action: K, ...args: Parameters<InputTrail[K]>) => ReturnType<InputTrail[K]> | undefined;
+  activityTouch: () => void;
   tickets: HTMLElement;
   drawerOpen: () => boolean;
   homeOpen: boolean;

@@ -220,6 +220,8 @@ interface MagicBoxApi {
   WIDGET: string;
   pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
   holderDoc(page: unknown): string;
+  // whether a message a box's frame posted (word is the frame's own) is the person's input
+  inputWord(word: string, data: unknown): boolean;
   SITE_SANDBOX: string;
 }
 

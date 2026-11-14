@@ -8,6 +8,7 @@ type PhoneDrawerReal = {
   magicView: typeof magicView;
   cardPictureShown: typeof cardPictureShown;
   trailPhone: typeof trailPhone;
+  activityTouch: typeof activityTouch;
   tickets: typeof tickets;
   drawerOpen: typeof drawerOpen;
   homeOpen: typeof homeOpen;

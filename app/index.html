@@ -9408,7 +9408,9 @@ if (MB.el){
     atBox: () => {
       const live = document.activeElement;
       return MB.el.classList.contains("on") && (MB.el.contains(live) || (MB.over && (!live || live === document.body)));
-    } });
+    },
+    // a touch, key or scroll in the box's page counts toward the active minutes
+    input: () => activityTouch() });
   MB.body = MB.view.body;
   MB.el.querySelector(".mbclose").addEventListener("click", () => magicClose());
   // the green button expands the box and puts it back (magicBig). what held
@@ -15467,13 +15469,13 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   // the page reloading itself onto new files waits while a reply box listens
   listens: on => { handsNote(on); restart.listens(on); },
   // each piece of audio posted while the person talks counts toward the active minutes
-  talked: activityTouch,
+  talked: () => activityTouch(),
 }) : null;
-// the minutes this page is in front and touched, told to the board (card-logic.js)
-activityStart();
 function speechWatch(state){
   if (dictation) dictation.setOn(!!state.speech);
 }
+// the minutes this page is in front and touched, told to the board (card-logic.js)
+activityStart();
 
 // ---- settings --------------------------------------------------------------
 // the board's own choices for this browser, on one page over the whole window,

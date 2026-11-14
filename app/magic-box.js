@@ -194,7 +194,7 @@
     "const m = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'meta'].filter(Boolean).join('+');" +
     "parent.postMessage(W + ' trail ' + kind + (m ? ' ' + m : ''), '*'); }, true);";
   // a touch, a press or a scroll gesture in the page, said for the active minutes
-  // (activityWord in card-logic.js): the word, a space and "touch", no coordinates
+  // (MagicBox.inputWord, and the page's hooks.input): the word, a space and "touch", no coordinates
   // and nothing else, at most one every two seconds, and only for a real one (a
   // script cannot make it say so)
   const PAGE_TOUCH = "(() => { let at = 0; const say = e => { if (!e.isTrusted) return; const t = Date.now(); if (t - at < 2000) return;" +
@@ -376,6 +376,13 @@
       '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello +
       String(html == null ? "" : html);
   }
+  // whether a word the frame posted (word is the frame's own, W above) is the person's
+  // input, for the active minutes: a touch, the kind of a key (PAGE_TRAIL) or a key pressed
+  // down (PAGE_SCROLL's), never one let go, a height or where the page has scrolled to
+  function inputWord(word, data) {
+    if (typeof data !== "string") return false;
+    return data === word + " touch" || data.startsWith(word + " trail ") || data.startsWith(word + ' key ["down"');
+  }
   // the page may still send its own frame to another address, carrying
   // anything in the address: a sandbox lets a frame move itself, no policy in
   // the page reaches its own frame, and the request is out before the board
@@ -410,5 +417,5 @@
   // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, SITE_SANDBOX };
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, inputWord, SITE_SANDBOX };
 })(globalThis);

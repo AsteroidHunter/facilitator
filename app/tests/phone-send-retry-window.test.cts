@@ -23,7 +23,7 @@ const block = (source: string, start: string) => between(source, start, "\n}\n")
 const line = (source: string, start: string) => between(source, start, "\n") + "\n";
 const MINUTE = 60 * 1000;
 
-function phone(kept: PhoneSendRetryKeptOp[] = []) {
+function phone(kept: PhoneSendRetryKeptOp[] = [], macHost = false) {
   let now = 1_800_000_000_000;
   const stored = new Map([["pendops", JSON.stringify(kept)]]);
   const timers = new Map<number, { fn: () => void; ms: number }>();
@@ -42,6 +42,7 @@ function phone(kept: PhoneSendRetryKeptOp[] = []) {
     tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}), askReceipt: async () => null,
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
     lastRev: null, poll() {},
+    macHost,   // false on the phone itself; true in the Mac's narrow window, whose sends say so (&device=mac-narrow)
     els: { 1: { sentItems: [] } },
   } satisfies PhoneSendRetrySandbox) as PhoneSendRetryContext;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
@@ -72,6 +73,26 @@ function phone(kept: PhoneSendRetryKeptOp[] = []) {
   };
 }
 const ok = () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+
+test("a send from the Mac's narrow window says where it is, as every try of the same operation, and the phone's own does not", async () => {
+  for (const [macHost, via, want] of [[true, "", "&device=mac-narrow"], [true, "dictation", "&via=dictation&device=mac-narrow"],
+                                      [false, "", ""], [false, "dictation", "&via=dictation"]] as const) {
+    const p = phone([], macHost);
+    p.answerWith(ok);
+    const op = p.ctx.mintOp("send", { box: "1", text: "Hello from a page", ...(via ? { via } : {}) });
+    p.ctx.runOps("send:1");
+    await p.settle();
+    assert.equal(p.sent.length, 1);
+    assert.equal(p.sent[0].url, `/send?box=1&op=${op.id}${want}`, `macHost ${macHost}, via ${via || "none"}`);
+  }
+  // a create has no such word
+  const q = phone([], true);
+  q.answerWith(ok);
+  q.ctx.mintOp("create", { owner: "facilitator", text: "" });
+  q.ctx.runOps("create:facilitator");
+  await q.settle();
+  assert.ok(q.sent.every(s => !s.url.includes("device=")), "a create carried a device");
+});
 const opOf: (url: string) => string | null = url => new URLSearchParams(url.split("?")[1]).get("op");
 
 test("the phone tries a send on its own for 15 minutes, not half a day", () => {

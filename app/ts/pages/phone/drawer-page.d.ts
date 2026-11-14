@@ -6,6 +6,7 @@
 declare var magicView: PhoneDrawerHost["magicView"];
 declare let cardPictureShown: PhoneDrawerHost["cardPictureShown"];
 declare var trailPhone: PhoneDrawerHost["trailPhone"];
+declare var activityTouch: PhoneDrawerHost["activityTouch"];
 declare const tickets: PhoneDrawerHost["tickets"];
 declare var drawerOpen: PhoneDrawerHost["drawerOpen"];
 declare let homeOpen: PhoneDrawerHost["homeOpen"];

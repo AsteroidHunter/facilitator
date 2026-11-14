@@ -5951,14 +5951,14 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
   // each piece of audio posted while the person talks counts toward the active minutes
-  talked: activityTouch,
+  talked: () => activityTouch(),
 }) : null;
-// the minutes this page is in front and touched, told to the board (card-logic.js); the
-// Mac's narrow window runs it too, since input inside its frame never reaches the board page
-activityStart();
 function speechWatch(data: PhoneState){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);
 }
+// the minutes this page is in front and touched, told to the board (card-logic.js); the
+// Mac's narrow window runs it too, since input inside its frame never reaches the board page
+activityStart();
 // Editor, Speech to text: the key the board keeps for the provider, which this phone
 // never sees (Dictation.settings in dictation.js). Read from the board when the page
 // starts and again when its section is opened; a key added or taken away arms or

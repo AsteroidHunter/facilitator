@@ -51,9 +51,9 @@ function page({ visible = true, focused = true, fail = false }: { visible?: bool
     },
   };
   const context = vm.createContext({ Date: { now: () => state.now }, Math, Number, window: fakeWindow });
-  vm.runInContext(SEGMENT + "\nthis.api = { activityPlan, activityWord, activityTouch, activityStart };", context);
+  vm.runInContext(SEGMENT + "\nthis.api = { activityPlan, activityTouch, activityStart };", context);
   const api = (context as { api: { activityPlan(now: number, input: number, posted: number, front: boolean): number | null;
-    activityWord(word: string, data: unknown): boolean; activityTouch(): void; activityStart(win?: unknown): void } }).api;
+    activityTouch(): void; activityStart(win?: unknown): void } }).api;
   const fire = (list: Listener[], type: string, event: object = { isTrusted: true }) => {
     for (const l of list.filter(x => x.type === type)) l.fn(event);
   };
@@ -240,17 +240,26 @@ test("the look stops while the page is hidden and starts again when it shows", (
 });
 
 test("a box frame's touch, key and trail words count, and a key let go, a height and a scroll do not", () => {
-  const { activityWord } = page().api;
+  const scope: { MagicBox?: { inputWord(word: string, data: unknown): boolean } } = vm.createContext({});
+  vm.runInContext(readFileSync(path.join(APP, "magic-box.js"), "utf8"), scope);
+  const { inputWord } = scope.MagicBox!;
   const W = "frame-word-7";
   for (const data of [W + " touch", W + " trail letter", W + " trail enter ctrl+shift", W + ' key ["down","",false,false,false,false,false]'])
-    assert.equal(activityWord(W, data), true, data);
+    assert.equal(inputWord(W, data), true, data);
   for (const data of [W, W + " 640", W + " scroll 0 100 50 0", W + ' key ["up","s",true,false,false,false,false]', W + " touching", W + " escape",
     "other-word touch", "touch", 5, null, { word: W }, true])
-    assert.equal(activityWord(W, data), false, JSON.stringify(data));
-  // the shared handler asks for it before any other word is read, for the page shown only
+    assert.equal(inputWord(W, data), false, JSON.stringify(data));
+  // the shared handler asks for it before any other word is read, for the page shown only, and only
+  // when the page has asked to hear it (hooks.input), so a box shown by a page that does not is as it was
   const host = LOGIC.slice(LOGIC.indexOf("addEventListener(\"message\", e => {\n    const run = runOf(e.source);"));
-  assert.match(host.slice(0, 1400), /if \(run === view\.page && activityWord\(run\.word, e\.data\)\) activityTouch\(\);/);
+  assert.match(host.slice(0, 1400), /if \(hooks\.input && run === view\.page && MagicBox\.inputWord\(run\.word, e\.data\)\) hooks\.input\(\);/);
   assert.match(host, /else if \(e\.data === run\.word \+ " touch"\)\{\}/);
+  // the Mac's box and the phone's drawer ask for it, and the piped-out reply, which shows no page of the person's, does not
+  const board = readFileSync(path.join(APP, "index.html"), "utf8");
+  const phone = readFileSync(path.join(APP, "m.html"), "utf8");
+  assert.match(board, /MB\.view = magicView\(MB\.el, \{[\s\S]*?\n    input: \(\) => activityTouch\(\) \}\);\n  MB\.body = /);
+  assert.match(phone, /PB\.view = magicView\(PB\.el, \{[\s\S]*?\n  input: \(\) => activityTouch\(\),/);
+  assert.doesNotMatch(board, /PIPE\.view = magicView\(PIPE\.el, \{[^}]*activityTouch/);
 });
 
 test("the frame says a touch in a Mac box and in the phone's drawer, throttled, never for a script", () => {
@@ -273,8 +282,9 @@ test("both pages start the tracker, dictation's audio counts as talking, and the
   const board = readFileSync(path.join(APP, "index.html"), "utf8");
   const phone = readFileSync(path.join(APP, "m.html"), "utf8");
   for (const [name, html] of [["the board", board], ["the phone", phone]] as const) {
-    assert.match(html, /\nactivityStart\(\);\n/, `${name} page does not start the tracker`);
-    assert.match(html, /talked: activityTouch,/, `${name} page does not count dictation's audio`);
+    // after speechWatch, so the tests that cut the dictation block out of the page stop before it
+    assert.match(html, /function speechWatch\([^)]*\)\{\n[^\n]*\n\}\n(?:\/\/[^\n]*\n)+activityStart\(\);\n/, `${name} page does not start the tracker`);
+    assert.match(html, /talked: \(\) => activityTouch\(\),/, `${name} page does not count dictation's audio`);
     assert.equal((html.match(/activityStart\(\);/g) || []).length, 1);
   }
   assert.match(phone, /\(macHost \? "&device=mac-narrow" : ""\)/, "the narrow window's send does not say where it is");

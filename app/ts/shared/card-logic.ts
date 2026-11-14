@@ -11486,8 +11486,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     }
     if (typeof e.data !== "string") return;
     // the person's input in the page shown, which the board never hears from a
-    // sealed frame, counts toward the active minutes (activityWord)
-    if (run === view.page && activityWord(run.word, e.data)) activityTouch();
+    // sealed frame, counts toward the active minutes (hooks.input)
+    if (hooks.input && run === view.page && MagicBox.inputWord(run.word, e.data)) hooks.input();
     // a kept page that has loaded is told to go quiet, which it could not hear
     // before it had loaded, and is said to the board, which makes the next one
     // ahead (hooks.made)
@@ -13023,12 +13023,6 @@ function activityPlan(now: number, input: number, posted: number, front: boolean
   if (age > ACTIVITY_FRESH) return null;
   if (posted > 0 && now - posted < ACTIVITY_EVERY * 1000) return null;
   return age;
-}
-// whether a word a box's frame posted (word is the frame's own) is the person's input:
-// a touch, the kind of a key, or a key pressed down (never one let go)
-function activityWord(word: string, data: unknown){
-  if (typeof data !== "string") return false;
-  return data === word + " touch" || data.startsWith(word + " trail ") || data.startsWith(word + ' key ["down"');
 }
 function activityTouch(){
   activityInput = Date.now();
