@@ -92,9 +92,11 @@ function point(extra: any = {}) {
 function touch(extra: any = {}) {
   return point({ pointerType: "touch", ...extra });
 }
-// a button as the page holds it: its place, its classes and its attributes
+// a button as the page holds it: its place, its classes, its attributes and the
+// properties set in its style
 function fakeButton(attrs: Record<string, string> = {}) {
   const classes = new Set<string>(), kept: Record<string, string> = { ...attrs };
+  const props: Record<string, string> = {};
   const el: any = {
     rect: { left: 0, top: 0, right: 20, bottom: 20 }, getBoundingClientRect() { return el.rect; },
     closest: (sel: string) => (sel === ".clipbtn" ? el : null),
@@ -103,6 +105,7 @@ function fakeButton(attrs: Record<string, string> = {}) {
     getAttribute: (name: string) => (name in kept ? kept[name] : null),
     setAttribute: (name: string, value: string) => { kept[name] = String(value); },
     removeAttribute: (name: string) => { delete kept[name]; },
+    style: { props, setProperty: (name: string, value: string) => { props[name] = String(value); } },
   };
   return el;
 }
@@ -206,7 +209,21 @@ function fakePage(over: any = {}) {
     connect() {}
     disconnect() {}
   }
-  const win: any = Object.assign(target(), {
+  // the page's animation frames, with over.frames: each one waits until a test runs
+  // the frame (win.paint, which says how many it ran; win.painting, how many wait), and
+  // with over.reduced the person asks for reduced motion
+  const painting = new Map<number, () => void>();
+  let painted = 0;
+  const frames = over.frames ? {
+    requestAnimationFrame: (fn: () => void) => { const id = ++painted; painting.set(id, fn); return id; },
+    cancelAnimationFrame: (id: number) => { painting.delete(id); },
+    paint: () => { const due = [...painting.values()]; painting.clear(); for (const fn of due) fn(); return due.length; },
+    painting: () => painting.size,
+  } : {};
+  const motion = over.reduced !== undefined ? {
+    matchMedia: (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" && !!over.reduced }),
+  } : {};
+  const win: any = Object.assign(target(), frames, motion, {
     performance: { now: clock.now },
     setTimeout: (fn: () => void, ms: number) => clock.wait(ms, fn),
     clearTimeout: (id: number) => clock.cancel(id),
@@ -940,7 +957,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   assert.deepEqual(seen(page.focusedBox()), ["a1", ta], "the space bar, with the caret in the box");
   kb = true;
   assert.equal(page.focusedBox(), null);
-  // the red dot fade stays, as on the Mac page
+  // the paperclip is the record button there too, the same microphone as on the phone and the Mac page
   assert.equal(page.recordButton!({ box: "a1", ta: ta as any }), clip);
   // wired, a mouse held on the paperclip listens and a finger held on the box does not
   focused = null;
@@ -957,7 +974,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   run.clock.advance(D.HOLD_MS);
   await settle();
   assert.deepEqual(run.board.urls(), ["/speech/start?box=a1"], "the paperclip held with the mouse listens");
-  assert.ok(run.clip.classList.contains("rec"), "and wears the red dot");
+  assert.ok(run.clip.classList.contains("rec"), "and is the record button");
   // the Settings line is the Mac page's own words
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const macLine = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
@@ -1859,6 +1876,109 @@ test("samples clip at 16 bits, and the level is the root mean square", () => {
   assert.ok(Math.abs(D.level(Float32Array.from([0.5, -0.5, 0.5, -0.5])) - 0.5) < 1e-9);
 });
 
+// ---- the record button's red ---------------------------------------------------------
+
+test("the record button's red is the base and the voice over it, the voice moving its share of the way each frame, and a piece's loudness its decibels", () => {
+  // no red when it is quiet, a tenth of the way a frame up and down, and half full held still
+  assert.equal(D.FILL_BASE, 0);
+  assert.equal(D.FILL_RISE, 0.1);
+  assert.equal(D.FILL_FALL, 0.1);
+  assert.equal(D.FILL_STILL, 0.5);
+  for (const voice of [0, 0.25, 1]) assert.equal(D.fillLevel(voice), D.FILL_BASE + (1 - D.FILL_BASE) * voice);
+  assert.ok(Math.abs(D.fillStep(0, 1) - D.FILL_RISE) < 1e-12, "rising");
+  assert.ok(Math.abs(D.fillStep(1, 0) - (1 - D.FILL_FALL)) < 1e-12, "falling");
+  assert.equal(D.fillStep(0.5, 0.5), 0.5);
+  // a piece's root mean square in decibels from full scale, QUIET_DB at 0 and LOUD_DB at 1
+  const rms = (db: number) => Math.pow(10, db / 20);
+  assert.equal(D.loudness(0), 0);
+  assert.equal(D.loudness(NaN), 0);
+  assert.equal(D.loudness(rms(D.QUIET_DB - 10)), 0, "a quiet room");
+  assert.ok(Math.abs(D.loudness(rms((D.QUIET_DB + D.LOUD_DB) / 2)) - 0.5) < 1e-9);
+  assert.equal(D.loudness(rms(D.LOUD_DB)), 1);
+  assert.equal(D.loudness(1), 1);
+  // ordinary speech, about 26 dB under full scale over a piece, comes near the top
+  assert.ok(D.loudness(rms(-26)) > 0.8);
+});
+
+test("while a reply box listens its record button's red follows the audio speech to text already takes, frame by frame, and settles to the base with none", async () => {
+  const LOUD = 2 * Math.pow(10, D.LOUD_DB / 20), HALF = Math.pow(10, (D.QUIET_DB + D.LOUD_DB) / 40);
+  // a piece the worklet hands the page, 100 ms of a square wave whose root mean square is loud
+  const piece = (page: any, loud: number) => {
+    const data = new Float32Array(4800);
+    for (let i = 0; i < data.length; i++) data[i] = i % 2 ? -loud : loud;
+    for (const node of page.audio.nodes) if (node.port.onmessage) node.port.onmessage({ data });
+  };
+  for (const platform of ["mac", "phone"]) {
+    const page = await listeningPage({ platform, frames: true, reduced: false });
+    const fill = () => Number(page.clip.style.props["--fill"]);
+    assert.ok(page.clip.classList.contains("rec"), platform);
+    assert.equal(page.clip.style.props["--fill"], D.fillLevel(0).toFixed(3), platform + ": it comes in at the base");
+    assert.equal(page.win.painting(), 1, platform + ": and is painted each frame");
+    // a loud piece: each frame the voice rises its share of the way to it
+    piece(page, LOUD);
+    let voice = 0;
+    for (let i = 0; i < 85; i++) {
+      assert.equal(page.win.paint(), 1);
+      voice = D.fillStep(voice, 1);
+      assert.equal(page.clip.style.props["--fill"], D.fillLevel(voice).toFixed(3), platform + ": frame " + i);
+    }
+    assert.ok(fill() > 0.99, platform + ": a loud voice fills it: " + fill());
+    // a piece half way up the scale, and the voice falls its share of the way to it each frame
+    piece(page, HALF);
+    page.win.paint();
+    assert.ok(Math.abs(fill() - D.fillLevel(D.fillStep(voice, 0.5))) < 0.002, platform + ": " + fill());
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(Math.abs(fill() - D.fillLevel(0.5)) < 0.005, platform + ": half: " + fill());
+    // silent pieces, and the red goes down to the base
+    piece(page, 0);
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(fill() - D.FILL_BASE < 0.005, platform + ": silence: " + fill());
+    // loud again, then no piece at all for HEARD_MS: no voice, and the red settles to the base
+    piece(page, LOUD);
+    for (let i = 0; i < 40; i++) page.win.paint();
+    assert.ok(fill() > 0.95);
+    page.clock.advance(D.HEARD_MS);
+    await settle();
+    for (let i = 0; i < 80; i++) page.win.paint();
+    assert.ok(fill() - D.FILL_BASE < 0.005, platform + ": no audio: " + fill());
+    // the listening ends: the frames stop, and the red it had fades out with it
+    piece(page, LOUD);
+    page.win.paint();
+    const last = page.clip.style.props["--fill"];
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(!page.clip.classList.contains("rec"));
+    assert.equal(page.win.painting(), 0, platform + ": no frames once the microphone is closed");
+    assert.equal(page.clip.style.props["--fill"], last);
+    // the next listening starts again at the base
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.ok(page.clip.classList.contains("rec"));
+    assert.equal(page.clip.style.props["--fill"], D.fillLevel(0).toFixed(3));
+    assert.equal(page.win.painting(), 1);
+    page.keyup(key(" "));
+    await settle();
+    // the audio is the one microphone and worklet speech to text opens, and nothing goes
+    // anywhere but the board's speech routes it already posts to
+    assert.equal(page.audio.opened, 2, platform + ": one microphone a listening");
+    assert.equal(page.audio.nodes.length, 2, platform + ": and one worklet");
+    assert.ok(page.board.urls().every((u: string) => /^\/speech\/(start|audio|end)\?/.test(u)), platform + ": " + page.board.urls().join(" "));
+  }
+  // with reduced motion the red stands still, half way up, and no frame paints it
+  const still = await listeningPage({ frames: true, reduced: true });
+  assert.ok(still.clip.classList.contains("rec"));
+  assert.equal(still.clip.style.props["--fill"], D.FILL_STILL.toFixed(3));
+  assert.equal(still.win.painting(), 0);
+  piece(still, LOUD);
+  assert.equal(still.win.paint(), 0);
+  assert.equal(still.clip.style.props["--fill"], D.FILL_STILL.toFixed(3));
+  // and a page with no frames to paint on keeps its record button as it was
+  const plain = await listeningPage();
+  assert.ok(plain.clip.classList.contains("rec"));
+  assert.equal(plain.clip.style.props["--fill"], D.fillLevel(0).toFixed(3));
+});
+
 // The audio thread's half (dictation-worklet.js) on a stand-in of the audio thread, at
 // the rate the microphone runs at. Its port hands each piece to the page as the
 // browser does, by moving the piece's memory to the page, which leaves the worklet's
@@ -2032,10 +2152,24 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   assert.match(fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8"), /"clipboard-read; clipboard-write; microphone"/);
 });
 
-test("the record button is the paperclip faded out and a red dot faded in at its place, on both pages, and nothing else moves", () => {
+test("the record button is the paperclip faded out and the microphone faded in at its place, on both pages, and nothing else moves", () => {
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  for (const [name, page, at] of [["mac", mac, "body.focus .box.sel .clipbtn"], ["phone", phone, ".clipbtn"]] as const) {
+  // Phosphor's microphone-fill, its path as the set publishes it
+  const PHOSPHOR = "M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0," +
+    "8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z";
+  // the paperclip's own drawing in its 24 unit box, as the browser draws it at 1.9: 0.44 to
+  // 22.95 down and 1.05 to 22.39 across. at the paperclip's 17 the microphone is as tall as
+  // that drawing, its width from its own 160 by 232, and its middle where that drawing's is
+  const tall = 17 * (22.95 - 0.44) / 24, wide = tall * 160 / 232;
+  const down = 17 * ((0.44 + 22.95) / 2 - 12) / 24, across = 17 * ((1.05 + 22.39) / 2 - 12) / 24;
+  const near = (got: string, want: number, what: string) =>
+    assert.ok(Math.abs(Number(got) - want) < 0.01, what + ": " + got + ", not " + want.toFixed(3));
+  for (const [name, page, at, size] of [
+    ["mac", mac, "body.focus .box.sel .clipbtn", /width:([\d.]+)px; height:([\d.]+)px; margin:(-[\d.]+)px 0 0 (-[\d.]+)px;/],
+    ["phone", phone, ".clipbtn",
+      /width:calc\(([\d.]+) \* var\(--u\)\); height:calc\(([\d.]+) \* var\(--u\)\);\s*margin:calc\((-[\d.]+) \* var\(--u\)\) 0 0 calc\((-[\d.]+) \* var\(--u\)\);/],
+  ] as const) {
     const rules = (sel: string) => {
       const found: string[] = [];
       for (let i = page.indexOf(sel); i >= 0; i = page.indexOf(sel, i + 1)) {
@@ -2044,33 +2178,47 @@ test("the record button is the paperclip faded out and a red dot faded in at its
       }
       return found.join(";");
     };
-    const dot = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
-    assert.match(dot, /background:#ff3b30/, name + ": a red dot");
-    assert.match(dot, /border-radius:50%/, name);
-    assert.match(dot, /opacity:0/, name + ": out of sight until it records");
-    assert.match(dot, /pointer-events:none/, name + ": the press is the button's");
-    assert.match(dot, /transition:opacity \.18s/, name + ": a short fade");
+    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    // one solid shape with no outline, cut to its own bounds, so the red runs from its lowest
+    // point to its highest
+    const shape = decodeURIComponent(/--micshape:url\("data:image\/svg\+xml,([^"]+)"\);/.exec(mic)![1]);
+    assert.equal(shape, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' preserveAspectRatio='none'>" +
+      "<path d='" + PHOSPHOR + "'/></svg>", name + ": Phosphor's microphone, unchanged");
+    assert.ok(mic.includes("-webkit-mask:var(--micshape) center / 100% 100% no-repeat; mask:var(--micshape) center / 100% 100% no-repeat;"),
+      name + ": the shape is the whole box");
+    // red from the foot up to --fill, with a hard edge, and black over it
+    assert.ok(mic.includes("background:linear-gradient(to top, #ff3b30 calc(var(--fill, 0) * 100%), #000 0);"), name + ": red under black");
+    assert.doesNotMatch(mic, /border|stroke|radius|transform|animation|#432BFF/i, name + ": it never moves and has no outline");
+    const [, w, h, top, left] = size.exec(mic)!;
+    near(h, tall, name + ": as tall as the paperclip's drawing");
+    near(w, wide, name + ": as wide as its own shape makes it");
+    near(top, -tall / 2 + down, name + ": its middle where the paperclip's is, down");
+    near(left, -wide / 2 + across, name + ": and across");
+    assert.match(mic, /position:absolute; left:50%; top:50%;/, name + ": over the button, taking no room");
+    assert.match(mic, /opacity:0/, name + ": out of sight until it records");
+    assert.match(mic, /pointer-events:none/, name + ": the press is the button's");
+    assert.match(mic, /transition:opacity \.18s/, name + ": a short fade");
     assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
     assert.equal(on, "opacity:1", name);
     assert.equal(clipOn, "opacity:0", name);
     // with reduced motion the two swap at once
     assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
   }
-  // on the phone the mark that fades in is the microphone drawn for the speech bubble, in the dot's
-  // red, as big as the paperclip's own drawing; the Mac's narrow window (body.machost) keeps the dot
-  const micRule = (() => {
-    const sel = "body:not(.machost) .clipbtn::after", open = phone.indexOf("{", phone.indexOf(sel));
-    assert.ok(phone.includes(sel), "the phone's microphone rule is for everything but the Mac's narrow window");
-    return phone.slice(open + 1, phone.indexOf("\n  }", open));
-  })();
-  const drawing = decodeURIComponent(/url\("data:image\/svg\+xml,([^"]+)"\)/.exec(micRule)![1]);
-  assert.match(drawing, /viewBox='0 0 24 24'/);
-  assert.match(drawing, /fill='none' stroke='#ff3b30' stroke-width='1\.8' stroke-linecap='round' stroke-linejoin='round'/, "stroked in the dot's red");
-  assert.ok(drawing.includes("<rect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/><path d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/><path d='M12 17.8v3.4'/>"), "the speech bubble's microphone");
-  assert.match(micRule, /width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)/, "the paperclip's own size");
-  assert.match(micRule, /border-radius:0/, "no longer a round dot");
-  assert.doesNotMatch(micRule, /opacity|transition/, "the dot's own cross-fade, nothing of its own");
-  assert.match(phone, /const macHost = [^]*?\nif \(macHost\) document\.body\.classList\.add\("machost"\);/, "the Mac's narrow window is marked");
+  // the paperclip it stands in for is drawn at 17 on both pages
+  assert.match(phone, /\.clipbtn svg\{width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)\}/);
+  for (const page of [mac, phone]) assert.match(page, /const CLIP_ICON = '<svg width="17" height="17" viewBox="0 0 24 24"/);
+  // the red dot and the line microphone are gone, and the Mac's narrow window, which kept the
+  // dot, has the phone's microphone with nothing of its own
+  for (const page of [mac, phone]) {
+    assert.doesNotMatch(page, /border-radius:50%; background:#ff3b30/);
+    assert.doesNotMatch(page, /stroke='%23ff3b30'/);
+    assert.doesNotMatch(page, /machost/);
+  }
+  // Phosphor is credited with its licence line
+  const notices = fs.readFileSync(path.join(ROOT, "..", "THIRD-PARTY-NOTICES.md"), "utf8");
+  assert.match(notices, /## Phosphor icons/);
+  assert.ok(notices.includes("`assets/fill/microphone-fill.svg`") && notices.includes("`https://github.com/phosphor-icons/core`"));
+  assert.match(notices, /Phosphor is distributed under the MIT License, whose text is given above, with\nthis copyright notice: Copyright \(c\) 2023 Phosphor Icons\./);
   // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
   // to itself only while the caret is not in it, and nothing in it can be picked only while a
   // finger holds it (holdBox), so a tap still puts the caret under the finger

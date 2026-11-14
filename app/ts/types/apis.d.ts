@@ -646,6 +646,9 @@ interface DictationSessionOptions {
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
+  // how loud each piece of the microphone's audio heard while listening is (its root
+  // mean square, 0 to 1), which the record button's red follows
+  sound?(level: number): void;
   permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
   note(target: DictationTarget, text: string, report?: string): void;
@@ -778,10 +781,20 @@ interface DictationApi {
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   RECORD_LABEL: string;
+  FILL_BASE: number;
+  FILL_RISE: number;
+  FILL_FALL: number;
+  FILL_STILL: number;
+  QUIET_DB: number;
+  LOUD_DB: number;
+  HEARD_MS: number;
   line(kind: string, platform: DictationPlatform): string | null;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;
+  loudness(rms: number): number;
+  fillStep(voice: number, target: number): number;
+  fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
   pressHold(options: PressHoldOptions): PressHold;
   session(options: DictationSessionOptions): DictationSession;

@@ -1313,14 +1313,27 @@
   body.focus .box.sel .clipbtn:active{transform:translateY(1px)}
   body.focus .box.sel .clipbtn:active::before{opacity:1}
   /* the record button: while the card's reply box listens (dictation.js) its
-     paperclip wears .rec, and the paperclip fades out as a red dot fades in at
-     its place, in either layout, a plain cross-fade with nothing moved or
+     paperclip wears .rec, and the paperclip fades out as the microphone fades
+     in at its place, in either layout, a plain cross-fade with nothing moved or
      resized; the other way when the listening ends. with reduced motion the
-     two swap at once */
+     two swap at once.
+     the microphone is Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md),
+     one solid shape that never moves and has no outline: black, with red
+     filling it from its lowest point toward its highest up to --fill, 0 to 1,
+     with a hard edge. dictation.js sets --fill each frame from how loud the
+     voice is. the shape is a mask over the two colours, and this box is the
+     shape's own bounds (its 160 by 232 of the 256 it is drawn in), so the red
+     runs from the foot of the stand to the top of the head. it is as tall as
+     the paperclip's own drawing, 22.51 of the paperclip's 24 at 17px, 15.94px,
+     and its middle stands where that drawing's does, 0.2px left of and above
+     the middle of the paperclip's 17px box */
   body.focus .box.sel .clipbtn svg{transition:opacity .18s var(--gentle)}
   body.focus .box.sel .clipbtn::after{
-    content:""; position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
-    border-radius:50%; background:#ff3b30; opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
+    --micshape:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' preserveAspectRatio='none'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E");
+    content:""; position:absolute; left:50%; top:50%; width:11px; height:15.94px; margin:-8.19px 0 0 -5.7px;
+    background:linear-gradient(to top, #ff3b30 calc(var(--fill, 0) * 100%), #000 0);
+    -webkit-mask:var(--micshape) center / 100% 100% no-repeat; mask:var(--micshape) center / 100% 100% no-repeat;
+    opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
   }
   body.focus .box.sel .clipbtn.rec svg{opacity:0}
   body.focus .box.sel .clipbtn.rec::after{opacity:1}
