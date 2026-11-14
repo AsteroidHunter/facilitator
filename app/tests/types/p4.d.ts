@@ -524,7 +524,7 @@ interface PhoneSentCatchUpProbe {
 }
 // the page phone-sent-catch-up.test.cts's page() hands each test: what each card's sent
 // panel was drawn from, the problems reported, and the hands that build a card, read the
-// card held, send, and hold a reading back
+// card held, send, hold a reading back, and hold a send's answer back
 interface PhoneSentCatchUpPage {
   shown: Record<string, [string, string][]>;
   problems: string[];
@@ -535,6 +535,9 @@ interface PhoneSentCatchUpPage {
   ops(): unknown[];
   hold(): void;
   release(): void;
+  holdSend(): void;
+  releaseSend(): void;
+  sendLanded(): Promise<unknown>;
   poll(): Promise<unknown>;
   read(): Promise<void>;
   settle(): Promise<void>;

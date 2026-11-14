@@ -362,6 +362,9 @@ interface ComposeOptions {
   // the page's developer trace of an Enter the row decided (noteEnter): where it was
   // decided, the key, and what the row made of it
   enterTrace?: (step: string, event: KeyboardEvent, branch: string) => void;
+  // the page told the words heard so far at the caret changed (listening), for a page
+  // that sizes the row to the words it shows
+  heard?: () => void;
 }
 // the editor's own state, view and line of text (@codemirror/state, @codemirror/view),
 // by the short names compose-format.js's functions take them under
@@ -408,7 +411,8 @@ interface ComposeSelection {
 // pointer hold's timer, whether the editor is wanted, the state put aside as it came
 // off and the pick it was put aside with, whether the editor changed the words, the
 // editor's class and the field's typing attributes, whether its words are its text,
-// and the page's placeholder, its test of a new line and its trace of the return key
+// and the page's placeholder, its test of a new line, its trace of the return key and
+// what it is told when the words heard at the caret change
 interface ComposeRow<T extends HTMLElement = ComposeHost> extends ComposeField<T> {
   C: Cm6 | null;
   dropped: boolean;
@@ -430,6 +434,7 @@ interface ComposeRow<T extends HTMLElement = ComposeHost> extends ComposeField<T
   placeholder: (() => string) | null;
   newline: (event: KeyboardEvent) => boolean;
   enterTrace: ((step: string, event: KeyboardEvent, branch: string) => void) | null;
+  heard: (() => void) | null;
 }
 // how a line of a fenced block of code stands in it (the layer's walk): whether it is the
 // block's first line, which holds the opening fence, and whether it is its last
@@ -501,6 +506,8 @@ interface ComposeFormatApi {
     selection: { anchor: number };
   } | null;
   listening(ta: unknown, state: ListeningState | null): void;
+  shownText(ta: unknown): string;
+  heardHeight(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   unType(ta: unknown, ch: string): boolean;
 }

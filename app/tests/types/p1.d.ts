@@ -78,6 +78,7 @@ interface PhoneDraftRowField {
   value: string;
   style: Record<string, string>;
   readonly clientWidth?: number;
+  readonly offsetWidth?: number;
   readonly scrollHeight?: number;
 }
 // a card of phone-draft-row-shown.test.cts as the page's watchShown and fitRow see it:

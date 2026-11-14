@@ -7,6 +7,10 @@
 // board's record of the card, read or answered, and the panel shows that once
 // the next reading answers nothing new, not the phone's own Delivered.
 //
+// A reading asked before a send can also reach the board after it (path C):
+// its list then carries the message while the phone still has the send out,
+// and the panel draws that message once, not beside the phone's own copy of it.
+//
 // The board is a small fixture board (phone-board-fixture.cjs) on a free port
 // pair, with an agent claiming and confirming over its real routes. The page is
 // m.html's own code for readings, sends, receipts and the pass over a card,
@@ -70,10 +74,13 @@ async function agentReads(owner: string, box: string){
 // a card down to its sent panel. shown is what each card's sent panel was last
 // drawn from, as [words, the mark it reads]. hold() keeps the next reading
 // from reaching the board until release(), so the board builds it later than
-// the page asked for it
+// the page asked for it. holdSend() lets the next send reach the board and keeps
+// its answer from the page until releaseSend(); sendLanded() waits until the
+// board has it
 function page(): PhoneSentCatchUpPage{
   const shown: Record<string, [string, string][]> = {}, problems: string[] = [];
   let gate: { held: Promise<unknown>; release?: (value?: unknown) => void } | null = null;
+  let sendGate: { held: Promise<unknown>; release?: (value?: unknown) => void; landed: Promise<unknown>; land?: (value?: unknown) => void } | null = null;
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const stored = new Map<string, string>();
   const ctx = vm.createContext({
@@ -87,7 +94,8 @@ function page(): PhoneSentCatchUpPage{
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
     validateOwners(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
-    cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){},
+    cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
+    sentTyping(){}, agentTypingOn: () => false,
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card
     TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyDraw(el: { reply: { innerHTML: string } }, _b: unknown, text: string){ el.reply.innerHTML = text; }, replyRefsFollow(){}, headOnSwap(){}, histExit(){},
@@ -97,10 +105,13 @@ function page(): PhoneSentCatchUpPage{
     // and of a send landing
     sentCursesRead(){}, undone(){}, schedulePhoneAdvance(){}, phoneEnterAgain: null, clearPhoneEnterAgain(){},
     letGoTitleCatch(){}, drawCreatePending(){}, drawerNote(){},
-    drawSent(el, id){ shown[id] = el.sentItems.map(m => [m.text, ctx.SENT_TAGS[m.stage] || m.stage]); },
+    // what the panel is drawn from, the phone's own copies of its sends out included
+    drawSent(el, id){ shown[id] = [...ctx.sentOf(el, id)].map((m: PhoneSentCatchUpSentItem) => [m.text, ctx.SENT_TAGS[m.stage] || m.stage]); },
     async fetch(url, opts){
       if (url.startsWith("/m/state") && gate) await gate.held;
-      return fetch(board.origin + url, opts);
+      const r = await fetch(board.origin + url, opts);
+      if (url.startsWith("/send") && sendGate){ const g = sendGate; g.land!(); await g.held; }
+      return r;
     },
   } satisfies PhoneSentCatchUpContext);
   vm.runInContext(
@@ -112,6 +123,7 @@ function page(): PhoneSentCatchUpPage{
     line(logic, "const RETRY_MIN_MS") + line(logic, "function backoffMs(") + line(logic, "const OP_CERTAIN_MS") +
     line(logic, "const OP_TRY_MS") + block(logic, "function newOpId(") + line(logic, "function replyFull(") +
     block(logic, "function sentFrom(") + line(logic, "const SENT_TAGS") + "globalThis.SENT_TAGS = SENT_TAGS;\n" +
+    block(html, "function sentOf(") + block(html, "function opBadge(") + "globalThis.sentOf = sentOf;\n" +
     block(html, "function drawCard(") + between(html, "function syncSentPhone(", "// ---- reading the board") +
     between(html, 'const OPS_KEY = "pendops";', "// ---- sending and making") +
     between(html, "// ---- reading the board", "// waking up: the phone was locked") +
@@ -133,6 +145,13 @@ function page(): PhoneSentCatchUpPage{
     ops: () => p.ops,
     hold(){ let release; gate = { held: new Promise(r => { release = r; }) }; gate.release = release; },
     release(){ const g = gate; gate = null; g!.release!(); },
+    holdSend(){
+      let release, land;
+      const held = new Promise(r => { release = r; }), landed = new Promise(r => { land = r; });
+      sendGate = { held, release, landed, land };
+    },
+    releaseSend(){ const g = sendGate; sendGate = null; g!.release!(); },
+    sendLanded: () => sendGate!.landed,
     poll: () => p.poll(),
     async read(){ await p.poll(); await p.settle(); },
     settle: () => p.settle(),
@@ -210,5 +229,38 @@ test("path B: a send the agent answered before the racing reading was built goes
   await p.settle();
   assert.deepEqual(p.held("m3").pendingTexts, [], "the reading the page holds does not have the message answered");
   assert.equal(mark(p, "m3", text), undefined, `an answered message stayed in the sent panel: ${JSON.stringify(p.shown.m3)}`);
+  assert.deepEqual(p.problems, []);
+});
+
+test("path C: a reading asked before a send and built after the board has it draws the message once", async () => {
+  const p = page();
+  p.build("m4");
+  await p.read();
+  const text = "Invented long message sent while a reading was still out.";
+  const copies = () => (p.shown.m4 || []).filter(([words]) => words === text);
+  // a reading is asked, and the link holds it back
+  p.hold();
+  const crossing = p.poll();
+  await pause(5);
+  // the send reaches the board first, and its answer is held on the way back
+  p.holdSend();
+  p.mintOp("send", { box: "m4", text });
+  p.runOps("send:m4");
+  await p.sendLanded();
+  // the reading the page asked before the press, built with the message in it
+  p.release();
+  await crossing;
+  await p.settle();
+  assert.equal(p.ops().length, 1, "the send's answer came back before the reading");
+  assert.deepEqual(p.held("m4").pendingTexts, [text], "the reading the page holds does not have the message");
+  assert.equal(copies().length, 1, `the message is drawn more than once: ${JSON.stringify(p.shown.m4)}`);
+  // the send's own answer comes back
+  p.releaseSend();
+  for (let i = 0; i < 200 && p.ops().length; i++) await pause(5);
+  assert.equal(p.ops().length, 0, "the send did not land");
+  assert.deepEqual(copies(), [[text, "Delivered"]], `the landed send is drawn again: ${JSON.stringify(p.shown.m4)}`);
+  // and the readings after
+  await p.read();
+  assert.deepEqual(copies(), [[text, "Delivered"]]);
   assert.deepEqual(p.problems, []);
 });
