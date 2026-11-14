@@ -807,6 +807,8 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
     flagNote: (box: string, text: string) => said.push("card " + box + ": " + text),
     projNote: (text: string) => said.push("bar: " + text),
     shownId: "b1", miniId: "f1", setTimeout: () => 0,
+    // the page's restart cover, which waits while a reply box listens
+    restart: { listens() {} },
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
