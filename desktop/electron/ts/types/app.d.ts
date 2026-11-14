@@ -318,6 +318,17 @@ interface MoveFacts {
   inApplications: boolean;
 }
 
+// where the downloaded app's updater stands (app-update.js): idle, a check asked of
+// Squirrel.Mac, a download under way, downloaded (applied the next time the app starts),
+// failed, or told there was nothing newer; the version it acts on, and the look it last
+// tried for (pure/app-update.js, nextStep)
+interface UpdaterState {
+  state: "idle" | "checking" | "downloading" | "downloaded" | "failed" | "current";
+  version: string | null;
+  tried: string | null;
+}
+// what one answer of the board asks of the updater (pure/app-update.js, nextStep)
+type UpdaterStep = { do: "none" } | { do: "check"; version: string; key: string };
 // the failure report (pure/failure-report.js): its one shape, as the board's
 // app/failure-report.json defines it; the fields a place hands in, each text (lines may be
 // a list of them); the properties as they go, in the shape's order; and the whole event

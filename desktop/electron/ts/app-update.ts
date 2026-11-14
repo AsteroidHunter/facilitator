@@ -1,0 +1,148 @@
+// the downloaded app updating itself, a release build only. the board's own look decides
+// (server.py, the update): one setting, its back-off and its Remind me later govern both,
+// and the app has no clock of its own. so the app asks its board, once the board is ready
+// and then every minute (GET /update, with the agent key the board's lock asks for),
+// whether a newer version than its own was found, and where the update file is. when one
+// was, electron's updater (Squirrel.Mac) is pointed at that file, in its json form, and
+// asked to check, with no question first: it downloads the update by itself and checks
+// that it is signed as the running app is (its designated requirement, so the same app
+// ID and the same team). each step is told to the board (POST /update/app), which shows
+// the pop-up's ready line or error line and answers facilitator update. nothing here ever
+// quits the app on its own: a downloaded update is applied the next time the person
+// quits and opens Facilitator, so an agent's turn is never cut short by an update. only
+// the person's Restart now on the "Update ready" pop-up asks the updater to restart the
+// app (restartPlan, install), after the quit it starts is done (update-restart.js).
+// the updater is pointed only at the release feed's own address for this chip, and in a
+// test run only at a loopback address the test names (pure/app-update.js, feedToUse)
+const { nextStep, reportDue, feedToUse, restartPlan }: import("./pure/app-update").Api = require("./pure/app-update");
+
+const POLL_MS = 60 * 1000;
+const ASK_MS = 3000;     // one request to the board
+
+class AppUpdate {
+  declare updater: UpdaterLike;
+  declare appVersion: string;
+  declare expected: string | null;
+  declare testRun: boolean;
+  declare named: string;
+  declare origin: () => string | null;
+  declare headers: () => Record<string, string>;
+  declare log: Logger;
+  declare everyMs: number;
+  declare fetch: typeof fetch;
+  declare state: UpdaterState;
+  declare timer: NodeJS.Timeout | null;
+  declare asking: boolean;
+  declare refusedSaid: boolean;
+
+  constructor({ updater, appVersion, expected, testRun, named, origin, headers, log, everyMs = POLL_MS, fetch: fetcher = fetch }: AppUpdateOptions) {
+    Object.assign(this, { updater, appVersion, expected, testRun, named, origin, headers, log, everyMs, fetch: fetcher });
+    this.state = { state: "idle", version: null, tried: null };
+    this.timer = null;
+    this.asking = false;
+    this.refusedSaid = false;
+  }
+
+  // the updater's events, and the board asked now and every everyMs. once only
+  start() {
+    if (this.timer) return;
+    const u = this.updater;
+    u.on("update-available", () => this.moved("downloading"));
+    u.on("update-not-available", () => this.moved("current"));
+    // the update is ready for the next start; the app goes on as it is
+    u.on("update-downloaded", () => this.moved("downloaded"));
+    u.on("error", error => this.moved("failed", error && error.message ? String(error.message).slice(0, 300) : "unknown"));
+    this.timer = setInterval(() => { this.poll().catch(() => {}); }, this.everyMs);
+    this.poll().catch(() => {});
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  // the updater has moved on: noted, logged and told to the board
+  moved(state: UpdaterState["state"], detail?: string) {
+    if (this.state.state === "idle") return;
+    this.state = { ...this.state, state };
+    if (state === "failed") this.log({ kind: "update", event: "failed", version: this.state.version, detail, level: "error" });
+    else this.log({ kind: "update", event: state, version: this.state.version });
+    this.report().catch(() => {});
+  }
+
+  // one look at what the board found, and the updater asked to check when that is due.
+  // a board that does not answer, or answers no app layout, is asked again next time
+  async poll() {
+    const origin = this.origin();
+    if (this.asking || !origin) return;
+    this.asking = true;
+    let answer: UncheckedJson | null = null;
+    try {
+      const got = await this.fetch(origin + "/update", { headers: this.headers(), signal: AbortSignal.timeout(ASK_MS) });
+      answer = got.ok ? await got.json() as UncheckedJson : null;
+    } catch (e) {
+      answer = null;
+    } finally {
+      this.asking = false;
+    }
+    if (!answer) return;
+    if (reportDue(answer, this.state)) await this.report().catch(() => {});
+    const feed = feedToUse(answer.feed, this.expected, this.testRun, this.named);
+    if (!feed && answer.app === true && typeof answer.latest === "string" && !this.refusedSaid) {
+      this.refusedSaid = true;
+      this.log({ kind: "update", event: "feed-refused", level: "error" });
+    }
+    const step = nextStep(answer, this.state, this.appVersion, feed);
+    if (step.do === "check") this.check(feed!, step.version, step.key);
+  }
+
+  // Squirrel.Mac pointed at the update file and asked; it downloads by itself
+  check(feed: string, version: string, key: string) {
+    this.state = { state: "checking", version, tried: key };
+    this.log({ kind: "update", event: "check", version });
+    try {
+      this.updater.setFeedURL({ url: feed, serverType: "json" });
+      this.updater.checkForUpdates();
+    } catch (error) {
+      this.moved("failed", error instanceof Error ? error.message.slice(0, 300) : String(error));
+      return;
+    }
+    this.report().catch(() => {});
+  }
+
+  // Restart now: whether to go ahead (an update is downloaded) and whether Quit's agents question must
+  // be asked first, from the board's own word on whether anything of any agent runs now
+  async restartPlan() {
+    const origin = this.origin();
+    let answer: UncheckedJson | null = null;
+    if (origin) {
+      try {
+        const got = await this.fetch(origin + "/update", { headers: this.headers(), signal: AbortSignal.timeout(ASK_MS) });
+        answer = got.ok ? await got.json() as UncheckedJson : null;
+      } catch (e) {
+        answer = null;
+      }
+    }
+    return restartPlan(answer, this.state);
+  }
+
+  // the updater restarts the app onto the version it downloaded: the caller has quit everything
+  // (the quit's questions answered, the board and agents ended) and calls this in place of the
+  // last app.quit(), which the updater makes itself once its windows are closed
+  install() {
+    this.log({ kind: "update", event: "restart", version: this.state.version });
+    this.updater.quitAndInstall();
+  }
+
+  // where the updater stands, told to the board
+  async report() {
+    const origin = this.origin();
+    if (!origin || this.state.state === "idle" || !this.state.version) return;
+    const query = new URLSearchParams({ state: this.state.state, version: this.state.version });
+    await this.fetch(origin + "/update/app?" + query, { method: "POST", headers: this.headers(), body: "",
+                                                        signal: AbortSignal.timeout(ASK_MS) });
+  }
+}
+
+module.exports = { AppUpdate, POLL_MS } satisfies Api;
+export type Api = { AppUpdate: typeof AppUpdate; POLL_MS: typeof POLL_MS };

@@ -16091,6 +16091,33 @@ def _post_startup_sound(q: Query, text: str):
 # this Mac (an http address on 127.0.0.1 or localhost; anything else is
 # ignored), and FACILITATOR_UPDATE_EVERY, honoured only beside such a
 # stand-in, the seconds between looks in place of a day.
+#
+# The downloaded app's board folder (program.json says "layout": "app", and it
+# is no Facilitator Uno board, whose uno.json names a cloned folder) has no git:
+# the app replaces itself (desktop/electron/ts/app-update.ts). There a look reads
+# the update file for this Mac's chip on the one release tagged "updates"
+# (app/release-feed.json names the file and where it is published), in
+# Squirrel.Mac's form, and takes its currentRelease as the latest version; with
+# the stand-in, the same file by its name at the stand-in's address. The setting,
+# the back-off and Remind me later are the same, so one setting governs the
+# board's looks and the app's download. No "Update Facilitator?" is put up: GET
+# /update hands the app the newer version and the file's address, the app
+# downloads the update by itself and says how that went (POST /update/app), and
+# the readings carry the line that it is ready, or that it could not be
+# downloaded, for the pop-up. POST /update/look, which `facilitator update`
+# calls, looks at once and clears Remind me later.
+#
+# The ready line is offered at a quiet moment. The reading that carries it says
+# whether nothing of any agent runs on this Mac (quiet, _agents_quiet): no card
+# a lane holds, and the Mac operator's own word, written to quiet.json every few
+# seconds, that none of its agents has a turn, subagent, command or request for
+# the person's OK going (the test going off and a handoff's safe moment use, in
+# app/agent_operator/lanes.py). The page shows the pop-up only while that is so
+# and the person has pressed no key and is not talking to speech to text for a
+# few seconds; while it is not, it waits and looks again with each reading. Later
+# on it keeps it down for 24 hours, then it is due again at the next quiet moment.
+# GET /update says the same word (quiet) to the app, which asks Quit's question
+# before Restart now when something runs. Nothing here restarts anything.
 UPDATE_MAIN = "https://raw.githubusercontent.com/AsteroidHunter/facilitator/main"
 # where main keeps index.html: in app/ since the program moved there, and at
 # the top before that, which is where main has it until the move is pushed
@@ -16114,6 +16141,20 @@ _update_due = 0.0                  # when the next look is due
 _update_fit: str | None = "unknown"   # None while the checkout can update, else why not
 _update_proc = None                # the update this server started
 _update_from: str | None = None    # the version the board showed when it started
+# the downloaded app's layout (above)
+UPDATE_FEED = HERE / "release-feed.json"
+UPDATE_CHIPS = {"arm64": "arm64", "x86_64": "x64"}   # os.uname().machine to the update file's {arch}
+UPDATE_FEED_MAX = 64 * 1024        # bytes of the update file read before it is refused as too large
+RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
+OPERATOR_QUIET = DATA / "operator" / "quiet.json"   # the Mac operator's word that none of its agents runs
+QUIET_FRESH = 30.0                 # seconds the operator's word counts, written every few seconds
+# what the app says of its download: asked Squirrel.Mac, downloading, downloaded
+# (applied the next time the app starts), failed, or told there was nothing newer
+UPDATE_APP_STATES = ("checking", "downloading", "downloaded", "failed", "current")
+_update_layout: tuple = (None, None)   # (what the answer was worked out from, the update file's address or None)
+_update_app: dict | None = None    # {state, version} as the app last said it, for this run of the board
+_update_asked: str | None = None   # the newer version a look asked for by hand found (facilitator update)
+_update_looking = threading.Lock()   # one look at a time: the clock's and POST /update/look's
 
 
 def _update_source() -> tuple[str, float]:
@@ -16199,6 +16240,58 @@ def _update_git(*args: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
+def _update_app_address() -> str | None:
+    """The update file's address for the downloaded app's board folder, worked
+    out afresh: from release-feed.json and this Mac's chip, or the file by its
+    name at the test stand-in. None for any other folder, a chip with no update
+    file, or a feed file that cannot be read."""
+    try:
+        program = json.loads((CLONE / "program.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(program, dict) or program.get("layout") != "app":
+        return None
+    if uno is not None and uno.is_uno_board(CLONE):
+        return None
+    arch = UPDATE_CHIPS.get(os.uname().machine)
+    try:
+        feed = json.loads(UPDATE_FEED.read_text())
+    except (OSError, ValueError):
+        return None
+    if arch is None or not isinstance(feed, dict):
+        return None
+
+    def fill(pattern, values):
+        if not isinstance(pattern, str):
+            raise KeyError(pattern)
+        return re.sub(r"\{([a-z_]+)\}", lambda m: values[m.group(1)], pattern)
+
+    try:
+        name = fill(feed.get("update_file"), {"arch": arch})
+        if UPDATE_SOURCE != UPDATE_MAIN:
+            return f"{UPDATE_SOURCE}/{name}"
+        return fill(feed.get("update_address"), {"repository": feed["repository"], "update_tag": feed["update_tag"],
+                                                 "file": name})
+    except (KeyError, TypeError):
+        return None
+
+
+def _update_app_feed() -> str | None:
+    """The one place the downloaded app's layout is told apart for the update
+    (the layout, above): the address of the update file for this Mac's chip in
+    the app's board folder, else None. Worked out again only when program.json
+    changes, since every reading asks."""
+    global _update_layout
+    try:
+        seen = (CLONE / "program.json").stat()
+    except OSError:
+        return None
+    stamp = (str(CLONE), UPDATE_SOURCE, seen.st_mtime_ns, seen.st_size, seen.st_ino)
+    if _update_layout[0] != stamp:
+        _update_layout = (stamp, _update_app_address())
+    return _update_layout[1]
+
+
 def _update_checkout() -> str | None:
     """None when `facilitator update` would bring this checkout up to GitHub's
     main, else the word for why not: a Facilitator Uno board, whose program
@@ -16206,9 +16299,12 @@ def _update_checkout() -> str | None:
     anything else that may tell a board can update), not a checkout of its
     own, on no branch, on a branch that does not follow main, with uncommitted
     changes, or with commits of its own on top of main, which the update's
-    fast-forward pull would refuse."""
+    fast-forward pull would refuse. The downloaded app's board folder can
+    always update: the app does it."""
     if uno is not None and uno.is_uno_board(CLONE):
         return "uno"
+    if _update_app_feed():
+        return None
     top = _update_git("rev-parse", "--show-toplevel")
     if not top or os.path.realpath(top) != os.path.realpath(CLONE):
         return "notcheckout"
@@ -16290,33 +16386,57 @@ def _update_fetch(base: str, opener=None) -> str:
     raise ValueError("main has no index.html")
 
 
-def _update_look() -> None:
-    """One look. On a checkout that cannot update, nothing is asked and the
-    next look is a day on; otherwise main's version is kept, or the failure is
-    counted and the next look waits an hour, doubled with each failure in a
-    row, and never longer than a day."""
-    global _update_due, _update_fit
-    now = time.time()
-    _update_fit = _update_checkout()
-    if _update_fit:
-        _debug("updatecheck", outcome="skipped", reason=_update_fit)
-        _update_due = now + UPDATE_EVERY
-        return
+def _update_fetch_app(address: str, opener=None) -> str:
+    """The latest version the update file at that address names, as a label
+    (its currentRelease 0.5.0 as v0.5.0). Raises OSError (urllib's own errors
+    among them) when the file cannot be read, and ValueError when it is too
+    large or names no version."""
+    ask = urllib.request.Request(address, headers={"User-Agent": "Facilitator"})
+    with (opener or urllib.request.urlopen)(ask, timeout=UPDATE_TIMEOUT) as answer:
+        body = answer.read(UPDATE_FEED_MAX + 1)
+    if len(body) > UPDATE_FEED_MAX:
+        raise ValueError("the update file is too large")
     try:
-        latest = _update_fetch(UPDATE_SOURCE)
-    except (OSError, ValueError, http.client.HTTPException) as e:
-        why = f"http {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+        latest = json.loads(body).get("currentRelease")
+    except (ValueError, AttributeError):
+        raise ValueError("the update file is not an object in JSON") from None
+    if not isinstance(latest, str) or not RELEASE_VERSION.fullmatch(latest):
+        raise ValueError("the update file names no release version")
+    return "v" + latest
+
+
+def _update_look() -> str:
+    """One look, and how it went: skipped, failed or ok. On a checkout that
+    cannot update, nothing is asked and the next look is a day on; otherwise
+    main's version, or in the downloaded app's board folder the update file's,
+    is kept, or the failure is counted and the next look waits an hour, doubled
+    with each failure in a row, and never longer than a day. One look runs at a
+    time."""
+    global _update_due, _update_fit
+    with _update_looking:
+        now = time.time()
+        _update_fit = _update_checkout()
+        if _update_fit:
+            _debug("updatecheck", outcome="skipped", reason=_update_fit)
+            _update_due = now + UPDATE_EVERY
+            return "skipped"
+        feed = _update_app_feed()
+        try:
+            latest = _update_fetch_app(feed) if feed else _update_fetch(UPDATE_SOURCE)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            why = f"http {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+            with _update_lock:
+                failures = int(_update_read().get("failures") or 0) + 1
+                retry = now + min(UPDATE_RETRY * 2 ** (failures - 1), UPDATE_EVERY)
+                _update_write(failures=failures, retry=retry)
+            _update_due = retry
+            _info("updatecheck", outcome="failed", reason=why, failures=failures, **({"app": True} if feed else {}))
+            return "failed"
         with _update_lock:
-            failures = int(_update_read().get("failures") or 0) + 1
-            retry = now + min(UPDATE_RETRY * 2 ** (failures - 1), UPDATE_EVERY)
-            _update_write(failures=failures, retry=retry)
-        _update_due = retry
-        _info("updatecheck", outcome="failed", reason=why, failures=failures)
-        return
-    with _update_lock:
-        _update_write(checked=now, latest=latest, failures=0, retry=None)
-    _update_due = now + UPDATE_EVERY
-    _info("updatecheck", outcome="ok", latest=latest, version=_board_version())
+            _update_write(checked=now, latest=latest, failures=0, retry=None)
+        _update_due = now + UPDATE_EVERY
+        _info("updatecheck", outcome="ok", latest=latest, version=_board_version(), **({"app": True} if feed else {}))
+        return "ok"
 
 
 def _update_clock() -> None:
@@ -16385,11 +16505,40 @@ def _get_app_hello(q: Query, _):
     return 200, {"version": _reading_version(), "api": APP_API, "title": title}
 
 
+def _operator_quiet() -> bool:
+    """The Mac operator's word that nothing of its agents runs (OPERATOR_QUIET),
+    believed while it is fresh. An operator that is connected and has said
+    nothing fresh, or that left no word, is not known to be quiet; one that is
+    not connected has no agent running, since its agents end with it."""
+    try:
+        said = json.loads(OPERATOR_QUIET.read_text())
+    except (OSError, ValueError):
+        said = None
+    when = said.get("t") if isinstance(said, dict) else None
+    if isinstance(when, (int, float)) and not isinstance(when, bool) and 0 <= time.time() - when <= QUIET_FRESH:
+        return said.get("quiet") is True
+    return not _operator_connected()
+
+
+def _agents_quiet() -> bool:
+    """Whether nothing of any agent runs on this Mac: no card is held by a lane
+    (an agent started by hand included), and the operator says none of its
+    agents has a turn, subagent, command or request for the person's OK going."""
+    with _lock:
+        if any(_state.get("busy", {}).values()):
+            return False
+    return _operator_quiet()
+
+
 def _update_reading() -> dict | None:
     """What /state says of the update: {running: true} while one runs, {offer,
     version} while a newer version waits for the person's yes, None otherwise:
     always while the setting is off, the checkout cannot update, or the person
-    put the offer off until the next day's look."""
+    put the offer off until the next day's look. In the downloaded app's board
+    folder nothing is offered: {app: true, ready, version} once the app has
+    downloaded a newer version, {app: true, failed, version} once it could not,
+    and None otherwise, put off the same way. The ready line also says whether
+    nothing of any agent runs now (quiet), which the page waits for."""
     if _update_running():
         return {"running": True}
     if _update_fit is not None or not _update_wanted():
@@ -16397,9 +16546,19 @@ def _update_reading() -> dict | None:
     with _update_lock:
         kept = dict(_update_read())
     version = _board_version()
+    later = kept.get("later")
+    if _update_app_feed():
+        said = _update_app or {}
+        word = {"downloaded": "ready", "failed": "failed"}.get(said.get("state"))
+        if not word or not _newer(said.get("version"), version):
+            return None
+        if isinstance(later, (int, float)) and time.time() < later:
+            return None
+        if word == "ready":
+            return {"app": True, "ready": said["version"], "quiet": _agents_quiet(), "version": version}
+        return {"app": True, word: said["version"], "version": version}
     if not _newer(kept.get("latest"), version):
         return None
-    later = kept.get("later")
     if isinstance(later, (int, float)) and time.time() < later:
         return None
     return {"offer": kept["latest"], "version": version}
@@ -16430,6 +16589,27 @@ def _update_ended(proc) -> None:
             _update_put_off()
 
 
+def _update_app_reading() -> dict:
+    """What GET /update tells the downloaded app ({} anywhere else): app true,
+    the update file's address (feed), what the app last said of its download
+    (download, or null), and, while a newer version than the board's is known
+    and the setting is on or a look asked for by hand found it, that version
+    (latest) and when the look that found it ran (checked), so the app can try
+    again after a download that failed once a later look has run. It also says
+    whether nothing of any agent runs now (quiet), which the app asks before
+    Restart now."""
+    feed = _update_app_feed()
+    if not feed:
+        return {}
+    with _update_lock:
+        kept = dict(_update_read())
+    out = {"app": True, "feed": feed, "download": dict(_update_app) if _update_app else None, "quiet": _agents_quiet()}
+    latest = kept.get("latest")
+    if _newer(latest, _board_version()) and (_update_wanted() or latest == _update_asked):
+        out.update(latest=latest, checked=kept.get("checked"))
+    return out
+
+
 def _update_progress() -> dict:
     """GET /update's answer: this run's epoch, the version shown now, and the
     update this server started, read from its output: the last stage it
@@ -16437,8 +16617,9 @@ def _update_progress() -> dict:
     command's refusals starts with) once it has ended otherwise than well.
     When that line ends in a colon and the line under it is a facilitator
     command, two spaces in, the command comes with it, for the page to show on
-    a line of its own."""
-    out = {"epoch": PHONE_EPOCH, "version": _board_version()}
+    a line of its own. In the downloaded app's board folder it also carries
+    what the app reads (_update_app_reading)."""
+    out = {"epoch": PHONE_EPOCH, "version": _board_version(), **_update_app_reading()}
     proc = _update_proc
     if proc is None:
         return {**out, "state": "idle"}
@@ -16497,14 +16678,65 @@ def _post_update(q: Query, _):
 
 
 def _post_update_later(q: Query, _):
+    """Remind me later, and Later on the downloaded app's ready line, which keeps
+    that line down for 24 hours exactly; every other one keeps its offer or
+    error line down until the next day's look."""
     if not q.local:
         return 404, {"error": "not found"}
     if not q.same_origin:
         return 403, {"error": "origin refused"}
     with _update_lock:
-        until = _update_put_off()
+        if _update_app_feed() and (_update_app or {}).get("state") == "downloaded":
+            until = time.time() + UPDATE_DAY
+            _update_write(later=until)
+        else:
+            until = _update_put_off()
     _info("update", outcome="later")
     return 200, {"ok": True, "until": until}
+
+
+def _post_update_look(q: Query, _):
+    """A look at once, for `facilitator update` (the agent key, as the other
+    local routes): Remind me later cleared, then the look, whose answer says how
+    it went, the version shown, the newer version when there is one and, in the
+    downloaded app's board folder, what the app last said of its download. A
+    newer version found this way goes to the app even with the setting off,
+    since the person asked for it."""
+    global _update_asked
+    if not q.local:
+        return 404, {"error": "not found"}
+    with _update_lock:
+        _update_write(later=None)
+    outcome = _update_look()
+    with _update_lock:
+        latest = _update_read().get("latest")
+    version = _board_version()
+    newer = latest if outcome == "ok" and _newer(latest, version) else None
+    if newer:
+        _update_asked = newer
+    _info("update", outcome="look", found=outcome)
+    feed = _update_app_feed()
+    return 200, {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
+                 "download": dict(_update_app) if feed and _update_app else None}
+
+
+def _post_update_app(q: Query, _):
+    """The downloaded app saying how its download goes (?state=...&version=...),
+    kept for this run of the board: what the readings and GET /update say of
+    it. Only in the app's board folder."""
+    global _update_app
+    if not q.local:
+        return 404, {"error": "not found"}
+    if not _update_app_feed():
+        return 404, {"error": "this is not the downloaded app's board folder"}
+    state, version = q.one("state"), q.one("version")
+    if state not in UPDATE_APP_STATES or _version_key(version) is None:
+        return 400, {"error": "state must be one of " + ", ".join(UPDATE_APP_STATES) + ", with a version label"}
+    said = {"state": state, "version": version.strip()}
+    if said != _update_app:
+        _update_app = said
+        _info("update", outcome="app", state=state, latest=said["version"])
+    return 200, {"ok": True}
 
 
 # ---- the downloads the agents wait on -----------------------------------------------
@@ -17698,6 +17930,8 @@ ROUTES = [
     Route("/update", _endpoint(_get_update), methods=["GET"]),
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
+    Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
+    Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the profile, in profile.json, and the onboarding that fills it
     Route("/profile", _endpoint(_get_profile), methods=["GET"]),

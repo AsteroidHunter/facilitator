@@ -101,6 +101,10 @@
       "output": "desktop/electron/src/app-settings.js"
     },
     {
+      "source": "desktop/electron/ts/app-update.ts",
+      "output": "desktop/electron/src/app-update.js"
+    },
+    {
       "source": "desktop/electron/ts/board-folder.ts",
       "output": "desktop/electron/src/board-folder.js"
     },
@@ -155,6 +159,10 @@
     {
       "source": "desktop/electron/ts/pure/agent-key.ts",
       "output": "desktop/electron/src/pure/agent-key.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/app-update.ts",
+      "output": "desktop/electron/src/pure/app-update.js"
     },
     {
       "source": "desktop/electron/ts/pure/board-folder.ts",
@@ -367,6 +375,10 @@
     {
       "source": "desktop/electron/ts/tray.ts",
       "output": "desktop/electron/src/tray.js"
+    },
+    {
+      "source": "desktop/electron/ts/update-restart.ts",
+      "output": "desktop/electron/src/update-restart.js"
     },
     {
       "source": "desktop/electron/ts/usable.ts",
