@@ -351,8 +351,18 @@
 .cardmd h1, .cardmd h2, .cardmd h3, .cardmd h4, .cardmd h5, .cardmd h6{
   margin:calc(13 * var(--u)) 0 calc(7 * var(--u)); color:var(--ink); font-family:var(--inter); line-height:calc(1.25 * var(--ln, 1));
 }
-.cardmd h1{font-size:1.55em}.cardmd h2{font-size:1.35em}.cardmd h3{font-size:1.2em}
-.cardmd h4{font-size:1.1em}.cardmd h5{font-size:1em}.cardmd h6{font-size:.92em}
+/* a heading is sized off the card's title, never off the words round it: those
+   are near the title's size on the phone, where a heading in ems reached the
+   title. --title-size is the title's size and --md-h1 to --md-h3 the share of
+   it each level takes; each page that loads this sheet names all four where
+   its card's title is sized, so the Mac and the phone are tuned apart, and a
+   card whose long title is fitted smaller names its fitted size on itself
+   (fitTitle in card-logic.js). a heading is never smaller than its own words
+   (the 1em), and h4 to h6 are those words' size, in bold */
+.cardmd h1{font-size:max(1em, var(--title-size) * var(--md-h1))}
+.cardmd h2{font-size:max(1em, var(--title-size) * var(--md-h2))}
+.cardmd h3{font-size:max(1em, var(--title-size) * var(--md-h3))}
+.cardmd h4, .cardmd h5, .cardmd h6{font-size:1em}
 .cardmd a{color:inherit; text-decoration:underline; text-underline-offset:2px}
 /* a card named by [[title]] in a message or a reply (CardMarkdown): its title in the card-link
    ink, never underlined, hovered or not. cursor:pointer is also what has iOS send the tap on

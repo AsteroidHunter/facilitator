@@ -59,14 +59,16 @@ Endpoints:
                                differ}. Laid over the reading held, that is
                                the reading /state gives
   GET  /m/state[?since=R][&delta=E][&ops=A,B] -> what the phone reads: {rev,
-                               changed, live, ...}. With since naming the
-                               revision the phone already holds and nothing
-                               saved since, only rev, changed:false and the
-                               live section (who is listening) come back;
-                               otherwise the cards with the fields the phone
-                               draws, the title, the tabs and the lanes as
-                               well, and epoch, this server run's name for its
-                               readings. delta names the epoch of the reading
+                               changed, live, epoch, page, ...}. epoch is this
+                               server run's name for its readings and page the
+                               mark of the phone page's own files
+                               (_phone_code_mark), both on every answer. With
+                               since naming the revision the phone already
+                               holds and nothing saved since, only rev,
+                               changed:false, those two and the live section
+                               (who is listening) come back; otherwise the cards with
+                               the fields the phone draws, the title, the tabs
+                               and the lanes as well. delta names the epoch of the reading
                                the phone holds: when it is this run's and the
                                board still remembers the cards it sent at R
                                (its last PHONE_KEPT readings), the answer has
@@ -6780,11 +6782,61 @@ def _op_status(op: str) -> dict:
 PHONE_KEPT = 32          # readings whose cards are remembered, the newest kept
 PHONE_GZIP_MIN = 256     # a shorter answer goes as it is: gzip saves little on it
 # this run's name for its readings: a phone names it back beside the revision
-# it holds, and a reading made by any other run is never built on
+# it holds, and a reading made by any other run is never built on. every reading
+# carries it, so a phone also learns from it that the board has started again
 PHONE_EPOCH = secrets.token_hex(4)
 # rev -> (the card ids in board order, {id: fingerprint, or None once the card
 # has read two ways at that revision}), or None for a revision never built on
 _phone_kept: dict = {}
+
+# The files the phone page loads, beside this one: the page (with the two sheets
+# it goes out with, PHONE_SHEETS), the shared scripts and sheets it asks for at
+# load or on first use, and its worker, which the browser only takes up again
+# when the page is opened. A merge changes them on disk without restarting the
+# board, and an open page keeps running the code it loaded, so every phone
+# reading names them by a mark ("page") and the page reloads itself when the
+# mark moves (m.html). The vendored editor and the font files are left out: they
+# are prebuilt and do not change with a merge, and the worker keeps its own copy
+# of the editor and the board's font sheet until a new cache name in m-sw.js,
+# which is in the list
+PHONE_CODE = (
+    "m.html", "m-sw.js", "card-tokens.css", "home-widgets.css",
+    "card-markdown.js", "card-logic.js", "magic-box.js", "card-report.js", "compose-format.js",
+    "dictation.js", "dictation-worklet.js", "home-widgets.js", "m-splash.js", "board-line.js",
+    "folder-picker.js", "folder-picker.css",
+)
+_phone_code_seen: tuple = (None, None)   # (each file's stamp, the mark worked out from them)
+
+
+def _phone_code_mark() -> str:
+    """The first 12 hex characters of a SHA-256 over PHONE_CODE, each file's
+    name then its bytes, in the list's order. Each file's stamp (modification
+    time, size and inode) is read on every call and the files are read and
+    hashed again only when a stamp has moved. While an update this server
+    started runs, the mark from before it stands, for the reason
+    _reading_version gives."""
+    global _phone_code_seen
+    if _update_running() and _phone_code_seen[1] is not None:
+        return _phone_code_seen[1]
+    stamps = []
+    for name in PHONE_CODE:
+        try:
+            seen = (HERE / name).stat()
+            stamps.append((seen.st_mtime_ns, seen.st_size, seen.st_ino))
+        except OSError:
+            stamps.append(None)
+    stamps = tuple(stamps)
+    if _phone_code_seen[0] != stamps:
+        digest = hashlib.sha256()
+        for name in PHONE_CODE:
+            try:
+                data = (HERE / name).read_bytes()
+            except OSError:
+                data = None
+            digest.update(name.encode() + b"\0")
+            digest.update(b"\0" if data is None else b"\1" + len(data).to_bytes(8, "big") + data)
+        _phone_code_seen = (stamps, digest.hexdigest()[:12])
+    return _phone_code_seen[1]
 
 
 def _phone_box(b: dict) -> dict:
@@ -6907,9 +6959,11 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
     rev = _state.get("rev", 0)
     # the version the board shows, on every reading, changed or not: a phone
     # open across an update reloads itself onto the new one (m.html) once the
-    # update is through (_reading_version)
+    # update is through (_reading_version). the run and the mark of the page's
+    # own code go on every reading too: a phone shows the board restarting when
+    # the run changes, and reloads onto new code when the mark does (m.html)
     out = {"rev": rev, "changed": since is None or since != rev, "now": time.time(), "incidentSchema": INCIDENT_SCHEMA,
-           "version": _reading_version(), "live": _live_section()}
+           "version": _reading_version(), "epoch": PHONE_EPOCH, "page": _phone_code_mark(), "live": _live_section()}
     # speech to text, on every reading while it is on, as on the Mac's
     speech = _speech_reading()
     if speech:
@@ -6935,7 +6989,6 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
-            "epoch": PHONE_EPOCH,
         })
         if base is None:
             cards = texts
@@ -7507,8 +7560,9 @@ def _quiet_fields() -> dict:
     who is listening, each lane's agent (its name, alive and off the
     record), each server's link, the card each lane's agent is writing words
     on, what is off while Serve is held, the update, the onboarding, the
-    settings' own revision, the version a phone reloads onto and whether
-    speech to text is on. Callers hold _lock."""
+    settings' own revision, the version a phone reloads onto, the mark of the
+    phone page's own code (_phone_code_mark) and whether speech to text is
+    on. Callers hold _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
@@ -7519,6 +7573,7 @@ def _quiet_fields() -> dict:
         "onboarding": _profile_needed(),
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
+        "page": _phone_code_mark(),
         "speech": _speech_reading(),
     }
 

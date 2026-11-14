@@ -210,6 +210,45 @@ test('a phone document closing recovers its current drafts into the Mac', () => 
   assert.equal(f.stage.inert, false);
 });
 
+test('a phone page reloading itself onto new code keeps the view up and is handed its words back', () => {
+  const f = fixture(); f.host.request(true); f.connect();
+  f.phone.state.drafts.a.value = 'typed before the reload';
+  f.host.lost(f.source, true);
+  assert.equal(f.frame()!.hidden, false, 'the Mac board came up while the view reloaded');
+  assert.equal(f.stage.inert, true);
+  assert.equal(f.status()!.hidden, true, 'the view said it had closed');
+  assert.equal(f.desktop.state.drafts.a.value, 'typed before the reload', 'the words were not kept while it reloaded');
+  // the page that loads connects, and takes the words once it has read the board,
+  // with no word from the view while it waits
+  const again = adapter({ owner: 'old', id: 'old', drafts: {} });
+  again.available = false;
+  assert.equal(f.host.connect(f.source, again), true);
+  f.advance();
+  assert.equal(f.status()!.hidden, true, 'the view spoke while its page reloaded');
+  assert.equal(f.host.active(), false);
+  again.available = true; f.advance();
+  assert.equal(f.host.active(), true);
+  assert.equal(again.state.drafts.a.value, 'typed before the reload');
+  assert.equal(f.frame()!.hidden, false);
+});
+
+test('a phone page that reloads itself and does not come back gives the Mac back', () => {
+  const f = fixture(); f.host.request(true); f.connect();
+  f.phone.state.drafts.a.value = 'kept on the Mac';
+  f.host.lost(f.source, true);
+  f.frame()!.fire('load');
+  assert.equal(f.frame()!.hidden, true);
+  assert.equal(f.stage.inert, false);
+  assert.equal(f.desktop.state.drafts.a.value, 'kept on the Mac');
+  assert.match(f.status()!.textContent!, /Restart.*server/);
+  // and turned off while it reloads, the view gives the Mac back at once
+  const g = fixture(); g.host.request(true); g.connect();
+  g.host.lost(g.source, true);
+  g.host.request(false);
+  assert.equal(g.frame()!.hidden, true);
+  assert.equal(g.stage.inert, false);
+});
+
 test('draft helpers preserve empty drafts, shelved cards, source text and caret direction', () => {
   const a = api();
   const els = { one: { ta: { value: '', selectionStart: 0, selectionEnd: 0, selectionDirection: 'none' } },

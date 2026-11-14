@@ -18,7 +18,7 @@
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
-                       "window", "terminal", "leave", "quit-question", "tray", "login"]);
+                       "window", "terminal", "leave", "quit-question", "tray", "login", "setup"]);
 // the menu bar item's items a test may click (pure/tray-menu.js)
 const TRAY_ITEMS = new Set(["tray-open", "tray-login", "tray-quit"]);
 const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
@@ -27,6 +27,10 @@ const TERMINAL_OPS = new Set(["state", "open", "hide", "command", "type", "lines
 const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "select-all", "next-tab",
   "previous-tab", "font-bigger", "font-smaller", "font-reset", "select-1", "select-2", "select-3", "select-4",
   "select-5", "select-6", "select-7", "select-8", "select-9"]);
+// setup drives the first-open box as a person would: state answers its facts (running, the
+// button's words), type sends keys to the installer, lines reads the box back, again presses
+// its button
+const SETUP_OPS = new Set(["state", "type", "lines", "again"]);
 const TYPE_MAX = 4096;
 const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
 
@@ -60,6 +64,16 @@ function parseTerminal(c) {
   return out;
 }
 
+function parseSetup(c) {
+  if (c.op === undefined) return { verb: "setup", op: "state" };
+  if (!SETUP_OPS.has(c.op)) return { error: "setup's op is " + [...SETUP_OPS].join(", ") };
+  if (c.op === "type") {
+    if (typeof c.text !== "string" || !c.text || c.text.length > TYPE_MAX) return { error: "setup type needs text" };
+    return { verb: "setup", op: "type", text: c.text };
+  }
+  return { verb: "setup", op: c.op };
+}
+
 function parseCommand(text) {
   let c;
   try {
@@ -78,8 +92,8 @@ function parseCommand(text) {
       return { error: "capture needs an absolute .png path" };
     // which page: the one on top (the default), the find field's own, the terminal's,
     // or the window's (the board's with the terminal laid over it)
-    if (c.view !== undefined && !["find", "terminal", "window"].includes(c.view))
-      return { error: "capture's view is find, terminal, window or none" };
+    if (c.view !== undefined && !["find", "terminal", "window", "setup"].includes(c.view))
+      return { error: "capture's view is find, terminal, window, setup or none" };
     return c.view ? { verb: "capture", path: c.path, view: c.view } : { verb: "capture", path: c.path };
   }
   if (c.do === "full-screen") {
@@ -100,6 +114,7 @@ function parseCommand(text) {
     return { verb: "window", op: c.op };
   }
   if (c.do === "terminal") return parseTerminal(c);
+  if (c.do === "setup") return parseSetup(c);
   if (c.do === "leave") {
     if (c.answer === undefined) return { verb: "leave" };
     if (c.answer !== "leave" && c.answer !== "stay") return { error: "leave's answer is leave or stay" };

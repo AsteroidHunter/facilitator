@@ -16,7 +16,7 @@ const root = path.resolve(__dirname, "..");
 // the copy is laid out as the repository is: these in app/, and install.sh,
 // the facilitator launcher and .agents/ at the copy's top (TOP_COPIED)
 const COPIED = ["facilitator", "shell_integration.py", "installer-lib.sh", "bridge_auth.py", "requirements.txt",
-  "run.config.example.json", "seed.example.json", "data_folder.py", "mac_tools.py"];
+  "run.config.example.json", "seed.example.json", "data_folder.py", "mac_tools.py", "app_move.py"];
 const TOP_COPIED = ["install.sh", "uninstall.sh", "facilitator", "facilitator-command"];
 
 // answers questions on a pseudo terminal: each step is [text to wait for, keys to send]
@@ -132,8 +132,11 @@ words = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 mode = ${JSON.stringify(download)}
 names = {"--claude": "Claude Code", "--codex": "Codex"}
 if mode == "unsigned":
+    # as the real one: in the app's setup window, its Check again
+    import os
+    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
     print("\\N{WARNING SIGN} " + [n for w, n in names.items() if words[w] == "y"][0]
-          + " is not signed in on this machine. Sign in to it, then run setup again.")
+          + " is not signed in on this machine. Sign in to it, then " + again + ".")
     sys.exit(3)
 for word, name in names.items():
     if words[word] != "y":

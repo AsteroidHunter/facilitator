@@ -737,8 +737,11 @@ def terminated(signum, frame):
 def unsigned(answers, folder):
     """One line for each agent answered y that the person is not signed in to
     (agents.sign_in_of, the same check a board set up earlier is told by), each
-    saying to sign in and run setup again; none when all are signed in."""
+    saying to sign in and run setup again, or in the app's setup window
+    (FACILITATOR_INSTALL_FROM_APP=1) to press its Check again; none when all are
+    signed in."""
     import agents
+    again = "press Check again" if os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1" else "run setup again"
     lines = []
     for name in agents.CHOICE:
         if not answers[name]:
@@ -748,8 +751,8 @@ def unsigned(answers, folder):
         if there and why is None:
             continue
         label = entry["label"]
-        lines.append(why + " Then run setup again." if there else
-                     "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
+        lines.append(why + " Then %s." % again if there else
+                     "%s is not signed in on this machine. Sign in to %s, then %s." % (label, label, again))
     return lines
 
 

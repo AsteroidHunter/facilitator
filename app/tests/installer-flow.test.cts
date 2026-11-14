@@ -7,6 +7,7 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs/promises") = require("node:fs/promises");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
 const path: typeof import("node:path") = require("node:path");
 const { sandbox, root }: import("./installer-sandbox.cts").Api = require("./installer-sandbox.cts");
 
@@ -665,5 +666,385 @@ test("--dev without node stops with the reason before the environment is made", 
     assert.equal(await f.has(path.join(f.data, ".venv")), false);
     assert.equal(await f.has(path.join(f.app, "tests", "node_modules")), false);
     assert.ok(!text.includes("Facilitator is ready"), text);
+  });
+});
+
+// the Facilitator app runs this script in its own window with FACILITATOR_INSTALL_FROM_APP=1,
+// on the Python it carries: data/.venv is already there, made by the app. these tests make
+// that environment from the sandbox's good python, as the app's board folder holds it
+// in the app a question's "(y / n)" is kept whole with no-break spaces
+const kept = (prompt: string) => prompt.replace("(y / n)", "(y\u00a0/\u00a0n)");
+const PHONE_APP = kept(PHONE);
+const USE_CLAUDE_APP = kept(USE_CLAUDE);
+const USE_CODEX_APP = kept(USE_CODEX);
+const asked = (claude: string, codex: string): InstallerSandboxStep[] => [[USE_CLAUDE_APP, claude], [USE_CODEX_APP, codex]];
+async function inApp(f: InstallerSandbox) {
+  const python = path.join(f.data, ".venv", "bin", "python3");
+  await fs.mkdir(path.dirname(python), { recursive: true });
+  const real = process.env.FACILITATOR_TEST_PYTHON || execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+  await fs.writeFile(python, `#!/bin/sh\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(f.repo, "program.json"), JSON.stringify({ layout: "app" }));
+  (f.env as Record<string, string>).FACILITATOR_INSTALL_FROM_APP = "1";
+}
+// the box's run: both questions answered, then the phone client's no
+const inBox = (f: InstallerSandbox, claude = "y", codex = "n") =>
+  f.terminal([...asked(claude, codex), [PHONE_APP, "n"]], [], { answers: "" });
+
+// a folder shaped like a cloned Facilitator: its command and skill, its cards, and when dev is
+// set the record a developer install has (desktop-app.json naming a node and an npm)
+async function clone(at: string, { dev = false } = {}) {
+  await fs.mkdir(path.join(at, "data"), { recursive: true });
+  await fs.writeFile(path.join(at, "data", "state.json"), JSON.stringify({ cards: [] }));
+  if (dev) await fs.writeFile(path.join(at, "data", "desktop-app.json"), JSON.stringify({ node: "/usr/bin/node", npm: "/usr/bin/npm" }));
+  await fs.mkdir(path.join(at, ".agents", "skills", "facilitator"), { recursive: true });
+  await fs.writeFile(path.join(at, ".agents", "skills", "facilitator", "SKILL.md"), "# skill\n");
+  await fs.writeFile(path.join(at, "facilitator-command"), "#!/bin/sh\n", { mode: 0o755 });
+  await fs.writeFile(path.join(at, "facilitator"), "print('stopped')\n");   // the folder's own stop
+}
+// the command link and both skill hosts' links, each leading into folder
+async function linksInto(f: InstallerSandbox, folder: string) {
+  const links = {
+    command: path.join(f.home, ".local", "share", "facilitator", "bin", "facilitator"),
+    agents: path.join(f.home, ".agents", "skills", "facilitator"),
+    claude: path.join(f.home, ".claude", "skills", "facilitator"),
+  };
+  for (const [name, link] of Object.entries(links)) {
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(name === "command" ? path.join(folder, "facilitator-command") : path.join(folder, ".agents", "skills", "facilitator"), link);
+  }
+  return links;
+}
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test("in the app: no banner, the box begins with the two paragraphs, step 2 says the Python is inside the app", async () => {
+  await using({ uv: "absent", python: "missing" }, async f => {
+    await inApp(f);
+    const { code, text, unsent } = await inBox(f);
+    assert.equal(code, 0, text);
+    assert.deepEqual(unsent, []);
+    // each paragraph is one line, which the app's window breaks by word at the width of its box
+    assert.ok(text.startsWith("Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
+      + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n\n1. Claude Code or Codex\n"), text);
+    assert.doesNotMatch(text, /█|installer\n|uv |Next steps/);
+    assert.ok(text.includes("2. Python\n─────────\n\nSetup installs what Facilitator needs when it is missing.\n\n"
+      + "✓ Python 3.14 is inside the app.\n"), text);
+    assert.ok(text.includes("✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.deepEqual((await f.calls()).filter(line => /^uv|^curl|^python3/.test(line)), [], "no uv or Python was fetched");
+    for (const name of ["run.config.json", "seed.json"]) assert.equal(await f.has(path.join(f.data, name)), true, name);
+  });
+});
+
+test("in the app, the two questions are read from the keys the box passes on, with the (y / n) kept whole", async () => {
+  for (const [keys, answers, call] of [
+    [["y", "n"], "yn", "agents --claude y --codex n"],
+    [["n", "y"], "ny", "agents --claude n --codex y"],
+    [["xq Y", "7N"], "yn", "agents --claude y --codex n"],
+  ] as [[string, string], string, string][]) {
+    await using({}, async f => {
+      await inApp(f);
+      const { code, text, unsent } = await inBox(f, ...keys);
+      assert.equal(code, 0, `${keys}: ${text}`);
+      assert.deepEqual(unsent, []);
+      assert.ok(text.includes(INTRO + `${USE_CLAUDE_APP}${answers[0]}\n${USE_CODEX_APP}${answers[1]}\n\n`), text);
+      assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), [call]);
+    });
+  }
+});
+
+// in the app, a person who uses neither: the line names the window's Check again, and the
+// official install pages follow it, each shown without its https:// so it fits one line of
+// the box, and each a link (OSC 8) to the whole address, which the box opens in the browser
+const link = (url: string) => `\x1b]8;;${url}\x07${url.replace(/^https:\/\//, "")}\x1b]8;;\x07`;
+const NEEDS_APP = "⚠ Facilitator needs Claude Code or Codex. Press Check again once you use one of them.\n\n"
+  + `Claude Code: ${link("https://code.claude.com/docs/en/setup")}\n`
+  + `Codex: ${link("https://learn.chatgpt.com/docs/codex/cli")}\n\n`;
+
+test("in the app, no to both stops with the line that says an agent is needed, the two install pages and status 3, which the window answers with Check again; the next run asks both again", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const { code, text } = await f.terminal(asked("n", "n"), [], { answers: "" });
+    assert.equal(code, 3, text);
+    assert.ok(text.endsWith(`${USE_CLAUDE_APP}n\n${USE_CODEX_APP}n\n\n${NEEDS_APP}`), JSON.stringify(text));
+    assert.doesNotMatch(text, /2\. Python|install\.sh|Run setup again/);
+    assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
+    assert.equal(await f.has(path.join(f.data, "run.config.json")), false, "nothing was made");
+    // Check again runs the script again from its start: both questions, then it goes through
+    const again = await inBox(f, "n", "y");
+    assert.equal(again.code, 0, again.text);
+    assert.ok(again.text.includes(`${USE_CLAUDE_APP}n\n${USE_CODEX_APP}y\n`), again.text);
+    assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude n --codex y"]);
+  });
+});
+
+test("in the app, a yes whose agent is not signed in stops with the check's line and status 3; outside the app it stays status 1", async () => {
+  await using({ download: "unsigned" }, async f => {
+    await inApp(f);
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 3, text);
+    assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then press Check again.\n"), text);
+    assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
+  });
+  await using({ download: "unsigned" }, async f => {
+    const { code } = await f.piped();
+    assert.equal(code, 1);
+  });
+});
+
+test("in the app, a download of our copies that cannot finish exits 1, which the window answers with Try again", async () => {
+  await using({ download: "fails" }, async f => {
+    await inApp(f);
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+  });
+});
+
+// the Python the app carries, as a real one (not a venv's link), for the remake
+function appPython(): string {
+  const real = process.env.FACILITATOR_TEST_PYTHON || "python3";
+  return execFileSync(real, ["-c", "import sys; print(sys._base_executable)"], { encoding: "utf8" }).trim();
+}
+
+test("in the app, a missing data/.venv is made again from the app's Python and the install goes on with no line about it", async () => {
+  await using({ uv: "absent", python: "missing" }, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = appPython();
+    const { code, text, unsent } = await inBox(f);
+    assert.equal(code, 0, text);
+    assert.deepEqual(unsent, []);
+    assert.equal(await f.has(path.join(f.data, ".venv", "pyvenv.cfg")), true, "the environment was not made again");
+    assert.ok(text.includes("✓ Python 3.14 is inside the app.\n"), text);
+    assert.doesNotMatch(text, /could not set up|not found|venv|environment|Quit Facilitator/i);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+  });
+});
+
+test("in the app, a remake that fails stops with the Python line and its reason, status 1 for Try again", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const broken = path.join(f.home, "broken-python");
+    await fs.writeFile(broken, "#!/bin/sh\necho 'Error: no ensurepip (fake)' >&2\nexit 1\n", { mode: 0o755 });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = broken;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n  Error: no ensurepip (fake)\n"), text);
+    assert.doesNotMatch(text, /2\. Python|3\. Mobile app|Quit Facilitator|inside the app was not found/);
+  });
+});
+
+test("in the app, a remake that fails without saying why stops with the plain reason and the raw line in a code block", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const silent = path.join(f.home, "silent-python");
+    await fs.writeFile(silent, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = silent;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
+    assert.equal(code, 1, text);
+    // the raw line on the paper colour, a space at each end, under the reason
+    assert.ok(text.includes("⚠ Could not set up the board's Python.\n  \x1b[48;2;245;244;241m python3 -m venv ended with 1. \x1b[0m\n"), JSON.stringify(text));
+    assert.doesNotMatch(text, /Facilitator could not set up|2\. Python/);
+  });
+});
+
+test("in the app, a stop's line says to press Try again; on the terminal it says to run ./install.sh again", async () => {
+  for (const app of [true, false]) {
+    await using({}, async f => {
+      const bin = path.join(f.home, ".local/share/facilitator/bin/facilitator");
+      await fs.mkdir(path.dirname(bin), { recursive: true });
+      await fs.writeFile(bin, "something else\n");
+      if (app) await inApp(f);
+      const { code, text } = app ? await f.terminal(asked("y", "n"), [], { answers: "" }) : await f.piped();
+      assert.equal(code, 1, text);
+      assert.ok(text.includes(`⚠ The facilitator command could not be set up: a file already exists at ${bin}.\n\n`
+        + (app ? "Move or remove that file, then press Try again. Nothing was changed.\n"
+               : "Move or remove that file, then run ./install.sh again. Nothing was changed.\n")), text);
+      if (app) assert.doesNotMatch(text, /install\.sh/);
+    });
+  }
+});
+
+test("in the app, a missing venv and no Python from the app stops with the same line and the reason in a code block", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n"
+      + "  \x1b[48;2;245;244;241m The app did not say where its Python is. \x1b[0m\n"), JSON.stringify(text));
+  });
+  // the app names a Python that is not there
+  await using({}, async f => {
+    await inApp(f);
+    await fs.rm(path.join(f.data, ".venv"), { recursive: true, force: true });
+    const gone = path.join(f.home, "no-such-python");
+    (f.env as Record<string, string>).FACILITATOR_APP_PYTHON = gone;
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "", color: true });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("⚠ Facilitator could not set up the board's Python.\n"
+      + `  \x1b[48;2;245;244;241m ${gone} is not there. \x1b[0m\n`), JSON.stringify(text));
+  });
+});
+
+test("the app-mode switch is not in the help text", async () => {
+  await using({}, async f => {
+    const { text } = await f.piped(["--help"]);
+    assert.doesNotMatch(text, /FROM_APP|from-app/);
+  });
+});
+
+// a person who already has a board, in an older cloned Facilitator this Mac's links lead to,
+// gets the same box: the two paragraphs, then the steps that move that board into the app in
+// place of the setup's own, each shown as it runs, and the run ends with the board starting
+const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
+  + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n";
+const rule = (title: string) => `\n${title}\n${"─".repeat(title.length)}\n\n`;
+const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board.\n";
+// the box's run when it moves a board: there is nothing to answer
+const moving = (f: InstallerSandbox) => f.terminal([], [], { answers: "" });
+
+test("in the app, a board set up earlier is moved in with the move's steps in place of the setup's, then the board starts", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const old = path.join(f.dir, "old");
+    await clone(old);
+    await fs.writeFile(path.join(old, "data", "run.config.json"), JSON.stringify({ port: 8123 }));
+    await fs.mkdir(path.join(old, "data", "uploads", "m1"), { recursive: true });
+    await fs.writeFile(path.join(old, "data", "uploads", "m1", "photo.png"), "png bytes");
+    const size = (await Promise.all(["state.json", "run.config.json", "uploads/m1/photo.png"]
+      .map(rel => fs.stat(path.join(old, "data", rel))))).reduce((sum, stat) => sum + stat.size, 0);
+    const links = await linksInto(f, old);
+    const { code, text, unsent } = await moving(f);
+    assert.equal(code, 0, text);
+    assert.deepEqual(unsent, []);
+    assert.equal(text, APP_ABOUT
+      + rule("1. Finding your board")
+      + "You already have a Facilitator board on this Mac. Setup moves it into the app.\n\n"
+      + `✓ Found your board in ${old}.\n`
+      + rule("2. Stopping your board")
+      + "✓ Your board is stopped.\n"
+      + rule("3. Copying your cards and settings")
+      + `✓ Copied 3 files (${size} bytes) and checked each one.\n`
+      + "✓ Put them in the app's board folder and checked each one again.\n"
+      + rule("4. Command and skill")
+      + "✓ The facilitator command in your terminal now opens the app's board.\n"
+      + "✓ Your agents now use the Facilitator skill from the app.\n"
+      + MOVED);
+    // none of the setup's steps ran: no question, no download, no Python step
+    assert.doesNotMatch(text, /Claude Code or Codex|\(y.\/.n\)|Python|Mobile app|Facilitator is ready/);
+    assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
+    // the board is in the app, with the setup's marker the move wrote, naming where it came from
+    assert.equal(await fs.readFile(path.join(f.data, "state.json"), "utf8"), JSON.stringify({ cards: [] }));
+    assert.equal(await fs.readFile(path.join(f.data, "uploads", "m1", "photo.png"), "utf8"), "png bytes");
+    assert.equal(JSON.parse(await fs.readFile(path.join(f.data, ".facilitator-app-setup.json"), "utf8")).moved_from, old);
+    assert.equal(await f.has(path.join(f.data, ".moved-from.json")), true);
+    assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), true);
+    assert.equal(await fs.readFile(path.join(old, "data", "state.json"), "utf8"), JSON.stringify({ cards: [] }), "the old folder keeps its cards");
+    assert.equal(await fs.readlink(links.command), path.join(f.repo, "facilitator-command"));
+    for (const name of ["agents", "claude"] as const) assert.equal(await fs.readlink(links[name]), path.join(f.repo, ".agents", "skills", "facilitator"), name);
+  });
+});
+
+test("in the app, a move step that cannot finish stops with its reason and status 1, which the window answers with Try again; the next run looks and moves again", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const old = path.join(f.dir, "old");
+    await clone(old);
+    await linksInto(f, old);
+    await fs.writeFile(path.join(old, "facilitator"), "import sys\nsys.exit('the old board would not stop')\n");
+    const stopped = await moving(f);
+    assert.equal(stopped.code, 1, stopped.text);
+    assert.ok(stopped.text.endsWith(`✓ Found your board in ${old}.\n` + rule("2. Stopping your board")
+      + `⚠ The old board in ${old} could not be stopped: the old board would not stop\n`), stopped.text);
+    assert.doesNotMatch(stopped.text, /3\. Copying|Claude Code or Codex|Starting the board/);
+    for (const file of ["state.json", ".facilitator-app-setup.json", ".moved-from.json"]) assert.equal(await f.has(path.join(f.data, file)), false, file);
+    assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), false);
+    // Try again runs the script again from its start: the look finds the board again and moves it
+    await fs.writeFile(path.join(old, "facilitator"), "print('stopped')\n");
+    const again = await moving(f);
+    assert.equal(again.code, 0, again.text);
+    assert.ok(again.text.startsWith(APP_ABOUT + rule("1. Finding your board")), again.text);
+    assert.ok(again.text.endsWith(MOVED), again.text);
+    assert.equal(await f.has(path.join(f.data, ".facilitator-app-setup.json")), true);
+  });
+});
+
+test("in the app, a refused move is shown under the step that found the board, and a look that fails stops before any step", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const old = path.join(f.dir, "old");
+    await clone(old);
+    await linksInto(f, old);
+    // the app's board already holds cards: the move will not go on, and the old board is not stopped
+    await fs.writeFile(path.join(f.data, "state.json"), "{}");
+    const refused = await moving(f);
+    assert.equal(refused.code, 1, refused.text);
+    assert.ok(refused.text.endsWith(`✓ Found your board in ${old}.\n\n`
+      + `⚠ This board already holds cards (${path.join(f.data, "state.json")}), so ${old} was not moved.\n`), refused.text);
+    assert.doesNotMatch(refused.text, /2\. Stopping/);
+  });
+  await using({}, async f => {
+    await inApp(f);
+    // the look itself fails (here: the folder is not laid out as the app's): the stop, then its
+    // own line under it in a code block
+    await fs.writeFile(path.join(f.repo, "program.json"), JSON.stringify({ layout: "clone" }));
+    const failed = await f.terminal([], [], { answers: "", color: true });
+    assert.equal(failed.code, 1, failed.text);
+    assert.ok(failed.text.endsWith("\n⚠ Facilitator could not look for a board you set up before.\n"
+      + "  \x1b[48;2;245;244;241m facilitator _old-board runs only in the Facilitator app's board folder. \x1b[0m\n"), JSON.stringify(failed.text));
+    assert.equal(count(failed.text, "_old-board runs only"), 1, failed.text);
+    assert.doesNotMatch(failed.text, /1\. /);
+  });
+});
+
+test("in the app, a developer install's command and skill links are kept, on both skill hosts, with one line for each", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const dev = path.join(f.dir, "dev");
+    await clone(dev, { dev: true });
+    const links = await linksInto(f, dev);
+    const { code, text } = await inBox(f);
+    assert.equal(code, 0, text);
+    const command = `⊘ The facilitator command in your terminal still opens your other Facilitator copy in ${dev}. This app left it as it was.\n`;
+    const skill = `⊘ Your agents still use the Facilitator skill from your other copy in ${dev}. This app left it as it was.\n`;
+    assert.equal(count(text, command), 1, text);
+    assert.equal(count(text, skill), 1, text);
+    assert.doesNotMatch(text, /Move or remove that file|already exists|which leads to another Facilitator folder/);
+    assert.equal(await fs.readlink(links.command), path.join(dev, "facilitator-command"), "the command link is left alone");
+    for (const name of ["agents", "claude"] as const) assert.equal(await fs.readlink(links[name]), path.join(dev, ".agents", "skills", "facilitator"), name);
+    assert.ok(text.endsWith("Starting the board.\n"), text);
+  });
+});
+
+test("in the app, links into a deleted clone are pointed at the app and recorded as this install's own", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const links = await linksInto(f, path.join(f.dir, "deleted"));
+    const { code, text } = await inBox(f);
+    assert.equal(code, 0, text);
+    assert.doesNotMatch(text, /This app left it as it was|already exists/);
+    assert.equal(await fs.readlink(links.command), path.join(f.repo, "facilitator-command"));
+    const skill = path.join(f.repo, ".agents", "skills", "facilitator");
+    const record = JSON.parse(await fs.readFile(path.join(f.data, ".facilitator-skills.json"), "utf8"));
+    for (const name of ["agents", "claude"] as const) {
+      assert.equal(await fs.readlink(links[name]), skill, name);
+      assert.equal(record.links[links[name]].target, skill, name);
+    }
+  });
+});
+
+test("in the app, a file that is not Facilitator's on the command's name still stops the setup", async () => {
+  await using({}, async f => {
+    await inApp(f);
+    const link = path.join(f.home, ".local", "share", "facilitator", "bin", "facilitator");
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.writeFile(link, "something else\n");
+    const { code, text } = await f.terminal(asked("y", "n"), [], { answers: "" });
+    assert.equal(code, 1, text);
+    assert.ok(text.includes("a file already exists at"), text);
+    assert.equal(await fs.readFile(link, "utf8"), "something else\n");
   });
 });
