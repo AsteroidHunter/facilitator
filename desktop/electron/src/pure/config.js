@@ -5,6 +5,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { unoFolder } = require("./uno");
 
 const NO_FOLDER = "No board folder is set for this app.";
 // the board's checkout: the program in app/, everything it writes in data/ beside it
@@ -69,16 +70,25 @@ function appBoardFolder(home = os.homedir()) {
   return path.join(home, "Library", "Application Support", "Facilitator", "board");
 }
 
+// Facilitator Uno's board folder: inside Uno's own folder in the person's Library
+// (pure/uno.js), holding the program a cloned folder copied in and the board's data/, the
+// folder facilitator _uno-program lays out (app/uno.py, board)
+function unoBoardFolder(home = os.homedir()) {
+  return path.join(unoFolder(path.join(home, "Library", "Application Support")), "board");
+}
+
 function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.readFileSync, home = os.homedir()) {
   let folder = null;
   let source = baked ? "file" : "none";
   let extra = {};
-  if (baked && baked.layout === "app") {
-    // a release build keeps its board in its own folder. only a test run, which also
-    // names a profile of its own, may name another folder, so a stray variable on a
-    // person's Mac never moves the board; FACILITATOR_APP_CHECKOUT means nothing here
-    folder = env.FACILITATOR_APP_BOARD && env.FACILITATOR_APP_PROFILE ? env.FACILITATOR_APP_BOARD : appBoardFolder(home);
-    source = "app";
+  if (baked && (baked.layout === "app" || baked.layout === "uno")) {
+    // a release build keeps its board in its own folder, and Facilitator Uno in Uno's. only
+    // a test run, which also names a profile of its own, may name another folder, so a
+    // stray variable on a person's Mac never moves the board; FACILITATOR_APP_CHECKOUT
+    // means nothing here
+    const own = baked.layout === "uno" ? unoBoardFolder(home) : appBoardFolder(home);
+    folder = env.FACILITATOR_APP_BOARD && env.FACILITATOR_APP_PROFILE ? env.FACILITATOR_APP_BOARD : own;
+    source = baked.layout === "uno" ? "uno" : "app";
     extra = baked.env ?? {};
   } else if (env.FACILITATOR_APP_CHECKOUT) {
     folder = env.FACILITATOR_APP_CHECKOUT;
@@ -140,5 +150,5 @@ function guardFlags(env, bundle) {
   return flags;
 }
 
-module.exports = { resolveConfig, appBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
+module.exports = { resolveConfig, appBoardFolder, unoBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, reloadsAtReady,
                    guardFlags, NO_FOLDER, NEEDED, DEFAULT_PORT, PORT_MIN, PORT_MAX };

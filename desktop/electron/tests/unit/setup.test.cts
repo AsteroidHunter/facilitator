@@ -2,8 +2,9 @@
 // means, and when a release build moves itself into Applications; the board's first
 // page after the setup moved in a board set up earlier, which is asked to open on home
 // (main.js's own setupDone, boardPage and commit, run in a vm); and, in a vm too, the
-// setup page that could not start, the install pages its box opens, and the raw line of
-// a step that failed without saying why, in the status view
+// setup page that could not start, the install pages its box opens, the Python the
+// installer is handed, and the raw line of a step that failed without saying why, in the
+// status view
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -132,12 +133,14 @@ function setupView(reports: AppReportsApi | null = null) {
   const handlers = new Map<string, Function>();
   const reloads: string[] = [];
   const opened: string[] = [];
+  // what the installer was started with
+  const started: { folder: string; appPython?: string }[] = [];
   const page: any = { reload: () => reloads.push("reload"), setWindowOpenHandler() {}, on() {}, loadFile: async () => {},
                       isDestroyed: () => false, send() {} };
-  class FakeShells { startSetup() { return { id: 7 }; } }
+  class FakeShells { startSetup(options: { folder: string; appPython?: string }) { started.push(options); return { id: 7 }; } }
   const modules: Record<string, unknown> = {
     "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" }, "./shells": { Shells: FakeShells },
-    "./pure/setup": require("../../src/pure/setup"),
+    "./pure/setup": require("../../src/pure/setup"), "./pure/board-folder": require("../../src/pure/board-folder"),
     electron: {
       WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
       app: { isPackaged: false, getSystemLocale: () => "en-US" },
@@ -153,8 +156,21 @@ function setupView(reports: AppReportsApi | null = null) {
   const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {}, reports,
                                                    openOutside: (url: string, why: string) => opened.push(`${url} ${why}`) });
   view.show();
-  return { view, handlers, page, reloads, opened };
+  return { view, handlers, page, reloads, opened, started };
 }
+
+test("the installer is handed the copy of the app's Python beside the board folder, never the bundle's", () => {
+  const { handlers, page, started } = setupView();
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  assert.equal(started.length, 1);
+  assert.equal(started[0].folder, "/board");
+  assert.equal(started[0].appPython, "/python/bin/python3");
+  // the same place the app makes data/.venv from at every start
+  const { pythonCopyOf }: import("../../ts/pure/board-folder").Api = require("../../src/pure/board-folder");
+  assert.equal(pythonCopyOf("/Users/o/Library/Application Support/Facilitator/board"), "/Users/o/Library/Application Support/Facilitator/python");
+  assert.equal(started[0].appPython, path.join(pythonCopyOf("/board"), "bin", "python3"));
+  assert.ok(!started[0].appPython!.startsWith("/app/Resources"), "the bundle's Python was handed over");
+});
 
 test("the setup view loads its page again for that page alone and never while the installer runs", () => {
   const { view, handlers, page, reloads } = setupView();

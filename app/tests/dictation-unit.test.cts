@@ -1263,6 +1263,246 @@ test("in the editor the faint words stand at the caret, and a phrase lands as th
   field.detach();
 });
 
+// ---- which words came from speech to text ------------------------------------------
+// a message counts as dictated when any words speech to text put in the box are
+// still in it at the send (ComposeFormat.dictated): every change made to the
+// box since is carried through them, so words deleted or typed back by hand no
+// longer count, and words typed around or inside them are not theirs
+
+test("the plain field knows whether words speech to text put in it are still there, through every change", () => {
+  const saved = (globalThis as any).document;
+  (globalThis as any).document = { activeElement: null };
+  try {
+    const box = (value: string) => {
+      const el: any = { value, selectionStart: value.length, selectionEnd: value.length,
+        setRangeText(text: string, from: number, to: number) {
+          el.value = el.value.slice(0, from) + text + el.value.slice(to);
+          el.selectionStart = el.selectionEnd = from + text.length;
+        },
+        dispatchEvent() { return true; } };
+      // the reader's change: [from, to) replaced by text, the caret after it, read
+      // as the field's own input reads it (dictated looks at the row the same way)
+      const edit = (from: number, to: number, text: string) => { el.setRangeText(text, from, to); return CF.dictated(el); };
+      return { el, edit };
+    };
+    assert.equal(CF.dictated(box("Typed words").el), false, "typed words alone count as dictated");
+    // a phrase heard after typed words, then words typed after it and before it
+    const a = box("Look at");
+    CF.insertWords(a.el, "the board.");
+    assert.equal(CF.dictated(a.el), true);
+    assert.equal(a.edit(a.el.value.length, a.el.value.length, " Typed after."), true);
+    assert.equal(a.edit(0, 0, "Typed before. "), true);
+    // a word of it fixed by hand leaves the rest dictated
+    const word = a.el.value.indexOf("board");
+    assert.equal(a.edit(word, word + 5, "boat"), true);
+    // the whole phrase deleted, the space before it left: not dictated
+    const b = box("Look at");
+    CF.insertWords(b.el, "the board.");
+    assert.equal(b.edit(8, 18, ""), false, "the space put before the phrase counts as dictated");
+    assert.equal(b.el.value, "Look at ");
+    // deleted and typed back by hand: not dictated
+    const c = box("");
+    CF.insertWords(c.el, "hello there");
+    assert.equal(c.edit(0, 11, ""), false);
+    assert.equal(c.edit(0, 0, "hello there"), false, "words typed back by hand count as dictated");
+    // words typed inside the phrase are not its own: with the phrase's own gone, not dictated
+    const d = box("");
+    CF.insertWords(d.el, "ab");
+    assert.equal(d.edit(1, 1, "XYZ"), true);
+    assert.equal(d.edit(0, 1, ""), true);
+    assert.equal(d.edit(3, 4, ""), false, "words typed inside the phrase were taken for dictated ones");
+    assert.equal(d.el.value, "XYZ");
+    // a change among repeated characters is placed by the caret
+    const e = box("");
+    CF.insertWords(e.el, "aaa");
+    assert.equal(e.edit(0, 0, "a"), true);
+    assert.equal(e.edit(1, 4, ""), false, "the typed a was taken for one of the dictated ones");
+    // the page's own writes, which tell nobody: a send emptying the box, a draft put back
+    const f = box("");
+    CF.insertWords(f.el, "hello");
+    f.el.value = "";
+    assert.equal(CF.dictated(f.el), false);
+    f.el.value = "hello";
+    assert.equal(CF.dictated(f.el), false, "a draft put back counts as dictated");
+    // a second phrase after the first, each its own
+    const g = box("");
+    CF.insertWords(g.el, "one");
+    CF.insertWords(g.el, "two");
+    assert.equal(g.el.value, "one two");
+    assert.equal(g.edit(0, 3, ""), true);
+    assert.equal(g.edit(0, 4, ""), false);
+  } finally {
+    (globalThis as any).document = saved;
+  }
+});
+
+// a reply box as a browser drives it, and as both pages keep it: the plain
+// field, with the field's own listeners. The reader's keys reach it the way the
+// browser sends them (a beforeinput, the change, then an input), and a send
+// empties it with a write the page makes without any event at all
+function liveBox(run: (box: any) => void, options: ComposeOptions = { held: true }) {
+  const saved = { document: (globalThis as any).document, Element: (globalThis as any).Element,
+    boardSettings: (globalThis as any).boardSettings };
+  class FakeElement {
+    listeners: Record<string, ((event: Event) => void)[]> = {};
+    addEventListener(type: string, fn: (event: Event) => void) { (this.listeners[type] ||= []).push(fn); }
+    removeEventListener(type: string, fn: (event: Event) => void) {
+      this.listeners[type] = (this.listeners[type] || []).filter(other => other !== fn);
+    }
+    dispatchEvent(event: Event) { for (const fn of this.listeners[event.type] || []) fn(event); return true; }
+  }
+  (globalThis as any).document = { activeElement: null };
+  (globalThis as any).Element = FakeElement;
+  (globalThis as any).boardSettings = { getItem: () => "0" };
+  try {
+    const el: any = Object.assign(new FakeElement(), { value: "", selectionStart: 0, selectionEnd: 0, spellcheck: false,
+      getAttribute: () => null,
+      setRangeText(text: string, from: number, to: number) {
+        el.value = el.value.slice(0, from) + text + el.value.slice(to);
+        el.selectionStart = el.selectionEnd = from + text.length;
+      } });
+    const field = CF.attach(el, options);
+    run({
+      el,
+      // the reader's change: [from, to) replaced by text, the caret after it
+      type(from: number, to: number, text: string) {
+        el.dispatchEvent(new Event("beforeinput", { bubbles: true }));
+        el.setRangeText(text, from, to);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        return CF.dictated(el);
+      },
+      // the reader's keys one by one at the end of the words
+      keys(text: string) {
+        let now = false;
+        for (const ch of text) now = this.type(el.value.length, el.value.length, ch);
+        return now;
+      },
+      // what a send does to the box: the words leave it and nobody is told
+      send() { el.value = ""; el.selectionStart = el.selectionEnd = 0; },
+    });
+    field.detach();
+  } finally {
+    Object.assign(globalThis as any, saved);
+  }
+}
+
+test("a message typed by hand after a dictated send is not marked, on the phone and on the Mac", () => {
+  const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const pages: [string, string, ComposeOptions][] = [
+    ["the phone", phone, { held: true, newline: () => false }],
+    ["the Mac", desk, { held: true, newline: (e: KeyboardEvent) => e.shiftKey }],
+  ];
+  for (const [page, source, options] of pages) {
+    // the page empties the box at a send with no input event, which is why its
+    // record of the dictated words can only be brought up to date by what comes after
+    const at = source.indexOf("const dictated = ComposeFormat.dictated(", source.indexOf("function doSend("));
+    const emptied = source.indexOf('el.ta.value = "";', at);
+    assert.ok(at > 0 && emptied > at, `${page} does not empty the box after asking it`);
+    assert.doesNotMatch(source.slice(at, emptied), /dispatchEvent|\.input\b/, `${page} tells the box it was emptied`);
+    liveBox(box => {
+      CF.insertWords(box.el, "I think we should ship it");
+      assert.equal(CF.dictated(box.el), true, `${page}: the dictated message at its press`);
+      box.send();
+      // the next message, typed by hand, starts with the letters the last began with
+      assert.equal(box.type(0, 0, "I"), false, `${page}: the first key typed after the send was taken for dictated`);
+      assert.equal(box.keys(" want lunch"), false, `${page}: a message typed by hand after a dictated one was marked`);
+      assert.equal(box.el.value, "I want lunch");
+      // and as one change rather than key by key, a word typed over the same letters
+      box.send();
+      assert.equal(box.type(0, 0, "I think"), false, `${page}: words typed over the last message's own were marked`);
+      assert.equal(CF.dictated(box.el), false);
+    }, options);
+  }
+});
+
+test("a dictated message after a typed one is marked, and typing around a dictated phrase keeps it", () => {
+  liveBox(box => {
+    // a typed message, sent, then a dictated one starting with the same letters
+    assert.equal(box.keys("I want lunch"), false);
+    box.send();
+    CF.insertWords(box.el, "I want pizza");
+    assert.equal(CF.dictated(box.el), true, "words dictated after a typed message at its press");
+    // typing before it, inside the box's other words, and after it leaves them dictated
+    assert.equal(box.type(0, 0, "Please: "), true);
+    assert.equal(box.keys(" Thanks."), true, "typed words after the dictated phrase took its mark away");
+    assert.equal(box.el.value, "Please: I want pizza Thanks.");
+    // the dictated words fixed by hand one by one: dictated until the last is gone
+    const word = box.el.value.indexOf("pizza");
+    assert.equal(box.type(word, word + 5, "tea"), true);
+    box.send();
+    // a dictated phrase kept after the box was emptied and typed in again
+    assert.equal(box.keys("Dear team"), false);
+    CF.insertWords(box.el, "the plan holds");
+    assert.equal(CF.dictated(box.el), true);
+    assert.equal(box.type(0, 0, "Hi. "), true, "typing in front of a dictated phrase took its mark away");
+    box.send();
+    assert.equal(CF.dictated(box.el), false, "an empty box after a send counts as dictated");
+  });
+});
+
+test("in the editor the words speech to text put in are carried through each change it makes, exactly", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const context = vm.createContext({ navigator: { platform: "MacIntel", vendor: "", userAgent: "Macintosh", maxTouchPoints: 0 },
+    console, localStorage: { getItem: () => "0", setItem() {} }, Event: class { type: string; constructor(type: string) { this.type = type; } } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "cm-markdown.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "compose-format.js"), "utf8"), context);
+  const C: any = vm.runInContext("CM6", context), api: ComposeFormatApi = vm.runInContext("ComposeFormat", context);
+  const ta: any = { spellcheck: false, getAttribute: () => null };
+  const field: any = api.attach(ta);
+  // a view that applies what it is handed and tells the editor's update listeners, as a real one does
+  let state = api.freshState(C, field, "Look at", 7);
+  const view: any = { dom: { dispatchEvent: () => true }, get state() { return state; },
+    dispatch(spec: any) {
+      const tr = state.update(spec), startState = state;
+      state = tr.state;
+      for (const fn of state.facet(C.EditorView.updateListener) as any[])
+        fn({ docChanged: tr.docChanged, startState, state, changes: tr.changes, transactions: [tr] });
+    } };
+  field.view = view;
+  assert.equal(api.dictated(ta), false);
+  assert.equal(api.insertWords(ta, "the board."), true);
+  assert.equal(api.dictated(ta), true);
+  // one change in two pieces: the first word typed over, and words typed at the end
+  view.dispatch({ changes: [{ from: 0, to: 4, insert: "Peek" }, { from: state.doc.length, insert: " Typed." }] });
+  assert.equal(state.doc.toString(), "Peek at the board. Typed.");
+  assert.equal(api.dictated(ta), true);
+  // the phrase typed back over itself in one change, the words the same: no longer dictated
+  const at = state.doc.toString().indexOf("the board.");
+  view.dispatch({ changes: { from: at, to: at + 10, insert: "the board." } });
+  assert.equal(state.doc.toString(), "Peek at the board. Typed.");
+  assert.equal(api.dictated(ta), false, "words typed over the phrase still count as dictated");
+  // undo of a phrase takes it back with its mark
+  assert.equal(api.insertWords(ta, "More."), true);
+  assert.equal(api.dictated(ta), true);
+  const undo = C.historyKeymap.find((binding: any) => binding.key === "Mod-z");
+  assert.equal(undo.run(view), true);
+  assert.equal(api.dictated(ta), false);
+  field.view = null;
+  field.detach();
+});
+
+test("both pages ask the box at the press and tell the board, the small card keeping its own mark", () => {
+  const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  // each asks before the words leave the row, and sends what it found
+  const before = (text: string, start: string, ask: string, empty: string, send: string) => {
+    const at = text.indexOf(start), asked = text.indexOf(ask, at), emptied = text.indexOf(empty, at), sent = text.indexOf(send, at);
+    assert.ok(at >= 0 && asked > at && emptied > asked && sent > asked, `${start} does not ask the box before its words leave it`);
+  };
+  // the large card
+  before(desk, "async function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated)');
+  // the small card, which keeps its own mark
+  before(desk, "const fire = async () => {", "const dictated = ComposeFormat.dictated(ta);", 'ta.value = "";',
+    '"&via=" + (dictated ? "mini-dictation" : "mini"), dictated)');
+  // the phone, on the operation every try sends
+  before(phone, "function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+    '...(dictated ? { via: "dictation" } : {})');
+  assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")'),
+    "a try of the phone's send does not tell the board it was dictated");
+});
+
 // ---- the lines -------------------------------------------------------------------
 
 test("each kind gives its drafted line, on each page", () => {
@@ -1816,6 +2056,21 @@ test("the record button is the paperclip faded out and a red dot faded in at its
     // with reduced motion the two swap at once
     assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
   }
+  // on the phone the mark that fades in is the microphone drawn for the speech bubble, in the dot's
+  // red, as big as the paperclip's own drawing; the Mac's narrow window (body.machost) keeps the dot
+  const micRule = (() => {
+    const sel = "body:not(.machost) .clipbtn::after", open = phone.indexOf("{", phone.indexOf(sel));
+    assert.ok(phone.includes(sel), "the phone's microphone rule is for everything but the Mac's narrow window");
+    return phone.slice(open + 1, phone.indexOf("\n  }", open));
+  })();
+  const drawing = decodeURIComponent(/url\("data:image\/svg\+xml,([^"]+)"\)/.exec(micRule)![1]);
+  assert.match(drawing, /viewBox='0 0 24 24'/);
+  assert.match(drawing, /fill='none' stroke='#ff3b30' stroke-width='1\.8' stroke-linecap='round' stroke-linejoin='round'/, "stroked in the dot's red");
+  assert.ok(drawing.includes("<rect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/><path d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/><path d='M12 17.8v3.4'/>"), "the speech bubble's microphone");
+  assert.match(micRule, /width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)/, "the paperclip's own size");
+  assert.match(micRule, /border-radius:0/, "no longer a round dot");
+  assert.doesNotMatch(micRule, /opacity|transition/, "the dot's own cross-fade, nothing of its own");
+  assert.match(phone, /const macHost = [^]*?\nif \(macHost\) document\.body\.classList\.add\("machost"\);/, "the Mac's narrow window is marked");
   // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
   // to itself only while the caret is not in it, and nothing in it can be picked only while a
   // finger holds it (holdBox), so a tap still puts the caret under the finger

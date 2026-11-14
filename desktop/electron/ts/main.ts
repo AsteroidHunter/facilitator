@@ -1,13 +1,16 @@
-// the main process of Facilitator. first the browser profile, before
-// anything reads a path (root S15, S16); then the one-instance lock, which follows
-// that profile; then the menu, the board window, the terminal panel, the agent
-// host, the board guard, the routing, the share menu, the permissions, the usable
-// clock and the quit sequence
+// the main process of Facilitator. first, a downloaded copy on an account that has
+// Facilitator Uno steps aside (W1); then the browser profile, before anything reads a
+// path (root S15, S16); then the one-instance lock, which follows that profile; then the
+// menu, the board window, the terminal panel, the agent host, the board guard, the
+// routing, the share menu, the permissions, the usable clock and the quit sequence. what
+// each kind of build does as it starts is one table (pure/uno.js, startSteps), which
+// every start step here asks
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { app }: typeof import("electron") = require("electron");
 const { chooseProfile, bakedCheckoutOf, layoutOf }: import("./pure/profile").Api = require("./pure/profile");
+const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP }: import("./pure/uno").Api = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
 // on standard error and ends, so nothing appears on the Mac's screen
@@ -24,10 +27,13 @@ function readOr(file: string): string | null {
 
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
+const steps = startSteps(layout);
 const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
                                 bakedCheckout: bakedCheckoutOf(bakedText), layout });
 
-if (profile.kind === "refuse") {
+if (stepAsideForUno()) {
+  // this copy is quitting: nothing else runs
+} else if (profile.kind === "refuse") {
   process.stderr.write("development launches need FACILITATOR_APP_PROFILE\n");
   app.exit(2);
 } else {
@@ -39,9 +45,30 @@ if (profile.kind === "refuse") {
     app.setPath("userData", dir);
     app.setPath("sessionData", dir);
     profile.dir = dir;
+  } else if (steps.settingsFolder) {
+    // Facilitator Uno's own folder, set before the lock: electron would otherwise name its
+    // folder from package.json's productName, Facilitator, the downloaded copy's
+    const dir = path.join(app.getPath("appData"), steps.settingsFolder);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    app.setPath("userData", dir);
+    app.setPath("sessionData", dir);
   }
   if (!app.requestSingleInstanceLock()) app.exit(0);
   else run();
+}
+
+// W1, the one place a downloaded copy steps aside for Facilitator Uno: on an account that
+// has Uno's folder it says so and quits (true), before it sets a path, takes the lock,
+// lays out its board folder, moves an old board in, moves itself into Applications or
+// shows the setup screen. a test run looks in the folder holding its test profile, never
+// the account's, and writes the words to standard error in place of a box
+function stepAsideForUno(): boolean {
+  const testProfile = process.env.FACILITATOR_APP_PROFILE || "";
+  if (!releaseBlocked(layout, fs.existsSync(unoFolder(appDataFor(testProfile, app.getPath("appData")))))) return false;
+  if (testProfile) process.stderr.write(STEP_ASIDE + "\n");
+  else require("electron").dialog.showErrorBox(STEP_ASIDE, "");
+  app.exit(0);
+  return true;
 }
 
 function run() {
@@ -348,10 +375,12 @@ function run() {
   }
 
   // a release build lays its board folder out first (board-folder.js): the program
-  // copied out of the bundle, data/.venv made from the bundled Python. then the board
-  // starts, unless the person's setup has not run yet. the other builds start at once
+  // copied out of the bundle, the bundled Python copied beside the board folder, and
+  // data/.venv made from that copy. Facilitator Uno's the same, but its program is
+  // already there. then the board starts, unless the person's setup has not run yet.
+  // the other builds start at once
   function begin() {
-    if (layout === "app" && !config.error) prepareThenStart().catch(error => failPrepare(error));
+    if (steps.program && !config.error) prepareThenStart().catch(error => failPrepare(error));
     else startBoard();
   }
 
@@ -364,7 +393,9 @@ function run() {
 
   async function prepareThenStart() {
     const { prepareBoardFolder }: import("./board-folder").Api = require("./board-folder");
-    const got = await prepareBoardFolder({ folder: config.folder!, resources: process.resourcesPath, port: config.port!, log });
+    const { pythonCopyOf }: import("./pure/board-folder").Api = require("./pure/board-folder");
+    const got = await prepareBoardFolder({ folder: config.folder!, resources: process.resourcesPath, python: pythonCopyOf(config.folder!),
+                                           port: config.port!, log, program: steps.program! });
     if (quitState !== "running") return;
     if (!got.ok) {
       status!.show("error", got.text, begin, undefined, got.code, { step: `app start: board folder (${got.step})`, reason: got.text,
@@ -375,12 +406,23 @@ function run() {
     try { config.folder = fs.realpathSync(config.folder!); } catch (e) { /* the guard says so */ }
     // the 7 days after an old folder's board was moved in: the check runs at each start,
     // beside the board's own start (it hashes the old folder, which can take a while), and
-    // a test run records the Trash call instead of making it
-    const { checkMoveFrom }: import("./board-folder").Api = require("./board-folder");
-    checkMoveFrom({ folder: config.folder!, log, trash: trashOld })
-      .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
-    if (got.setupNeeded) onSetupNeeded();
-    else startBoard();
+    // a test run records the Trash call instead of making it. never on Facilitator Uno,
+    // whose old folder is the cloned one its program comes from
+    if (steps.moveCheck) {
+      const { checkMoveFrom }: import("./board-folder").Api = require("./board-folder");
+      checkMoveFrom({ folder: config.folder!, log, trash: trashOld })
+        .catch(error => log({ kind: "move-check", event: "unexpected", detail: error instanceof Error ? error.message : String(error), level: "error" }));
+    }
+    if (!got.setupNeeded) startBoard();
+    else if (steps.setupMissing === "setup") onSetupNeeded();
+    else notSetUp();
+  }
+
+  // Facilitator Uno before its board is set up (its program, uno.json or the setup marker
+  // missing): W2, and no board; Try again looks again
+  function notSetUp() {
+    log({ kind: "setup", event: "not-set-up", folder: config.folder });
+    status!.show("error", NOT_SET_UP, begin);
   }
 
   // the old folder to the Trash, never deleted outright; test runs write the call down
@@ -456,7 +498,7 @@ function run() {
   // operator: it runs the operator's agents on electron's own node, in utility
   // processes, and answers only that operator
   function startAgentHost() {
-    if (agentHost || !config.folder) return;
+    if (!steps.agentHost || agentHost || !config.folder) return;
     const { utilityProcess }: typeof import("electron") = require("electron");
     agentHost = new AgentHost({
       board: config.folder,
@@ -772,7 +814,7 @@ function run() {
   // which Electron may throw for) leaves it where it is. a test run never calls it. a check
   // that must come before the move goes here, first
   function moveIntoApplications(): boolean {
-    if (!movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) return false;
+    if (!steps.selfMove || !movesToApplications({ layout, testRun, inApplications: app.isInApplicationsFolder() })) return false;
     try {
       const moved = app.moveToApplicationsFolder();
       log({ kind: "launch", event: "move-to-applications", moved });

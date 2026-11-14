@@ -29,7 +29,7 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { ELECTRON_VERSION, PROJECT, WORKTREE, parseArch } from "./env.mjs";
 import { KINDS } from "./kinds.mjs";
-import { LIPO_ARCH, PYTHON_MINOR, UV_CACHE, binOf, fetchPython, findUv, hostChip, machOArchs } from "./python.mjs";
+import { LIPO_ARCH, PYTHON_LIST, PYTHON_MINOR, UV_CACHE, binOf, fetchPython, findUv, hostChip, machOArchs, pythonList } from "./python.mjs";
 
 export const RELEASE = KINDS.release;
 const OUT = path.join(PROJECT, "out");
@@ -47,6 +47,9 @@ const NO_ENTITLEMENTS = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist
 const BUNDLE_PROGRAM = /(^|\.app\/)Contents\/MacOS\/[^/]+$/;
 // the bundled Python's program, in the app
 export const PYTHON_PROGRAM = `Contents/Resources/python/bin/python${PYTHON_MINOR}`;
+// the bundled Python, and its fingerprint list beside it (python.mjs, pythonList)
+export const PYTHON_FOLDER = "Contents/Resources/python";
+export const PYTHON_LIST_FILE = `Contents/Resources/${PYTHON_LIST}`;
 // the stand-in signature's one exception, for test builds only. under the hardened
 // runtime, library validation lets a program load only code "signed by Apple or signed
 // with the same Team ID as the main executable" (Apple, Disable Library Validation
@@ -213,10 +216,71 @@ function withKey(plist: string, key: string): string {
   return plist.includes("<dict/>") ? plist.replace("<dict/>", `<dict>\n${entry}</dict>`) : plist.replace("</dict>", `${entry}</dict>`);
 }
 
+// whether a file is inside the app's bundled Python
+export function insidePython(app: string, file: string): boolean {
+  const rel = path.relative(path.join(app, PYTHON_FOLDER), file);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+// codesign's arguments for one Mach-O file, the ones osx-sign gives each file it signs
+export function codesignArgs(file: string, asked: SigningAsked, timestamp: boolean, entitlements: string): string[] {
+  return ["--sign", asked.identity || "-", "--force", ...(asked.keychain ? ["--keychain", asked.keychain] : []),
+          timestamp ? "--timestamp" : "--timestamp=none", "--options", "runtime", "--entitlements", entitlements, file];
+}
+
+// the bundled Python signed first, each Mach-O file in it with the hardened runtime (its
+// program with pythonEntitlements, every other file with none), then its fingerprint list
+// written beside it (Resources/python.json), so the list holds the files as signed and the
+// app's own signature, made last, seals the list. the app copies the Python out of the
+// bundle by that list (board-folder.js). an app with no Python is left as it is
+export function signPython(app: string, asked: SigningAsked, timestamp: boolean,
+                           entitlements: { none: string; python: string },
+                           codesign: (args: string[]) => { status: number | null; out: string } = args => run("/usr/bin/codesign", args)) {
+  const folder = path.join(app, PYTHON_FOLDER);
+  if (!fs.existsSync(folder)) return null;
+  const program = path.join(app, PYTHON_PROGRAM);
+  const machO: string[] = [];
+  const walk: (here: string) => void = here => {
+    for (const entry of fs.readdirSync(here, { withFileTypes: true })) {
+      const full = path.join(here, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && isMachO(full)) machO.push(full);
+    }
+  };
+  walk(folder);
+  for (const file of machO.sort()) {
+    const signed = codesign(codesignArgs(file, asked, timestamp, file === program ? entitlements.python : entitlements.none));
+    if (signed.status !== 0) throw new Error(`${path.relative(app, file)} could not be signed: ${signed.out.slice(-1000)}`);
+  }
+  const list = writePythonList(app);
+  return { mach_o_files: machO.length, files: Object.keys(list.files).length, links: Object.keys(list.links).length };
+}
+
+// the bundled Python's fingerprint list written beside it (Resources/python.json), from the
+// Python's files as they are now: a release's after its inside-out signing (signPython),
+// the Uno build's before its one signature over the whole bundle, which seals the list and
+// leaves the Python's files as they are (build.mjs, buildUno)
+export function writePythonList(app: string): PythonList {
+  const list = pythonList(path.join(app, PYTHON_FOLDER));
+  fs.writeFileSync(path.join(app, PYTHON_LIST_FILE), JSON.stringify(list, null, 2) + "\n");
+  return list;
+}
+
+// whether Resources/python.json lists the bundled Python as it is now: every file with its
+// SHA-256 and every link with its target, nothing more and nothing less
+export function pythonListMatches(app: string): boolean {
+  const folder = path.join(app, PYTHON_FOLDER);
+  let listed: PythonList | null = null;
+  try { listed = JSON.parse(fs.readFileSync(path.join(app, PYTHON_LIST_FILE), "utf8")); } catch (e) { return false; }
+  try { return JSON.stringify(listed) === JSON.stringify(pythonList(folder)); } catch (e) { return false; }
+}
+
 // the app signed inside out with the hardened runtime: the app and its helpers with
 // scripts/entitlements.plist, every other Mach-O file with none, and for the stand-in
 // signature STAND_IN_EXCEPTION added to the app, its helpers and the Python. ad hoc
-// when no identity is asked for. osx-sign verifies the whole bundle when it is done
+// when no identity is asked for. the Python is signed first and its list written
+// (signPython); osx-sign then signs the rest, leaving the Python's files as they are,
+// and verifies the whole bundle when it is done
 export async function signHardened(app: string, asked: SigningAsked, timestamp: boolean) {
   const { sign } = await import("@electron/osx-sign");
   fs.mkdirSync(OUT, { recursive: true });
@@ -229,16 +293,17 @@ export async function signHardened(app: string, asked: SigningAsked, timestamp: 
   fs.writeFileSync(none, NO_ENTITLEMENTS);
   fs.writeFileSync(bundles, standIn ? withKey(appEntitlements, STAND_IN_EXCEPTION) : appEntitlements);
   fs.writeFileSync(python, standIn ? withKey(NO_ENTITLEMENTS, STAND_IN_EXCEPTION) : NO_ENTITLEMENTS);
-  const pythonProgram = path.join(app, PYTHON_PROGRAM);
+  let pythonSigned = null;
   try {
+    pythonSigned = signPython(app, asked, timestamp, { none, python });
     await sign({
       app, platform: "darwin", type: "distribution", version: ELECTRON_VERSION,
       identity: asked.identity || "-", identityValidation: false, keychain: asked.keychain || undefined,
       preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
-      ignore: leftUnsigned,
+      ignore: (file: string) => leftUnsigned(file) || insidePython(app, file),
       optionsForFile: (file: string) => ({
         hardenedRuntime: true,
-        entitlements: file.endsWith(".app") || BUNDLE_PROGRAM.test(file) ? bundles : file === pythonProgram ? python : none,
+        entitlements: file.endsWith(".app") || BUNDLE_PROGRAM.test(file) ? bundles : none,
         timestamp: timestamp ? undefined : "none",
       }),
     });
@@ -247,7 +312,7 @@ export async function signHardened(app: string, asked: SigningAsked, timestamp: 
   }
   return { identity: asked.identity ? "<FACILITATOR_SIGN_IDENTITY>" : "ad hoc",
            keychain: asked.keychain ? "<FACILITATOR_SIGN_KEYCHAIN>" : null, timestamp, hardened_runtime: true,
-           stand_in_exception: standIn ? STAND_IN_EXCEPTION : null };
+           stand_in_exception: standIn ? STAND_IN_EXCEPTION : null, python: pythonSigned };
 }
 
 function flagsOf(shown: string): string[] {
@@ -298,9 +363,11 @@ export function hardenedChecks(app: string, kind: BuildKind = RELEASE) {
   results.runtimeEverywhere = notHardened.length === 0;
   results.entitlements = wrongEntitlements.length === 0;
   results.noGetTaskAllow = !taskAllow;
+  // the Python's list names its files as signed, which the app's copy of it is checked by
+  results.pythonList = pythonListMatches(app);
   const said = { flags: flagsOf(shown.out), identifier, team, stand_in_exception: standIn ? STAND_IN_EXCEPTION : null,
                  helpers: helperIds, mach_o_files: files.length, unverified, not_hardened: notHardened,
-                 entitlements: wanted, wrong_entitlements: wrongEntitlements };
+                 entitlements: wanted, wrong_entitlements: wrongEntitlements, python_list: results.pythonList };
   return { results, said };
 }
 

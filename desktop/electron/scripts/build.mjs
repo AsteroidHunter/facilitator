@@ -17,11 +17,14 @@
 // (program.mjs) in Resources/python and Resources/board, bakes {"layout": "app"}
 // where the others bake a checkout, is signed inside out with the hardened runtime
 // under its own app ID (release.mjs; ad hoc, or with the identity
-// FACILITATOR_SIGN_IDENTITY names) and is moved to out/release-<arch>/. the Uno build
+// FACILITATOR_SIGN_IDENTITY names), which also writes the Python's fingerprint list,
+// Resources/python.json, from the signed files, and is moved to out/release-<arch>/. the Uno build
 // (this Mac's chip only, no --arch) is packaged like the release build under its own
 // name and app ID with the inspect fuse off, carries the board's Python but no program,
-// bakes {"layout": "uno"} and no checkout, is signed and checked as the owner build is
-// with the release build's Python checks added, is moved to out/uno/, and with
+// with the Python's fingerprint list beside it as a release's (written before its one
+// signature, which seals it), bakes {"layout": "uno"} and no checkout, is signed and
+// checked as the owner build is with the release build's Python checks added, is moved
+// to out/uno/, and with
 // --install <folder> is staged and switched in there as the owner copy is. each kind's
 // name, app ID, signing and the folders it carries come from kinds.mjs. nothing here
 // ever opens any app it builds
@@ -40,7 +43,7 @@ import { fingerprint } from "./source.mjs";
 import { LIPO_ARCH, PYTHON_MINOR, binOf, canRun, hostChip, machOArchs, stagePython } from "./python.mjs";
 import { programFiles, stageProgram } from "./program.mjs";
 import { KINDS, bakedFor, bakedMatches, carried, installKindFrom, installedIn, stagedIn } from "./kinds.mjs";
-import { hardenedChecks, signHardened, signingFrom, timestampWanted } from "./release.mjs";
+import { hardenedChecks, pythonListMatches, signHardened, signingFrom, timestampWanted, writePythonList } from "./release.mjs";
 
 const { test: TEST, owner: OWNER, release: RELEASE, uno: UNO } = KINDS;
 const OUT = path.join(PROJECT, "out");
@@ -349,6 +352,12 @@ function checkPython(app, kind, staged) {
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key));
   results.bundleUnchanged = changed.length === 0;
   say("bundle after running python", { files: after.size, changed });
+  // the Python's list beside it names its files as they are in the signed app (a release's
+  // hardened checks hold it to that already, after its inside-out signing)
+  if (kind.signing !== "hardened") {
+    results.pythonList = pythonListMatches(app);
+    say("python list", { matches: results.pythonList });
+  }
   return results;
 }
 
@@ -667,6 +676,10 @@ async function buildUno(argv) {
     const copied = run("/usr/bin/ditto", [source, path.join(resources, name)]);
     if (copied.status !== 0) throw new Error(`ditto could not copy ${name} into the app: ${copied.out}`);
   }
+  // the Python's list, by which the app copies the Python out beside the board folder
+  // (board-folder.js), as a release's; the signature over the whole bundle seals it
+  const listed = writePythonList(packaged);
+  say("python list", { files: Object.keys(listed.files).length, links: Object.keys(listed.links).length });
   await flipFuses(packaged, fuseConfig(UNO.inspect));
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });

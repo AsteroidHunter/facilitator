@@ -879,6 +879,19 @@ class Prompt(unittest.TestCase):
         self.assertIn("; followUp: done; after: box m3, title Fix the freeze; markedBy: opus; "
                       "latest: 2026-11-20T17:00:00-08:00; next: none; last: yes;", follow_up)
 
+    def test_dictated_messages_come_marked_as_dictated_and_never_as_spoken(self):
+        claim = {"box": "m12", "title": "Phone logs",
+                 "messages": ["check the battery", "and the logs", "and the fan", "say it out loud"],
+                 "message_via": ["dictation", "mini-dictation", None, "voice"],
+                 "message_by": [None, None, None, None], "message_agent": [None, None, None, None]}
+        dictated, small, typed, spoken = cards.prompt_text(claim).split("\n\n")[1:]
+        self.assertEqual(dictated, "Message from the person, dictated with speech to text:\ncheck the battery")
+        # the small card's mark stays at its head, which is what keeps its answer short
+        self.assertEqual(small, "Message from the person, typed in the small card, dictated with speech to text:\n"
+                                "and the logs")
+        self.assertEqual(typed, "Message from the person:\nand the fan")
+        self.assertEqual(spoken, "Message from the person, spoken:\nsay it out loud")
+
     def test_words_typed_in_the_widget_come_marked_with_the_widget_and_item_after_the_cards_words(self):
         claim = {"box": "m12", "title": "Issue review", "messages": ["the third one is a duplicate"],
                  "message_via": [None], "message_by": [None], "message_agent": [None],
