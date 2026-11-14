@@ -35,8 +35,10 @@ Endpoints:
   GET  /state               -> full UI state (pages read this), with rev, the
                                board's revision: every saved change moves it,
                                and settingsRev, the settings' own revision
-                               (see /settings), and onboarding: true while the
-                               profile is not complete (see GET /profile), so
+                               (see /settings), code, the mark of the board
+                               page's own files (_board_code_mark), and
+                               onboarding: true while the profile is not
+                               complete (see GET /profile), so
                                a page open across a restart puts the
                                onboarding up without a reload, and update
                                while there is one to tell of: {offer: main's
@@ -6881,37 +6883,67 @@ PHONE_CODE = (
     "folder-picker.js", "folder-picker.css",
 )
 _phone_code_seen: tuple = (None, None)   # (each file's stamp, the mark worked out from them)
+# The files the Mac board's page loads, by the same rule: the page, its sheets
+# and the shared scripts it asks for at load or on first use, and its two
+# workers. Every /state reading names them by a mark ("code") and the board's
+# page reloads itself when the mark moves (index.html), as the phone's does. The
+# phone page the board shows as its narrow view is the phone's own mark's. The
+# vendored editor, graph-force.js and the font files are left out, as above
+BOARD_CODE = (
+    "index.html", "sw.js", "card-tokens.css", "home-widgets.css",
+    "card-markdown.js", "card-logic.js", "board-settings.js", "mac-phone-view.js", "board-line.js",
+    "board-line-worker.js", "magic-box.js", "hover-labels.js", "card-report.js", "compose-format.js",
+    "dictation.js", "dictation-worklet.js", "home-widgets.js", "folder-picker.js", "folder-picker.css",
+    "graph.js", "graph.css",
+)
+_board_code_seen: tuple = (None, None)   # as _phone_code_seen, for BOARD_CODE
+
+
+def _code_mark(names: tuple, seen: tuple) -> tuple:
+    """(each file's stamp, the mark): the mark is the first 12 hex characters
+    of a SHA-256 over names, each file's name then its bytes, in the list's
+    order. Each file's stamp (modification time, size and inode) is read on
+    every call and the files are read and hashed again only when a stamp has
+    moved from the ones in seen, the pair last worked out."""
+    stamps = []
+    for name in names:
+        try:
+            info = (HERE / name).stat()
+            stamps.append((info.st_mtime_ns, info.st_size, info.st_ino))
+        except OSError:
+            stamps.append(None)
+    stamps = tuple(stamps)
+    if seen[0] == stamps:
+        return seen
+    digest = hashlib.sha256()
+    for name in names:
+        try:
+            data = (HERE / name).read_bytes()
+        except OSError:
+            data = None
+        digest.update(name.encode() + b"\0")
+        digest.update(b"\0" if data is None else b"\1" + len(data).to_bytes(8, "big") + data)
+    return (stamps, digest.hexdigest()[:12])
 
 
 def _phone_code_mark() -> str:
-    """The first 12 hex characters of a SHA-256 over PHONE_CODE, each file's
-    name then its bytes, in the list's order. Each file's stamp (modification
-    time, size and inode) is read on every call and the files are read and
-    hashed again only when a stamp has moved. While an update this server
+    """The mark of PHONE_CODE (_code_mark). While an update this server
     started runs, the mark from before it stands, for the reason
     _reading_version gives."""
     global _phone_code_seen
     if _update_running() and _phone_code_seen[1] is not None:
         return _phone_code_seen[1]
-    stamps = []
-    for name in PHONE_CODE:
-        try:
-            seen = (HERE / name).stat()
-            stamps.append((seen.st_mtime_ns, seen.st_size, seen.st_ino))
-        except OSError:
-            stamps.append(None)
-    stamps = tuple(stamps)
-    if _phone_code_seen[0] != stamps:
-        digest = hashlib.sha256()
-        for name in PHONE_CODE:
-            try:
-                data = (HERE / name).read_bytes()
-            except OSError:
-                data = None
-            digest.update(name.encode() + b"\0")
-            digest.update(b"\0" if data is None else b"\1" + len(data).to_bytes(8, "big") + data)
-        _phone_code_seen = (stamps, digest.hexdigest()[:12])
+    _phone_code_seen = _code_mark(PHONE_CODE, _phone_code_seen)
     return _phone_code_seen[1]
+
+
+def _board_code_mark() -> str:
+    """The mark of BOARD_CODE, as _phone_code_mark is of PHONE_CODE."""
+    global _board_code_seen
+    if _update_running() and _board_code_seen[1] is not None:
+        return _board_code_seen[1]
+    _board_code_seen = _code_mark(BOARD_CODE, _board_code_seen)
+    return _board_code_seen[1]
 
 
 def _phone_box(b: dict) -> dict:
@@ -7307,6 +7339,9 @@ def _ui_state() -> dict:
         # readings already carry it: a page names the moment of a click by it,
         # so the times it sends back are the board's and not the browser's
         "now": time.time(),
+        # the mark of the board page's own files: a page open across a merge
+        # that changed them reloads itself onto them (index.html)
+        "code": _board_code_mark(),
         # the board's folder is the checkout, not app/ inside it: the command
         # and the agent skill compare this with the checkout to know the board
         # is theirs, and a board from before the move named the checkout too
@@ -7648,9 +7683,9 @@ def _quiet_fields() -> dict:
     who is listening, each lane's agent (its name, alive and off the
     record), each server's link, the card each lane's agent is writing words
     on, what is off while Serve is held, the update, the onboarding, the
-    settings' own revision, the version a phone reloads onto, the mark of the
-    phone page's own code (_phone_code_mark) and whether speech to text is
-    on. Callers hold _lock."""
+    settings' own revision, the version a phone reloads onto, the marks of the
+    phone page's and the board page's own code (_phone_code_mark,
+    _board_code_mark) and whether speech to text is on. Callers hold _lock."""
     return {
         "listening": _listening(),
         "agents": _agents_reading(),
@@ -7663,6 +7698,7 @@ def _quiet_fields() -> dict:
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
         "page": _phone_code_mark(),
+        "code": _board_code_mark(),
         "speech": _speech_reading(),
     }
 

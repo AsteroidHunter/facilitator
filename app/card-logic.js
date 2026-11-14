@@ -12266,3 +12266,171 @@ function updateView(host, opts){
     root: veil,
   };
 }
+
+// ---- the board restarting, and the page's own new code ------------------------------
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, one way on the phone
+// (m.html), in the Mac's narrow view (the phone page again) and on the Mac's board
+// (index.html): each page makes its cover once (restartCover) and hands it what
+// its readings say.
+//
+// While the board is away, a white screen over the whole page, or the whole window
+// on the Mac, buttons and all (#restarting, card-tokens.css), says "Your board is
+// restarting …" with "Back in a moment" under it, so a page that has stopped
+// working is seen to be waiting and not broken. It comes up after AWAY_READS
+// readings in a row have not been answered, never on one alone, and when an
+// answered reading names another run of the board (epoch) than the last one did:
+// a restart quicker than those readings. It goes when a reading is answered, and
+// once up it stays at least COVER_MIN_MS, so it is never a flicker. A refusal is
+// the board answering, and each page hands it on as an answer. The cover takes
+// every touch while it is up and no focus, so a reply box that has the caret
+// keeps it, and on the phone the keyboard stays up.
+//
+// Every reading also names the files its page is made of by a mark (server.py:
+// page on the phone's, _phone_code_mark; code on the board's, _board_code_mark),
+// which moves when a merge changes them with no restart. The first mark heard is
+// the one the page loaded with. When another comes, the page reloads onto the new
+// files, which the board sends with no-store, as reopening it would: once no box
+// holds the caret (typing), no input method is composing, no reply box listens
+// (listens: the words in a box are kept as they are typed, draftSave; a hold that
+// talks into a box puts no caret in it, and the words it heard land when it ends)
+// and nothing else the page names holds it (held), with "Facilitator was updated."
+// and "Reloading …" on the cover for RELOAD_SAY_MS first. The mark it reloads for
+// is kept for the tab under the page's own key (kept), and a page told that mark
+// again does not reload for it a second time, so a page that still comes up on the
+// old files cannot reload over and over.
+//
+// The words stand as the server-down screen's do (m-sw.js DOWN_PAGE): two lines on
+// one left edge, a line drawing in the down face's own style (COVER_ICONS) hanging
+// to the left of the first and the card's working spinner (makeCardSpinner) to the
+// left of the second, directly under it. The spinner turns on its own frames and
+// step (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded,
+// COVER_FADE_MS after it goes; it stands on no card, so the cards' own ticker does
+// not turn it. The cover wears .on while it is up and .said while its words stand,
+// from when it comes up until it has faded, and the sheet moves both
+const AWAY_READS = 2;
+const COVER_MIN_MS = 1000;
+const COVER_FADE_MS = 300;
+const RELOAD_SAY_MS = 1000;
+const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
+const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
+// the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
+// in the words' ink, as the down screen's face is (DOWN_ICON): for the restart
+// Lucide's rotate-cw (ISC license), its geometry unchanged, and for the update a
+// smiling face with stars for eyes, drawn for Facilitator in the down face's style.
+// Both are the cover mock's, as chosen there
+const COVER_ICONS = {
+  restart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>',
+  updated: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="10" /><path d="M8 14.6c1 1.3 2.4 2 4 2s3-.7 4-2" />' +
+    '<path d="M8.30 6.70 9.03 8.59 11.06 8.70 9.49 9.99 10.00 11.95 8.30 10.85 6.60 11.95 7.11 9.99 5.54 8.70 7.57 8.59Z" fill="currentColor" stroke-width="1" />' +
+    '<path d="M15.70 6.70 16.43 8.59 18.46 8.70 16.89 9.99 17.40 11.95 15.70 10.85 14.00 11.95 14.51 9.99 12.94 8.70 14.97 8.59Z" fill="currentColor" stroke-width="1" /></svg>',
+};
+// the cover, built once into root, the page's body. o: kept, the tab's key for the
+// mark the page last reloaded for; typing() and held(), what holds a reload back
+// on this page; leaving(), what the page does just before it reloads; and reload()
+function restartCover(o){
+  const cover = h("div");
+  cover.id = "restarting";
+  cover.setAttribute("role", "status");
+  cover.setAttribute("aria-live", "polite");
+  const say = h("div", "say");
+  cover.appendChild(say);
+  o.root.appendChild(cover);
+  const spin = makeCardSpinner();
+  let awayReads = 0, run = null;
+  let shown = null, at = 0, timer = null, turn = null, faded = null;
+  let mark = null, wanted = null, reloading = false, composing = false, listening = false;
+  // the two lines, the drawing beside the first and the spinner beside the second
+  function write(words){
+    const icon = h("span", "ic");
+    icon.innerHTML = words === UPDATED_WORDS ? COVER_ICONS.updated : COVER_ICONS.restart;
+    const first = h("p", null, words[0]), second = h("p", null, words[1]);
+    first.prepend(icon);
+    second.prepend(spin);
+    say.replaceChildren(first, second);
+  }
+  // the spinner turns from when the cover comes up until it has faded
+  function turning(on){
+    if (on && turn !== null) return;
+    clearInterval(turn); turn = null;
+    spin.classList.toggle("on", on);
+    if (!on) return;
+    const step = () => { spin.dataset.f = SPIN_FRAMES[Math.floor(Date.now() / SPIN_STEP_MS) % SPIN_FRAMES.length]; };
+    step();
+    turn = setInterval(step, SPIN_STEP_MS);
+  }
+  function show(words){
+    clearTimeout(timer); timer = null;
+    clearTimeout(faded); faded = null;
+    if (!shown) at = Date.now();
+    if (words !== shown) write(words);
+    shown = words;
+    turning(true);
+    cover.classList.add("on", "said");
+  }
+  function hide(){
+    if (!shown || reloading) return;
+    clearTimeout(timer); timer = null;
+    const left = at + COVER_MIN_MS - Date.now();
+    if (left > 0){ timer = setTimeout(hide, left); return; }
+    shown = null;
+    cover.classList.remove("on");
+    faded = setTimeout(() => { faded = null; turning(false); cover.classList.remove("said"); }, COVER_FADE_MS);
+  }
+  function reloadNow(){
+    if (wanted === null || reloading || composing || listening || o.typing() || o.held?.()) return;
+    reloading = true;
+    try { sessionStorage.setItem(o.kept, wanted); } catch (_) {}
+    o.leaving?.();
+    show(UPDATED_WORDS);
+    setTimeout(() => o.reload(), RELOAD_SAY_MS);
+  }
+  // the cover takes the touches that land on it, so nothing under it is pressed,
+  // swiped or pulled, and it moves the focus nowhere, so a box that has the caret
+  // keeps it. a reload waiting for the typing to end tries again whenever a box
+  // lets the caret go or an input method is done
+  const hold = (e) => { e.preventDefault(); e.stopPropagation(); };
+  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
+  cover.addEventListener("pointerdown", e => e.stopPropagation());
+  document.addEventListener("compositionstart", () => { composing = true; }, true);
+  document.addEventListener("compositionend", () => { composing = false; setTimeout(reloadNow, 0); }, true);
+  document.addEventListener("focusout", () => setTimeout(reloadNow, 0));
+  return {
+    // a reading the board did not answer
+    away(){
+      awayReads++;
+      if (awayReads >= AWAY_READS && !reloading) show(RESTART_WORDS);
+    },
+    // a reading the board answered, and the run of the board it names
+    answered(named){
+      awayReads = 0;
+      if (typeof named === "string" && named){
+        if (run !== null && named !== run && !reloading) show(RESTART_WORDS);
+        run = named;
+      }
+      hide();
+    },
+    // the mark of the page's own files a reading names
+    codeSeen(named){
+      if (typeof named !== "string" || !named) return;
+      if (mark === null){ mark = named; return; }
+      if (named === mark || named === wanted) return;
+      try { if (sessionStorage.getItem(o.kept) === named) return; } catch (_) {}
+      wanted = named;
+      reloadNow();
+    },
+    // a reply box listening (dictation.js) holds the reload back, from its start
+    // until the words it heard have landed in the box and the faint ones have
+    // gone; then a reload that waited goes ahead
+    listens(on){
+      listening = on;
+      if (!on) setTimeout(reloadNow, 0);
+    },
+    retry: reloadNow,
+    reloading: () => reloading,
+    waiting: () => wanted !== null,
+    listening: () => listening,
+    root: cover,
+  };
+}

@@ -1,0 +1,230 @@
+// The Mac board's page while the board restarts, and when its own files change
+// under it (index.html's use of restartCover, card-logic.js), as the phone's does
+// (phone-restart-cover.test.cts checks the cover itself). The board's readings
+// (poll) hand the cover what they say: a reading not answered, one the board's lock
+// refused, which is the board answering, and an answer's run and the mark of the
+// page's files, read from the reading held. The reload onto new files waits, as on
+// the phone, for a box with the caret, a composition and a reply box listening, and
+// also while the narrow view is on show and while a file in the panel has work not
+// saved; it keeps its mark under a key of its own. The page's blocks run in a vm
+// with fakes and a clock of the test's own; no browser and no server, and port 8877
+// is never touched.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
+
+const ROOT = path.resolve(__dirname, "..");
+const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
+const RESTART = ["Your board is restarting …", "Back in a moment"];
+const UPDATED = ["Facilitator was updated.", "Reloading …"];
+
+function between(text: string, from: string, to: string){
+  const a = text.indexOf(from), b = text.indexOf(to, a + from.length);
+  assert.ok(a >= 0 && b > a, `no block from ${from}`);
+  return text.slice(a, b);
+}
+const COVER = LOGIC.slice(LOGIC.indexOf("// ---- the board restarting, and the page's own new code"));
+const BOARD_COVER = between(BOARD, "// ---- the board restarting, and the page's own new code", "let pollFails = 0;");
+const POLL = between(BOARD, "async function poll(timed = false){", "\n}\n") + "\n}\n";
+const LOCK = /const LOCK_REFUSED = "[^"]+";/.exec(BOARD)![0];
+
+// the cover as restartCover hands it to its page (RestartCoverApi in card-logic.d.ts)
+interface CoverApi {
+  away(): void; answered(run: string | null | undefined): void; codeSeen(mark: string | null | undefined): void;
+  listens(on: boolean): void; retry(): void; reloading(): boolean; waiting(): boolean; listening(): boolean;
+}
+function clock(){
+  let now = 1_000_000, next = 1;
+  const timers = new Map<number, { at: number; fn: () => void; every?: number }>();
+  return {
+    now: () => now,
+    setTimeout(fn: () => void, ms = 0){ const id = next++; timers.set(id, { at: now + Math.max(0, ms), fn }); return id; },
+    clearTimeout(id?: number | null){ if (id != null) timers.delete(id); },
+    setInterval(fn: () => void, ms = 0){ const id = next++; timers.set(id, { at: now + Math.max(1, ms), fn, every: Math.max(1, ms) }); return id; },
+    clearInterval(id?: number | null){ if (id != null) timers.delete(id); },
+    advance(ms: number){
+      const end = now + ms;
+      for (;;){
+        let due: [number, { at: number; fn: () => void; every?: number }] | null = null;
+        for (const entry of timers) if (entry[1].at <= end && (!due || entry[1].at < due[1].at)) due = entry;
+        if (!due) break;
+        if (due[1].every) due[1].at += due[1].every; else timers.delete(due[0]);
+        now = due[1].at - (due[1].every || 0);
+        due[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+type FakeNode = {
+  id: string; className: string; text: string; kids: FakeNode[]; dataset: Record<string, string>; innerHTML: string;
+  classList: { add(...k: string[]): void; remove(...k: string[]): void; contains(k: string): boolean; toggle(k: string, on?: boolean): void };
+  readonly firstElementChild: FakeNode | null;
+  setAttribute(): void; appendChild(kid: FakeNode): FakeNode; replaceChildren(...kids: FakeNode[]): void; prepend(kid: FakeNode): void;
+  addEventListener(): void;
+};
+function node(className = "", text = ""): FakeNode{
+  const classes = new Set(className.split(" ").filter(Boolean));
+  const el: FakeNode = {
+    id: "", className, text, kids: [], dataset: {}, innerHTML: "",
+    classList: { add: (...k) => { for (const c of k) classes.add(c); }, remove: (...k) => { for (const c of k) classes.delete(c); },
+                 contains: k => classes.has(k), toggle: (k, on = !classes.has(k)) => { if (on) classes.add(k); else classes.delete(k); } },
+    get firstElementChild(){ return el.kids[0] ?? null; },
+    setAttribute(){},
+    appendChild(kid){ el.kids.push(kid); return kid; },
+    replaceChildren(...kids){ el.kids = kids; },
+    prepend(kid){ el.kids.unshift(kid); },
+    addEventListener(){},
+  };
+  return el;
+}
+
+// the board's page: its body, the box with the caret, the narrow view, a file with
+// work not saved, the tab's storage and its reloads; and its readings, each the
+// test's own
+function board(){
+  const c = clock();
+  const body = node();
+  const listeners: Record<string, (() => void)[]> = {};
+  const kept = new Map<string, string>();
+  const answers: ({ fail: Error } | { run: string; code: string; same?: boolean })[] = [];
+  const state = { reloads: 0, narrow: false, unsaved: false, offline: false };
+  const offlineLine = { textContent: "" };
+  const document = {
+    body: Object.assign(body, { classList: Object.assign(body.classList, { add: (k: string) => { if (k === "offline") state.offline = true; } }) }),
+    activeElement: { tagName: "BODY", isContentEditable: false },
+    addEventListener(type: string, fn: () => void){ (listeners[type] ||= []).push(fn); },
+    getElementById: (id: string) => (id === "offline" ? offlineLine : null),
+  };
+  const watched: string[] = [];
+  // a frame of the board's own, the onboarding's, with its own box that may hold the caret
+  class HTMLIFrameElement { contentDocument = { activeElement: { tagName: "BODY", isContentEditable: false } }; }
+  const ctx = vm.createContext({
+    answers, document, HTMLIFrameElement,
+    window: { macPhoneHost: { active: () => state.narrow } },
+    fileNavUnsaved: () => state.unsaved,
+    h: (_tag: string, cls?: string | null, text?: string) => node(cls || "", text ?? ""),
+    makeCardSpinner: () => node("cardspin"),
+    SPIN_FRAMES: ["|", "/", "-", "\\"], SPIN_STEP_MS: 180,
+    sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); } },
+    location: { reload: () => { state.reloads++; } },
+    setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setInterval: c.setInterval, clearInterval: c.clearInterval,
+    Date: { now: c.now },
+    noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
+    deskStill: () => false, drawIdle(){}, deskBehind: () => false, validateActiveOwner: () => false,
+    onboardingWatch(){ watched.push("onboarding"); }, updateWatch(){}, speechWatch(){}, crashNotices(){}, chimeWatch(){}, drawClock(){},
+    reportProblem(_kind: string, e: Error){ throw e; },
+  });
+  vm.runInContext(COVER + "\n" + LOCK + "\n" + BOARD_COVER + "\n" +
+    "let pollFails = 0, lastState = null, drawnAsked = 0, deskHeld = null;\n" +
+    "const DESK_SAME = Object.freeze({ same: true });\n" +
+    "async function readState(){\n" +
+    "  const next = answers.shift();\n" +
+    "  if (next.fail) throw next.fail;\n" +
+    "  deskHeld = { run: next.run, reading: { code: next.code } };\n" +
+    "  return next.same ? DESK_SAME : { ...deskHeld.reading };\n" +
+    "}\n" + POLL +
+    // the lock's refusal as lockRefused makes it, an Error of the page's own
+    "globalThis.probe = { restart, poll, BOARD_RELOAD_MARK, refused: () => new Error(LOCK_REFUSED) };", ctx, { filename: "index.html" });
+  const p = ctx.probe as { restart: CoverApi; poll(): Promise<void>; BOARD_RELOAD_MARK: string; refused(): Error };
+  const cover = () => body.kids.find(k => k.id === "restarting")!;
+  return {
+    c, p, state, kept, document, watched, frame: () => new HTMLIFrameElement(),
+    on: () => cover().classList.contains("on"),
+    lines: () => cover().firstElementChild!.kids.map(k => k.text),
+    fire: (type: string) => { for (const fn of listeners[type] || []) fn(); },
+    read: async (answer: (typeof answers)[number]) => { answers.push(answer); await p.poll(); },
+  };
+}
+
+test("the board's readings bring the cover up after two not answered, and a lock's refusal is an answer", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), false, "one reading not answered brought the cover up");
+  await b.read({ fail: b.p.refused() });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), false, "the lock's refusal was counted as the board away");
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), RESTART);
+  // the board's own line about it is unchanged: three in a row
+  assert.equal(b.state.offline, true);
+  b.c.advance(5000);
+  await b.read({ run: "E1", code: "A", same: true });
+  assert.equal(b.on(), false, "an answer that moved only the clock did not take the cover down");
+  // a restart quicker than two readings: an answer from another run
+  await b.read({ run: "E2", code: "A" });
+  assert.equal(b.on(), true, "a new run of the board went unseen");
+  b.c.advance(1000);
+  await b.read({ run: "E2", code: "A", same: true });
+  assert.equal(b.on(), false);
+  assert.equal(b.state.reloads, 0);
+});
+
+test("a new mark of the board page's files reloads it once, after the lines, under a key of its own", async () => {
+  const b = board();
+  assert.equal(b.p.BOARD_RELOAD_MARK, "facilitator-board-reload");
+  await b.read({ run: "E1", code: "A" });
+  await b.read({ run: "E1", code: "A", same: true });
+  b.c.advance(5000);
+  assert.equal(b.state.reloads, 0, "the mark the page loaded with reloaded it");
+  await b.read({ run: "E1", code: "B", same: true });
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), UPDATED);
+  assert.equal(b.kept.get("facilitator-board-reload"), "B");
+  assert.equal(b.kept.get("facilitator-page-reload"), undefined, "the board took the narrow view's key");
+  b.c.advance(999);
+  assert.equal(b.state.reloads, 0);
+  b.c.advance(1);
+  assert.equal(b.state.reloads, 1);
+  await b.read({ run: "E1", code: "B" });
+  b.c.advance(5000);
+  assert.equal(b.state.reloads, 1, "asked to reload twice for one mark");
+});
+
+test("the board's reload waits for the caret, the narrow view and unsaved files, then goes ahead", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  // the caret in a box of the onboarding's frame
+  const frame = b.frame();
+  frame.contentDocument.activeElement = { tagName: "INPUT", isContentEditable: false };
+  b.document.activeElement = frame as unknown as typeof b.document.activeElement;
+  await b.read({ run: "E1", code: "B" });
+  b.c.advance(5000);
+  assert.equal(b.on(), false, "the lines covered the board while a box in its frame held the caret");
+  b.document.activeElement = { tagName: "TEXTAREA", isContentEditable: false };
+  b.state.narrow = true;
+  b.state.unsaved = true;
+  b.c.advance(5000);
+  assert.equal(b.on(), false, "the lines covered the board while a box held the caret");
+  b.document.activeElement = { tagName: "BODY", isContentEditable: false };
+  b.fire("focusout");
+  b.c.advance(5000);
+  assert.equal(b.on(), false, "the board reloaded under the narrow view");
+  b.state.narrow = false;
+  b.p.restart.retry();
+  assert.equal(b.on(), false, "the board reloaded over a file with work not saved");
+  b.state.unsaved = false;
+  b.p.restart.listens(true);
+  b.p.restart.retry();
+  assert.equal(b.on(), false, "the board reloaded while a reply box listened");
+  b.p.restart.listens(false);
+  b.c.advance(0);
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), UPDATED);
+  b.c.advance(1000);
+  assert.equal(b.state.reloads, 1);
+});
+
+test("the board hands its reply box's listening to the cover and tries a waiting reload when the board is back on show", () => {
+  const wire = between(BOARD, "const dictation = typeof Dictation === \"object\" && Dictation ? Dictation.wire({", "}) : null;");
+  assert.match(wire, /listens: on => restart\.listens\(on\),/);
+  const host = between(BOARD, "window.macPhoneHost = view.createHost({", "window.macPhoneHost.request(phoneWanted);");
+  assert.match(host, /changed\(\) \{ fitStage\(\); restart\.retry\(\); \}/);
+  // the leave question and the reload read one test for unsaved file work
+  assert.match(between(BOARD, "addEventListener(\"beforeunload\", e => {", "});"), /if \(!fileNavUnsaved\(\)\) return;/);
+});
