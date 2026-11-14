@@ -896,6 +896,45 @@ class Autostart(unittest.TestCase):
                                          "don't need to do anything.")
         self.assertIn("Error: the fake agent broke", notice["report"]["lines"])
 
+    def test_a_crash_while_the_lane_is_starting_is_told_at_once_and_restarted_once_the_start_ends(self):
+        once = self.root / ("crashed-%s" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once))
+        lane = self.lane("crash-starting")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        session = self.entry(lane)["session"]
+        with self.lanes._lock:
+            self.lanes._starting.add(lane)      # a start is in progress on the lane
+        card = self.say(lane, "Breaks once", "please crash here")
+        self.assertTrue(until(lambda: self.crashes(card), 30), "no pop-up while the start was in progress")
+        self.assertTrue(self.crashes(card)[0]["restartable"])
+        time.sleep(2)
+        self.assertEqual(self.entry(lane)["state"], "failed", "started again before the start in progress ended")
+        self.assertFalse(self.board.card(card).get("reply"))
+        with self.lanes._lock:
+            self.lanes._starting.discard(lane)      # the start ends
+        reply = self.reply_of(card, 40)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["session"]), ("running", session))
+        self.assertEqual(len(self.crashes(card)), 1, "told again once restarted")
+
+    def test_a_program_that_is_gone_when_the_person_stops_its_turn_is_a_crash(self):
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        lane = self.lane("crash-on-stop")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Stalls", "stall here")
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 30), self.prompts_seen())
+        mine = self.lanes._running[lane]
+        # the program ended as the stop reached it
+        with mock.patch.object(mine.client, "cancel", side_effect=acp.AcpClosed("the agent's program ended (exit 1)")):
+            mine._stop(None)
+        self.assertTrue(until(lambda: self.crashes(card), 30), "a crash on a stop was not told")
+        self.assertTrue(self.crashes(card)[0]["restartable"])
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 3, 30), "not started again and handed the card")
+        self.assertIn("Your last turn on this card ended because the agent's program stopped", self.prompts_seen()[-1])
+
     def test_a_second_crash_on_the_card_answers_it_with_what_it_wrote_and_waits_for_newer(self):
         self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_CRASH="1")
         lane = self.lane("crashing")

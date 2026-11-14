@@ -1840,7 +1840,7 @@ class Orchestrator:
                 try:
                     self.client.answer_permission(request.id, reject["optionId"])
                 except acp.AcpError as broke:
-                    self._fail(str(broke))
+                    self._fail(str(broke), crash=isinstance(broke, acp.AcpClosed))
                 return False
             except cards.BoardError as problem:
                 if fails == 0:
@@ -1912,7 +1912,7 @@ class Orchestrator:
         try:
             sent = self.client.answer_permission(request.id, option["optionId"])
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
             return True
         if not sent:
             self.owner.note("a request for an OK ended before the person's answer reached it (lane %s)" % self.lane)
@@ -1975,7 +1975,7 @@ class Orchestrator:
         try:
             return self.client.answer_permission(request.id, option_id)
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
             return True
 
     def _stop(self, hand):
@@ -1992,7 +1992,7 @@ class Orchestrator:
         try:
             self.client.cancel()
         except acp.AcpError as problem:
-            self._fail(str(problem))
+            self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
 
     def _bind(self, hand, claim):
         """The person's answer to a request came as a claim: it becomes the claim
@@ -2689,9 +2689,13 @@ class Orchestrator:
         started again at once on the same conversation and handed the card
         straight back, under the same claim, with what happened and the
         subagents that stopped with it (Lanes.crashed); the record keeps the
-        card as working and the crash meanwhile, so an operator that restarts
-        in between hands it back the same way. The second crash on the same
-        card gives up on it as before, with a pop-up that says so."""
+        card as working and the crash meanwhile. An operator that restarts in
+        between does not start the agent again, because a reload brings back
+        only an agent the record says is running and a crash records failed:
+        the card then waits as it did before, and the record keeps the crash
+        until the lane's agent is next brought back on its conversation. The
+        second crash on the same card gives up on it as before, with a pop-up
+        that says so."""
         if self.client is not None and self.client.host_gone:
             self._cut_off_by_host()
             return
@@ -4037,26 +4041,53 @@ class Lanes:
         start that failed is, _answer_held), when the Claude plan's usage limit
         is reached (the limits file says a window is full), and on the second
         crash on the same card (give_up, as for any agent that keeps failing
-        on a card). info is the card, the reason, the count on the card, the
-        subagents that stopped with it and the program's last lines. On a
-        thread of its own; returns it, which a test can join."""
+        on a card). A start already in progress on the lane (a reload, or one
+        a waiting card began) is waited for, never cut short: once it ends,
+        mine is started again unless that start replaced it, which is then the
+        restart (_after_start). info is the card, the reason, the count on the
+        card, the subagents that stopped with it and the program's last lines.
+        On a thread of its own; returns it, which a test can join."""
         lane = mine.lane
         with self._lock:
-            restart = info["count"] < FAILS_PER_CARD and not self._closing.is_set() and lane not in self._starting
-            if restart:
+            restart = info["count"] < FAILS_PER_CARD and not self._closing.is_set()
+            later = restart and lane in self._starting
+            if restart and not later:
                 self._starting.add(lane)
-        thread = threading.Thread(target=self._crashed, args=(mine, hand, info, restart), daemon=True)
+        thread = threading.Thread(target=self._crashed, args=(mine, hand, info, restart, later), daemon=True)
         thread.start()
         return thread
 
-    def _crashed(self, mine, hand, info, restart):
+    def _after_start(self, mine):
+        """Wait for the start in progress on mine's lane to end. True, with the
+        lane marked starting for the caller, who starts mine's agent again;
+        False when the operator ends first, or when that start replaced mine
+        (a conversation picked up again is the restart)."""
         lane = mine.lane
+        while not self._closing.is_set():
+            with self._lock:
+                if lane not in self._starting:
+                    current = self._running.get(lane)
+                    if current is not None and current is not mine:
+                        return False
+                    self._starting.add(lane)
+                    return True
+            self._closing.wait(0.1)
+        return False
+
+    def _crashed(self, mine, hand, info, restart, later=False):
+        lane = mine.lane
+        marked = restart and not later      # this thread holds the lane's starting mark
         try:
             if not restart:
                 if info["count"] >= FAILS_PER_CARD:
                     self._tell_crash(lane, hand.card, False, "again", mine.agent, info)
                     self.give_up(lane, hand, info["count"])
                 return
+            if later:
+                self._tell_crash(lane, hand.card, True, "", mine.agent, info)      # a start may take a while
+                marked = self._after_start(mine)
+                if not marked:
+                    return
             if mine._limit_near(100) is not None:
                 self.record.update(lane, working=[], crash=None)
                 self.note("the agent's program stopped while its plan's usage limit is reached, so it is not started "
@@ -4066,7 +4097,8 @@ class Lanes:
                 return
             self.note("the agent's program stopped while it worked on a card (lane %s): %s; starting it again on the "
                       "same conversation" % (lane, info["reason"]))
-            self._tell_crash(lane, hand.card, True, "", mine.agent, info)
+            if not later:
+                self._tell_crash(lane, hand.card, True, "", mine.agent, info)
             with self._lock:
                 old = self._running.pop(lane, None)
             if old is not None:
@@ -4086,8 +4118,9 @@ class Lanes:
             self.note("restarting an agent after its program stopped broke (lane %s): unexpected %s"
                       % (lane, type(problem).__name__))
         finally:
-            with self._lock:
-                self._starting.discard(lane)
+            if marked:
+                with self._lock:
+                    self._starting.discard(lane)
 
     def _tell_crash(self, lane, card, restartable, why, agent, info):
         """The board's pop-up for a crash on card (POST /crash): whether the
