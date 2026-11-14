@@ -3,7 +3,10 @@
 // the page itself could not start. the installer's links (OSC 8) are handed to the app,
 // which opens only the official install pages, in the browser. it speaks only to
 // window.facilitatorSetup. xterm's files are named by the query (the app knows where it
-// keeps them), and the version under the logo too
+// keeps them), and the version under the logo too. where the installer stopped with Try
+// again and the app has a report of it, "Report to developer" stands beside that button: a
+// press shows the report as the app will send it, over the box, with REPORT_WAIT seconds
+// to cancel, then the app sends it itself and the page says whether it went, and why not
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -18,6 +21,7 @@
     again.disabled = true;
     press();
   });
+  const reporting = reportButton();
 
   const SYSTEM_MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
   const THEME = {
@@ -99,6 +103,103 @@
     };
   }
 
+  // "Report to developer" beside the button: the report shown over the box as the app will
+  // send it, REPORT_WAIT seconds to cancel, then sent by the app; reset(on) shows the button
+  // for a run that stopped with a report, and takes it and what it said away for one without
+  function reportButton() {
+    const REPORT_WAIT = 3;
+    // DRAFT-WORDS: the report's preview, its countdown and its outcome lines
+    const WORDS = {
+      title: "This report goes to the developer",
+      counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+      cancel: "Cancel",
+      sending: "Sending…",
+      close: "Close",
+      sent: "Report sent.",
+      failed: (why: string) => `Report not sent: ${why}.`,
+      none: "the app could not put the report together",
+    };
+    // DRAFT-WORDS: the labels of the report's lines in the preview
+    const LABELS: Record<string, string> = {
+      step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
+      facilitator_version: "Facilitator version", macos_version: "macOS version",
+    };
+    // its parts are found the first time a run stops with a report, so a page that never has
+    // one never touches them
+    let button: HTMLButtonElement, done: HTMLElement, sheet: HTMLElement, body: HTMLElement, line: HTMLElement;
+    let cancel: HTMLButtonElement, found = false;
+    const find = () => {
+      if (found) return;
+      found = true;
+      button = document.getElementById("report") as HTMLButtonElement;
+      done = document.getElementById("reportdone")!;
+      sheet = document.getElementById("reportsheet")!;
+      body = document.getElementById("reportbody")!;
+      line = document.getElementById("reportline")!;
+      cancel = document.getElementById("reportcancel") as HTMLButtonElement;
+      document.getElementById("reporttitle")!.textContent = WORDS.title;
+      // the box takes a click for the installer; one on the report stays here
+      sheet.addEventListener("click", event => event.stopPropagation());
+      button.addEventListener("click", press);
+      cancel.addEventListener("click", () => { if (phase === "counting" || phase === "done") close(); });
+    };
+    let left = 0, timer = 0, phase = "idle";
+    const show = (props: ReportPreview) =>
+      Object.entries(props).map(([key, value]) => (key === "lines" ? `${LABELS[key] || key}:\n${value}` : `${LABELS[key] || key}: ${value}`)).join("\n");
+    const close = () => {
+      clearInterval(timer);
+      phase = "idle";
+      sheet.hidden = true;
+      button.disabled = false;
+    };
+    const finish = (outcome: ReportOutcome | null) => {
+      phase = "done";
+      const ok = !!outcome && outcome.ok;
+      line.textContent = ok ? WORDS.sent : WORDS.failed((outcome && outcome.error) || WORDS.none);
+      done.textContent = line.textContent;
+      cancel.textContent = WORDS.close;
+      cancel.disabled = false;
+      if (ok) button.hidden = true;
+    };
+    const tick = () => {
+      left -= 1;
+      if (left > 0) { line.textContent = WORDS.counting(left); return; }
+      clearInterval(timer);
+      phase = "sending";
+      line.textContent = WORDS.sending;
+      cancel.disabled = true;
+      bridge.reportSend().then(finish, () => finish(null));
+    };
+    const press = async () => {
+      if (phase !== "idle") return;
+      button.disabled = true;
+      done.textContent = "";
+      const props = await bridge.reportPreview().catch(() => null);
+      if (!props) { done.textContent = WORDS.failed(WORDS.none); button.disabled = false; return; }
+      body.textContent = show(props);
+      left = REPORT_WAIT;
+      phase = "counting";
+      line.textContent = WORDS.counting(left);
+      cancel.textContent = WORDS.cancel;
+      cancel.disabled = false;
+      // over the box, as tall as the box stands now
+      const box = document.getElementById("term")!;
+      sheet.style.top = box.offsetTop + "px";
+      sheet.style.height = box.offsetHeight + "px";
+      sheet.hidden = false;
+      timer = window.setInterval(tick, 1000);
+    };
+    return {
+      reset(on: boolean) {
+        if (!on && !found) return;
+        find();
+        close();
+        done.textContent = "";
+        button.hidden = !on;
+      },
+    };
+  }
+
   function load(name: string) {
     return new Promise<void>((done, fail) => {
       const script = document.createElement("script");
@@ -154,9 +255,9 @@
     new ResizeObserver(refit).observe(box);
     bridge.on(message => {
       if (message.type === "data") wrap.write(message.text);
-      else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; term.focus(); }
+      else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; }
+      else if (message.type === "stopped") { term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
     });
     press = () => {
       refit();

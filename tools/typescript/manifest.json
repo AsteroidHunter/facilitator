@@ -109,6 +109,10 @@
       "output": "desktop/electron/src/board-window.js"
     },
     {
+      "source": "desktop/electron/ts/failure-report.ts",
+      "output": "desktop/electron/src/failure-report.js"
+    },
+    {
       "source": "desktop/electron/ts/board/board-preload.ts",
       "output": "desktop/electron/src/board/board-preload.js"
     },
@@ -175,6 +179,10 @@
     {
       "source": "desktop/electron/ts/pure/downloads.ts",
       "output": "desktop/electron/src/pure/downloads.js"
+    },
+    {
+      "source": "desktop/electron/ts/pure/failure-report.ts",
+      "output": "desktop/electron/src/pure/failure-report.js"
     },
     {
       "source": "desktop/electron/ts/pure/floor.ts",

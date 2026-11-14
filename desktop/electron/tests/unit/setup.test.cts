@@ -128,7 +128,7 @@ test("a setup page that could not start shows its line with the window's Try aga
 });
 
 // setup-view.js with stand-ins for electron and the shells: the handlers it gives the page
-function setupView() {
+function setupView(reports: AppReportsApi | null = null) {
   const handlers = new Map<string, Function>();
   const reloads: string[] = [];
   const opened: string[] = [];
@@ -150,7 +150,7 @@ function setupView() {
     process: { env: {}, resourcesPath: "/app/Resources" }, setTimeout, Error, String, Number,
   });
   const win = { on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {}, removeChildView() {} } };
-  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {},
+  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {}, reports,
                                                    openOutside: (url: string, why: string) => opened.push(`${url} ${why}`) });
   view.show();
   return { view, handlers, page, reloads, opened };
@@ -185,6 +185,33 @@ test("the box opens the two official install pages outside the app and nothing e
   assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => bridge\.open\(uri\) \}/);
   // it shows each address without its https://, so each fits one line of the box
   assert.ok(install.includes(`printf '\\033]8;;%s\\007%s\\033]8;;\\007' "$1" "\${1#https://}"`), "the shown address");
+});
+
+test("a run that stopped with Try again offers its report, built from its own output, to its own page alone", async () => {
+  const asked: { fields: ReportFields; kind?: string }[] = [];
+  const reports: AppReportsApi = {
+    preview: fields => { asked.push({ fields }); return { step: String(fields.step) } as unknown as ReportProperties; },
+    send: async (fields, kind) => { asked.push({ fields, kind }); return { ok: true, report: {} as ReportProperties }; },
+  };
+  const { view, handlers, page } = setupView(reports);
+  const sent: SetupMessage[] = [];
+  page.send = (channel: string, message: SetupMessage) => sent.push(message);
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  view.output = "2. Python\n─────────\n⚠ uv could not install Python.\n  error: timed out\n";
+  view.exited(7, 1, 0);
+  assert.deepEqual({ ...sent.at(-1) }, { type: "stopped", button: "Try again", report: true });
+  const preview = handlers.get("facilitator-setup-report-preview")!;
+  assert.equal(await preview({ sender: {} }), null, "another page asked");
+  assert.deepEqual(await preview({ sender: page }), { step: "setup: 2. Python" });
+  await handlers.get("facilitator-setup-report-send")!({ sender: page });
+  assert.equal(asked.at(-1)!.kind, "setup");
+  assert.equal(asked.at(-1)!.fields.reason, "uv could not install Python.");
+  // a run the person cancelled offers nothing, and the next run starts with nothing to report
+  handlers.get("facilitator-setup-again")!({ sender: page }, { cols: 40, rows: 20 });
+  view.output = "⚠ interrupted\n";
+  view.exited(7, 130, 0);
+  assert.deepEqual({ ...sent.at(-1) }, { type: "stopped", button: "Try again", report: false });
+  assert.equal(await preview({ sender: page }), null);
 });
 
 test("once the installer has stopped, the box hides its cursor; the next run's clear shows it again", () => {
@@ -233,7 +260,7 @@ test("the status view hands the raw line to its page, and main hands it a step's
   vm.runInNewContext(fs.readFileSync(path.join(SRC, "status-view.js"), "utf8"), {
     require: (name: string) => ({ "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" },
                                    electron: { WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
-                                               app: { isPackaged: false }, ipcMain: { on() {} } } } as Record<string, unknown>)[name],
+                                               app: { isPackaged: false }, ipcMain: { on() {}, handle() {} } } } as Record<string, unknown>)[name],
     module, __dirname: "/app/src", process: { resourcesPath: "/app/Resources" },
   });
   const status = new module.exports.StatusView({ on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {} } });
@@ -243,5 +270,5 @@ test("the status view hands the raw line to its page, and main hands it a step's
     { state: "error", text: "Could not set up the board's Python.", button: "Try again", code: "python3 -m venv ended with 1." },
     { state: "starting", text: "Starting the board", button: "Try again", code: "" },
   ]);
-  assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code\)/);
+  assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code, \{/);
 });

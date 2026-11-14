@@ -56,6 +56,7 @@ function run() {
   const { BoardWindow }: import("./board-window").Api = require("./board-window");
   const { StatusView }: import("./status-view").Api = require("./status-view");
   const { SetupView }: import("./setup-view").Api = require("./setup-view");
+  const { AppReports, macosVersion }: import("./failure-report").Api = require("./failure-report");
   const { movesToApplications }: import("./pure/setup").Api = require("./pure/setup");
   const { FindBar }: import("./find-bar").Api = require("./find-bar");
   const { TerminalPanel }: import("./terminal-panel").Api = require("./terminal-panel");
@@ -107,6 +108,11 @@ function run() {
   log({ kind: "launch", pid: process.pid, engine: "electron", version: app.getVersion(),
         electron: process.versions.electron, chrome: process.versions.chrome, packaged: app.isPackaged,
         background: background || undefined });
+
+  // "Report to developer" on the setup box and the start screens: the app's own route to
+  // PostHog, the only one these places use (failure-report.js)
+  const reports = new AppReports({ folder: config.folder || "", version: app.getVersion(),
+                                   macos: macosVersion(process.getSystemVersion()), log });
 
   let boardWindow: InstanceType<typeof BoardWindow> | null = null;
   let status: InstanceType<typeof StatusView> | null = null;
@@ -256,7 +262,8 @@ function run() {
       if (main) status!.show("error", "The board page did not load.", () => {
         lockRetries = 0;
         loadBoard().catch(() => {});
-      });
+      }, undefined, "", { step: "app start: board page did not load (the board's lock turned the window away)",
+                          reason: "The board page did not load.", error: "401 from the board, twice" });
       return;
     }
     lockRetries += 1;
@@ -333,7 +340,10 @@ function run() {
       const words = refusalWords(event, lastRefusal, new Date(),
                                  d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
       lastRefusal = event.text || "The board could not start.";
-      status!.show("error", words, () => guard!.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again");
+      // a board someone stopped is no failure: nothing to report
+      const report = event.reason === "board-stopped" ? null
+        : { step: `app start: the board could not start (${event.reason || "unknown"})`, reason: words, error: event.text || "" };
+      status!.show("error", words, () => guard!.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again", "", report);
     }
   }
 
@@ -348,7 +358,8 @@ function run() {
   function failPrepare(error: unknown) {
     const text = `Facilitator could not get its board folder ready. ${error instanceof Error ? error.message : String(error)}`;
     log({ kind: "board-folder", event: "failed", step: "unexpected", detail: text, level: "error" });
-    status!.show("error", text, begin);
+    status!.show("error", text, begin, undefined, "", { step: "app start: board folder (unexpected)", reason: text,
+                                                     error: error instanceof Error ? error.stack || error.message : String(error) });
   }
 
   async function prepareThenStart() {
@@ -356,7 +367,8 @@ function run() {
     const got = await prepareBoardFolder({ folder: config.folder!, resources: process.resourcesPath, port: config.port!, log });
     if (quitState !== "running") return;
     if (!got.ok) {
-      status!.show("error", got.text, begin, undefined, got.code);
+      status!.show("error", got.text, begin, undefined, got.code, { step: `app start: board folder (${got.step})`, reason: got.text,
+                                                                   error: got.code || got.text });
       return;
     }
     // the folder exists now: its real path is the one the guard and the board agree on
@@ -388,7 +400,7 @@ function run() {
   // the setup is written down and the board starts
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    if (!setup) setup = new SetupView(win()!, { folder: config.folder!, version: app.getVersion(), log, onDone: setupDone,
+    if (!setup) setup = new SetupView(win()!, { folder: config.folder!, version: app.getVersion(), log, onDone: setupDone, reports,
                                                 openOutside: createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log }) });
     setup.show().catch(() => {});
   }
@@ -433,7 +445,9 @@ function run() {
       env: { ...process.env, ...config.env },
       log,
       onEvent: onGuardEvent,
-      onFatal: text => status!.show("error", text, () => guard!.retry()),
+      onFatal: (text, tail) => status!.show("error", text, () => guard!.retry(), undefined, "",
+                                            { step: "app start: the board could not start (board helper stopped twice)",
+                                              reason: text, error: text, lines: tail }),
     });
     guard.start();
   }
@@ -485,13 +499,16 @@ function run() {
         status!.show("error", "The board page did not load.", () => {
           loadRetried = false;
           w.loadURL(boardPage()).catch(() => {});
-        });
+        }, undefined, "", { step: "app start: board page did not load", reason: "The board page did not load.",
+                            error: `load failed: ${code} ${description}` });
       }
     });
     wc.on("render-process-gone", (event, details) => {
       if (quitState !== "running") return;
       log({ kind: "window", event: "page-gone", reason: details && details.reason, level: "error" });
-      status!.show("error", "The board page stopped.", () => wc.reload());
+      status!.show("error", "The board page stopped.", () => wc.reload(), undefined, "",
+                   { step: "app start: board page stopped", reason: "The board page stopped.",
+                     error: `page process gone: ${details && details.reason} (exit code ${details && details.exitCode})` });
     });
   }
 
@@ -833,7 +850,7 @@ function run() {
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
-    status = new StatusView(w);
+    status = new StatusView(w, reports);
     findBar = new FindBar(w, { log, focus: !background });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up

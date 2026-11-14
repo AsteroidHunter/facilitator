@@ -1,6 +1,9 @@
 // the status view's words come from the query, put in as text and never as markup, and
 // so does the raw line of a step that failed without saying why, in a code block under
-// them; the button (Try again, or Start the board) shows only for an error
+// them; the button (Try again, or Start the board) shows only for an error. an error the
+// app can report (report=1) shows "Report to developer" beside it: a press shows the
+// report as the app will send it, with REPORT_WAIT seconds to cancel, then the app sends
+// it itself and the page says whether it went, and why not
 (() => {
   const q = new URLSearchParams(location.search);
   const state = q.get("state") || "starting";
@@ -15,4 +18,74 @@
     retry.disabled = true;
     window.facilitatorStatus.retry();
   });
+
+  const REPORT_WAIT = 3;
+  // DRAFT-WORDS: the report's preview, its countdown and its outcome lines
+  const WORDS = {
+    title: "This report goes to the developer",
+    counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+    cancel: "Cancel",
+    sending: "Sending…",
+    close: "Close",
+    sent: "Report sent.",
+    failed: (why: string) => `Report not sent: ${why}.`,
+    none: "the app could not put the report together",
+  };
+  // DRAFT-WORDS: the labels of the report's lines in the preview
+  const LABELS: Record<string, string> = {
+    step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
+    facilitator_version: "Facilitator version", macos_version: "macOS version",
+  };
+  if (state !== "error" || q.get("report") !== "1") return;
+  const report = document.getElementById("report") as HTMLButtonElement;
+  const sheet = document.getElementById("reportsheet")!;
+  const body = document.getElementById("reportbody")!;
+  const line = document.getElementById("reportline")!;
+  const cancel = document.getElementById("reportcancel") as HTMLButtonElement;
+  const done = document.getElementById("reportdone")!;
+  document.getElementById("reporttitle")!.textContent = WORDS.title;
+  report.hidden = false;
+  let left = 0, timer = 0, phase = "idle";
+  const show = (props: ReportPreview) =>
+    Object.entries(props).map(([key, value]) => (key === "lines" ? `${LABELS[key] || key}:\n${value}` : `${LABELS[key] || key}: ${value}`)).join("\n");
+  const close = () => {
+    clearInterval(timer);
+    phase = "idle";
+    sheet.hidden = true;
+    report.disabled = false;
+  };
+  const finish = (outcome: ReportOutcome | null) => {
+    phase = "done";
+    const ok = !!outcome && outcome.ok;
+    line.textContent = ok ? WORDS.sent : WORDS.failed((outcome && outcome.error) || WORDS.none);
+    done.textContent = line.textContent;
+    cancel.textContent = WORDS.close;
+    cancel.disabled = false;
+    if (ok) report.hidden = true;
+  };
+  const tick = () => {
+    left -= 1;
+    if (left > 0) { line.textContent = WORDS.counting(left); return; }
+    clearInterval(timer);
+    phase = "sending";
+    line.textContent = WORDS.sending;
+    cancel.disabled = true;
+    window.facilitatorStatus.reportSend().then(finish, () => finish(null));
+  };
+  report.addEventListener("click", async () => {
+    if (phase !== "idle") return;
+    report.disabled = true;
+    done.textContent = "";
+    const props = await window.facilitatorStatus.reportPreview().catch(() => null);
+    if (!props) { done.textContent = WORDS.failed(WORDS.none); report.disabled = false; return; }
+    body.textContent = show(props);
+    left = REPORT_WAIT;
+    phase = "counting";
+    line.textContent = WORDS.counting(left);
+    cancel.textContent = WORDS.cancel;
+    cancel.disabled = false;
+    sheet.hidden = false;
+    timer = window.setInterval(tick, 1000);
+  });
+  cancel.addEventListener("click", () => { if (phase === "counting" || phase === "done") close(); });
 })();
