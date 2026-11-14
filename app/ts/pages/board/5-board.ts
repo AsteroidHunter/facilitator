@@ -206,7 +206,7 @@ function validateActiveOwner(state: BoardReading){
         ? "facilitator" : ([...validActiveOwnerIds][0] || null);
     }
     if (!activeOwner){
-      showOwnerRefusal("No available project owner was returned by the server.");
+      showOwnerRefusal("The server returned no project to open.");
       return false;
     }
   }
