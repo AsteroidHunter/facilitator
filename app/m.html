@@ -993,7 +993,7 @@
   }
   .sentwrap:empty{display:none}
   /* the sign under the newest bubble while the card's agent writes, the
-     desktop's (card-tokens.css .sentsign) in the owner's phone measures: 22
+     desktop's (card-tokens.css .sentsign) in the phone's measures: 22
      under the bubble, 17 over the typing row's line and 5 in from the seat's
      left, in the page's own pixel. the shared sheet is read after this one, so
      the seat's name is put before the sign's to win over the desktop's */
@@ -5427,10 +5427,12 @@ function paintMenu(panel, v){
     // onto current rows, and as far as they need. the card on show is still the
     // one on screen, so a card just sent on stays where it stood in the list, as
     // it does in the Mac's list, until another card is shown or a row is tapped
-    // (holdListOrder, card-logic.js)
+    // (holdListOrder, card-logic.js). it opens on that card's ticket
+    // (centreShownTicket), set here before the list is drawn
     if (v > 0 && !panel.classList.contains("live")){
       if (lastState) renderTickets(lastState, "drawer", true);
       fitList(true);
+      if (lastState) centreShownTicket();
     }
     cardPane.style.setProperty("--list-v", num);
     tickets.style.setProperty("--list-v", num);
@@ -5492,9 +5494,6 @@ function showMenu(panel, release){
   if (other && other !== panel) hideMenu(other);
   const trace = tracePhone("begin", "drawer", { side: panel.dataset.side });
   runMenu(panel, 1, release);
-  const scrollTrace = tracePhone("begin", "phase", { action: "drawer", part: "scroll-view" });
-  panel.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
-  endPhoneTrace(scrollTrace, { action: "drawer", part: "scroll-view" });
   endPhoneTrace(trace, { side: panel.dataset.side, shown: true });
   traceFrameOpportunity("drawer");
 }
@@ -5701,11 +5700,16 @@ let cancelMenuDrag;
 // either moves how far it can scroll without a scroll event. this feeds a mask
 // and nothing else, so it changes what is painted and never what is measured
 function tickBands(pane){
-  if (!pane._fade) pane._fade = parseFloat(getComputedStyle(pane).getPropertyValue("--listfade")) || 0;
-  const up = Math.min(Math.round(pane.scrollTop), pane._fade);
-  const down = Math.min(Math.max(0, Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop)), pane._fade);
+  const fade = listFade(pane);
+  const up = Math.min(Math.round(pane.scrollTop), fade);
+  const down = Math.min(Math.max(0, Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop)), fade);
   if (up !== pane._up){ pane._up = up; pane.style.setProperty("--upband", up + "px"); }
   if (down !== pane._down){ pane._down = down; pane.style.setProperty("--downband", down + "px"); }
+}
+// the depth of a section's fade, read once
+function listFade(pane){
+  if (!pane._fade) pane._fade = parseFloat(getComputedStyle(pane).getPropertyValue("--listfade")) || 0;
+  return pane._fade;
 }
 for (const pane of document.querySelectorAll(".tikpane")){
   const read = () => tickBands(pane);
@@ -5713,6 +5717,30 @@ for (const pane of document.querySelectorAll(".tikpane")){
   new MutationObserver(read).observe(pane, { childList: true });
   if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
   read();
+}
+
+// the list opens on the card on screen, by a tap on the ticket circle, a key
+// or a pull from the left edge, and whichever way the card was reached: a
+// [[link]], back or forward, a swipe or a notification. as the list comes on
+// show (paintMenu), and before it is drawn, a ticket of that card in the
+// section on show that is not wholly in view, past an edge or under either
+// fade, is brought to the middle of the section's height, as far as the
+// section can scroll. a ticket already in view, and a section short enough to
+// show whole, stay where they are. a list still on screen, a close turned
+// round, keeps its place, so the list never jumps while it can be seen
+function centreShownTicket(){
+  const pane = drawerPane(), row = drawerRows().find(r => r.dataset.id === shownId);
+  if (!pane || !row || !(pane.clientHeight > 0) || getComputedStyle(tickets).visibility === "visible") return;
+  const trace = tracePhone("begin", "phase", { action: "drawer", part: "scroll-view" });
+  const at = pane.getBoundingClientRect().top + pane.clientTop - pane.scrollTop, rect = row.getBoundingClientRect();
+  const top = rect.top - at, bottom = rect.bottom - at, scroll = pane.scrollTop, height = pane.clientHeight;
+  const most = Math.max(0, pane.scrollHeight - height), fade = listFade(pane);
+  const up = Math.min(scroll, fade), down = Math.min(Math.max(0, most - scroll), fade);
+  if (top < scroll + up || bottom > scroll + height - down){
+    const to = Math.max(0, Math.min(most, Math.round((top + bottom - height) / 2)));
+    if (to !== scroll){ pane.scrollTop = to; tickBands(pane); }
+  }
+  endPhoneTrace(trace, { action: "drawer", part: "scroll-view" });
 }
 
 // what the section on show leaves spare under its last ticket, for the card's

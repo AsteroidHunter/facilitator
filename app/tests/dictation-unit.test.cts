@@ -807,6 +807,8 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
     flagNote: (box: string, text: string) => said.push("card " + box + ": " + text),
     projNote: (text: string) => said.push("bar: " + text),
     shownId: "b1", miniId: "f1", setTimeout: () => 0,
+    // the page's restart cover, which waits while a reply box listens
+    restart: { listens() {} },
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
@@ -1920,6 +1922,76 @@ test("the microphone allowed after Space was let go with the question up listens
     assert.deepEqual(page.notes, [], platform);
     // and a Space after it types as ever
     assert.equal(page.keydown(key(" ")).prevented, false, platform + ": the next Space types");
+  }
+});
+
+// The Mac's question about the microphone takes the window's focus as it comes up, and
+// the hold with it (the board's own window says the microphone is allowed, so only the
+// lost focus tells the question was up); the phone's says it will ask. A Space held
+// down after the Allow, to stop the listening or to talk again, or one held through the
+// question, comes as its press and then a repeat about every 35 ms until it is let go
+test("a Space held to stop a listening allowed after its hold, or held through the question, types nothing however long it is held", async () => {
+  // a Space held for `ms`, from its press or from its repeats alone, the board answering
+  // between them: each keydown that would type, by when it came
+  const holdSpace = async (page: any, ms: number, press: boolean) => {
+    const typed: string[] = [];
+    if (press && !page.keydown(key(" ")).prevented) typed.push("press");
+    for (let at = 35; at <= ms; at += 35) {
+      page.clock.advance(35);
+      await settle();
+      if (!page.keydown(key(" ", { repeat: true })).prevented) typed.push("repeat at " + at + " ms");
+    }
+    return typed;
+  };
+  // the hold, and the question coming up over it
+  const asked = async (platform: string, by: string) => {
+    const page = askingPage(platform === "mac" ? { platform, permission: "granted" } : { platform });
+    page.wiring.setOn(true);
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    if (platform === "mac") page.win.fire("blur", {});
+    else page.letGo(by);
+    page.clock.advance(2000);
+    return page;
+  };
+  const allowed = async (page: any, name: string) => {
+    page.allow();
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "", name + ": listening from the Allow");
+  };
+  const stopped = (page: any, name: string) => {
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.deepEqual(page.compose.words(), [], name + ": nothing was put in the box");
+    assert.deepEqual(page.notes, [], name);
+    // let go, the next Space is a press of its own and types as ever
+    page.keyup(key(" "));
+    assert.equal(page.keydown(key(" ")).prevented, false, name + ": the next Space types");
+    page.keyup(key(" "));
+  };
+  for (const [platform, by] of [["mac", "space"], ["mac", "paperclip"], ["phone", "space"]]) {
+    const name = platform + ", " + by + " let go, allowed, Space held again";
+    const page = await asked(platform, by);
+    await allowed(page, name);
+    assert.deepEqual(await holdSpace(page, 1500, true), [], name + ": no keydown of the held Space types");
+    stopped(page, name);
+  }
+  {
+    const name = "mac, Space held through the question and its Allow";
+    const page = await asked("mac", "space");
+    await allowed(page, name);
+    assert.deepEqual(await holdSpace(page, 1500, false), [], name + ": no repeat of the held Space types");
+    stopped(page, name);
+  }
+  {
+    const name = "mac, Space held through the question, its repeats back before the microphone opens";
+    const page = await asked("mac", "space");
+    assert.deepEqual(await holdSpace(page, 300, false), [], name + ": no repeat types while the answer is waited for");
+    page.allow();
+    await settle();
+    assert.deepEqual(await holdSpace(page, 1000, false), [], name + ": nor any repeat after it");
+    stopped(page, name);
   }
 });
 

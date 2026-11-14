@@ -23,12 +23,18 @@ function between(start: string, end: string) {
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
 const PICK = between("// The keyboard pick belongs only to this drawer", "// Keep only the start, first intended move");
 const SECTIONS = ["drawerPane", "drawerRows"].map(name => HTML.match(new RegExp(`function ${name}\\(\\)\\{[\\s\\S]*?\\n\\}`))![0]).join("\n");
+// the list opening on the card on screen's ticket (paintMenu calls it once
+// there is a board reading); an old source copy revealed it in showMenu instead
+const CENTRE = ["listFade", "centreShownTicket"].map(name => HTML.match(new RegExp(`\\nfunction ${name}\\([\\s\\S]*?\\n\\}`))?.[0] || "").join("\n");
 
 const TOP = 100, HEIGHT = 300, HEAD = 10, FOOT = 17, ROW = 52, GAP = 6;
 
 // keyed: the browser plays the list's run as the keyframes the script asks for;
 // otherwise as the stylesheet's transitions, as one without keyframes would
-function fixture({ reduced = false, selected = "r14", count = 20, keyed = false }: { reduced?: boolean; selected?: string; count?: number; keyed?: boolean } = {}) {
+// state: the page has a board reading, so the list opening centres the open
+// ticket. without one, an opening leaves the list at its top and the pick has
+// a ticket to go to once the list lands
+function fixture({ reduced = false, selected = "r14", count = 20, keyed = false, state = false }: { reduced?: boolean; selected?: string; count?: number; keyed?: boolean; state?: boolean } = {}) {
   const mutations: PhoneDrawerPickStillMutation[] = [], observers: ((batch: PhoneDrawerPickStillMutation[]) => void)[] = [], microtasks: (() => void)[] = [], changes: PhoneDrawerPickStillChange[] = [], docListeners: Record<string, ((e: object) => void)[]> = {}, runs: PhoneDrawerPickStillRun[] = [];
   let body: PhoneDrawerPickStillElement | null = null, tickets: PhoneDrawerPickStillElement | null = null;
   const sliding = () => tickets!.animations.length > 0 || body!.classList.contains("menudrag");
@@ -136,8 +142,8 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     timeline: { currentTime: 1000 },
   } satisfies PhonePageVmSandbox);
   const context = vm.createContext({
-    document, window: {}, innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: null, phoneDeveloperMode: false,
-    selectedId: selected, curView: () => "todo",
+    document, window: {}, innerWidth: 390, macHost: null, homeOpen: false, lastTicketTap: null, lastState: state ? { boxes: [] } : null, phoneDeveloperMode: false,
+    selectedId: selected, shownId: selected, curView: () => "todo",
     performance: { now: () => 0 },
     CSS: { supports: () => true },
     matchMedia: () => ({ matches: reduced }),
@@ -149,7 +155,7 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {}, tickBands() {},
   } satisfies PhonePageVmSandbox);
-  vm.runInContext(MENUS + "\n" + SECTIONS + "\n" + PICK, context);
+  vm.runInContext(MENUS + "\n" + SECTIONS + "\n" + CENTRE + "\n" + PICK, context);
   // what a microtask checkpoint delivers after each event: the queued
   // microtasks, then the list's mutation records, until nothing is left
   function settle() {
@@ -206,7 +212,7 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false 
 // stylesheet's transitions where keyframes cannot be played
 for (const keyed of [true, false]) {
   const path = keyed ? "keyframes: " : "transitions: ";
-  const make = (options: { reduced?: boolean } = {}) => fixture({ keyed, ...options });
+  const make = (options: { reduced?: boolean; state?: boolean } = {}) => fixture({ keyed, ...options });
 
   // an open list at rest whose open ticket is scrolled out of view, so the pick is on r0
   async function openWithPick(options?: { reduced?: boolean }) {
@@ -264,7 +270,7 @@ for (const keyed of [true, false]) {
   });
 
   test(path + "a tap that opens the list scrolls the open ticket into view and picks nothing, as before", async () => {
-    const f = make();
+    const f = make({ state: true });
     f.key();
     f.tap();
     assert.deepEqual(f.movedWhileSliding(), []);
@@ -272,6 +278,21 @@ for (const keyed of [true, false]) {
     assert.deepEqual(f.picks(), [], "the open ticket is in view, so there is no pick");
     const shown = f.rows[14].getBoundingClientRect();
     assert.ok(shown.top >= TOP && shown.bottom <= TOP + HEIGHT, "the open ticket was scrolled into view");
+  });
+
+  test(path + "a pull that opens the list brings the open ticket to its middle before it slides, and picks nothing", async () => {
+    const f = make({ state: true });
+    f.key();
+    f.drag(8, .4, 500);
+    assert.equal(f.run("drawerOpen()"), true, "the list opened");
+    const placed = f.pane.scrollTop;
+    assert.ok(placed > 0, "the list was scrolled as it came on show");
+    assert.deepEqual(f.movedWhileSliding(), []);
+    await f.land();
+    assert.equal(f.pane.scrollTop, placed, "the list did not move again once it was out");
+    assert.deepEqual(f.picks(), [], "the open ticket is in view, so there is no pick");
+    const shown = f.rows[14].getBoundingClientRect();
+    assert.ok(Math.abs((shown.top + shown.bottom) / 2 - (TOP + HEIGHT / 2)) <= 1, "the open ticket stands in the list's middle");
   });
 
   test(path + "at rest the pick still follows the scroll from ticket to ticket", async () => {

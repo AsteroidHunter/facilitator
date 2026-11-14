@@ -97,7 +97,13 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     menuOut: () => tickets.classList.contains("open") ? tickets : null,
     closeDrawer: () => { tickets.classList.remove("open"); closes++; },
     menuAvailable: () => true,
-    runMenu: (panel, v) => panel.classList.toggle("open", v > 0),
+    // the real run paints the list, which opens it on the shown card's ticket
+    // as it first comes on show (centreShownTicket, from paintMenu)
+    runMenu: (panel, v) => {
+      const opening = v > 0 && !panel.classList.contains("open");
+      panel.classList.toggle("open", v > 0);
+      if (opening && context.centreShownTicket) context.centreShownTicket();
+    },
     listLandings: [],
     traceFrameOpportunity() {},
     phoneShortcutActions: {}, tickBands() {}, phoneShortcutTyping: target => !!target.typing,
@@ -111,6 +117,11 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
   context.curView = () => view;
   for (const name of ["setBrowsing", "select", "browse", "chooseShown", "showMenu"])
     run(html.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))![0]);
+  // an old source copy has no centring; its showMenu revealed the ticket itself
+  for (const name of ["listFade", "centreShownTicket"]) {
+    const found = html.match(new RegExp(`\\nfunction ${name}\\([^]*?\\n\\}`));
+    if (found) run(found[0]);
+  }
   run(between("function drawerPane(){", "// Tab walks the menu"));
   run(between("let drawerKeyboardUsed =", "// Keep only the start, first intended move", true));
   run(between('addEventListener("keydown", e => {\n  if (homeOpen || !menuOut())', "// a tap anywhere on the card on screen"));
@@ -234,6 +245,8 @@ test("closing, sections and Home preserve the scroll position without adding end
     for (const pane of Object.values(f.panes)) assert.deepEqual(f.ends(pane), ["", ""]);
     assert.equal(f.pane.scrollTop, scroll); assert.deepEqual(f.positions(), positions);
   }
+  // the list opens from shut, as a tap, a key or a pull opens it
+  f.tickets.classList.remove("open"); f.flush();
   f.open(); assert.deepEqual(f.picks(), []); assert.deepEqual(f.ends(), ["", ""]);
   const rect = f.pane.rows[14].getBoundingClientRect();
   assert.ok(rect.top < 400 && rect.bottom > 100, "opening still reveals the selected ticket");

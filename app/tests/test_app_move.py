@@ -402,7 +402,7 @@ class MoveTest(unittest.TestCase):
 
 
 MOVED = "Your cards and settings are now in the Facilitator app!"
-# the owner's words (W6), exactly
+# the specified words (W6), exactly
 W6 = "{} is a Facilitator Uno board, so it was not moved."
 
 

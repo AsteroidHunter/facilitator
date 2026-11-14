@@ -663,7 +663,7 @@ interface DictationSessionOptions {
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
 // latched: listening on after a hold the browser's question about the microphone ended,
-// until the person stops it
+// until the person stops it, or waiting on that question's answer
 interface DictationSession {
   state(): SessionState;
   latched(): boolean;

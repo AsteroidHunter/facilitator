@@ -229,7 +229,7 @@ test('the room is the settings window on the desktop and the whole screen inside
 });
 
 test('fitting: at its own shape, centred, as large as the room holds, never past twice its size', () => {
-  const screens: [string, number, number, boolean][] = [['the owner\'s Mac window', 1512, 982, false], ['a small Mac window', 900, 600, false],
+  const screens: [string, number, number, boolean][] = [['a typical Mac window', 1512, 982, false], ['a small Mac window', 900, 600, false],
     ['an iPhone 13 mini', 375, 812, true], ['an iPhone 17', 402, 874, true]];
   const pictures: [string, number, number][] = [['wide', 2400, 600], ['tall', 600, 2000], ['small', 96, 64], ['photo', 1600, 1200]];
   for (const [where, W, H, phone] of screens) for (const [kind, w, h] of pictures) {

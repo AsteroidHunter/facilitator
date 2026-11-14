@@ -2681,7 +2681,7 @@ function tikTravelAt(travel: TicketTravel, t: number){
 // while a press redraws the board (tens of milliseconds on a full one) the screen
 // keeps moving, but a read of the sheet's place inside the press gives where it
 // stood when the press began: a new slide from that read pulled the list back by
-// however far it had gone meanwhile, then set off again from a standstill
+// however far it had gone meanwhile, then set off again from a standstill.
 // the travel is worked out from its own record instead, on
 // the clock the slides run on, and drawn on as one slide from now. a press the
 // same way adds its sections on top of the motion in flight, so the list only
@@ -7043,7 +7043,7 @@ function sentMergeLand(el: Partial<CardParts>){
 
 // ---- a column falling together -----------------------------------------------------------
 // three or more bubbles side by side standing in one place do not join two at
-// a time (the owner's word): once the word under each has gone they all let go
+// a time (by design): once the word under each has gone they all let go
 // at the same moment and fall the way stacked blocks dropped together fall.
 // each falls from rest on the same steady pull (COLUMN_PULL), so while they all
 // fall they keep the room between them; the bubble at the foot stands where it
@@ -7563,7 +7563,7 @@ function sentGooPath(U: EdgeBox, L: EdgeBox, r: number, k: number, bow: number, 
 // again on every frame of the run; but then the fade stood under the seat for
 // the whole of an opening and went up in one frame once the bubble stood open,
 // the white over it growing upward all at once, and came down in one frame as
-// a cut back set off (the owner's recording).
+// a cut back set off (seen on a recording).
 // following the bubble, the fade rides its top edge the whole way
 // and nothing changes once it has stopped. band is what the page measured;
 // what comes back is what it should write. while one bubble falls into the
@@ -7589,7 +7589,7 @@ function sentBand(el: Partial<CardParts>, band: number){
 // a bubble the reader cuts back is the one exception. held, its room stood
 // under a reader at the end of the answer for good: a tall blank gap between
 // the answer's last line and the bubble, until the reader scrolled up off it
-// (the owner's recording, 14 November). so while a sent bubble is cut back
+// (seen on a recording). so while a sent bubble is cut back
 // (answCut, openAnswered) nothing is held: the band follows the bubble's top
 // edge on every frame, the browser pulls the scroll back to the shortened end
 // as it goes, and the answer comes down with the bubble, its last line resting
