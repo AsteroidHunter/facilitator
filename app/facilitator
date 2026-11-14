@@ -4209,10 +4209,10 @@ def data_option(words, usage, command):
             else False if "--delete-data" in words else None)
 
 
-def refuse_while_up(port, app, command, board_up_step):
+def refuse_while_up(port, app, command, board_up_step, board_up_headline=None):
     """Stop the command while the Facilitator app is open or something
     answers on the board's port; board_up_step is the next step said for a
-    board that answers."""
+    board that answers, and board_up_headline replaces its first line."""
     if app["running"]:
         if board_running(port):
             sys.exit(problem(f"The board is up on port {port}, run by the Facilitator app.",
@@ -4224,7 +4224,7 @@ def refuse_while_up(port, app, command, board_up_step):
         sys.exit(problem(f"Something is up on port {port} and turned away this folder's key ({AGENT_KEY}).",
                          f"Stop that server first, then run {command} again."))
     if board_shape(up) is not None:
-        sys.exit(problem(f"The board is up on port {port}.", board_up_step))
+        sys.exit(problem(board_up_headline or f"The board is up on port {port}.", board_up_step))
 
 
 def ask_about_data(answer, again="Run uninstall in a terminal to delete it."):
@@ -4447,8 +4447,8 @@ def take_bridge_off(port):
         reason = f"{type(error).__name__} while talking to tailscale"
     else:
         return
-    sys.exit(problem(f"The phone link could not be taken off ({reason}).",
-                     "Nothing was removed. Fix that, then run cleanup again."))
+    sys.exit(problem("The phone link could not be taken off. Open Tailscale, then run cleanup again. Nothing was removed.",
+                     reason))
 
 
 def cmd_cleanup(args):
@@ -4482,11 +4482,13 @@ def cmd_cleanup(args):
         sys.exit(problem(f"The Facilitator app is still at {left}.",
                          "Drag it to the Trash first, then run cleanup again."))
     refuse_while_up(port, {**app, "running": app["running"] or app_open_anywhere()}, "cleanup",
-                    "Quit Facilitator first, then run cleanup again.")
+                    "Quit Facilitator or stop that board, then run cleanup again.",
+                    f"The board is running on port {port}.")
     # a link is not followed: what is in it is not this folder's to change
     if DATA.is_symlink():
         sys.exit(problem(f"The board's data folder {DATA} is a link, which cleanup does not follow.",
-                         "Nothing was removed."))
+                         "Nothing was removed.",
+                         "Remove that link yourself, then run cleanup again. The folder it points to is not touched."))
     take_bridge_off(port)
 
     # its files are about to go
@@ -4517,7 +4519,7 @@ def cmd_cleanup(args):
         DESKTOP_APP.unlink()
         ok("Removed the Facilitator app's record.")
     if remove_path(VENV):
-        ok("Removed .venv.")
+        ok("Removed the board's Python.")
     remove_program_copy()
 
     print()

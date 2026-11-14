@@ -394,7 +394,7 @@ class CleanupTest(unittest.TestCase):
         before = tree(f.dir)
         done = f.run(self, "--keep-data")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn(f"⚠ The board is up on port {f.port}.\n  Quit Facilitator first, then run cleanup again.", done.stderr)
+        self.assertIn(f"⚠ The board is running on port {f.port}.\n  Quit Facilitator or stop that board, then run cleanup again.", done.stderr)
         self.assertUnchanged(before, done)
         self.assertFalse(f.log.exists(), "the operator was stopped")
 
@@ -432,7 +432,7 @@ class CleanupTest(unittest.TestCase):
         self.assertLess(out.index("Login Items"), out.index("Cleanup finished."))
         # nothing of the app's own is called an install's
         self.assertNotIn("not recorded as installer-owned", out)
-        self.assertEqual(out.count("Removed .venv."), 1)
+        self.assertEqual(out.count("Removed the board's Python."), 1)
 
     def test_what_an_install_record_names_goes_as_uninstall_takes_it(self):
         f = self.f
@@ -445,7 +445,7 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("Removed seed.json.", done.stdout)
         self.assertIn("Kept run.config.json: it has changed since install.", done.stdout)
-        self.assertEqual(done.stdout.count("Removed .venv."), 1)
+        self.assertEqual(done.stdout.count("Removed the board's Python."), 1)
         self.assertFalse(seed.exists())
         self.assertTrue((f.data / "run.config.json").exists())
         self.assertFalse((f.data / ".facilitator-install.json").exists())
@@ -596,8 +596,8 @@ class CleanupTest(unittest.TestCase):
         before = tree(f.dir)
         done = f.run(self, "--delete-data", answers="y\n", env={"FAKE_BRIDGE": "fails"})
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("⚠ The phone link could not be taken off (tailscale: the daemon is not running).\n"
-                      "  Nothing was removed. Fix that, then run cleanup again.", done.stderr)
+        self.assertIn("⚠ The phone link could not be taken off. Open Tailscale, then run cleanup again. Nothing was removed.\n"
+                      "  tailscale: the daemon is not running", done.stderr)
         self.assertUnchanged(before, done)
         self.assertFalse(f.log.exists(), "the operator was stopped")
 
@@ -609,7 +609,8 @@ class CleanupTest(unittest.TestCase):
         before = tree(f.dir)
         done = f.run(self, "--delete-data", answers="y\n")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn(f"⚠ The board's data folder {f.data} is a link, which cleanup does not follow.\n  Nothing was removed.",
+        self.assertIn(f"⚠ The board's data folder {f.data} is a link, which cleanup does not follow.\n  Nothing was removed.\n"
+                      "  Remove that link yourself, then run cleanup again. The folder it points to is not touched.",
                       done.stderr)
         self.assertUnchanged(before, done)
 
