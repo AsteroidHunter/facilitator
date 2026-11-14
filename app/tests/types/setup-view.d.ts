@@ -45,6 +45,8 @@ interface SetupViewFakeEvent {
   metaKey?: boolean;
   isComposing?: boolean;
   keyCode?: number;
+  // a storage event's: the value the key now holds
+  newValue?: string | null;
   target?: unknown;
   stopped: boolean;
   prevented: boolean;

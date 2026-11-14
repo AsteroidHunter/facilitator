@@ -10,8 +10,9 @@
 // Escape does nothing, no key reaches the board under it, a press keeps the focus
 // on the cover, and a Command key keeps its default for the app. A failed run says
 // why in plain words, with Close beside Try again: Close and Escape put that run
-// away, the board usable under it, and a new run covers the board again.
-// SETUP_MAY_CLOSE is the one switch for that Close; off, the failure has none.
+// away, the board usable under it, on every page of the board in that browser, and a
+// new run covers the board again. SETUP_MAY_CLOSE is the one switch for that Close;
+// off, the failure has none.
 // Run in a vm with a few fake elements and a hand-turned clock; nothing here asks
 // a real board.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -71,8 +72,9 @@ function fakeDocument() {
 }
 
 // card-logic.js with that document and a clock turned by hand; source, when given,
-// in place of the file's own (the switch turned)
-function harness(source = LOGIC): SetupViewHarness {
+// in place of the file's own (the switch turned), and globals beside them (a
+// browser's localStorage, shared by the pages of one board)
+function harness(source = LOGIC, globals: Record<string, unknown> = {}): SetupViewHarness {
   const document = fakeDocument();
   const timers: SetupViewTimer[] = [];
   const windowListeners: Record<string, (event: SetupViewFakeEvent) => void> = {};
@@ -84,6 +86,7 @@ function harness(source = LOGIC): SetupViewHarness {
     setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, at: now + ms }); return timers.length; },
     clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].done = true; },
     setInterval: () => ++spinners, clearInterval() {},
+    ...globals,
   });
   vm.runInContext(source, context, { filename: "card-logic.js" });
   const host = document.createElement("body");
@@ -468,6 +471,31 @@ test("Close puts a failed run away, the board usable under it, and a new run cov
   // a run of an operator that replaced this one is a new run too
   h.view.see(failed({ by: "cccccccc", run: 5 }), false);
   assert.equal(h.view.mode(), "told", "a new operator's failed run stayed put away");
+});
+
+test("a failure closed on one page stays closed on the board's other pages in that browser", () => {
+  const kept = new Map<string, string>();
+  const localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); } };
+  // the Mac board and its narrow view, the phone page in the same window
+  const mac = harness(LOGIC, { localStorage }), narrow = harness(LOGIC, { localStorage });
+  mac.view.see(failed(), false);
+  narrow.view.see(failed(), false);
+  mac.close.click();
+  assert.equal(kept.get("setupclosed"), "/4");
+  assert.equal(narrow.view.mode(), "told");
+  narrow.windowListeners.storage(fakeEvent({ key: "setupclosed", newValue: "/4" }));
+  assert.equal(narrow.view.mode(), "shut", "the narrow view kept up the failure closed on the Mac board");
+  narrow.view.see(failed(), false);
+  assert.equal(narrow.view.mode(), "shut");
+  // a page opened again, and the next run's failure, which covers the board again
+  const reopened = harness(LOGIC, { localStorage });
+  reopened.view.see(failed(), false);
+  assert.equal(reopened.view.mode(), "shut", "a page opened again showed the closed failure");
+  reopened.view.see(failed({ run: 5 }), false);
+  assert.equal(reopened.view.mode(), "told");
+  reopened.windowListeners.storage(fakeEvent({ key: "setupclosed", newValue: "/4" }));
+  reopened.windowListeners.storage(fakeEvent({ key: "textsize", newValue: "/5" }));
+  assert.equal(reopened.view.mode(), "told", "another run's close, or another key, took this failure down");
 });
 
 test("the one switch: off, the failure has no Close and Escape keeps it", () => {

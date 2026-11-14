@@ -12356,10 +12356,14 @@ function updateView(host, opts){
 // (an operator that went away). SETUP_MAY_CLOSE is the one switch for whether the
 // person may close a failure and use the board, whose agents wait until the download
 // works: on, as it is, the box has Close beside Try again, Escape closes it too, and
-// that run never covers the board again here, while a new run, asked for on any page
-// or started by the operator, covers it as before. the line is read out as it
-// changes; with reduced motion nothing glides
+// that run never covers the board again in this browser, on this page, on the Mac's
+// narrow view or on a page opened again (SETUP_CLOSED_KEY), while a new run, asked
+// for on any page or started by the operator, covers it as before. the line is read
+// out as it changes; with reduced motion nothing glides
 const SETUP_MAY_CLOSE = true;
+// the failed run the person closed last (setupRun), kept in this browser's
+// localStorage for every page of the board, which hear it at once
+const SETUP_CLOSED_KEY = "setupclosed";
 // a product's name is never split over two lines: its words are held by a no-break space
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
@@ -12468,6 +12472,11 @@ function setupView(host, opts){
   let mode = "shut", run = "", best = 0, trying = "", timer = 0, waited = 0, last = null;
   let back = null, guarding = false;
   const putAway = new Set();   // the failed runs the person closed (SETUP_MAY_CLOSE)
+  // whether the person closed this failed run, here or on another page of the board
+  function closed(r){
+    if (putAway.has(r)) return true;
+    try { return localStorage.getItem(SETUP_CLOSED_KEY) === r; } catch (_) { return false; }
+  }
   // everything beside the cover in host is inert while it shows, so no screen reader
   // or key can press the board under it, and given back exactly as it was after:
   // what was inert already is left alone, and what came in while the cover showed
@@ -12574,7 +12583,7 @@ function setupView(host, opts){
     }
     if (setupRun(setup) !== run){ run = setupRun(setup); best = 0; }
     if (setup.state === "failed"){
-      if (putAway.has(run)){
+      if (closed(run)){
         if (mode !== "shut") shut();
         return;
       }
@@ -12615,9 +12624,16 @@ function setupView(host, opts){
   function closeIt(){
     if (!SETUP_MAY_CLOSE || mode !== "told") return;
     putAway.add(run);
+    try { localStorage.setItem(SETUP_CLOSED_KEY, run); } catch (_) {}
     shut();
   }
   close.addEventListener("click", closeIt);
+  // the same run closed on another page of the board: this one's failure goes too
+  addEventListener("storage", e => {
+    if (e.key !== SETUP_CLOSED_KEY || mode !== "told" || e.newValue !== run) return;
+    putAway.add(run);
+    shut();
+  });
   // nothing reaches the board under it: a press, a touch or a wheel goes no
   // further than the veil, and a press off the cover's buttons leaves the focus
   // where it belongs. a key is the cover's own: Tab stays on its buttons, and
