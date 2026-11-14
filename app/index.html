@@ -1312,6 +1312,19 @@
      nowhere left to deepen to. what answers the finger is the seat */
   body.focus .box.sel .clipbtn:active{transform:translateY(1px)}
   body.focus .box.sel .clipbtn:active::before{opacity:1}
+  /* the record button: while the card's reply box listens (dictation.js) its
+     paperclip wears .rec, and the paperclip fades out as a red dot fades in at
+     its place, in either layout, a plain cross-fade with nothing moved or
+     resized; the other way when the listening ends. with reduced motion the
+     two swap at once */
+  body.focus .box.sel .clipbtn svg{transition:opacity .18s var(--gentle)}
+  body.focus .box.sel .clipbtn::after{
+    content:""; position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px;
+    border-radius:50%; background:#ff3b30; opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
+  }
+  body.focus .box.sel .clipbtn.rec svg{opacity:0}
+  body.focus .box.sel .clipbtn.rec::after{opacity:1}
+  @media (prefers-reduced-motion: reduce){ body.focus .box.sel .clipbtn svg, body.focus .box.sel .clipbtn::after{transition:none} }
   /* the picker itself, out of the layout the way the chat bar keeps its own: it
      is display:none, so it is not a flex item and takes no room in the bar */
   body.focus .box.sel .clipfile{display:none}
@@ -4587,7 +4600,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.98</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.99</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -15163,13 +15176,15 @@ function updateWatch(state){
 // holding the space bar in a card's reply box, or holding the card's
 // paperclip, talks into the box (dictation.js), on the large card in either
 // layout and on the small card of magic box 2, which has a reply box and no
-// paperclip. it is armed by the board's reading alone (speechWatch): while the
-// reading says no speech to text key is kept, none of its listeners is on the
-// page, and the space bar and the paperclip do exactly what they did before. a
-// line it has for the person stands for a few seconds in the large card's own
-// note line, where a tap the board refused is said (flagNote, in
-// card-logic.js); the small card has no note line, so its line goes in the
-// bar's note (projNote)
+// paperclip. while the large card's box listens its paperclip is the record
+// button, and a click on it stops the listening; the small card has no
+// paperclip, so it has no record button. it is armed by the board's reading
+// alone (speechWatch): while the reading says no speech to text key is kept,
+// none of its listeners is on the page, and the space bar and the paperclip do
+// exactly what they did before. a line it has for the person stands for a few
+// seconds in the large card's own note line, where a tap the board refused is
+// said (flagNote, in card-logic.js); the small card has no note line, so its
+// line goes in the bar's note (projNote)
 const SPEECH_NOTE_MS = 6000;
 // the small card's reply box a hold listens into, or null for the large card's
 const miniTarget = (to) => {
@@ -15189,6 +15204,7 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
       if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
     return null;
   },
+  recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   // the card on show where the reply box is: the small card walks its own
   shown: to => (miniTarget(to) ? miniId : shownId),
   // a line that goes with "Report to developer" (the provider could not transcribe, or the
