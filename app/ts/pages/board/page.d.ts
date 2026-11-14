@@ -355,10 +355,12 @@ interface EnterIntent {
   timer: number | null;
 }
 // what a send is asked to do after it lands (doSend): move on to the next card, and the
-// second press it waits for
+// second press it waits for; and, from a send that waited for the last spoken words, the
+// box and files the press took with the words that came
 interface DeskSendOpts {
   advance?: boolean;
   enterIntent?: EnterIntent | null;
+  late?: { held: WordsHeld; words: string };
 }
 // the music player as the board last heard it (spotState): playing, the item and its
 // kind, shuffle and repeat, whether the item is in the library, and its length and how

@@ -198,6 +198,17 @@ interface TrayHold {
   advance?: boolean;
   wait: Set<string>;
 }
+// what a send takes from a card's reply box at the press, when speech to text still has
+// words for it (wordsHeldTake): the words the box held and where its caret stood in
+// them, whether any of the words in it were dictated, and the message's files put
+// with whatever words come (the page's own way of putting them, taken before the tray
+// emptied)
+interface WordsHeld {
+  row: string;
+  at: number;
+  dictated: boolean;
+  build(typed: string): string;
+}
 
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)
 interface AnsweredMeta {

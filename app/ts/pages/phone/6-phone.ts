@@ -528,7 +528,7 @@ function makeBox(b: PhoneBox){
     if (!now && document.body.classList.contains("kb")) { notePhoneEnter("handler", e, "keyboard", ta); return; }
     e.preventDefault();
     if (e.repeat) { notePhoneEnter("handler", e, "repeat", ta); return; }
-    const hadDraft = !!ta.value.trim() || traySendable(els[b.id]);
+    const hadDraft = !!ta.value.trim() || traySendable(els[b.id]) || speechHeard(b.id);
     if (!hadDraft){
       if (!askPhoneEnterAdvance(b.id, "enter", !now && !e.metaKey)){
         cancelAutoNext();
@@ -537,12 +537,12 @@ function makeBox(b: PhoneBox){
       notePhoneEnter("handler", e, "empty", ta);
       return;
     }
-    const op = doSend(b.id, { advance: false });
+    // the second press counts from this one, a send that waits for the last spoken
+    // words included (phoneAgainOn)
+    const again = phoneAgainOn(b.id, "enter", now);
+    const op = doSend(b.id, { advance: false, waits: again.waits, minted: again.minted });
     notePhoneEnter("handler", e, op ? "send" : "held", ta, !!op, hadDraft);
-    if (op){
-      armPhoneEnterAgain(b.id, op);
-      if (now) askPhoneEnterAdvance(b.id);
-    }
+    if (op) again.arm(op);
   });
   // fitted again once the web faces have landed. their sheets are asked for off
   // the first paint, so they can still be on the way here, and a plain
@@ -1053,12 +1053,37 @@ function askPhoneEnterAdvance(id: string, source = "enter", opens = false){
   if (intent.delivered) schedulePhoneAdvance(intent.op, intent);
   return true;
 }
+// the second press a send arms, counted from its first press (arm). a send that waits
+// for the last spoken words (doSend's wait) has no operation until they are in, so its
+// press arms on a stand-in (waits), which the operation takes the place of once it is
+// made (minted), with the move a second press asked for meanwhile, as on the Mac. a
+// second press the window closed on is not armed again then, and one the stand-in did
+// not live to hand on (the store was full) is let go
+function phoneAgainOn(id: string, source: string, now = false){
+  const stand = { kind: "send", box: id, advance: false } as PhoneSendOp;
+  const arm = (op: PhoneSendOp) => {
+    armPhoneEnterAgain(id, op, source);
+    if (now) askPhoneEnterAdvance(id, source);
+  };
+  return {
+    arm,
+    waits: () => arm(stand),
+    minted: (op: PhoneSendOp | null) => {
+      const intent = phoneEnterAgain;
+      if (!intent || intent.op !== stand) return;
+      if (!op){ clearPhoneEnterAgain(intent); return; }
+      intent.op = op;
+      op.advance = stand.advance;
+    },
+  };
+}
 function composerArrow(id: string){
   if (phoneArrowAgainFor(id) && askPhoneEnterAdvance(id, "arrow")) return;
   const el = els[id];
-  if (!el?.ta.value.trim() && !traySendable(el)) return;
-  const op = doSend(id, { advance: false });
-  if (op) armPhoneEnterAgain(id, op, "arrow");
+  if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
+  const again = phoneAgainOn(id, "arrow");
+  const op = doSend(id, { advance: false, waits: again.waits, minted: again.minted });
+  if (op) again.arm(op);
 }
 // ---- what the phone has asked the board and not yet heard back on -----------------
 // the phone is a room and a radio away from the board. a tap has to show
@@ -1456,17 +1481,47 @@ function toastNote(text: string, report: ReportFieldsIn | null = null){
 // draws its message faded too, for as long as the server takes to answer, which
 // on the same machine is a millisecond; here that wait can be a second of
 // nothing happening under a finger
-function doSend(id: string, opts?: { advance?: boolean }){
+// whether speech to text still has words for a card's reply box that are not in it
+// (Dictation.wire's pending): the faint words heard so far, or the last words of a
+// listening that has just ended
+function speechHeard(id: string){
+  const el = els[id];
+  return !!phoneDictation && !!el && phoneDictation.pending({ box: id, ta: el.ta });
+}
+function doSend(id: string, opts?: PhoneSendOpts){
   opts = opts || {};
   const trace = tracePhone("begin", "send", { box: id });
   const el = ensureCard(id);
   if (!el){ endPhoneTrace(trace); return; }
-  const typed = ComposeFormat.outgoing(el.ta.value);
-  if (!typed && !traySendable(el)){ endPhoneTrace(trace); return; }
+  // a send that waited for the last spoken words comes back here once they are in, with
+  // the box and the files it took at the press (late): nothing is taken from the box
+  // again, since what is in it now is the next message's
+  const late = opts.late;
+  const typed = late ? "" : ComposeFormat.outgoing(el.ta.value);
+  if (!late && !typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
   // a file still on its way holds the send: the words stay in the row and go
   // with their files the moment the last one lands (trayLanded)
-  if (trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
-  const text = trayMessage(el, typed);
+  if (!late && trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
+  const to = { box: id, ta: el.ta };
+  if (!late && phoneDictation && phoneDictation.waits(to)){
+    // speech to text still has words for the box, or an earlier send of this card is
+    // waiting for its words: the box clears now, as at any send, and the message
+    // waits for the last words and goes as one, to this card whichever card is on
+    // screen then (a send behind an earlier one goes after it)
+    const files = trayMessage(el, "");
+    const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    trayTake(el);       // the files that went leave the tray with the words
+    draftClear(id);     // and the kept draft with them
+    el.tick();          // the square goes with the words, and the row falls back to one line
+    phoneDictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
+    if (opts.waits) opts.waits();   // its second press counts from this one
+    endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
+    return;
+  }
+  const said = late ? wordsHeldMessage(late.held, late.words) : null;
+  const text = said ? said.text : trayMessage(el, typed);
   if (!text){ endPhoneTrace(trace); return; }
   const reopen = boxDone(id);
   // the words the board will keep, when they are not the ones typed: the
@@ -1479,12 +1534,19 @@ function doSend(id: string, opts?: { advance?: boolean }){
   const refs = sentRefsFor(saved !== null ? saved : text, id);
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its row wears the microphone from the press
-  const dictated = ComposeFormat.dictated(el.ta);
+  const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
   const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
     ...(dictated ? { via: "dictation" as const } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
-    // this clears on its own once a reading finds room again
+    // this clears on its own once a reading finds room again. a send that waited
+    // for words took them out of the row at the press, so they go back, after what
+    // is there now, never over it
+    if (late){
+      el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + text : text;
+      el.tick();
+      if (opts.minted) opts.minted(null);
+    }
     el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
     endPhoneTrace(trace, { outcome: "failed" });
     return;
@@ -1493,18 +1555,21 @@ function doSend(id: string, opts?: { advance?: boolean }){
   op.followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   op.advance = opts.advance !== false;
-  const motion = armSentMotion(el);
-  el.ta.value = "";
-  composeTurn(id, el);   // a send gives the empty box its next line
-  trayTake(el);       // the files that went leave the tray with the words
-  draftClear(id);     // and the kept draft with them
-  el.tick();          // the square goes with the words, and the row falls back to one line
+  const motion = late ? null : armSentMotion(el);
+  if (!late){
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    trayTake(el);       // the files that went leave the tray with the words
+    draftClear(id);     // and the kept draft with them
+    el.tick();          // the square goes with the words, and the row falls back to one line
+  }
   // an arrival: the message comes into a bubble of its own, cut to its preview
   drawSent(el, id, true);
   motion?.play();
   if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
   runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
+  if (late && opts.minted) opts.minted(op);
   return op;
 }
 // why the operations were last woken: the network coming back or the app coming to the
@@ -6582,9 +6647,10 @@ setInterval(() => {
 // project is not on screen however it came to be selected: one that lands after the
 // reader has moved to another project (a request kept and sent again later) is gone as
 // it lands. the phone also counts what the others cannot see: a send not yet confirmed,
-// and the words a card taken down left on the shelf. the app put in the background (another
-// app, a locked screen) leaves nothing: the reader may be copying something and coming
-// back, so the card is judged when they next move off it
+// a send waiting for the last spoken words (Dictation.wire's held), which the Mac's page
+// counts too, and the words a card taken down left on the shelf. the app put in the
+// background (another app, a locked screen) leaves nothing: the reader may be copying
+// something and coming back, so the card is judged when they next move off it
 handMadeView = {
   shown: () => {
     const on: string[] = [];
@@ -6594,6 +6660,7 @@ handMadeView = {
     if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
     return on;
   },
-  more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
+  more: id => localSends(id).length > 0 || !!(phoneDictation && phoneDictation.held(id)) ||
+    !!(shelf[id] && shelf[id].value.trim()),
 };
 addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
