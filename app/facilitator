@@ -3842,8 +3842,9 @@ def cmd_install(args):
         print(INSTALL_HELP)
         return
     # --from-app is internal (not in the help): the Facilitator app's setup runs
-    # the installer with the Python the app carries, so no uv, no Python check
-    # and no environment are made here
+    # the installer on data/.venv, which the app made from the copy of its
+    # Python beside the board folder, so no uv, no Python check and no
+    # environment are made here
     extra = [w for w in words if w not in ("--dev", "--from-app")]
     if extra:
         sys.exit("install takes only --dev; got " + " ".join(extra) + "\n" + INSTALL_HELP)
@@ -4346,7 +4347,9 @@ def cmd_uninstall(args):
 # (Facilitator Uno's) is never touched; and it refuses while a downloaded app is still
 # outside the Trash, since then nothing was dragged.
 TRASHES = (".Trash", ".Trashes")
-PYTHON_COPY = "python"      # beside the board folder: the copy of the app's Python
+# beside the board folder: the copy of the app's Python, the one data/.venv is made
+# from; keep in step with pythonCopyOf in desktop/electron/ts/pure/board-folder.ts
+PYTHON_COPY = "python"
 PYTHON_STAGING = (".python-new", ".python-old")   # a copy of it the app left half way
 CLEANUP_HELP = """usage: facilitator cleanup [--keep-data | --delete-data]
 

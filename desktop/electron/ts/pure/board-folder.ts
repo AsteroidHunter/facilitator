@@ -1,9 +1,11 @@
 // the rules for a release build's board folder, with no electron and no disk: whether
 // the program in the folder is the program in the bundle (their program.json files),
 // which top-level entries the program is made of, and whether the folder's virtual
-// environment is made from the bundle's Python (its pyvenv.cfg). the folder itself is
-// laid out by board-folder.js. the same rules for the copy of the bundle's Python kept
-// beside the board folder (its python.json)
+// environment is made from a given Python (its pyvenv.cfg). the folder itself is laid
+// out by board-folder.js. the same rules for the copy of the bundle's Python kept beside
+// the board folder (its python.json), and where that copy is (pythonCopyOf): the one
+// Python data/.venv is made from, by the app at each start (board-folder.js) and by the
+// setup when it is missing (setup-view.js)
 const path: typeof import("node:path") = require("node:path");
 
 const SHA256 = /^[0-9a-f]{64}$/;
