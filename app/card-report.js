@@ -446,6 +446,7 @@
       timingRows.length = scrollWindows.length = 0;
       timingLost = 0; activeScroll = null;
       configureLongTasks();
+      timerWatch();
       for (const lane of [important, work, life, pollBuckets, observerBuckets, stream, keys]) lane.length = 0;
       press = null;
       lost = sparseLost = suppressed = 0;
@@ -1089,7 +1090,7 @@
     // whether script callbacks and frame opportunities stopped around an input.
     // Outside a keyboard hold, frames are watched only for FRAME_WATCH after a
     // touch, a key or a new board reading, so an idle page asks for none. The 100 ms timer
-    // below still catches every stall.
+    // below still catches every stall while the page is shown.
     const onFrame = safe((time, epoch) => {
       if (!enabled || epoch !== modeEpoch) return;
       if (!document.hidden && activeScroll) {
@@ -1123,9 +1124,13 @@
     });
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"])
       document.addEventListener(type, watchFrames, { capture: true, passive: true });
-    let due = performance.now() + 100;
+    // The 100 ms timer runs only while the recorder is on (the phone's developer
+    // mode) and the page is shown: it notes nothing otherwise, so a phone outside
+    // developer mode, or put away, is not woken ten times a second for it. Switched
+    // on or shown again, it starts afresh, so its first tick measures from then.
+    let due = performance.now() + 100, timerTask = 0;
     let hiddenBefore = false;   // the last tick found the page hidden
-    setInterval(safe(() => {
+    const timerTick = safe(() => {
       const now = performance.now(), late = now - due;
       // as the freeze watchdog's: the first tick after a hidden page comes back can
       // run before its show event, and the gap it measures began while it was away
@@ -1136,7 +1141,20 @@
         note("timer", { late });
         if (late >= 1000) automatic("freeze");
       }
-    }), 100);
+    });
+    function timerWatch() {
+      if (!enabled || document.hidden) {
+        if (timerTask) clearInterval(timerTask);
+        timerTask = 0;
+        return;
+      }
+      if (timerTask) return;
+      due = performance.now() + 100; hiddenBefore = false;
+      timerTask = setInterval(timerTick, 100);
+    }
+    document.addEventListener("visibilitychange", safe(timerWatch));
+    addEventListener("pageshow", safe(timerWatch));
+    timerWatch();
     configureLongTasks();
     return {
       setEnabled: safe(setEnabled),

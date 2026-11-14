@@ -190,6 +190,39 @@ test("v3 timer ignores a page throttled for a few seconds and then suspended, ho
   assert.ok(latest(f).events.some(e => e.event === "timer" && e.late >= 1000));
 });
 
+test("the 100 ms timer runs only in developer mode and only while the page is shown", async () => {
+  const fast = (f: ReturnType<typeof fixture>) => f.intervals().filter(ms => ms === 100).length;
+  // developer mode off: no 100 ms timer at all, and the freeze watchdog's 1 s one as before
+  const off = fixture("phone", { setup(context) { context.startReporter("phone", { phoneHistory: false }); } });
+  assert.equal(fast(off), 0, "a phone outside developer mode is woken ten times a second");
+  assert.equal(off.intervals().filter(ms => ms === 1000).length, 1);
+  off.hidden(true); off.hidden(false); off.fire("pageshow");
+  assert.equal(fast(off), 0, "showing the page started the timer outside developer mode");
+  // switched on it runs, and switched off it stops
+  off.history.setEnabled(true);
+  assert.equal(fast(off), 1);
+  off.history.setEnabled(false);
+  assert.equal(fast(off), 0);
+
+  // developer mode on: one timer while shown, none while hidden, one again once shown
+  const f = fixture(); f.history.capability(3);
+  assert.equal(fast(f), 1);
+  f.hidden(true);
+  assert.equal(fast(f), 0, "a hidden page is still woken ten times a second");
+  f.history.setEnabled(false); f.history.setEnabled(true);
+  assert.equal(fast(f), 0, "switching on while hidden started the timer");
+  f.now(30000); f.hidden(false);
+  assert.equal(fast(f), 1);
+  f.fire("pageshow");
+  assert.equal(fast(f), 1, "a show on a shown page started a second timer");
+  // what it records for developer mode is kept: a gap while shown, measured from the show
+  f.now(30100); f.tick(100);
+  f.now(31500); f.tick(100);
+  f.now(52000); await f.run();
+  assert.equal(latest(f).reason, "freeze");
+  assert.ok(latest(f).events.some(e => e.event === "timer" && e.late >= 1000));
+});
+
 test("frames are asked for only around touches, keys and new board readings, and the watch ends on its own", () => {
   const f = fixture(); f.history.capability(3);
   for (let t = 100; t <= 60000; t += 100) { f.now(t); f.tick(100); }
