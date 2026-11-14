@@ -80,11 +80,46 @@ background command, or a subagent. The agent then reports a tool call ending
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
 
-The client keeps the subagents running now, by name (subagents_open): the
-Claude agent's Agent or Task calls from their start to their end, and the
-threads a Codex call hands work to until an update says that thread ended,
-which the operator names to the conversation it picks up again after its
-program stopped (lanes.py).
+The client keeps the subagents running now (subagents_open), each by an exact
+id: a Claude subagent by the id of the Agent call that started it, a Codex one
+by its thread. The Claude agent names them in messages of Claude Code's own
+that it passes on as they come (RAW_SDK, the session option emitRawSDKMessages
+asking for SDK_MESSAGES, which the operator opens each session with): a
+subagent's task starts (task_started, naming its task, the call that started
+it, its run and whether it runs in the background), may move to the background
+(task_updated), and ends (task_notification, or a task_updated whose status is
+an end; whichever comes first). A subagent another subagent started is its
+starter's business and not kept. A Codex call naming the threads it hands work
+to (receiverThreadIds) starts a subagent on each thread, named by the call's
+prompt, which runs until an update names that thread (agentThreadId) as ended.
+The operator names the ones running to the conversation it picks up again after
+its program stopped (lanes.py, a crash).
+
+A client made with background_subagents declares, at initialize, that it takes
+background subagents (BACKGROUND_SUBAGENTS_META): the Claude agent then answers
+a prompt as soon as the model is done writing, while a subagent it started in
+the background goes on, where it would otherwise hold its answer until every
+such subagent ended. A subagent that runs in the background is a worker: tied
+to the tag of the turn its Agent call was started in (or to the cycle open
+then, below), told to on_worker once it runs in the background, and to
+on_worker_end with its status and run when it ends. Every update a subagent
+makes is stamped with the call that started it (_meta.claudeCode.
+parentToolUseId), which the client keeps for each tool call (a later update of
+the same call can come without it): a subagent's own words never count as the
+agent's, and a permission request (Request.worker) or a blocked step (its
+"worker") from a tool call of a worker, or of a subagent below one, names that
+worker. When background tasks end, Claude Code runs a model cycle of its own
+with no prompt open: what the agent writes and does then is a Cycle, from its
+first update until the result that ends it, which names the run of the task
+whose end started it (the result's origin, kind task-notification, runId).
+Several ends answered by one model call come with one result each, all but the
+last a placeholder (num_turns 0) that comes before the cycle: the cycle's runs
+are each of theirs too. The cycle goes to on_cycle. A prompt sent while a cycle
+is open takes it over (Cycle.taken), and what comes after goes to that turn; a
+result that ends background tasks' cycle while a turn is open names runs that
+turn took in, and goes to on_cycle as a cycle taken by that turn, with no words.
+A result whose origin names no run, a placeholder's included, attributes
+nothing to any run.
 
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
@@ -195,10 +230,22 @@ HOST_END_SECONDS = 15       # how long a close waits for the host to say the pro
                             # grace of 4 seconds after SIGTERM, then sends SIGKILL)
 
 
-# the Claude agent's tools that start a subagent (its native subagents' Agent, Task in older
-# versions), and the activities of a Codex subagent's thread that end it
-SUBAGENT_TOOLS = ("Agent", "Task")
+# the activities of a Codex subagent's thread that end it
 SUBAGENT_ENDS = ("completed", "failed", "errored", "interrupted", "cancelled", "shutdown")
+# what a client that takes background subagents declares at initialize, in clientCapabilities' _meta: the
+# Claude agent then answers a prompt when the model is done writing, while a background subagent it started
+# goes on (its air-extension.js, clientSupportsAirCapability, which reads version and capabilities here;
+# acp-agent.js, endsTurnsWithLiveSubagents)
+BACKGROUND_SUBAGENTS_META = {"jetbrains": {"air": {"version": 1, "capabilities": ["backgroundSubagents"]}}}
+# the Claude agent's notification carrying one of Claude Code's own messages (params: sessionId, message),
+# sent for the messages its session option emitRawSDKMessages names: the starts, changes and ends of
+# background tasks, and each result, which says what started the model cycle it ends (origin)
+RAW_SDK = "_claude/sdkMessage"
+SDK_MESSAGES = [{"type": "system", "subtype": "task_started"}, {"type": "system", "subtype": "task_updated"},
+                {"type": "system", "subtype": "task_notification"}, {"type": "result"}]
+TASK_ENDS = ("completed", "failed", "killed", "stopped")     # a task's status once it has ended
+TASK_ORIGIN = "task-notification"   # a result's origin kind when background tasks' ends started its cycle
+NESTING_MOST = 20                   # calls walked up from a tool call to the worker it belongs to
 
 
 class AcpError(Exception):
@@ -438,6 +485,25 @@ def is_command(update):
     return update.get("kind") == "execute" or claude.get("toolName") in COMMAND_TOOLS
 
 
+def parent_stamp(update):
+    """The call of the subagent an update is from (_meta.claudeCode.parentToolUseId), or None."""
+    meta = update.get("_meta") if isinstance(update, dict) and isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    parent = claude.get("parentToolUseId")
+    return parent if isinstance(parent, str) and parent else None
+
+
+def task_runs(message):
+    """(whether a result message ends a cycle background tasks' ends started,
+    the run it names or None): its origin's kind is TASK_ORIGIN, with no
+    subkind (a scheduled task's or another session's delivery has one)."""
+    origin = message.get("origin") if isinstance(message.get("origin"), dict) else {}
+    if origin.get("kind") != TASK_ORIGIN or origin.get("subkind"):
+        return False, None
+    run = origin.get("runId")
+    return True, run if isinstance(run, str) and run else None
+
+
 def review_blocked(update):
     """Whether a session update reports a step Codex's Auto review blocked: its
     review's tool call ending failed (denied, aborted or timed out)."""
@@ -633,12 +699,13 @@ class Turn:
     def add(self, update):
         """Takes one update of the session in; True when it brought words of
         the agent's message (text of an agent_message_chunk), and False for
-        anything else: its thinking, a tool call, a usage report, or the
-        agent's own line about the mode."""
+        anything else: its thinking, a tool call, a usage report, the agent's
+        own line about the mode, or a subagent's words (stamped with the call
+        that started it)."""
         kind = update.get("sessionUpdate")
         if kind == "usage_update":
             self.usage = update
-        if kind != "agent_message_chunk":
+        if kind != "agent_message_chunk" or parent_stamp(update) is not None:
             self._last_chunk = False
             return False
         content = update.get("content")
@@ -672,16 +739,35 @@ class Turn:
         return ""
 
 
+class Cycle(Turn):
+    """A model cycle the Claude agent ran with no prompt open (see the top of
+    this file): what it wrote, as a Turn holds it; runs, the runs of the tasks
+    whose ends it answered, which its result named; taken, the turn of a
+    prompt sent while it was open, which took it over (it then holds no words
+    of its own); and the operator's: card, the card it was found to be for,
+    and refs, the cards' last replies as it began (None until read, or when
+    they could not be), refs_ready set once that read is over."""
+
+    def __init__(self):
+        super().__init__()
+        self.runs = []
+        self.taken = None
+        self.card = None
+        self.refs = None
+        self.refs_ready = threading.Event()
+
+
 class Request:
     """A permission request the agent waits on (session/request_permission): its
     JSON-RPC id, the tool call it is about, that call's title on one line (cut
     to TITLE_SHOWN), the options it offers in the agent's order (each with its
-    optionId, name and kind), and turn, the oldest open turn when it came (None
-    when none was). done is set once it is no longer open, and ended says how:
-    "answered", "cancelled", "withdrawn" (by the agent) or "ended" (its program
-    ended)."""
+    optionId, name and kind), turn, the oldest open turn when it came (None
+    when none was), and worker, the worker whose step it is, when a worker
+    asks (see the top of this file), else None. done is set once it is no
+    longer open, and ended says how: "answered", "cancelled", "withdrawn" (by
+    the agent) or "ended" (its program ended)."""
 
-    def __init__(self, ident, params, turn):
+    def __init__(self, ident, params, turn, worker=None):
         self.id = ident
         self.session_id = params.get("sessionId")
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
@@ -690,6 +776,7 @@ class Request:
         self.options = [o for o in params.get("options") or []
                         if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
         self.turn = turn
+        self.worker = worker
         self.ended = None
         self.done = threading.Event()
 
@@ -911,8 +998,17 @@ class HostProcess:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None):
+                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None,
+                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None,
+                 on_cycle_start=None):
         self.argv = list(argv)
+        self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
+        self.on_worker = on_worker          # called with (its key, {name, tag, task, run}) as a subagent comes to
+                                            # run in the background, on the reader thread
+        self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
+                                            # ends, on the reader thread
+        self.on_cycle = on_cycle            # called with each Cycle once its result came, on the reader thread
+        self.on_cycle_start = on_cycle_start    # called with a Cycle as it opens, on the reader thread
         # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
         self.host = host
         self.host_gone = False              # the program ended because the host went, or the app's quit ended it
@@ -920,7 +1016,8 @@ class Client:
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
         self.on_permission = on_permission  # called with each Request as it comes, on a thread of its own
-        self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open
+        self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open, or
+                                            # that a worker's step was (its "worker")
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
         self.on_ended = on_ended            # called with this client once the program's output has ended
         self.on_words = on_words            # called with the turn's tag each time words of the agent's message
@@ -952,7 +1049,13 @@ class Client:
         self._seen_at = clock()             # when the last session/update came
         self._baseline = None               # the pids below the program when it was ready
         self._commands = {}                 # tool call id of a command -> [first seen, ended or None], epoch seconds
-        self._subagents = {}                # a subagent running now -> its name (subagents_open), the newest CALLS_KEPT
+        self._subagents = {}                # a subagent running now -> {name, tag, task, run, background}: a Claude
+                                            # one by its call's id, a Codex one by "thread " and its thread id
+        self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
+        self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
+        self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
+        self._cycle = None                  # the Cycle open now, or None
+        self._joined = []                   # runs placeholder results answered, for the cycle that answers them
 
     # -- the program
     def start(self):
@@ -1036,6 +1139,7 @@ class Client:
             self._stderr_done.wait(STDERR_SECONDS)
         with self._lock:
             self._ended = True
+            self._cycle, self._joined = None, []    # the model never reported it done: nothing of it is told
             waiting, self._pending = list(self._pending.values()), {}
             asked, self._asking = list(self._asking.values()), {}
         for request in asked:
@@ -1059,6 +1163,8 @@ class Client:
         with self._lock:
             if turn in self._turns:
                 self._turns.remove(turn)
+            if self._cycle is not None and self._cycle.taken is turn:
+                self._cycle = None      # the turn that took it over ended, and no result named its runs
         if waiter.error is not None:
             turn.error = waiter.error
         else:
@@ -1090,6 +1196,8 @@ class Client:
                 request.close("withdrawn")
         elif method == "session/update" and isinstance(message.get("params"), dict):
             self._on_update(message["params"])
+        elif method == RAW_SDK and isinstance(message.get("params"), dict):
+            self._raw(message["params"])
 
     def _on_update(self, params):
         update = params.get("update")
@@ -1098,15 +1206,30 @@ class Client:
                 if self._replaying:
                     return      # the history of a conversation being loaded: read, and thrown away
                 turn = self._turns[0] if self._turns else None
-            step = late = None
-            if params.get("sessionId") == self.session_id:
+            step = late = worker = cycle = None
+            mine = params.get("sessionId") == self.session_id
+            if mine:
                 if self.limits_file and update.get("sessionUpdate") == "usage_update":
                     write_limit(self.limits_file, update)
+                parent = self._parent(update)
+                late = self._late(update, turn)
                 self._seen(update)
                 self._follow(update)
                 step = self._step(update)
-                late = self._late(update, turn)
-            if turn is not None and params.get("sessionId") == self.session_id:
+                if step is not None:
+                    worker = self._worker_of(step["id"])
+                if turn is None and parent is None:
+                    cycle = self._in_cycle(update)
+            if cycle is not None:
+                cycle.add(update)
+            if step is not None and worker is not None:
+                # a worker's blocked step is its card's, whatever turn is open
+                if self.on_blocked is not None:
+                    try:
+                        self.on_blocked(dict(step, worker=worker))
+                    except Exception:
+                        pass
+            elif turn is not None and mine:
                 if turn.add(update) and self.on_words is not None:
                     try:
                         self.on_words(turn.tag)
@@ -1163,8 +1286,8 @@ class Client:
     def _seen(self, update):
         """An update of the session: the quiet's clock starts again, a tool
         call is open from its start to its end (completed or failed), a
-        command's times are kept (see the top of this file), and the subagents
-        running are kept with their names (_subagent)."""
+        command's times are kept (see the top of this file), and Codex's
+        subagents running are kept with their names (_subagent)."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
@@ -1186,27 +1309,19 @@ class Client:
                 command[1] = time.time()
 
     def _subagent(self, ident, update):
-        """Keeps the subagents running now, by what the operator already reads
-        of each tool call: the Claude agent's Agent (or Task) call is a subagent
-        from its start to its end, named by its description (its title); a
-        Codex call naming the threads it hands work to (receiverThreadIds) starts
-        a subagent on each thread, named by the call's prompt, which runs until
-        an update names that thread (agentThreadId) as ended. Callers hold
-        _lock."""
-        claude = update.get("_meta", {}).get("claudeCode") if isinstance(update.get("_meta"), dict) else None
+        """Keeps Codex's subagents running now: a call naming the threads it
+        hands work to (receiverThreadIds) starts a subagent on each thread,
+        named by the call's prompt, which runs until an update names that
+        thread (agentThreadId) as ended. The Claude agent's are kept from its
+        own messages of their tasks (_task). Callers hold _lock."""
         raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
         ended = update.get("status") in ENDED
-        if isinstance(claude, dict) and claude.get("toolName") in SUBAGENT_TOOLS:
-            if ended:
-                self._subagents.pop(ident, None)
-            else:
-                named = raw.get("description") if isinstance(raw.get("description"), str) else update.get("title")
-                if ident not in self._subagents or named:
-                    self._subagents[ident] = one_line(named or "a subagent", TITLE_SHOWN)
         for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
             if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
                 named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
-                self._subagents["thread " + thread] = one_line(named or "a subagent", TITLE_SHOWN)
+                self._subagents["thread " + thread] = {"name": one_line(named or "a subagent", TITLE_SHOWN),
+                                                       "tag": self._tags.get(ident), "task": None, "run": None,
+                                                       "background": False}
         thread = raw.get("agentThreadId")
         if isinstance(thread, str) and thread and ended and raw.get("activityKind") in SUBAGENT_ENDS:
             self._subagents.pop("thread " + thread, None)
@@ -1216,18 +1331,218 @@ class Client:
         """The names of the subagents running now, oldest first: what a program
         that stops takes with it, which the operator names to the conversation
         it picks up again (lanes.py, a crash)."""
+        return [name for name, _ in self.subagents()]
+
+    def subagents(self):
+        """[(name, tag)] of each subagent running now, oldest first, tag being
+        that of the turn (or cycle) it was started in, when known."""
         with self._lock:
-            return list(self._subagents.values())
+            return [(one["name"], one["tag"]) for one in self._subagents.values()]
+
+    def workers(self):
+        """[(key, {name, tag, task, run})] of each worker running now (a
+        subagent in the background, see the top of this file), oldest first."""
+        with self._lock:
+            return [(key, {k: one[k] for k in ("name", "tag", "task", "run")})
+                    for key, one in self._subagents.items() if one["background"]]
+
+    def cycle_open(self):
+        """Whether a cycle of the agent's own is open: it writes, or runs a
+        step, with no turn open, and its result has not come yet."""
+        with self._lock:
+            return self._cycle is not None
+
+    def _parent(self, update):
+        """The call of the subagent an update is from: the one it is stamped
+        with, else the one an earlier update of its tool call was stamped with,
+        which is kept; None for the main conversation's."""
+        ident = update.get("toolCallId")
+        stamp = parent_stamp(update)
+        with self._lock:
+            if isinstance(ident, str) and ident:
+                if stamp is not None:
+                    self._parents[ident] = stamp
+                    _trim(self._parents)
+                else:
+                    stamp = self._parents.get(ident)
+        return stamp
+
+    def _worker_of(self, ident):
+        """The key of the worker a tool call is a step of (its own, or one of a
+        subagent below it, walked up by the calls their updates were stamped
+        with), or None."""
+        with self._lock:
+            for _ in range(NESTING_MOST):
+                if not isinstance(ident, str) or not ident:
+                    return None
+                one = self._subagents.get(ident)
+                if one is not None and one["background"]:
+                    return ident
+                ident = self._parents.get(ident)
+        return None
+
+    def _in_cycle(self, update):
+        """The cycle an update of the main conversation with no turn open goes
+        to: the one open, or a new one when the agent writes, thinks or starts
+        a tool call (see the top of this file), which on_cycle_start is told
+        of; else None."""
+        opened = None
+        with self._lock:
+            if self._cycle is None and update.get("sessionUpdate") in ("agent_message_chunk", "agent_thought_chunk",
+                                                                      "tool_call"):
+                opened = self._cycle = Cycle()
+            cycle = self._cycle
+        if opened is not None and self.on_cycle_start is not None:
+            try:
+                self.on_cycle_start(opened)
+            except Exception:
+                pass
+        return cycle
+
+    def _raw(self, params):
+        """One of Claude Code's own messages, which the Claude agent passed on
+        (RAW_SDK): a background task's start, change or end (_task), or a
+        result (_result)."""
+        message = params.get("message")
+        if params.get("sessionId") != self.session_id or not isinstance(message, dict):
+            return
+        with self._lock:
+            if self._replaying:
+                return
+            self._seen_at = clock()
+        if message.get("type") == "system" and message.get("subtype") in ("task_started", "task_updated",
+                                                                          "task_notification"):
+            self._task(message)
+        elif message.get("type") == "result":
+            self._result(message)
+
+    def _task(self, message):
+        """A background task started, changed or ended. A subagent's task that
+        its own starter is not another subagent's is kept from its start, by
+        its call's id, with the tag of the turn that call was started in (or
+        the cycle open then, else the oldest open turn's); it runs in the
+        background while its start or a change says so, and ends at its first
+        end (a notification, or a change to an ending status). A run that ends
+        with no start of its own, a resumed subagent's, is one of the subagent
+        its task names, in the background, tied to the turn the call that
+        resumed it was started in when known. Workers are told (on_worker,
+        on_worker_end)."""
+        kind, task = message.get("subtype"), message.get("task_id")
+        if not isinstance(task, str) or not task:
+            return
+        run = message.get("run_id") if isinstance(message.get("run_id"), str) and message.get("run_id") else None
+        call = message.get("tool_use_id") if isinstance(message.get("tool_use_id"), str) else None
+        started = ended = status = None
+        with self._lock:
+            key = self._tasks.get(task)
+            one = self._subagents.get(key) if key is not None else None
+            if kind == "task_started":
+                if not message.get("subagent_type") or message.get("parent_task_id"):
+                    return      # not a subagent, or one a subagent started
+                key = call or "task " + task
+                if key in self._tags:
+                    tag = self._tags[key]
+                elif self._turns:
+                    tag = self._turns[0].tag
+                else:
+                    tag = self._cycle
+                one = self._subagents[key] = {
+                    "name": one_line(message.get("description") or "a subagent", TITLE_SHOWN), "tag": tag,
+                    "task": task, "run": run, "background": message.get("is_backgrounded") is True}
+                _trim(self._subagents)
+                self._tasks[task] = key
+                _trim(self._tasks)
+                if one["background"]:
+                    started = (key, one)
+            elif kind == "task_updated":
+                patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
+                if one is None:
+                    return
+                if patch.get("is_backgrounded") is True and not one["background"]:
+                    one["background"] = True
+                    started = (key, one)
+                elif patch.get("is_backgrounded") is False:
+                    one["background"] = False
+                if patch.get("status") in TASK_ENDS:
+                    ended, status = (key, one), patch["status"]
+            else:
+                if one is None:
+                    done = self._done_tasks.get(task)
+                    if done is None or run is None or run == done["run"]:
+                        return      # a task not kept, or the end of a run already told
+                    key = done["key"]
+                    tag = self._tags.get(call, done["tag"]) if call else done["tag"]
+                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True}
+                ended, status = (key, one), message.get("status")
+            if ended is not None:
+                key, one = ended
+                if run is not None:
+                    one["run"] = run
+                self._subagents.pop(key, None)
+                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"]}
+                _trim(self._done_tasks)
+        if started is not None and self.on_worker is not None:
+            try:
+                self.on_worker(started[0], {k: started[1][k] for k in ("name", "tag", "task", "run")})
+            except Exception:
+                pass
+        if ended is not None and ended[1]["background"] and self.on_worker_end is not None:
+            try:
+                self.on_worker_end(ended[0], {k: ended[1][k] for k in ("name", "tag", "task", "run")}, status)
+            except Exception:
+                pass
+
+    def _result(self, message):
+        """A result: what ends a model cycle. One that ends background tasks'
+        cycle (task_runs) names the run of the task whose end started it; a
+        placeholder (num_turns 0, no error) keeps its run for the cycle that
+        answers it. With no turn open, the cycle open now (or one that wrote
+        nothing) ends with those runs and goes to on_cycle; with a turn open,
+        that turn took those runs in, and a cycle taken by it is told as such,
+        holding no words. A result whose model call failed ends the cycle with
+        no runs, so nothing is taken as answered. A result of another origin
+        with no turn open ends the cycle open now with no runs."""
+        ends, run = task_runs(message)
+        failed = message.get("is_error") is True
+        with self._lock:
+            if ends and message.get("num_turns") == 0 and not failed:
+                if run is not None:
+                    self._joined.append(run)
+                return
+            runs = [r for r in self._joined + [run] if r is not None] if ends and not failed else []
+            self._joined = [] if ends else self._joined
+            cycle = self._cycle
+            if self._turns:
+                if not runs:
+                    return
+                self._cycle = None
+                cycle = Cycle()
+                cycle.taken = self._turns[0]
+            else:
+                if cycle is None and not ends:
+                    return
+                self._cycle = None
+                cycle = cycle if cycle is not None else Cycle()
+            cycle.runs = runs
+        if self.on_cycle is not None:
+            try:
+                self.on_cycle(cycle)
+            except Exception:
+                pass
 
     def turns_open(self):
         """How many prompts were sent and not ended."""
         with self._lock:
             return len(self._turns)
 
-    def open_calls(self):
-        """How many tool calls were seen starting and not ending."""
+    def open_calls(self, workers=True):
+        """How many tool calls were seen starting and not ending; workers=False
+        leaves out a worker's own steps (and those of subagents below it)."""
         with self._lock:
-            return len(self._open)
+            if workers:
+                return len(self._open)
+            idents = list(self._open)
+        return sum(1 for ident in idents if self._worker_of(ident) is None)
 
     def idle_seconds(self):
         """Seconds since the agent's last session/update (or since it was ready)."""
@@ -1246,10 +1561,11 @@ class Client:
         client started, or the host's, once it said its pid."""
         return bool(self.pgid) or (self.host is not None and self._proc is not None and bool(self._proc.pid))
 
-    def new_processes(self):
+    def new_processes(self, workers=True):
         """How many processes below it that were not there at mark_ready are
         its work, as the top of this file says (a
-        zombie does not count); None when that cannot be told."""
+        zombie does not count); None when that cannot be told. workers=False
+        leaves out what a worker's own commands started."""
         if self._baseline is None or not self._walked():
             return None
         now = processes_below(self._proc.pid)
@@ -1257,8 +1573,9 @@ class Client:
             return None
         with self._lock:
             ends = time.time()
-            spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
-                     for start, end in self._commands.values()]
+            commands = list(self._commands.items())
+        spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
+                 for ident, (start, end) in commands if workers or self._worker_of(ident) is None]
         return work_below(now, self._baseline, self._proc.pid, spans)
 
     def close_session(self):
@@ -1326,8 +1643,12 @@ class Client:
             self._send({"jsonrpc": "2.0", "id": message["id"],
                         "error": {"code": METHOD_NOT_FOUND, "message": "Method not found"}})
             return
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        called = call.get("toolCallId")
+        # a client the agent tells the call's subagent in the request itself is told so; another holds it
+        worker = self._worker_of(parent_stamp(call)) if parent_stamp(call) else self._worker_of(called)
         with self._lock:
-            request = Request(message["id"], params, self._turns[0] if self._turns else None)
+            request = Request(message["id"], params, self._turns[0] if self._turns else None, worker)
             if request.options:
                 self._asking[request.id] = request
         if not request.options:
@@ -1442,9 +1763,12 @@ class Client:
 
     # -- the steps
     def initialize(self):
+        capabilities = {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
+        if self.background_subagents:
+            capabilities["_meta"] = json.loads(json.dumps(BACKGROUND_SUBAGENTS_META))
         result = self.request("initialize", {
             "protocolVersion": PROTOCOL,
-            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
+            "clientCapabilities": capabilities,
             "clientInfo": {"name": CLIENT_NAME, "title": "Facilitator operator", "version": CLIENT_VERSION},
         })
         if result.get("protocolVersion") != PROTOCOL:
@@ -1577,6 +1901,8 @@ class Client:
             ident = self._next_id
             self._pending[ident] = waiter
             self._turns.append(turn)
+            if self._cycle is not None and self._cycle.taken is None:
+                self._cycle.taken = turn        # the prompt takes the cycle open now over
         try:
             self._send({"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
                         "params": {"sessionId": self.session_id,
@@ -1586,6 +1912,8 @@ class Client:
                 self._pending.pop(ident, None)
                 if turn in self._turns:
                     self._turns.remove(turn)
+                if self._cycle is not None and self._cycle.taken is turn:
+                    self._cycle.taken = None
             raise
         return turn
 

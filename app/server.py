@@ -12958,6 +12958,31 @@ def _post_reply(q: Query, text: str):
             rec = (_state.get("ack") or {}).get(ow) or {}
             if _state["busy"].get(ow) != bid or rec.get("box") != bid or rec.get("token") != claim:
                 return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        # a reply the lane's operator posts with no claim, for work its agent
+        # started that ended after the card's turn (agent_operator/cards.py,
+        # post_result), names three conditions, each checked before anything is
+        # stored. An operation id (op): a reply sent again under the same id,
+        # after its answer was lost, answers as the first did and stores
+        # nothing. The card's last reply as the operator last read it (last,
+        # "" for none): another reply since, such as one the agent posted
+        # itself, refuses it. idle=1: words of the person's, a widget message
+        # or a reminder waiting on the card, or the lane holding it, refuse it,
+        # since the reply never saw them
+        op = q.one("op")
+        if op and not _op_id_ok(op):
+            return 400, {"error": "bad operation id"}
+        fp = _fingerprint("reply", bid, text) if op else ""
+        if op:
+            found, _rec = _op_lookup(op, fp)
+            if found == "mismatch":
+                return 409, {"error": "operation id reused with a different payload"}
+            if found == "same":
+                return 200, {"ok": True, "replayed": True}
+        last_values = parse_qs(q.raw, keep_blank_values=True).get("last")
+        if last_values is not None and box.get("reply_id", "") != last_values[0]:
+            return 409, {"error": "the card has had another reply since", "answered": True}
+        if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(ow) == bid):
+            return 409, {"error": "words wait on the card for its agent", "waiting": True}
         # The compact version is data, not punctuation inside the full
         # prose. keep_blank_values distinguishes an intentionally empty
         # small card from an omitted version, which mirrors the full one.
@@ -13075,6 +13100,8 @@ def _post_reply(q: Query, text: str):
         # made now, when no working flag keeps the card green
         _move_after(box)
         _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        if op:
+            _op_commit(op, fp, "reply", bid, {"ok": True})
         _save()
         return 200, {"ok": True}
 
@@ -14276,7 +14303,7 @@ def _remote_box_lane(bid: str) -> str | None:
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
 # lanes.py and cards.py read them off /state on this Mac, and nothing more
 LANE_CARD_FIELDS = ("id", "owner", "title", "pendingTexts", "pendingBy", "pendingStates", "queuePos",
-                    "done", "docked", "parked")
+                    "done", "docked", "parked", "replyId")
 
 
 def _remote_lane_cards(lane: str) -> dict:

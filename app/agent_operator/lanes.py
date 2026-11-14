@@ -556,6 +556,12 @@ STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
 GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
 LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
+WORKER_SETTLE = 20              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
+                                # worker's end that no cycle answered is told to it in a message (_settle_ends)
+RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
+REFS_WAIT = 60                  # seconds a cycle's post waits for the read of the cards' last replies as it began
+HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
+                                # each one still running is asked to stop (_wind_down)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
@@ -594,7 +600,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
-- Post a reply yourself only before your turn ends, such as a note that work went to a worker, or for a card that is not this turn's. A card you answered yourself is not answered again.
+- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 
@@ -760,9 +766,9 @@ class Record:
 
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of
-    a turn: running, with a turn open on a card. Read off the file, so another
-    process can ask it: the next version of the operator, deciding whether it
-    may replace this one."""
+    work: running, with a turn open on a card or a worker running, which a
+    restart would end. Read off the file, so another process can ask it: the
+    next version of the operator, deciding whether it may replace this one."""
     try:
         data = json.loads((Path(folder) / RECORD_FILE).read_text())
     except (OSError, ValueError):
@@ -770,7 +776,7 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and e.get("working")]
+            and (e.get("working") or e.get("workers"))]
 
 
 # ---- one orchestrator -----------------------------------------------------------------
@@ -785,10 +791,12 @@ class _Hand:
     claim of an answer read off the board's state is owed to it), and asked (a
     request posted on its card let its claim go, so a card the lane no longer
     holds was not answered by the agent itself). mine is None for a message
-    with no claim (a worker the restart ended)."""
+    with no claim (a worker the restart ended, or work that ended after its
+    turn); result is the _Result such a message's answer is posted as (_tell_late), else None."""
 
     def __init__(self, claim, mine, text):
         self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
+        self.result = None
         self.turns = []
         self.taken = []         # blocked steps earlier turns left for the card, taken for this one's post
         self.superseded = False
@@ -831,9 +839,28 @@ class _Early:
         self.hand, self.text, self.title, self.number, self.name = hand, text, title, number, name
 
 
+class _Result:
+    """What the agent wrote, or is to write, about work for a card that ended
+    after the card's turn, to be posted on the card (Orchestrator._post_result):
+    the card (None while not known), the run of the worker's end it is for
+    (None for one written in answer to a message, _tell_late), the worker's key
+    and name, how its work ended, when that was (clock), and its state:
+    "pending" (not written, or not posted yet), "posting", "posted", "answered"
+    (the card had another reply first), "held" (words came on the card first),
+    "woken" (the agent is told of it in a message, whose _Result takes its
+    place), or "dropped" (nothing is posted for it)."""
+
+    def __init__(self, card, run=None, key=None, name=None, status=None):
+        self.card, self.run, self.key, self.name, self.status = card, run, key, name, status
+        self.at = acp.clock()
+        self.state = "pending"
+        self.ref = None         # the card's last reply as the agent began writing about it (_tell_late)
+
+
 class _HandoffTurn:
-    """The tag of a handoff turn (Orchestrator.write_handoff): it is for no
-    card, so nothing of it is posted, and the board is not told the agent
+    """The tag of a handoff turn (Orchestrator.write_handoff), or of the turn
+    that brings a due conversation's workers to a close (_wind_down): it is for
+    no card, so nothing of it is posted, and the board is not told the agent
     writes. asked: the agent asked for the person's OK in it; stopped: why the
     operator stopped it, or None; uncounted: it was stopped for the plan's
     limit, which counts no try."""
@@ -885,6 +912,12 @@ class Orchestrator:
         self._gathering = False
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
+        self._workers = {}              # key of a worker running now -> {"card", "name", "tag"} (the record's workers)
+        self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
+        self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
+        self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
+        self._lost_workers = []         # cards whose workers a restart ended, to tell the agent of
+        self._results_cv = threading.Condition(self._ask_lock)      # a result's state changed
         self._claiming = False          # a card was taken and is not handed over yet
         self._listening = False         # set up and listening for its lane's cards (_go)
         self._off_now = False           # the agent is going off: no card is taken from here
@@ -930,7 +963,7 @@ class Orchestrator:
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
-                "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
+                "workers": [], "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
                 "usage": None, "asking": None, "introduced": False, "state": "running", "reason": None}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
@@ -975,7 +1008,7 @@ class Orchestrator:
         with self._pending_lock:
             self._pending = dict(entry)
             marks = _marks(before) or {}
-            fields = {"state": "running", "reason": None, "working": [], "asking": None,
+            fields = {"state": "running", "reason": None, "working": [], "workers": [], "asking": None,
                       "fresh": {**marks, "session": entry["session"],
                                 "entry": {name: entry.get(name) for name in OWN_FIELDS}}}
             tried = marks.get("session")
@@ -1033,7 +1066,10 @@ class Orchestrator:
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
                           on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
-                          on_words=self._wrote)
+                          on_words=self._wrote,
+                          background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
+                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
+                          on_cycle_start=self._cycle_began)
 
     def _program_ended(self, client):
         """The program's output ended. One the app's agent host's going ended is
@@ -1079,6 +1115,14 @@ class Orchestrator:
         # the card the program stopped on, handed straight back with what happened (_take_up_again)
         crash = entry.get("crash") if isinstance(entry.get("crash"), dict) else None
         self._crash = crash if crash is not None and crash.get("card") in self._cut_off else None
+        # the workers the restart ended: the agent is told of each one's card (_take_up_again), but for the
+        # card a crash hands straight back, whose message names them
+        crashed = self._crash.get("card") if self._crash is not None else None
+        self._lost_workers = []
+        for one in entry.get("workers") or []:
+            card = one.get("card") if isinstance(one, dict) else None
+            if isinstance(card, str) and card != crashed and card not in self._lost_workers:
+                self._lost_workers.append(card)
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1259,17 +1303,24 @@ class Orchestrator:
         agent model setting picks a model (pick) and the entry names a
         pick_env, that variable set to the model's id among the Claude agent's
         options for Claude Code, so the agent lists the model by its id though
-        its own list lacks it (agents.py). The model so named is kept (named)."""
+        its own list lacks it (agents.py). The model so named is kept (named).
+        For an entry that takes background subagents, the session asks for the
+        messages of Claude Code's own that name its subagents and the model
+        cycles they start (emitRawSDKMessages: acp.SDK_MESSAGES), which tell
+        each worker's end and the card it is for (acp.py)."""
         name = entry.get("pick_env")
         self._named = pick[0] if pick is not None and name else None
         meta = self.owner.session_meta
-        if self._named is None:
+        if self._named is None and not entry.get("background_subagents"):
             return meta
         meta = json.loads(json.dumps(meta)) if isinstance(meta, dict) else {}     # the Lanes' own stays as it is
         claude = meta["claudeCode"] = meta["claudeCode"] if isinstance(meta.get("claudeCode"), dict) else {}
-        options = claude["options"] = claude["options"] if isinstance(claude.get("options"), dict) else {}
-        env = options["env"] = options["env"] if isinstance(options.get("env"), dict) else {}
-        env[name] = self._named
+        if entry.get("background_subagents"):
+            claude["emitRawSDKMessages"] = json.loads(json.dumps(acp.SDK_MESSAGES))
+        if self._named is not None:
+            options = claude["options"] = claude["options"] if isinstance(claude.get("options"), dict) else {}
+            env = options["env"] = options["env"] if isinstance(options.get("env"), dict) else {}
+            env[name] = self._named
         return meta
 
     def _unlisted(self, pick):
@@ -1339,8 +1390,9 @@ class Orchestrator:
     def _take_up_again(self):
         """The cards a restart cut off. The card the lane still holds is handed
         to the agent again; the agent is told, for each card it had answered itself
-        and held its turn open on for a worker, that the worker was ended. Tries
-        until the board answers or the agent is stopped."""
+        and held its turn open on for a worker, and for each card a worker in the
+        background was started for (the record's workers), that the worker was
+        ended. Tries until the board answers or the agent is stopped."""
         fails = 0
         while not self.stopping.is_set():
             try:
@@ -1356,10 +1408,12 @@ class Orchestrator:
                 fails += 1
         else:
             return
-        self._cut_off = []
+        lost = [card for card in self._lost_workers if card not in told]
+        self._cut_off, self._lost_workers = [], []
         crash, self._crash = self._crash, None
-        self.owner.record.update(self.lane, working=[], crash=None)      # the hand-over below marks its own turn
-        if claim is None and not told:
+        # the hand-over below marks its own turn, and so does each message telling of a worker
+        self.owner.record.update(self.lane, working=[], crash=None, workers=[])
+        if claim is None and not told and not lost:
             self.owner.note("did not re-send interrupted cards (lane %s): already answered or left to the board" % self.lane)
         if claim is not None and crash is not None and claim.get("box") == crash.get("card"):
             # after a crash: what happened, and the subagents that stopped with it
@@ -1367,7 +1421,7 @@ class Orchestrator:
             self._hand_over(claim, cards.crash_text(claim, crash.get("reason") or "", crash.get("subagents") or ()))
         elif claim is not None:
             self._hand_over(claim, cards.again_text(claim))
-        for card in told:
+        for card in told + lost:
             self._tell_worker_ended(card)
 
     def _tell_worker_ended(self, card):
@@ -1391,11 +1445,17 @@ class Orchestrator:
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _finish_told(self, hand, turn):
+        """The turn of a message with no card attached ended: the answer to one
+        telling of work that ended after its turn (hand.result) is posted on
+        the card (_post_result), and then the lines for the steps auto mode
+        blocked in it."""
         try:
             turn = turn.wait()
             while turn.stop_reason == "cancelled" and hand.take_resend():
                 turn = self._prompt(hand, hand.text).wait()
             if not self.stopping.is_set():
+                if hand.result is not None:
+                    self._post_result(hand.card, turn.last_message(), hand.result.ref, [hand.result])
                 steps = cards.steps_of(hand.turns)
                 if steps:
                     self._post_steps(hand.card, steps)
@@ -1406,6 +1466,8 @@ class Orchestrator:
                 self._fail(str(problem))
             return
         finally:
+            if hand.result is not None:
+                self._settle([hand.result], "dropped")
             self._finished(hand)
             if not self.stopping.is_set():
                 self.owner.record.end_turn(self.lane, hand.card)
@@ -1415,7 +1477,7 @@ class Orchestrator:
         call naming the receipt of the claim whose turn is open, so the board
         keeps it (see the top of this file)."""
         fails = 0
-        if self._cut_off:
+        if self._cut_off or self._lost_workers:
             self._take_up_again()
         while not self.stopping.is_set():
             if not self._follow():
@@ -1577,9 +1639,13 @@ class Orchestrator:
         earlier turn on the same card that this prompt ends posts nothing. The
         listen calls name this claim's receipt until its turn is finished, so
         the board keeps the claim through it. text is what to send when it is
-        not the card as it was claimed."""
+        not the card as it was claimed. A result for the card that was not
+        posted, or now will not be, since these words came first, is said
+        under the card's first line (_take_held)."""
         card = claim["box"]
         text = text if text is not None else cards.prompt_text(claim)
+        if self._take_held(card):
+            text = cards.result_held_text(text)
         intro = self._intro
         if intro:
             text = intro + "\n\n" + text
@@ -1733,9 +1799,10 @@ class Orchestrator:
     def _permission(self, request):
         """The agent asks for the person's OK (on the client's thread for it): it
         waits its turn to be asked on a card (_asker). One that comes in a
-        handoff turn is asked on no card: the turn is stopped (_handoff_asked)."""
+        handoff turn is asked on no card: the turn is stopped (_handoff_asked);
+        a worker's is asked on its card all the same."""
         tag = request.turn.tag if request.turn is not None else None
-        if isinstance(tag, _HandoffTurn):
+        if isinstance(tag, _HandoffTurn) and self._worker_card(getattr(request, "worker", None)) is None:
             self._handoff_asked(tag)
             return
         with self._ask_ready:
@@ -1761,9 +1828,20 @@ class Orchestrator:
     def _ask(self, request):
         """Post one request on its card (the top of this file says which) and
         wait until it is answered or ends, reading the card off the board's
-        state meanwhile when the lane holds another card's claim."""
-        hand = request.turn.tag if request.turn is not None and isinstance(request.turn.tag, _Hand) else None
-        card = hand.card if hand is not None else self._omni(request)
+        state meanwhile when the lane holds another card's claim. A worker's
+        request is asked at once on the card the worker was started for: as
+        the request of that card's turn when the lane holds the card for an
+        open turn, else on its own; it never waits for a card to be free, so
+        no request waits on another card's."""
+        card = self._worker_card(getattr(request, "worker", None))
+        if card is not None:
+            with self._handed_lock:
+                kept = self._kept[0] if self._kept is not None else None
+                hand = next((h for h in self._open_hands if h.card == card and h.mine is not None
+                             and h.mine == kept and not h.finished), None)
+        else:
+            hand = request.turn.tag if request.turn is not None and isinstance(request.turn.tag, _Hand) else None
+            card = hand.card if hand is not None else self._omni(request)
         if card is None:
             return
         # asked before it is posted, so an answer that comes the moment it lands finds it
@@ -1950,6 +2028,16 @@ class Orchestrator:
         table says (words): session/cancel, which answers its open requests too,
         or the request answered with the option that ends the turn. The words go
         to it next."""
+        if asking.hand is None and getattr(asking.request, "worker", None) is not None:
+            # a worker's request with no turn waiting on it: its step is refused, and nothing else is stopped
+            reject = next((o for o in asking.request.options if o.get("kind") == "reject_once"), None)
+            if reject is not None:
+                try:
+                    if self.client.answer_permission(asking.request.id, reject["optionId"]):
+                        return
+                except acp.AcpError as problem:
+                    self._fail(str(problem), crash=isinstance(problem, acp.AcpClosed))
+                    return
         how = (self.table.get(self.agent) or {}).get("words") or agents.WORDS
         if how.startswith(agents.WORDS_OPTION):
             if self._end_with(asking.request, how[len(agents.WORDS_OPTION):]):
@@ -2086,10 +2174,14 @@ class Orchestrator:
 
     # -- steps auto mode blocked
     def _stray_step(self, step):
-        """A blocked step with no turn open (on the client's reader thread): gathered
-        for GATHER_SECONDS, then posted on the agent's most recent card."""
+        """A blocked step with no turn open, or a worker's (its "worker"), on
+        the client's reader thread: gathered for GATHER_SECONDS, then posted on
+        the card the worker was started for, else on the agent's most recent
+        card."""
+        card = self._worker_card(step.get("worker"))
+        step = {k: v for k, v in step.items() if k != "worker"}
         with self._ask_lock:
-            self._stray.append(step)
+            self._stray.append((card, step))
             if self._gathering:
                 return
             self._gathering = True
@@ -2098,19 +2190,23 @@ class Orchestrator:
     def _post_stray(self):
         self.stopping.wait(GATHER_SECONDS)
         with self._ask_lock:
-            steps, self._stray, self._gathering = self._stray, [], False
-        if self.stopping.is_set() or not steps:
+            stray, self._stray, self._gathering = self._stray, [], False
+        if self.stopping.is_set() or not stray:
             return
-        card = self._last_card
-        if card is None:
-            self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)" % (len(steps), self.lane))
-            return
-        with self._handed_lock:
-            busy = any(h.card == card and h.open() for h in self._open_hands)
-        if busy:
-            self._owe(card, steps)      # they go with the reply of the turn open on it
-        else:
-            self._post_steps(card, steps)
+        by_card = {}
+        for card, step in stray:
+            by_card.setdefault(card or self._last_card, []).append(step)
+        for card, steps in by_card.items():
+            if card is None:
+                self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)"
+                                % (len(steps), self.lane))
+                continue
+            with self._handed_lock:
+                busy = any(h.card == card and h.open() for h in self._open_hands)
+            if busy:
+                self._owe(card, steps)      # they go with the reply of the turn open on it
+            else:
+                self._post_steps(card, steps)
 
     def _post_steps(self, card, steps):
         """Post the lines for blocked steps on the card on their own, or keep them
@@ -2135,9 +2231,10 @@ class Orchestrator:
     # -- work that ended after its turn closed
     def _late(self, update, tag):
         """A tool call ended with no turn open (on the client's reader thread):
-        for an agent that never starts a turn by itself, it is gathered for
-        LATE_SECONDS, then the agent is told (_wake). tag is the hand-over of the
-        turn the call was started in, when known."""
+        for an agent that never starts a turn by itself (Codex), it is gathered
+        for LATE_SECONDS, then the agent is told (_wake). tag is the hand-over
+        of the turn the call was started in, when known. The Claude agent's
+        workers are followed by their own ends (_worker_ended)."""
         if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
             return
         card = tag.card if isinstance(tag, _Hand) else None
@@ -2151,8 +2248,8 @@ class Orchestrator:
 
     def _wake(self):
         """Tell the agent, in one message per card with no card attached, what
-        work of that card's turn ended. The operator posts nothing for it (as for
-        a worker the restart ended, _finish_told)."""
+        work of that card's turn ended (_tell_late), whose answer is posted on
+        that card."""
         self.stopping.wait(LATE_SECONDS)
         with self._ask_lock:
             work, self._late_work, self._late_gathering = self._late_work, [], False
@@ -2166,21 +2263,310 @@ class Orchestrator:
                 continue
             by_card.setdefault(card, []).append((title, status))
         for card, works in by_card.items():
-            self.owner.note("told an agent that %d piece(s) of work it started ended after its turn (lane %s)"
-                            % (len(works), self.lane))
-            hand = _Hand({"box": card}, None, cards.late_text(card, works))
-            with self._handed_lock:
-                self._open_hands.add(hand)
-            self.owner.record.start_turn(self.lane, card)
-            try:
-                turn = self._prompt(hand, hand.text)
-            except acp.AcpError as problem:
-                self._finished(hand)
-                self._fail(str(problem))
+            if not self._tell_late(card, works):
                 return
-            thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+
+    def _tell_late(self, card, works):
+        """Tell the agent, in one message with no card attached (cards.late_text),
+        that work it started for the card ended after the card's turn (works:
+        (title, status) of each). The card's last reply is read first, so what
+        the agent writes in answer is posted on the card by _post_result's rules
+        when its turn ends (_finish_told): never after a reply posted there
+        since, nor while words wait on the card. False when the agent failed,
+        or was stopped, first."""
+        ref, fails = None, 0
+        while not self.stopping.is_set():
+            try:
+                ref = cards.last_reply(self.api, card)
+                break
+            except cards.BoardError:
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        if self.stopping.is_set():
+            return False
+        if ref is None:
+            self.owner.note("work an agent started for a card ended after its turn, and the card is gone; nothing "
+                            "was told (lane %s)" % self.lane)
+            return True
+        self.owner.note("told an agent that %d piece(s) of work it started ended after its turn (lane %s)"
+                        % (len(works), self.lane))
+        hand = _Hand({"box": card}, None, cards.late_text(card, works))
+        hand.result = _Result(card)
+        hand.result.ref = ref
+        with self._results_cv:
+            self._results.append(hand.result)
+        with self._handed_lock:
+            self._open_hands.add(hand)
+        self.owner.record.start_turn(self.lane, card)
+        try:
+            turn = self._prompt(hand, hand.text)
+        except acp.AcpError as problem:
+            self._settle([hand.result], "dropped")
+            self._finished(hand)
+            self._fail(str(problem))
+            return False
+        thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        return True
+
+    # -- workers: subagents in the background, and what the agent writes when one ends (see the top of this file)
+    def _card_of(self, tag):
+        """The card a turn's or a cycle's tag is for: a hand-over's card, a
+        cycle's once it was found, else None."""
+        if isinstance(tag, (_Hand, acp.Cycle)):
+            return tag.card
+        return None
+
+    def _worker_card(self, key):
+        """The card the worker key was started for, or None: no such worker,
+        or its card is not known yet."""
+        if key is None:
+            return None
+        with self._ask_lock:
+            one = self._workers.get(key)
+        return self._card_of(one["tag"]) if one is not None else None
+
+    def _worker_started(self, key, info):
+        """A subagent runs in the background (on the client's reader thread):
+        a worker for the card of the turn it was started in, which the record
+        keeps (workers), so a restart tells the agent of it."""
+        with self._ask_lock:
+            self._workers[key] = {"name": info["name"], "tag": info["tag"]}
+        self._record_workers()
+
+    def _record_workers(self):
+        with self._ask_lock:
+            kept = [{"card": self._card_of(one["tag"]), "name": one["name"]} for one in self._workers.values()]
+        self._record_own(workers=[one for one in kept if one["card"] is not None])
+
+    def _worker_ended(self, key, info, status):
+        """A worker ended (on the client's reader thread). Nothing is posted
+        for one that was stopped, nor for one stopped for a handoff that left
+        its note (_note_of); for any other, what the agent writes about it is
+        to be posted on its card: the agent's own cycle that answers its end
+        (_cycle_ended), else a message telling the agent of it once it is
+        quiet (_settle_ends)."""
+        with self._ask_lock:
+            self._workers.pop(key, None)
+        self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
+        self._record_workers()
+        if status == "stopped":
+            self.owner.note("a worker was stopped, so nothing is posted for it (lane %s)" % self.lane)
+            return
+        note = self._note_of(key)
+        if note is not None and os.path.isfile(note):
+            self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
+                            % self.lane)
+            return
+        result = _Result(self._card_of(info["tag"]), info["run"], key, info["name"], status)
+        with self._results_cv:
+            self._results.append(result)
+            start, self._settling_ends = not self._settling_ends, True
+        if start:
+            thread = threading.Thread(target=self._settle_ends, daemon=True)
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _cycle_began(self, cycle):
+        """A cycle of the agent's own opened (on the client's reader thread):
+        while a worker's end waits for what the agent writes about it, the
+        cards' last replies are read now, on a thread of their own, before the
+        agent can post anything in the cycle, so a reply it posts itself is
+        told from the state before it (_post_result)."""
+        with self._ask_lock:
+            due = any(r.state == "pending" and r.key is not None for r in self._results)
+        if not due:
+            cycle.refs_ready.set()
+            return
+        thread = threading.Thread(target=self._read_refs, args=(cycle,), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _read_refs(self, cycle):
+        try:
+            status, state = self.api.call("GET", "/state", timeout=REFS_WAIT)
+            if status == 200 and isinstance(state, dict):
+                cycle.refs = {b.get("id"): b.get("replyId") for b in state.get("boxes") or []
+                              if isinstance(b, dict) and isinstance(b.get("replyId"), str)}
+        except cards.BoardError:
+            pass
+        finally:
+            cycle.refs_ready.set()
+
+    def _cycle_ended(self, cycle):
+        """A cycle of the agent's own ended (on the client's reader thread). Its
+        result names the runs of the workers' ends it answered (acp.Cycle.runs),
+        so each is matched by its exact run. What the agent wrote last in it is
+        posted on the card of each worker whose end it answered (_post_cycle),
+        and the workers started in it are for the first of those cards. A cycle
+        a turn took over (taken) holds no words of its own: an end it took in
+        on its own card's turn is carried by that turn's reply, and any other
+        is told to the agent once it is quiet (_settle_ends)."""
+        with self._ask_lock:
+            mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
+        if cycle.taken is not None:
+            tag = cycle.taken.tag
+            own = isinstance(tag, _Hand) and tag.mine is not None
+            took = [r for r in mine if own and r.card is not None and r.card == tag.card]
+            self._settle(took, "dropped")
+            if took:
+                self.owner.note("a worker's end came in a turn on its own card, whose reply carries it (lane %s)"
+                                % self.lane)
+            return
+        if not mine:
+            if cycle.last_message().strip():
+                self.owner.note("an agent wrote with no turn open about no worker's end the operator knows of; "
+                                "nothing was posted (lane %s)" % self.lane)
+            return
+        cycle.card = mine[0].card
+        with self._ask_lock:
+            launched = any(one["tag"] is cycle for one in self._workers.values())
+        if launched:
+            self._record_workers()
+        text = cycle.last_message()
+        if not text.strip():
+            self._settle(mine, "dropped")
+            self.owner.note("an agent wrote nothing when a worker ended, so nothing was posted (lane %s)" % self.lane)
+            return
+        by_card = {}
+        for result in mine:
+            if result.card is not None:     # one with no card is told to the agent (_settle_ends)
+                by_card.setdefault(result.card, []).append(result)
+        for card, results in by_card.items():
+            thread = threading.Thread(target=self._post_cycle, args=(cycle, card, text, results), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _post_cycle(self, cycle, card, text, results):
+        """Post what a cycle wrote on a worker's card, by _post_result's rules,
+        measured against the card's last reply as the cycle began. When that
+        could not be read, nothing is posted: the end is told to the agent
+        once it is quiet (_settle_ends), as one no cycle answered."""
+        cycle.refs_ready.wait(REFS_WAIT)
+        ref = (cycle.refs or {}).get(card)
+        if ref is None:
+            self.owner.note("the cards could not be read as an agent began writing about a worker's end, so it is "
+                            "told in a message instead (lane %s)" % self.lane)
+            return
+        self._post_result(card, text, ref, results)
+
+    def _post_result(self, card, text, ref, results):
+        """Post text, what the agent wrote about work for the card that ended
+        after the card's turn, for results (each still pending; one that a
+        hand-over of the card or a message settled first is not posted again)
+        with cards.post_result: under one operation id for every try, so a
+        post sent again after its answer was lost shows once; only while the
+        card's last reply is still ref, so nothing goes after a reply posted
+        there since (the agent's own, say); and only while nothing waits on
+        the card and the lane does not hold it, as new words mean the text is
+        not posted: the card's next hand-over then says so (_take_held). Tries
+        until the board answers or the agent is stopped."""
+        with self._results_cv:
+            live = [r for r in results if r.state == "pending"]
+            for result in live:
+                result.state = "posting"
+            self._results_cv.notify_all()
+        if not live:
+            return
+        if not text.strip():
+            self._settle(live, "dropped")
+            return
+        op, fails, outcome = secrets.token_hex(16), 0, "dropped"
+        while not self.stopping.is_set():
+            try:
+                outcome = cards.post_result(self.api, card, text, op, ref)
+                break
+            except cards.Refused as problem:
+                self.owner.note("the board turned down what an agent wrote about work that ended after its turn "
+                                "(%s, lane %s)" % (problem, self.lane))
+                break
+            except cards.BoardError:
+                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+                fails += 1
+        moved = self._settle(live, "held" if outcome == "waiting" else outcome)
+        if outcome == "posted":
+            self.owner.note("posted what an agent wrote about work that ended after its turn on the card it was "
+                            "for (lane %s)" % self.lane)
+        elif outcome == "answered":
+            self.owner.note("a card had another reply before what an agent wrote about work that ended after its "
+                            "turn could be posted, so it was not posted (lane %s)" % self.lane)
+        elif outcome == "waiting" and moved:
+            with self._ask_lock:
+                self._held_cards.add(card)
+            self.owner.note("words came on a card before what an agent wrote about work for it could be posted, so "
+                            "it was not posted, and the card's next hand-over says so (lane %s)" % self.lane)
+
+    def _settle(self, results, state):
+        """The results still pending or posting take state; the ones moved."""
+        with self._results_cv:
+            moved = [r for r in results if r.state in ("pending", "posting")]
+            for result in moved:
+                result.state = state
+            self._results = [r for r in self._results if r.state in ("pending", "posting")]
+            self._results_cv.notify_all()
+        return moved
+
+    def _take_held(self, card):
+        """Whether a hand-over of the card says that a result for it was not
+        posted, since the person's words came first: one a post found words
+        waiting for (held_cards), and every one for the card still pending,
+        which is now not posted. A post on the card under way is waited for,
+        RESULT_WAIT at most, so one that landed before the words is not said."""
+        ends = time.monotonic() + RESULT_WAIT
+        with self._results_cv:
+            while not self.stopping.is_set() and any(r.card == card and r.state == "posting" for r in self._results):
+                left = ends - time.monotonic()
+                if left <= 0:
+                    break
+                self._results_cv.wait(min(left, 0.5))
+            held = card in self._held_cards
+            self._held_cards.discard(card)
+            mine = [r for r in self._results if r.card == card]
+        if self._settle(mine, "held"):
+            held = True
+            self.owner.note("words came on a card before what an agent wrote about work for it was posted, so it is "
+                            "not posted, and the card's hand-over says so (lane %s)" % self.lane)
+        return held
+
+    def _settle_ends(self):
+        """Workers' ends that no cycle of the agent's own answered (a turn took
+        them in, the cycle's result named no run, or the card's last reply
+        could not be read): once the agent is quiet, no turn and no cycle of
+        its own open for WORKER_SETTLE seconds, it is told of them in one
+        message per card (_tell_late), whose answer is posted on the card. An
+        end with no card known is told on the agent's most recent card."""
+        try:
+            while not self.stopping.wait(1):
+                with self._ask_lock:
+                    pending = [r for r in self._results if r.state == "pending" and r.key is not None]
+                    if not pending:
+                        return
+                client = self.client
+                if client is None or client.turns_open() or client.cycle_open() \
+                        or client.idle_seconds() < WORKER_SETTLE:
+                    continue
+                due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE], "woken")
+                by_card = {}
+                for result in due:
+                    by_card.setdefault(result.card or self._last_card, []).append(result)
+                for card, results in by_card.items():
+                    if card is None:
+                        self.owner.note("a worker an agent started ended, with no card to name (lane %s)" % self.lane)
+                        continue
+                    if not self._tell_late(card, [(r.name, r.status) for r in results]):
+                        return
+        finally:
+            with self._ask_lock:
+                self._settling_ends = False
+            # an end that came as this thread was ending starts it again
+            with self._ask_lock:
+                again = any(r.state == "pending" and r.key is not None for r in self._results) \
+                    and not self.stopping.is_set() and not self._settling_ends
+                if again:
+                    self._settling_ends = True
+            if again:
+                threading.Thread(target=self._settle_ends, daemon=True).start()
 
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
@@ -2228,7 +2614,7 @@ class Orchestrator:
                 self.owner.note("a handoff is due for lane %s: its conversation is at %d%% of its context window "
                                 "(%d of %d tokens), at or above the auto-handoff threshold of %d%%"
                                 % (self.lane, _percent_of(use), use["used"], use["size"], percent))
-            elif not over and stage in ("due", "left"):
+            elif not over and stage in ("due", "winding", "left"):
                 self._record_own(handoff=None)
                 if why == "compacted":
                     self.owner.note("a handoff is no longer due for lane %s: its agent compacted the conversation "
@@ -2246,15 +2632,16 @@ class Orchestrator:
         self._judge(self._own().get("usage"), "threshold")
 
     def _handoff_due(self):
-        """Whether this conversation's handoff is due now: the record says so,
-        and its last usage report is still at or above the threshold (one
-        raised while the agent was off clears the mark here, as _judge does)."""
+        """Whether this conversation's handoff is due now: the record says so
+        (due, or winding while its workers are brought to a close), and its
+        last usage report is still at or above the threshold (one raised while
+        the agent was off clears the mark here, as _judge does)."""
         marks = self._own().get("handoff")
-        if not (isinstance(marks, dict) and marks.get("stage") == "due"):
+        if not (isinstance(marks, dict) and marks.get("stage") in ("due", "winding")):
             return False
         self.rejudge()
         marks = self._own().get("handoff")
-        return isinstance(marks, dict) and marks.get("stage") == "due"
+        return isinstance(marks, dict) and marks.get("stage") in ("due", "winding")
 
     def _handoff_step(self):
         """The step of this conversation's handoff that waits for a safe
@@ -2270,7 +2657,7 @@ class Orchestrator:
         stage = marks.get("stage") if isinstance(marks, dict) else None
         if stage in ("written", "fresh due"):
             return stage
-        return "due" if stage == "due" and self._handoff_due() else None
+        return "due" if stage in ("due", "winding") and self._handoff_due() else None
 
     def handoff_marks(self):
         """The record's handoff of this conversation (a copy), or None."""
@@ -2299,10 +2686,10 @@ class Orchestrator:
             return wait, False
         can = HANDOFF_GOES_AHEAD and (step != "due" or self._handoff_places()[2] is None)
         short = min(wait, HANDOFF_LISTEN) if can else wait
-        if not self._nothing_running(hold=False):
+        if not self._nothing_running(hold=False, workers_ok=step == "due"):
             self._looked = self._held_back = False
             return short, False
-        if self._looked:
+        if self._looked and not self._winding_late():
             return wait, False
         if self._held_back:
             self._held_back = False
@@ -2340,7 +2727,7 @@ class Orchestrator:
         if not self._settling.acquire(blocking=False):
             return True         # the quiet watch is deciding whether the agent goes off
         try:
-            if not self._nothing_running():
+            if not self._nothing_running(workers_ok=self._handoff_step() == "due"):
                 self._looked = False
                 return True
             self._looked = True
@@ -2367,19 +2754,30 @@ class Orchestrator:
         handoffs folder. (path, text) of the doc once it is kept, with the
         record saying written, the doc made 0600 and listed in handover.md
         (Lanes.list_doc); None when no turn went (nothing is due, no handoffs
-        folder, no skill, the plan's limit near) or the doc was refused, which
-        rolled the handoff back (_handoff_back)."""
+        folder, no skill, the plan's limit near), the doc was refused, which
+        rolled the handoff back (_handoff_back), or workers still run, which
+        are brought to a close first (_wind_down). The doc's message names the
+        notes the workers stopped for the handoff left (marks' notes), for the
+        doc to name."""
         with self._handoff_lock:
             marks = self._own().get("handoff")
-            if not (isinstance(marks, dict) and marks.get("stage") == "due"):
+            if not (isinstance(marks, dict) and marks.get("stage") in ("due", "winding")):
                 return None
             tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
             since = marks["since"] if _whole(marks.get("since")) else int(now())
+            notes = _notes(marks)
         handoffs, skill, why = self._handoff_places()
         near = self._limit_near() if why is None else None
         if near is not None:
             why = "the Claude plan's %s limit is at %d%%, at or above %d%%" % (LIMIT_NAMES.get(near[0], near[0]),
                                                                             near[1], HANDOFF_LIMIT_MARK)
+        use = self._own().get("usage")
+        percent = _threshold(self.owner)
+        filled = _percent_of(use) if _over(use, percent) is not None else percent
+        workers = self._running_workers()
+        if why is None and workers:
+            self._wind_down(marks, workers, handoffs, filled, percent)
+            return None
         path = _doc_path(handoffs, self.lane, self.word, now()) if why is None else None
         if why is None and path is None:
             why = "no free name for its doc in the project's handoffs folder"
@@ -2388,20 +2786,20 @@ class Orchestrator:
                 self._handoff_skips.add(why)
                 self.owner.note("a handoff of lane %s did not start: %s; its conversation goes on" % (self.lane, why))
             return None
-        use = self._own().get("usage")
-        percent = _threshold(self.owner)
-        filled = _percent_of(use) if _over(use, percent) is not None else percent
         tries += 1
         with self._handoff_lock:
             marks = self._own().get("handoff")
-            if not (isinstance(marks, dict) and marks.get("stage") == "due"):
+            if not (isinstance(marks, dict) and marks.get("stage") in ("due", "winding")):
                 return None         # due no more since: a compaction, or a raised threshold
-            self._record_own(handoff={"stage": "writing", "since": int(now()), "doc": path, "tries": tries})
+            self._record_own(handoff={"stage": "writing", "since": int(now()), "doc": path, "tries": tries,
+                                      "notes": notes})
         self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill (try %d of %d)"
                         % (self.lane, tries, HANDOFF_TRIES))
+        left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
         tag = _HandoffTurn()
         try:
-            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path, _day(now())), tag=tag)
+            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path, _day(now()), left),
+                                            tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -2440,6 +2838,91 @@ class Orchestrator:
         _owner_only(path)
         self.owner.list_doc(self.lane, path)
         return path, text
+
+    def _running_workers(self):
+        """[(key, name, card)] of each worker running now, oldest first."""
+        with self._ask_lock:
+            return [(key, one["name"], self._card_of(one["tag"])) for key, one in self._workers.items()]
+
+    def _note_of(self, key):
+        """The note file named for the worker key at the handoff (the record's
+        handoff notes), or None."""
+        marks = self._own().get("handoff")
+        return next((one["path"] for one in _notes(marks) if one.get("key") == key), None)
+
+    def _winding_late(self):
+        """Whether workers a due conversation was given HANDOFF_FINISH to end in
+        are still running past it, and were not asked to stop yet: the safe
+        moment is looked for again, for the message asking them to stop."""
+        marks = self._own().get("handoff")
+        if not (isinstance(marks, dict) and marks.get("stage") == "winding") or marks.get("late"):
+            return False
+        wound = marks.get("wound")
+        with self._ask_lock:
+            running = bool(self._workers)
+        return running and _whole(wound) and now() - wound >= HANDOFF_FINISH
+
+    def _wind_down(self, marks, workers, handoffs, filled, percent):
+        """At the safe moment of a due handoff, with workers still running (the
+        new conversation cannot reach them): in a turn of the operator's own,
+        the agent is told to let the ones it expects to end within
+        HANDOFF_FINISH run on, their results posted on their cards as any
+        worker's are, and to stop every other one at a clean point, each
+        writing a note to a file the operator names for it in the project's
+        handoffs folder (_note_path); nothing of the turn is posted, and the
+        record's handoff says winding, with each note's worker, card and file.
+        The agent takes cards again after it, and the doc is asked for at the
+        first safe moment with no worker running. Workers still running
+        HANDOFF_FINISH later are told once more, then to stop now (late). A
+        conversation already winding whose workers have time left is not told
+        again."""
+        late = False
+        if marks.get("stage") == "winding":
+            wound = marks.get("wound")
+            if marks.get("late") or (_whole(wound) and now() - wound < HANDOFF_FINISH):
+                return
+            late = True
+        notes = {one["key"]: one for one in _notes(marks)}
+        listed, taken = [], [one["path"] for one in notes.values()]
+        for key, name, card in workers:
+            one = notes.get(key)
+            if one is None:
+                path = _note_path(handoffs, self.lane, now(), taken)
+                if path is None:
+                    continue
+                taken.append(path)
+                one = notes[key] = {"key": key, "card": card, "name": name, "path": path}
+            listed.append(one)
+        if not listed:
+            return
+        tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
+        since = marks["since"] if _whole(marks.get("since")) else int(now())
+        with self._handoff_lock:
+            now_marks = self._own().get("handoff")
+            if not (isinstance(now_marks, dict) and now_marks.get("stage") in ("due", "winding")):
+                return
+            self._record_own(handoff={"stage": "winding", "since": since, "doc": None, "tries": tries,
+                                      "wound": int(now()), "late": late, "notes": list(notes.values())})
+        self.owner.note("asked the agent of lane %s to bring its %d running worker(s) to a close before its handoff%s"
+                        % (self.lane, len(listed), ", now" if late else ""))
+        tag = _HandoffTurn()
+        text = cards.wind_down_text(filled, percent, [(one["name"], one["card"], one["path"]) for one in listed],
+                                    HANDOFF_FINISH // 60, late, _day(now()))
+        try:
+            turn = self.client.start_prompt(text, tag=tag)
+        except acp.AcpError as problem:
+            self._fail(str(problem))
+            return
+        self._handoff_wait(turn, tag)
+        if turn.error is not None and not self.stopping.is_set():
+            if isinstance(turn.error, acp.AcpClosed) or self.client.host_gone:
+                self._fail(str(turn.error))
+                return
+            self.owner.note("the agent of lane %s refused the turn that brings its workers to a close (%s)"
+                            % (self.lane, _short(turn.error)))
+        elif turn.blocked:
+            self.owner.note("auto mode blocked %d step(s) in the turn that brings the workers of lane %s to a close; "
+                            "nothing was posted for them" % (len(turn.blocked), self.lane))
 
     def _handoff_places(self):
         """(the lane's handoffs folder, the handoff skill's file, None) when a
@@ -2536,10 +3019,12 @@ class Orchestrator:
         left is not removed."""
         left = tries >= HANDOFF_TRIES
         with self._handoff_lock:
+            notes = _notes(self._own().get("handoff"))     # the notes stopped workers left stay named
             if left:
                 self._record_own(handoff={"stage": "left", "since": int(now()), "doc": None, "tries": tries})
             else:
-                self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries})
+                self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries,
+                                          **({"notes": notes} if notes else {})})
         if left:
             self.owner.note("the handoff of lane %s did not go ahead (%s), and after %d tries it is left: the "
                             "conversation goes on, and is due again only once it has been under the auto-handoff "
@@ -2635,26 +3120,33 @@ class Orchestrator:
             return False
         return self._nothing_running()
 
-    def _nothing_running(self, hold=True):
+    def _nothing_running(self, hold=True, workers_ok=False):
         """quiet without the quiet time: nothing runs, as the top of this file
         says. When nothing does, the agent takes no card from here on, as
         there; the caller ends it or calls stay_on. hold=False only looks: the
-        agent goes on taking cards."""
+        agent goes on taking cards. workers_ok: workers running, and their
+        tool calls, do not count (a handoff's safe moment brings them to a
+        close, _wind_down)."""
         client = self.client
         if client is None or self.stopping.is_set():
             return False
-        if client.turns_open() or client.open_calls() or client.asking():
+        if client.turns_open() or client.asking() or client.cycle_open():
             return False
         with self._ask_lock:
             if self._asking is not None or self._requests or self._early or self._owed or self._stray \
-                    or self._gathering or self._late_gathering or self._late_work:
+                    or self._gathering or self._late_gathering or self._late_work or self._results \
+                    or self._settling_ends or self._held_cards or (self._workers and not workers_ok):
                 return False
+        with self._ask_lock:
+            apart = workers_ok and bool(self._workers)      # the workers' own steps are left out
+        if (client.open_calls(workers=False) if apart else client.open_calls()):
+            return False
         if (self.table.get(self.agent) or {}).get("group_check"):
             # no end of a background shell is reported, so a process a command started is work
-            if client.new_processes() != 0:
+            if (client.new_processes(workers=False) if apart else client.new_processes()) != 0:
                 return False
         with self._handed_lock:
-            if self._open_hands or self._claiming or self._kept is not None or self._cut_off:
+            if self._open_hands or self._claiming or self._kept is not None or self._cut_off or self._lost_workers:
                 return False
             if hold:
                 self._off_now = True
@@ -2714,8 +3206,12 @@ class Orchestrator:
                 count = before["count"] + 1
             fields["failures"] = {"card": failing.card, "count": count}
             if crash and self._pending is None and self.client is not None:
+                # the subagents that stopped with it for this card: the workers of other cards are told of
+                # on their own cards when the agent is back (the record's workers, _take_up_again)
+                lost = [name for name, tag in self.client.subagents()
+                        if self._card_of(tag) in (None, failing.card)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
-                           "subagents": self.client.subagents_open(), "lines": self.client.stderr_tail()}
+                           "subagents": lost, "lines": self.client.stderr_tail()}
                 if count < FAILS_PER_CARD:
                     fields["working"] = [failing.card]
                     fields["crash"] = {"card": failing.card, "reason": _crash_reason(self.failed),
@@ -2745,7 +3241,7 @@ class Orchestrator:
             self.stopping.set()
         self.owner.host_lost(self)
         entry = self.owner.record.get(self.lane) or {}
-        busy = bool(entry.get("working") or entry.get("asking"))
+        busy = bool(entry.get("working") or entry.get("asking") or entry.get("workers"))
         if not busy:
             self.owner.record.update(self.lane, state="off", reason=None)
         self.owner.note("the Facilitator app's agent host went, which ended an agent (%s, lane %s); %s"
@@ -2843,6 +3339,14 @@ def _whole(number):
     return isinstance(number, int) and not isinstance(number, bool)
 
 
+def _notes(marks):
+    """The record's handoff notes: {key, card, name, path} of each worker the
+    handoff asked to stop with a note, or []."""
+    found = marks.get("notes") if isinstance(marks, dict) else None
+    return [dict(one) for one in found or [] if isinstance(one, dict) and isinstance(one.get("path"), str)
+            and isinstance(one.get("key"), str)]
+
+
 def _over(use, percent):
     """Whether a usage report (use: {used, size}) is at or above percent of its
     context window; None when it cannot say (no report, or no positive size)."""
@@ -2903,6 +3407,21 @@ def handoff_folder(folder, lane, project, at):
     except OSError as problem:
         return None, "the project's handoffs folder could not be made (%s)" % (problem.strerror or type(problem).__name__)
     return os.path.realpath(place), None
+
+
+def _note_path(handoffs, lane, at, taken=()):
+    """A file for a worker's note in the lane's handoffs folder, which does not
+    exist yet and is not in taken: worker-<yyyymmdd>-<lane>-<hhmm>-<n>.md, local
+    time, n from 1; None when the folder is not known or no name is free."""
+    if not handoffs:
+        return None
+    stamp = time.localtime(at)
+    for n in range(1, 100):
+        path = os.path.join(handoffs, "worker-%s-%s-%s-%d.md" % (time.strftime("%Y%m%d", stamp), lane,
+                                                               time.strftime("%H%M", stamp), n))
+        if path not in taken and not os.path.lexists(path):
+            return path
+    return None
 
 
 def _day(at):
@@ -3265,7 +3784,7 @@ class Lanes:
                        and e["lane"] not in self._running and e["lane"] not in self._starting]
             # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
             # it; one with nothing open is recorded off, and starts on its next card
-            todo = [e for e in running if e.get("working") or e.get("asking")]
+            todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")]
             for e in running:
                 if e not in todo:
                     self.record.update(e["lane"], state="off", reason=None)

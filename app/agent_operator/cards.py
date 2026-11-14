@@ -81,16 +81,29 @@ line after the reply too, once: the line saying the agent runs in Manual mode,
 since auto mode is not available to it.
 
 Work an agent started in a turn that ends after the turn closed (a background
-command, a subagent) is told to an agent that never starts a turn by itself in
-one message with no card attached (late_text): it names the card and the work,
-and the operator posts nothing for it, so the agent posts on the card itself
-when the person needs to know.
+command, a subagent) is told, when the agent wrote nothing about it that could
+be posted (lanes.py), in one message with no card attached (late_text): it
+names the card and the work, and what the agent writes in answer is posted on
+that card. Such a result, and what the Claude agent writes in a cycle of its
+own when a worker ends, is posted with post_result: on the card with no claim,
+under an operation id made once for it, so a post sent again after its answer
+was lost lands once; only while the card's last reply is still the one it was
+when the result began, so a reply the agent posted there itself meanwhile is
+never followed by the same words; and only while no words of the person's
+wait on the card and the lane does not hold it, since the result never saw
+them. A result not posted for words that came is told with the card's next
+hand-over (result_held_text), and the agent answers them with it.
 
 A conversation due for a handoff is asked, in one message with no card
 attached (handoff_text), to write its handoff doc with the person's handoff
 skill into the one file the operator names in the project's handoffs folder,
 starting it with the person's frontmatter, which links [[handover]] (lanes.py);
-nothing it writes is posted.
+nothing it writes is posted. Workers it still runs then are first brought to a
+close (wind_down_text): the ones the agent expects to end soon run on, and
+their results are posted as any worker's; every other one commits its work,
+writes a note to the file the operator names for it in the same folder, and
+stops. The handoff doc then names each note (handoff_text's notes), so the
+next conversation starts a fresh worker from it.
 
 When the agent the operator starts by itself for a project cannot start, the
 operator answers the project's next card itself (start_failed_texts): the
@@ -153,13 +166,48 @@ CRASH_LOST_ITEM = "- %s"
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
 
-# what an agent that never starts a turn by itself is told when work it started ends after its turn
-LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nNothing you write in "
-             "answer to this message is posted for you. Check the result, and if the person needs to know, post "
-             "on card %s yourself, with the two calls the runbook gives for a reply.")
+# what an agent is told when work it started ends after its turn and nothing it wrote about it could be posted
+LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nCheck the result. What "
+             "you write in answer to this message is posted on card %s, unless you post on that card yourself.")
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+# under the first line of a card handed over after a result for it was not posted, because the person's words came
+RESULT_HELD = ("What you wrote about work you started for this card, which ended after that card's turn, was not "
+               "posted, because the person wrote on the card before it could be. Answer the words below, and "
+               "include that work's result in full.")
+
+# what a conversation due for a handoff is told while workers it started still run (lanes.py, the handoff):
+# the ones it expects to end soon run on; every other one writes a note to the file named for it and stops
+WIND_DOWN = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of its "
+             "context window, at or above the auto-handoff threshold of %d%%, so the project's work moves to a new "
+             "conversation, which cannot reach the workers you started. These workers are still running:\n\n%s\n\n"
+             "%s\n\n"
+             "Start each note with this YAML frontmatter, and set importance to one of ultra high, very high, high, "
+             "medium, low or very low, and description to one or two plain sentences saying which work it holds:"
+             "\n\n---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: active\nimportance:\n"
+             "description:\n---\n\n"
+             "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
+             "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+             "- End your turn once every worker still running is one you expect to finish soon. The handoff doc is "
+             "asked for once no worker runs; until then the conversation goes on past the threshold.")
+WIND_DOWN_SOON = ("Bring each one to a close before the handoff:\n"
+                  "- A worker you expect to finish within %d minutes: let it run. What you write about its result "
+                  "when it ends is posted on its card, as for any worker.\n"
+                  "- Every other worker: stop it at a clean point. Have it commit its work and write a short note "
+                  "to the file named after it above, holding where its work is (branch and files), what is done, "
+                  "what is left and the next step, so that a fresh worker can carry on from the note alone. Then "
+                  "stop it. Nothing about a worker stopped this way is posted on its card.")
+WIND_DOWN_LATE = ("These workers were given %d minutes to finish and are still running. Stop each one now at a clean "
+                  "point: have it commit its work and write a short note to the file named after it above, holding "
+                  "where its work is (branch and files), what is done, what is left and the next step, so that a "
+                  "fresh worker can carry on from the note alone. Then stop it. Nothing about a worker stopped this "
+                  "way is posted on its card.")
+WIND_DOWN_WORKER = "- %s, started for card %s: note to %s"
+# added to the handoff doc's message when workers stopped for the handoff left notes
+HANDOFF_NOTES = ("\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and "
+                 "say that the next conversation starts a fresh worker from each note:\n%s")
+HANDOFF_NOTES_ITEM = "- %s, for card %s: %s"
 
 # what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
@@ -638,14 +686,38 @@ def late_text(card, works):
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
-def handoff_text(filled, threshold, skill, path, day):
+def result_held_text(text):
+    """A card's prompt (prompt_text, again_text) with RESULT_HELD under its
+    first line: a result for the card was not posted, because the person's
+    words came first."""
+    first, _, rest = text.partition("\n\n")
+    return first + "\n\n" + RESULT_HELD + ("\n\n" + rest if rest else "")
+
+
+def handoff_text(filled, threshold, skill, path, day, notes=()):
     """The message, with no card attached, asking a conversation due for a
     handoff to write its handoff doc with the person's handoff skill (whose
     instructions are in the file skill) into the file path, with the person's
     frontmatter dated day (yyyymmdd): filled is how full its context window is
-    and threshold the auto-handoff threshold, in whole percent. Nothing the
-    turn writes is posted."""
-    return HANDOFF_NOTE % (filled, threshold, skill, path, day, day)
+    and threshold the auto-handoff threshold, in whole percent. notes: (name,
+    card, path) of each note a worker stopped for the handoff left, which the
+    doc is to name (HANDOFF_NOTES). Nothing the turn writes is posted."""
+    text = HANDOFF_NOTE % (filled, threshold, skill, path, day, day)
+    if notes:
+        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card, place) for name, card, place in notes)
+    return text
+
+
+def wind_down_text(filled, threshold, workers, minutes, late, day):
+    """The message, with no card attached, telling a conversation due for a
+    handoff that workers it started still run: workers is (name, card, note
+    file) of each; the ones it expects to end within minutes run on, and every
+    other one writes its note and stops (WIND_DOWN_SOON), or, late, each one
+    still running stops now (WIND_DOWN_LATE). The notes take the person's
+    frontmatter dated day (yyyymmdd). Nothing the turn writes is posted."""
+    listed = "\n".join(WIND_DOWN_WORKER % (name, card, place) for name, card, place in workers)
+    rule = WIND_DOWN_LATE % minutes if late else WIND_DOWN_SOON % minutes
+    return WIND_DOWN % (filled, threshold, listed, rule, day, day)
 
 
 class Notice:
@@ -787,6 +859,40 @@ def release(board, card, claim=None):
         problem = said.get("error") if isinstance(said, dict) else None
         raise Refused("the board did not let the claim go: %s" % (problem or status))
     return True
+
+
+def last_reply(board, card):
+    """The id of the card's last reply ("" for a card with none), read off the
+    board's state (GET /state, through a server's door as the lane's own
+    cards), or None when the card is gone or an older board does not say.
+    Raises BoardError when the board cannot be reached or refuses."""
+    status, state = board.call("GET", "/state", timeout=60)
+    if status != 200 or not isinstance(state, dict):
+        raise BoardError("the board answered %s to the request for its state" % status)
+    box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
+    shown = box.get("replyId") if box is not None else None
+    return shown if isinstance(shown, str) else None
+
+
+def post_result(board, card, text, op, last):
+    """Post a result on the card, which the lane holds no claim for (POST
+    /reply naming no claim): under the operation id op, made once for it, so
+    the same post sent again after its answer was lost lands once (the board
+    answers it as it did the first time); only while the card's last reply is
+    still last (last_reply); and only while nothing of the person's waits on
+    the card and the lane does not hold it (idle). "posted" once it is on the
+    card (or was, by this op), "waiting" when words wait on the card or the
+    lane holds it, "answered" when the card got another reply since. Raises
+    Refused when the board turns the text down, and BoardError when it cannot
+    be reached."""
+    query = {"box": card, "op": op, "last": last, "idle": "1"}
+    status, posted = board.call("POST", "/reply", query, body=text.encode("utf-8"))
+    if status == 409 and isinstance(posted, dict) and posted.get("waiting") is True:
+        return "waiting"
+    if status == 409 and isinstance(posted, dict) and posted.get("answered") is True:
+        return "answered"
+    _refused_unless_ok(status, posted)
+    return "posted"
 
 
 def typing(board, card, claim, timeout=TYPING_TIMEOUT):

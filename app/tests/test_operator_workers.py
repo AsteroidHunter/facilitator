@@ -1,0 +1,433 @@
+"""Workers: subagents an agent runs in the background while its turns end, against
+a scratch copy of the board (its lock on, a free pair of ports, a /tmp folder,
+never 8877) and a scripted agent that needs no model and no network
+(fixtures/fake_acp_agent.py with FAKE_ACP_WORKERS), whose table entry takes
+background subagents as the Claude agent's does. The stand-in tells each task in
+Claude Code's own messages, and ends one when the test drops NAME.end in its
+folder.
+
+  told      the agent is told at initialize that the operator takes background
+            subagents, and each session asks for Claude Code's messages that
+            name the tasks
+  result    what the agent writes when a worker ends is posted on the card the
+            worker was started for, and on no other
+  exact     each end is matched by the exact id of the call that started the
+            worker: a background command's end posts nothing, and two workers of
+            two cards each post on their own card, whichever ends first
+  itself    a result the agent posted on the card itself is not posted again
+  lost      a result posted again after the board's answer was lost shows once
+  words     a result is not posted when the person wrote on the card first; the
+            card's next hand-over says the result was not posted, and the reply
+            to the words is the only one
+  folded    an end taken into a turn on another card, and one whose cycle names
+            no run, is told to the agent in a message naming its card, and the
+            answer is posted on that card
+  asks      a worker's request for an OK is asked on the card it was started
+            for, while another card's turn is open and asks too; neither waits
+            for the other, and both are answered
+  handoff   at a due handoff with workers running, the agent is told to let the
+            ones nearly done finish and to stop the others with a note in the
+            project's handoffs folder: a nearly done worker's result is posted on
+            its card before the doc is asked for, a stopped worker posts
+            nothing, and the doc and the next conversation's first message name
+            its note
+  restart   a restart while a worker runs tells the agent, on that worker's card,
+            that the worker was ended
+
+    python3 -B -m unittest tests/test_operator_workers.py -v
+"""
+
+import calendar
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+
+import acp  # noqa: E402
+import agent_operator  # noqa: E402
+import cards  # noqa: E402
+import lanes  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
+
+FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))
+LATER = FIXED + 3600
+DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands.\n"
+ASKED = "Run your handoff skill"
+
+
+class Workers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="operator-workers-", dir="/tmp")).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            cls.skill = cls.root / "skills" / "handoff" / "SKILL.md"
+            cls.skill.parent.mkdir(parents=True)
+            cls.skill.write_text("---\nname: handoff\n---\n\nA stand-in for the handoff skill.\n")
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            assert agent_operator.make_secret(cls.folder / "operator.key")
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    # -- helpers
+    def setUp(self):
+        record = self.folder / "agents.json"
+        if record.exists():
+            record.unlink()
+        Workers.count = getattr(Workers, "count", 0) + 1
+        n = Workers.count
+        self.prompts = self.root / ("prompts-%d.log" % n)
+        self.log = self.root / ("fake-%d.log" % n)
+        self.usage = self.root / ("usage-%d.json" % n)
+        self.ends = self.root / ("ends-%d" % n)
+        self.ends.mkdir()
+        self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CLOSE": "1",
+                    "FAKE_ACP_WAY": "resume", "FAKE_ACP_SESSIONS": str(self.root / ("sessions-%d.json" % n)),
+                    "FAKE_ACP_USAGE": str(self.usage), "FAKE_ACP_WORKERS": str(self.ends),
+                    "FAKE_ACP_BOARD": self.board.base, "FAKE_ACP_KEY_FILE": str(self.board.key_file)}
+        for patch in (mock.patch.object(lanes, "QUIET_EVERY", 0.2), mock.patch.object(lanes, "WORKER_SETTLE", 2, create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def generation(self, **env):
+        table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
+                          "env": {**self.env, **env}, "background_subagents": True}}
+        notes = []
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
+                           note=notes.append)
+        mine.notes = notes
+        mine.wait_seconds = 2
+        self.addCleanup(mine.close_all)
+        return mine
+
+    def started(self, name, **env):
+        """A running agent on its own lane that answered one card. (Lanes, lane, folder)."""
+        folder = self.allowed / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        lane = made["id"]
+        mine = self.generation(**env)
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            mine.start(lane, "fake", "", "haiku", str(folder), name)
+        card = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        return mine, lane, folder
+
+    def settled(self, lane):
+        entry = self.entry(lane) or {}
+        return entry.get("working") == [] and not self.board.holds_claim(lane)
+
+    def say(self, lane, title, words):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, words)
+        return card
+
+    def reply_of(self, card, seconds=40):
+        return until(lambda: self.board.card(card).get("reply"), seconds)
+
+    def rows(self, card):
+        status, thread = self.board.call("GET", "/thread?box=%s&n=100" % card, page=True)
+        self.assertEqual(status, 200, thread)
+        return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
+
+    def rows_are(self, card, rows, seconds=30):
+        self.assertTrue(until(lambda: self.rows(card) == rows, seconds), self.rows(card))
+
+    def worker(self, lane, name, title=None):
+        """A card whose turn starts a background worker called name, answered. The card."""
+        card = self.say(lane, title or name.title(), "please start a background worker called %s" % name)
+        self.assertEqual(self.reply_of(card), "ECHO: please start a background worker called %s" % name)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        return card
+
+    def end(self, name, **said):
+        (self.ends / (name + ".end")).write_text(json.dumps(said))
+
+    def entry(self, lane):
+        record = json.loads((self.folder / "agents.json").read_text())["agents"]
+        return next((e for e in record if e["lane"] == lane), None)
+
+    def logged(self, key):
+        if not self.log.exists():
+            return []
+        return [json.loads(line)[key] for line in self.log.read_text().splitlines() if key in json.loads(line)]
+
+    def prompts_seen(self):
+        if not self.prompts.exists():
+            return []
+        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+
+    def workers_kept(self, lane):
+        return [(one["card"], one["name"]) for one in (self.entry(lane) or {}).get("workers") or []]
+
+    # -- told
+    def test_the_agent_is_told_it_takes_background_subagents_and_each_session_asks_for_its_tasks(self):
+        self.started("told")
+        self.assertEqual(self.logged("initialize")[0]["_meta"],
+                         {"jetbrains": {"air": {"version": 1, "capabilities": ["backgroundSubagents"]}}})
+        self.assertEqual(self.logged("session_meta")[0]["claudeCode"]["emitRawSDKMessages"],
+                         [{"type": "system", "subtype": "task_started"}, {"type": "system", "subtype": "task_updated"},
+                          {"type": "system", "subtype": "task_notification"}, {"type": "result"}])
+
+    # -- result, exact
+    def test_a_workers_result_is_posted_on_the_card_it_was_started_for(self):
+        mine, lane, _ = self.started("result")
+        card = self.worker(lane, "alpha")
+        self.assertEqual(self.workers_kept(lane), [(card, "alpha")])
+        other = self.say(lane, "Other", "a plain question")
+        self.assertEqual(self.reply_of(other), "ECHO: a plain question")
+        self.end("alpha", text="Alpha found the bug in the parser.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha",
+                             "Alpha found the bug in the parser."])
+        self.assertEqual(self.rows(other), ["ECHO: a plain question"])
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+
+    def test_each_end_is_matched_by_the_exact_id_of_the_call_that_started_it(self):
+        mine, lane, _ = self.started("exact")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        tests = self.say(lane, "Tests", "please start a background command called tests")
+        self.assertEqual(self.reply_of(tests), "ECHO: please start a background command called tests")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        # the command ends, and the agent writes about it in a cycle of its own: no worker's end
+        self.end("tests", text="The tests passed.")
+        time.sleep(3)
+        self.assertEqual(self.rows(tests), ["ECHO: please start a background command called tests"])
+        self.assertEqual(self.workers_kept(lane), [(first, "alpha"), (second, "beta")])
+        # the second worker ends first: its result goes on its own card
+        self.end("beta", text="Beta's result.")
+        self.rows_are(second, ["ECHO: please start a background worker called beta", "Beta's result."])
+        self.assertEqual(self.rows(first), ["ECHO: please start a background worker called alpha"])
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(first, ["ECHO: please start a background worker called alpha", "Alpha's result."])
+        self.assertEqual(self.rows(second), ["ECHO: please start a background worker called beta", "Beta's result."])
+        self.assertTrue(any("no worker's end the operator knows of" in n for n in mine.notes), mine.notes[-10:])
+
+    # -- itself
+    def test_a_result_the_agent_posted_itself_is_not_posted_again(self):
+        mine, lane, _ = self.started("itself")
+        card = self.worker(lane, "alpha")
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "Alpha's result."])
+        again = self.worker(lane, "beta", "Again")
+        # in its cycle the agent posts on the card itself, then writes its words
+        self.end("beta", post=True, text="Beta's result.")
+        self.rows_are(again, ["ECHO: please start a background worker called beta", "Posted by the agent itself."])
+        time.sleep(2)
+        self.assertEqual(self.rows(again), ["ECHO: please start a background worker called beta",
+                                            "Posted by the agent itself."])
+        self.assertTrue(any("had another reply before" in n for n in mine.notes), mine.notes[-10:])
+
+    # -- lost
+    def test_a_result_posted_again_after_its_answer_was_lost_shows_once(self):
+        lane = self.board.call("POST", "/project?name=lost", str(self.allowed), page=True)[1]["id"]
+        card = self.board.new_card(lane, "Lost")
+        real = cards.Board(self.board.base, self.board.key_file)
+        last = cards.last_reply(real, card)
+        self.assertEqual(last, "")
+
+        class Lossy:
+            """The board, whose answer to the first post is lost on the way back."""
+            lost = 0
+
+            def call(self, method, route, query=None, body=None, timeout=30):
+                answer = real.call(method, route, query, body, timeout)
+                if route == "/reply" and not Lossy.lost:
+                    Lossy.lost += 1
+                    raise cards.BoardError("the board did not answer /reply")
+                return answer
+
+        owner = SimpleNamespace(base=self.board.base, key_file=self.board.key_file, seal_file=None, notes=[])
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, lane, "fake", None, "", str(self.allowed), "lost")
+        mine.api = Lossy()
+        result = lanes._Result(card)
+        with mock.patch.object(lanes, "BACKOFF", (0.1,)):
+            mine._post_result(card, "The worker's result.", last, [result])
+        self.assertEqual(result.state, "posted")
+        self.assertEqual(Lossy.lost, 1)
+        self.assertEqual(self.rows(card), ["The worker's result."])
+
+    # -- words
+    def test_a_result_is_not_posted_when_the_person_wrote_on_the_card_first(self):
+        mine, lane, _ = self.started("words")
+        card = self.worker(lane, "alpha")
+        # the person writes on the card; the worker ends while the board holds the words a moment
+        self.board.say(card, "how is it going")
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "ECHO: how is it going"])
+        time.sleep(2)
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha",
+                                           "ECHO: how is it going"])
+        told = [p for p in self.prompts_seen() if "how is it going" in p][-1]
+        self.assertTrue(told.startswith("Card %s: Alpha\n\n%s\n\n" % (card, cards.RESULT_HELD)), told)
+        # the line goes with that hand-over alone
+        self.board.say(card, "thanks")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "ECHO: how is it going",
+                             "ECHO: thanks"])
+        self.assertNotIn(cards.RESULT_HELD, [p for p in self.prompts_seen() if "thanks" in p][-1])
+
+    # -- folded
+    def test_an_end_taken_into_another_cards_turn_is_told_to_the_agent_and_its_answer_posted(self):
+        mine, lane, _ = self.started("folded")
+        card = self.worker(lane, "alpha")
+        other = self.say(lane, "Other", "please finish alpha meanwhile")
+        self.assertEqual(self.reply_of(other), "ECHO: please finish alpha meanwhile")
+        told = cards.late_text(card, [("alpha", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
+        self.rows_are(card, ["ECHO: please start a background worker called alpha",
+                             "ECHO: " + told.splitlines()[-1]])
+        self.assertEqual(self.rows(other), ["ECHO: please finish alpha meanwhile"])
+
+    def test_an_end_whose_cycle_names_no_run_is_told_to_the_agent(self):
+        mine, lane, _ = self.started("no-run")
+        card = self.worker(lane, "alpha")
+        self.end("alpha", text="Alpha's result.", no_run=True)
+        told = cards.late_text(card, [("alpha", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
+        self.rows_are(card, ["ECHO: please start a background worker called alpha",
+                             "ECHO: " + told.splitlines()[-1]])
+
+    # -- asks
+    def test_a_workers_request_is_asked_on_its_own_card_and_neither_request_waits_for_the_other(self):
+        mine, lane, _ = self.started("asks", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="alpha")
+        card = self.worker(lane, "alpha")
+        other = self.say(lane, "Other", "please run something")
+        # the worker's request is asked first, on the worker's card, while the other card's turn is open
+        self.assertTrue(until(lambda: "Worker step" in (self.board.card(card).get("reply") or ""), 30),
+                        self.board.card(card).get("reply"))
+        self.assertNotIn("Worker step", self.board.card(other).get("reply") or "")
+        self.board.say(card, "1")
+        # then the other card's own request, on its card
+        self.assertTrue(until(lambda: "Run a command" in (self.board.card(other).get("reply") or ""), 30),
+                        self.board.card(other).get("reply"))
+        self.board.say(other, "1")
+        answered = "Picked allow and allow. ECHO: please run something"
+        self.assertTrue(until(lambda: self.board.card(other).get("reply") == answered, 40),
+                        self.board.card(other).get("reply"))
+        self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "allow"}] * 2)
+        # the person's number on the worker's card reaches the agent too, as an answer passed on
+        self.assertTrue(until(lambda: len(self.rows(card)) == 3, 40), self.rows(card))
+        self.assertTrue(self.rows(card)[2].startswith("ECHO: "), self.rows(card))
+
+    # -- handoff
+    def handing_off(self, name, **env):
+        for patch in (mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True), mock.patch.object(lanes, "HANDOFF_LISTEN", 1)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.usage.write_text(json.dumps({"used": 1000, "size": 200000}))
+        mine, lane, folder = self.started(name, FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_TEXT=DOC,
+                                          FAKE_ACP_HANDOFF_NOTES="1", FAKE_ACP_WIND=json.dumps({"stop": ["beta"]}),
+                                          **env)
+        mine.handoff_skill = str(self.skill)
+        return mine, lane, folder
+
+    def stage(self, lane):
+        return ((self.entry(lane) or {}).get("handoff") or {}).get("stage")
+
+    def due_with_workers(self, mine, lane):
+        """Workers alpha (nearly done) and beta (long) running, and a card that makes the conversation due."""
+        alpha = self.worker(lane, "alpha", "Nearly done")
+        beta = self.worker(lane, "beta", "Long job")
+        self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+        due = self.say(lane, "Due", "words that make it due")
+        self.assertEqual(self.reply_of(due), "ECHO: words that make it due")
+        self.assertTrue(until(lambda: self.logged("wind_down"), 20), mine.notes[-10:])
+        self.assertTrue(until(lambda: self.stage(lane) == "winding", 10), self.entry(lane))
+        return alpha, beta
+
+    def test_a_nearly_done_worker_posts_its_result_before_the_handoff(self):
+        mine, lane, _ = self.handing_off("nearly")
+        alpha, beta = self.due_with_workers(mine, lane)
+        told = self.logged("wind_down")[0]
+        self.assertIn("- alpha, started for card %s: note to " % alpha, told)
+        self.assertIn("- beta, started for card %s: note to " % beta, told)
+        self.assertIn("A worker you expect to finish within 10 minutes: let it run.", told)
+        # no doc is asked for while alpha runs, and the lane goes on taking cards
+        time.sleep(3)
+        self.assertEqual([p for p in self.prompts_seen() if ASKED in p], [])
+        meanwhile = self.say(lane, "Meanwhile", "a card while the worker runs")
+        self.assertEqual(self.reply_of(meanwhile), "ECHO: a card while the worker runs")
+        # alpha ends: its result is posted on its card, and only then is the doc asked for
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(alpha, ["ECHO: please start a background worker called alpha", "Alpha's result."])
+        self.assertTrue(until(lambda: [p for p in self.prompts_seen() if ASKED in p], 30), mine.notes[-10:])
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), self.entry(lane))
+        order = self.prompts_seen()
+        self.assertLess(max(i for i, p in enumerate(order) if "These workers are still running" in p),
+                        min(i for i, p in enumerate(order) if ASKED in p))
+
+    def test_a_long_worker_writes_a_note_that_the_handoff_doc_names(self):
+        mine, lane, folder = self.handing_off("long")
+        alpha, beta = self.due_with_workers(mine, lane)
+        told = self.logged("wind_down")[0]
+        note = next(line for line in told.splitlines() if line.startswith("- beta, ")).split("note to ", 1)[1]
+        handoffs = (self.folder / "handoffs" / lane).resolve()
+        self.assertEqual(Path(note).parent, handoffs)
+        self.assertTrue(Path(note).name.startswith("worker-"), note)
+        self.assertTrue(until(lambda: Path(note).is_file(), 10))
+        self.end("alpha", text="Alpha's result.")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        # the stopped worker posted nothing on its card
+        self.assertEqual(self.rows(beta), ["ECHO: please start a background worker called beta"])
+        # the doc's message names the note, and so does the doc
+        asked = [p for p in self.prompts_seen() if ASKED in p][-1]
+        self.assertIn("Workers you stopped for this handoff left these notes.", asked)
+        self.assertIn("- beta, for card %s: %s" % (beta, note), asked)
+        doc = self.entry(lane)["handoff"]["doc"]
+        self.assertIn(note, Path(doc).read_text())
+        # the next conversation starts from the doc, which names the note
+        card = self.say(lane, "Next", "words after the handoff")
+        wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            threads = mine.want(wanted)
+            for thread in threads:
+                thread.join(60)
+        self.assertEqual(self.reply_of(card), "ECHO: words after the handoff", (len(threads), wanted, mine._host_ready()))
+        self.assertIn(note, [p for p in self.prompts_seen() if "words after the handoff" in p][-1])
+
+    # -- restart
+    def test_a_restart_tells_the_agent_of_each_worker_it_ended(self):
+        mine, lane, folder = self.started("restart")
+        card = self.worker(lane, "alpha")
+        self.assertEqual(self.workers_kept(lane), [(card, "alpha")])
+        mine.close_all()        # the operator ends: the record says running, with the worker
+        self.assertEqual(self.entry(lane)["state"], "running")
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.addCleanup(again.close_all)
+        told = cards.worker_ended_text(card)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -73,8 +73,17 @@ An entry says:
                which the agent reports as a tool call update with no prompt
                open: "wake", the agent never starts a turn by itself, so it is
                sent one message naming the card the turn was for and the work
-               that ended (lanes.py); left out, nothing, as for the Claude
-               agent, which starts a turn of its own for such work
+               that ended, and its answer is posted on that card (lanes.py);
+               left out, nothing, as for the Claude agent, which starts a turn
+               of its own for such work
+  background_subagents  True for an agent that takes background subagents
+               (the Claude agent): the client declares so at initialize
+               (acp.py), so a turn ends when the model is done writing while a
+               subagent it started in the background goes on, and each session
+               asks for Claude Code's own messages naming each subagent's task
+               and the model cycles their ends start (acp.SDK_MESSAGES); what
+               the agent writes when one ends is posted on the card it was
+               started for (lanes.py)
   group_check  True when the agent reports no end of a background shell it
                started (the Claude agent), so the operator counts a process
                below the agent that one of its commands started (acp.py,
@@ -188,6 +197,7 @@ KNOWN = {
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
         "group_check": True,    # it reports no end of a background shell: its group is looked at
+        "background_subagents": True,   # its turns end while a background subagent goes on
     },
     "codex": {
         "label": "Codex",
