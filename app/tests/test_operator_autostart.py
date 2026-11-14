@@ -933,8 +933,11 @@ class Autostart(unittest.TestCase):
         self.table["fake"]["program"] = str(self.root / "no-such-program")
         card = self.say(lane, "Breaks it", "please crash here")
         reply = self.reply_of(card, 40)
-        self.assertEqual(reply, "The fake agent is not installed here: %s is missing." % self.table["fake"]["program"])
-        self.assertEqual(self.board.card(card).get("replyReport"), {"step": "agent start: other", "error": reply})
+        said = "The fake agent is not installed here: %s is missing." % self.table["fake"]["program"]
+        # the card shows the reason with its markdown escaped (cards.plain, as for an underscore in the folder's
+        # random name); the report holds the raw words
+        self.assertEqual(reply, cards.plain(said))
+        self.assertEqual(self.board.card(card).get("replyReport"), {"step": "agent start: other", "error": said})
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         notices = self.crashes(card)
         self.assertEqual([c["restartable"] for c in notices], [True, False])
