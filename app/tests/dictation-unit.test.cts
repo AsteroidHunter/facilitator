@@ -1336,6 +1336,111 @@ test("the plain field knows whether words speech to text put in it are still the
   }
 });
 
+// a reply box as a browser drives it, and as both pages keep it: the plain
+// field, with the field's own listeners. The reader's keys reach it the way the
+// browser sends them (a beforeinput, the change, then an input), and a send
+// empties it with a write the page makes without any event at all
+function liveBox(run: (box: any) => void, options: ComposeOptions = { held: true }) {
+  const saved = { document: (globalThis as any).document, Element: (globalThis as any).Element,
+    boardSettings: (globalThis as any).boardSettings };
+  class FakeElement {
+    listeners: Record<string, ((event: Event) => void)[]> = {};
+    addEventListener(type: string, fn: (event: Event) => void) { (this.listeners[type] ||= []).push(fn); }
+    removeEventListener(type: string, fn: (event: Event) => void) {
+      this.listeners[type] = (this.listeners[type] || []).filter(other => other !== fn);
+    }
+    dispatchEvent(event: Event) { for (const fn of this.listeners[event.type] || []) fn(event); return true; }
+  }
+  (globalThis as any).document = { activeElement: null };
+  (globalThis as any).Element = FakeElement;
+  (globalThis as any).boardSettings = { getItem: () => "0" };
+  try {
+    const el: any = Object.assign(new FakeElement(), { value: "", selectionStart: 0, selectionEnd: 0, spellcheck: false,
+      getAttribute: () => null,
+      setRangeText(text: string, from: number, to: number) {
+        el.value = el.value.slice(0, from) + text + el.value.slice(to);
+        el.selectionStart = el.selectionEnd = from + text.length;
+      } });
+    const field = CF.attach(el, options);
+    run({
+      el,
+      // the reader's change: [from, to) replaced by text, the caret after it
+      type(from: number, to: number, text: string) {
+        el.dispatchEvent(new Event("beforeinput", { bubbles: true }));
+        el.setRangeText(text, from, to);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        return CF.dictated(el);
+      },
+      // the reader's keys one by one at the end of the words
+      keys(text: string) {
+        let now = false;
+        for (const ch of text) now = this.type(el.value.length, el.value.length, ch);
+        return now;
+      },
+      // what a send does to the box: the words leave it and nobody is told
+      send() { el.value = ""; el.selectionStart = el.selectionEnd = 0; },
+    });
+    field.detach();
+  } finally {
+    Object.assign(globalThis as any, saved);
+  }
+}
+
+test("a message typed by hand after a dictated send is not marked, on the phone and on the Mac", () => {
+  const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const pages: [string, string, ComposeOptions][] = [
+    ["the phone", phone, { held: true, newline: () => false }],
+    ["the Mac", desk, { held: true, newline: (e: KeyboardEvent) => e.shiftKey }],
+  ];
+  for (const [page, source, options] of pages) {
+    // the page empties the box at a send with no input event, which is why its
+    // record of the dictated words can only be brought up to date by what comes after
+    const at = source.indexOf("const dictated = ComposeFormat.dictated(", source.indexOf("function doSend("));
+    const emptied = source.indexOf('el.ta.value = "";', at);
+    assert.ok(at > 0 && emptied > at, `${page} does not empty the box after asking it`);
+    assert.doesNotMatch(source.slice(at, emptied), /dispatchEvent|\.input\b/, `${page} tells the box it was emptied`);
+    liveBox(box => {
+      CF.insertWords(box.el, "I think we should ship it");
+      assert.equal(CF.dictated(box.el), true, `${page}: the dictated message at its press`);
+      box.send();
+      // the next message, typed by hand, starts with the letters the last began with
+      assert.equal(box.type(0, 0, "I"), false, `${page}: the first key typed after the send was taken for dictated`);
+      assert.equal(box.keys(" want lunch"), false, `${page}: a message typed by hand after a dictated one was marked`);
+      assert.equal(box.el.value, "I want lunch");
+      // and as one change rather than key by key, a word typed over the same letters
+      box.send();
+      assert.equal(box.type(0, 0, "I think"), false, `${page}: words typed over the last message's own were marked`);
+      assert.equal(CF.dictated(box.el), false);
+    }, options);
+  }
+});
+
+test("a dictated message after a typed one is marked, and typing around a dictated phrase keeps it", () => {
+  liveBox(box => {
+    // a typed message, sent, then a dictated one starting with the same letters
+    assert.equal(box.keys("I want lunch"), false);
+    box.send();
+    CF.insertWords(box.el, "I want pizza");
+    assert.equal(CF.dictated(box.el), true, "words dictated after a typed message at its press");
+    // typing before it, inside the box's other words, and after it leaves them dictated
+    assert.equal(box.type(0, 0, "Please: "), true);
+    assert.equal(box.keys(" Thanks."), true, "typed words after the dictated phrase took its mark away");
+    assert.equal(box.el.value, "Please: I want pizza Thanks.");
+    // the dictated words fixed by hand one by one: dictated until the last is gone
+    const word = box.el.value.indexOf("pizza");
+    assert.equal(box.type(word, word + 5, "tea"), true);
+    box.send();
+    // a dictated phrase kept after the box was emptied and typed in again
+    assert.equal(box.keys("Dear team"), false);
+    CF.insertWords(box.el, "the plan holds");
+    assert.equal(CF.dictated(box.el), true);
+    assert.equal(box.type(0, 0, "Hi. "), true, "typing in front of a dictated phrase took its mark away");
+    box.send();
+    assert.equal(CF.dictated(box.el), false, "an empty box after a send counts as dictated");
+  });
+});
+
 test("in the editor the words speech to text put in are carried through each change it makes, exactly", () => {
   const vm: typeof import("node:vm") = require("node:vm");
   const context = vm.createContext({ navigator: { platform: "MacIntel", vendor: "", userAgent: "Macintosh", maxTouchPoints: 0 },

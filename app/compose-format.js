@@ -2235,12 +2235,19 @@
     };
     trackListeners(field);
     // the plain field's own changes, carried through the words speech to text
-    // put in it (spokenSeen). this one is put on the field itself, so it never
-    // moves to the editor, which hands its changes over in its own update
-    if (typeof Element === "function" && ta instanceof Element)
+    // put in it (spokenSeen). these are put on the field itself, so they never
+    // move to the editor, which hands its changes over in its own update. before
+    // each change the record is brought up to the words the field holds then,
+    // as the editor does: a page that emptied the field or wrote a draft into it
+    // told nobody, and the change is read against what was there before it
+    if (typeof Element === "function" && ta instanceof Element) {
+      Element.prototype.addEventListener.call(ta, "beforeinput", () => {
+        if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), null);
+      }, true);
       Element.prototype.addEventListener.call(ta, "input", () => {
         if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), field.ta.selectionEnd ?? null);
       }, true);
+    }
     fields.add(field);
     applyMode(field);
     return field;
@@ -2427,8 +2434,8 @@
   // after each input (spokenSeen), with the caret standing at the end of what
   // changed, as typing, a paste or a deletion leaves it. A write of the page's
   // that tells nobody, a send emptying the row or a draft put back, is read the
-  // same way the next time the row is looked at. The spans live as long as the
-  // page: a draft put back after a reload carries none.
+  // same way, before the next change and at the next look at the row. The spans
+  // live as long as the page: a draft put back after a reload carries none.
   const spoken = new WeakMap();
 
   // the spans once [from, to) of the words is replaced by `length` new characters
