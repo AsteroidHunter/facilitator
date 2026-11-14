@@ -839,6 +839,13 @@
   .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
 
   .head{flex:none; padding:var(--titleair) 0 0}
+  /* the title's size, as the rule below draws it, and the share of it a heading
+     in the card's words takes at each level (card-tokens.css, "a heading is
+     sized off the card's title"). the phone's own shares and not the Mac's: its
+     words are 17 to the title's 24, nearer the title than the Mac's 18 to 30,
+     so the Mac's shares would put an h2 at the words' own size. named on each
+     place --u is, so the size is the one the title is drawn at there */
+  :root, #page, #projmenu{--title-size:calc(24 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.77; --md-h3:.7}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
     font:625 calc(24 * var(--u) * var(--ts))/calc(1.25 * 24px * var(--ts)) var(--inter); color:var(--ink);

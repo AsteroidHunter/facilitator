@@ -49,9 +49,43 @@ class Shells {
     const cwd = this.folderFor(folder);
     const env = shellEnv(this.env, { shell, home: this.home(), user: account.username, locale: this.locale,
                                      version: this.version });
+    return this.launch({ argv: [shell, ...shellArgs(shell)], cwd, env, cols, rows, lane, shell });
+  }
+
+  // a program in a pseudo terminal in place of a shell, in the same session handling
+  // as start: argv[0] is the program, env is its whole environment, and the folder
+  // must be there (it is not replaced by the home folder)
+  startCommand({ argv, cwd, env, cols, rows, lane = "" }) {
+    if (!Array.isArray(argv) || !argv.length || argv.some(a => typeof a !== "string") || !path.isAbsolute(argv[0]))
+      throw new Error("a command needs an absolute program path");
+    if (!fs.statSync(cwd).isDirectory()) throw new Error("the command's folder is not a folder");
+    return this.launch({ argv, cwd, env, cols, rows, lane, shell: argv[0] });
+  }
+
+  // the board's installer for the app's first-open window: the account's login shell,
+  // run as an interactive login shell (-l -i) that hands over to bash running the
+  // folder's install.sh, so that claude and codex are found through the person's
+  // .zprofile and .zshrc as they are in Terminal. the environment is a shell's, plus
+  // the switch that puts the installer in app mode (shellEnv drops FACILITATOR_ names,
+  // so the switch and the app's Python are added after)
+  startSetup({ folder, cols, rows, appPython = "" }) {
+    const account = os.userInfo();
+    const shell = loginShell(account.shell, this.env.SHELL);
+    const env = shellEnv(this.env, { shell, home: this.home(), user: account.username, locale: this.locale,
+                                     version: this.version });
+    env.FACILITATOR_INSTALL_FROM_APP = "1";
+    // the Python the app carries, to make data/.venv again from if it is missing
+    if (appPython) env.FACILITATOR_APP_PYTHON = appPython;
+    return this.startCommand({
+      argv: [shell, "-l", "-i", "-c", 'exec /bin/bash "$1"', "facilitator-setup", path.join(folder, "install.sh")],
+      cwd: folder, env, cols, rows, lane: "setup",
+    });
+  }
+
+  launch({ argv, cwd, env, cols, rows, lane, shell }) {
     const c = size(cols, 80, MAX_COLS);
     const r = size(rows, 24, MAX_ROWS);
-    const p = this.pty.spawn(shell, shellArgs(shell), { name: "xterm-256color", cols: c, rows: r, cwd, env });
+    const p = this.pty.spawn(argv[0], argv.slice(1), { name: "xterm-256color", cols: c, rows: r, cwd, env });
     const s = { id: this.next++, lane: String(lane), folder: cwd, shell, pty: p, pid: p.pid, cols: c, rows: r,
                 alive: true, out: "", timer: null, exit: null, process: commandName(shell), ending: null,
                 ended: null, killTimer: null };

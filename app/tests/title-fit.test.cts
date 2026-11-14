@@ -140,6 +140,12 @@ function world(sheet: TitleFitSheet) {
       return this.isConnected ? [{ top: 0, bottom: 1, height: 1, width: 1 }] : [];
     }
     focus() { doc.activeElement = this; }
+    // only a class, which is all the shared code asks for here (".box")
+    closest(selector: string) {
+      const name = selector.replace(/^\./, "");
+      for (let n: Elem | null = this; n; n = n.parentNode instanceof Elem ? n.parentNode : null) if (n.classList.contains(name)) return n;
+      return null;
+    }
   }
 
   const computed: (el: Elem) => { fontSize: string; lineHeight: string; width: string } = el => {
@@ -289,6 +295,7 @@ function world(sheet: TitleFitSheet) {
 
   body = new Elem("body");
   const box = body.appendChild(new Elem("article"));
+  box.classList.add("box");
   const head = box.appendChild(new Elem("div"));
   const title = head.appendChild(new Elem("span", sheet));
   const ta = { focus() { doc.activeElement = ta; } };
@@ -392,6 +399,19 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     const lh = parseFloat(w.title.style.getPropertyValue("line-height"));
     assert.ok(Math.abs(lh / s - sheet.lineHeight / sheet.fontSize) < 1e-9);
     assert.equal(w.shown().cut, "", "a title that fits is not cut");
+  });
+
+  test(`${name}: a title fitted smaller names its size on its card for the headings in its words, and takes it off once it fits`, () => {
+    const w = world(sheet);
+    w.title.textContent = wordsFor(w, 3, sheet.fontSize);
+    w.context.fitTitle(w.title);
+    assert.ok(w.size() < sheet.fontSize);
+    assert.equal(w.box.style.getPropertyValue("--title-size"), w.size() + "px");
+    assert.equal(w.title.style.getPropertyValue("--title-size"), "", "the title's own size is never read off the name");
+    w.title.textContent = words(2);
+    w.context.fitTitle(w.title);
+    assert.equal(w.size(), sheet.fontSize);
+    assert.equal(w.box.style.getPropertyValue("--title-size"), "", "at the sheet's size the page's own name stands");
   });
 
   test(`${name}: typing shrinks the title a little at a time, and letters stop where either card is full at 20px`, () => {
