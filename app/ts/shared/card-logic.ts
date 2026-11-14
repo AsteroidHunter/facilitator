@@ -1791,6 +1791,7 @@ function replyDraw(el: { reply: HTMLElement }, b: HostBox | null | undefined, te
   const refs = replyRefs(b);
   el.reply.innerHTML = fmt(text, refs);
   el.reply.dataset.refs = refsKey(refs);
+  replyReportRow(el, b, text);
 }
 // the reply on show, drawn again in place when only the cards it names have changed: a card now has
 // a title the reply waited on, or has lost one, or a card it names has been renamed. an older page
@@ -1801,7 +1802,8 @@ function replyRefsFollow(el: { reply: HTMLElement }, b: HostBox){
     if (el === els[b.id]) histFollow(b.id);
     return;
   }
-  if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b))) replyDraw(el, b, el.reply.dataset.raw);
+  if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b)) ||
+      (el.reply.dataset.report || "") !== (b.replyReport ? JSON.stringify(b.replyReport) : "")) replyDraw(el, b, el.reply.dataset.raw);
 }
 
 // ---- the one state a card's colour and place come from ---------------------------
@@ -4302,6 +4304,11 @@ const SENT_RETRY = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" 
   '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
 const SENT_CROSS = '<svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" ' +
   'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+// refused is the board's own no, which sending again cannot change: its mark holds,
+// in the arrow's place, "Report to developer" (an exclamation mark), which sends where
+// it failed and the board's reason (sentRefusedReport)
+const SENT_REPORT = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"' +
+  ' stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v10"/><path d="M12 20h.01"/></svg>';
 function sentBadge(kind: string){
   const badge = h("span", "answmark");
   badge.dataset.kind = kind;
@@ -4311,11 +4318,19 @@ function sentBadge(kind: string){
   cross.setAttribute("aria-label", "take the message back");
   cross.innerHTML = SENT_CROSS;
   const retry = h("button", "answretry");
-  retry.type = "button"; retry.dataset.act = "retry";
-  retry.setAttribute("aria-label", "send again");
-  retry.innerHTML = SENT_RETRY;
+  retry.type = "button"; retry.dataset.act = kind === "refused" ? "report" : "retry";
+  retry.setAttribute("aria-label", kind === "refused" ? REPORT_BUTTON : "send again");
+  if (kind === "refused"){ retry.title = REPORT_BUTTON; retry.classList.add("answreport"); }
+  retry.innerHTML = kind === "refused" ? SENT_REPORT : SENT_RETRY;
   badge.append(cross, retry);
   return badge;
+}
+// what "Report to developer" on a message the board turned down sends: where, and the
+// board's reason; never the message's words
+function sentRefusedReport(why: string | undefined): ReportFieldsIn{
+  // DRAFT-WORDS: what the report says the person saw
+  return { step: "message: the board turned it down", reason: "The board turned the message down; it wears the red mark.",
+           error: why || "" };
 }
 
 // a picture or a player in a sent bubble has nothing to draw until the board
@@ -5749,14 +5764,20 @@ async function sentTry(item: SentItem){
     r = await fetch(item.route + "&op=" + encodeURIComponent(item.op!),
       { method: "POST", body: item.text, signal: AbortSignal.timeout(OP_TRY_MS) });
   } catch (e) { return "failed"; }
-  return r.ok ? "landed" : SENT_REFUSED.has(r.status) ? "refused" : "failed";
+  if (r.ok) return "landed";
+  if (!SENT_REFUSED.has(r.status)) return "failed";
+  // the board's own reason, which "Report to developer" on the message sends
+  let why = "";
+  try { why = String((await r.json()).error || ""); } catch (e) { why = ""; }
+  item.why = why || "refused " + r.status;
+  return "refused";
 }
 // the try did not get through. the message stays in the panel, faded as it was,
 // with the fail badge, and is held out of the board's readings, which would
 // otherwise take it away. refused is the board's own no
 function sentFailed(el: Partial<CardParts>, item: SentItem, refused: boolean){
   if (item.stage !== "local") return;
-  item.badge = "fail"; item.refused = !!refused; item.checked = false;
+  item.badge = refused ? "refused" : "fail"; item.refused = !!refused; item.checked = false;
   el.sentItems = el.sentItems!.filter(m => m !== item);
   el.sentHeld = [...(el.sentHeld || []), item];
   sentSettled(el);
@@ -10608,6 +10629,211 @@ function feedbackOverlay(host: HTMLElement, row: Element, opts: OverlayHooks){
     if (open && !sheet.contains(e.target)) focusBox();
   });
   return { open: openOverlay, close, isOpen: () => open, seat: seatRow, focus: focusWoken, root: veil };
+}
+
+// ---- "Report to developer" ---------------------------------------------------
+// Where something failed on the board's pages (an agent that could not start,
+// a message or a card the board turned down, speech to text that failed, an
+// agent that stopped unexpectedly), a "Report to developer" button sends what
+// failed to the developer, the same on the Mac board and the phone. A press
+// asks the board for the report exactly as it would go (POST /report?preview=1)
+// and shows it over the page, with REPORT_WAIT_S seconds to cancel; then the
+// board sends it (POST /report) and the sheet says whether it went, and why not.
+// The board is the one way a report goes from these pages: a send that does not
+// get through is said with its reason and never tried another way. One sheet at
+// a time. A sheet can open as a notice first (an agent that stopped
+// unexpectedly): its words with OK and "Report to developer"; Cancel on the
+// report goes back to the notice, and OK closes it (opts.onOk). fields are what
+// failed: step (where), reason (what the person saw), error (the raw error) and
+// lines (the last lines of the step's output), which the board adds the
+// version and the macOS version to
+const REPORT_WAIT_S = 3;
+const REPORT_BUTTON = "Report to developer";
+// DRAFT-WORDS: the report's preview, its countdown and its outcome lines
+const REPORT_WORDS = {
+  title: "This report goes to the developer",
+  counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+  cancel: "Cancel",
+  sending: "Sending…",
+  ok: "OK",
+  sent: "Report sent.",
+  failed: (why: string) => `Report not sent: ${why}.`,
+  unreachable: "the board could not be reached",
+};
+// DRAFT-WORDS: the labels of the report's lines in the preview
+const REPORT_LABELS: Record<string, string> = {
+  step: "Where it failed", reason: "What you saw", error: "Error", lines: "Last lines",
+  facilitator_version: "Facilitator version", macos_version: "macOS version",
+};
+let reportSheet: ReportSheet | null = null;
+
+// the report as the sheet shows it: each property on a line of its own under its label,
+// the last lines under theirs, in the order the board sends them
+function reportShown(props: Record<string, string>){
+  return Object.entries(props).map(([key, value]) =>
+    (key === "lines" ? `${REPORT_LABELS[key] || key}:\n${value}` : `${REPORT_LABELS[key] || key}: ${value}`)).join("\n");
+}
+// what the board answers a report: its properties, and on a send whether it went
+async function reportAsk(fields: ReportFieldsIn, preview: boolean): Promise<ReportAnswer>{
+  const body: Record<string, unknown> = { step: String(fields.step || "") };
+  for (const key of ["reason", "error", "lines"] as const) if (fields[key] != null) body[key] = fields[key];
+  let r: Response;
+  try {
+    r = await fetch("/report" + (preview ? "?preview=1" : ""), { method: "POST", body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000) });
+  } catch (e) { return { ok: false, error: REPORT_WORDS.unreachable }; }
+  let said: { report?: Record<string, string>; error?: string } | null = null;
+  try { said = await r.json(); } catch (e) { said = null; }
+  if (r.ok && said && said.report) return { ok: true, report: said.report };
+  return { ok: false, error: (said && said.error) || `the board answered ${r.status}`, report: said && said.report };
+}
+// the sheet over the page. notice, when given, is the words it opens on, with OK and
+// "Report to developer"; without it the report is asked for at once
+function openReport(fields: ReportFieldsIn, opts?: { notice?: string; onOk?: () => void; id?: string }): ReportSheet | null{
+  opts = opts || {};
+  if (reportSheet) return null;
+  const back = document.activeElement as HTMLElement | null;
+  const veil = h("div", "qn-veil rpt-veil open");
+  const sheet = h("div", "qn-glass rpt-sheet");
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
+  sheet.tabIndex = -1;
+  const words = h("p", "rpt-text", opts.notice || "");
+  const title = h("p", "rpt-title", REPORT_WORDS.title);
+  const body = h("pre", "rpt-body");
+  const line = h("span", "rpt-line");
+  const buttons = h("span", "rpt-btns");
+  const report = h("button", "rpt-b rpt-report", REPORT_BUTTON);
+  const main = h("button", "rpt-b rpt-main", REPORT_WORDS.ok);
+  report.type = main.type = "button";
+  buttons.append(report, main);
+  const foot = h("div", "rpt-foot");
+  foot.append(line, buttons);
+  sheet.append(words, title, body, foot);
+  veil.appendChild(sheet);
+  document.body.appendChild(veil);
+  let phase = "", left = 0, timer = 0, sent = false;
+  const show = (what: string) => {
+    phase = what;
+    const notice = what === "notice";
+    words.hidden = !notice;
+    title.hidden = body.hidden = notice || what === "asking";
+    report.hidden = !(what === "notice" && !sent);
+    report.disabled = false;
+    main.disabled = what === "sending" || what === "asking";
+    main.textContent = what === "counting" || what === "sending" ? REPORT_WORDS.cancel : REPORT_WORDS.ok;
+    sheet.dataset.phase = what;
+  };
+  const close = () => {
+    clearInterval(timer);
+    if (!veil.isConnected) return;
+    veil.remove();
+    if (reportSheet === api) reportSheet = null;
+    document.removeEventListener("focusin", keep, true);
+    if (back && back.isConnected && typeof back.focus === "function") back.focus({ preventScroll: true });
+  };
+  // a notice goes back to its words, with the button again while nothing went
+  const done = (answer: ReportAnswer) => {
+    sent = sent || answer.ok;
+    line.textContent = answer.ok ? REPORT_WORDS.sent : REPORT_WORDS.failed(answer.error || REPORT_WORDS.unreachable);
+    show(opts!.notice ? "notice" : "done");
+    main.focus({ preventScroll: true });
+  };
+  const ask = async () => {
+    show("asking");
+    line.textContent = "";
+    const shown = await reportAsk(fields, true);
+    if (!veil.isConnected) return;
+    if (!shown.ok){ done(shown); return; }
+    body.textContent = reportShown(shown.report!);
+    left = REPORT_WAIT_S;
+    line.textContent = REPORT_WORDS.counting(left);
+    show("counting");
+    main.focus({ preventScroll: true });
+    timer = window.setInterval(() => {
+      left -= 1;
+      if (left > 0){ line.textContent = REPORT_WORDS.counting(left); return; }
+      clearInterval(timer);
+      show("sending");
+      line.textContent = REPORT_WORDS.sending;
+      reportAsk(fields, false).then(answer => { if (veil.isConnected) done(answer); });
+    }, 1000);
+  };
+  // Cancel while it counts goes back to where the sheet began; OK closes it
+  const cancel = () => {
+    clearInterval(timer);
+    line.textContent = "";
+    if (opts!.notice){ show("notice"); report.focus({ preventScroll: true }); }
+    else close();
+  };
+  const ok = () => {
+    if (phase === "counting"){ cancel(); return; }
+    if (phase === "sending" || phase === "asking") return;
+    close();
+    if (opts!.onOk) opts!.onOk();
+  };
+  report.addEventListener("click", () => { if (phase === "notice" && !sent) ask(); });
+  main.addEventListener("click", ok);
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Escape" && !imeKey(e)){ e.preventDefault(); ok(); }
+  });
+  // focus stays on the sheet while it is up
+  const keep = (e: FocusEvent) => {
+    if (veil.isConnected && !sheet.contains(e.target as Node)) (report.hidden ? main : report).focus({ preventScroll: true });
+  };
+  document.addEventListener("focusin", keep, true);
+  const api: ReportSheet = { close, id: opts.id || "", root: veil };
+  reportSheet = api;
+  if (opts.notice){ show("notice"); report.focus({ preventScroll: true }); }
+  else ask();
+  return api;
+}
+// the button, for a place that shows one: fields() says what failed when it is pressed
+function reportButton(fields: () => ReportFieldsIn | null, cls?: string){
+  const b = h("button", "rptbtn" + (cls ? " " + cls : ""), REPORT_BUTTON);
+  b.type = "button";
+  b.addEventListener("click", e => {
+    e.stopPropagation();
+    const f = fields();
+    if (f) openReport(f);
+  });
+  return b;
+}
+// a short note that says a failure, with the button after its words; the note keeps its
+// words in dataset.said, which a timer that clears it compares, since the button is part of
+// its text
+function reportNote(note: HTMLElement, text: string, fields: ReportFieldsIn | null){
+  note.textContent = text || "";
+  if (text) note.dataset.said = text;
+  else delete note.dataset.said;
+  if (text && fields) note.appendChild(reportButton(() => fields, "rptnote"));
+}
+// a card's reply that says a failure (the board's replyReport): the button under its words,
+// which sends where it failed, the raw error and the reply as the person read it
+function replyReportRow(el: { reply: HTMLElement }, b: HostBox | null | undefined, text: string | null | undefined){
+  const report = b && b.replyReport;
+  el.reply.dataset.report = report ? JSON.stringify(report) : "";
+  if (!report) return;
+  const row = h("div", "rptrow");
+  row.appendChild(reportButton(() => ({ step: report.step, reason: String(text || ""), error: report.error })));
+  el.reply.appendChild(row);
+}
+// the agents that stopped unexpectedly (crashes, on every reading): the newest the page has
+// not shown opens as a notice, the moment it comes; OK on it, here or on the other screen,
+// takes it off both (POST /crash/seen). one taken off elsewhere closes here
+const crashShown = new Set<number>();
+function crashNotices(list: CrashNotice[] | null | undefined){
+  const live = new Set((list || []).map(c => c.id));
+  if (reportSheet && reportSheet.id.startsWith("crash:") && !live.has(Number(reportSheet.id.slice(6)))) reportSheet.close();
+  if (reportSheet) return;
+  const next = (list || []).filter(c => !crashShown.has(c.id)).pop();
+  if (!next) return;
+  crashShown.add(next.id);
+  openReport(next.report, {
+    notice: next.text, id: "crash:" + next.id,
+    onOk: () => { fetch("/crash/seen?id=" + next.id, { method: "POST" }).catch(() => {}); },
+  });
 }
 
 // ---- a card's magic box -----------------------------------------------------

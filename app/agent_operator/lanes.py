@@ -529,6 +529,11 @@ DOOR_WAIT_SECONDS = 25          # one listen call through a paired server's agen
 WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
+# where a start failed, by its refusal's kind, as the reply's report says it ("Report to developer")
+START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder"}
+# why an agent whose program stopped could not be started again, by the refusal's kind, as the
+# board words it for its pop-up (server.py, CRASH_WHY)
+CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program"}
 HOST_KIND = "host"              # a start the app's agent host could not make, away or not named: nothing is posted
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
@@ -3887,9 +3892,11 @@ class Lanes:
                 self.note("no card waited to answer with why the agent did not start (lane %s)" % lane)
                 return
             again = refused.kind in AGAIN_KINDS or getattr(refused, "again", False)
+            # the reply carries what "Report to developer" under it sends: where the start failed and why
+            report = ("agent start: %s" % (START_STEPS.get(refused.kind) or "other"), str(refused))
             for text in cards.start_failed_texts(str(refused), again):
                 try:
-                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack")):
+                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack"), report=report):
                         self.note("answered a card with why the agent did not start (lane %s)" % lane)
                     return
                 except cards.Refused:

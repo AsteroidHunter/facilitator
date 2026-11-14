@@ -1566,8 +1566,9 @@ said yes to feedback mail (POST /profile); usage-phone.json beside it holds the
 five-minute stretches the phone app was opened in, and usage-baseline.json
 says the baseline has gone. With the switch off nothing
 is sent at all, except a message the person writes in the feedback box and
-sends (POST /feedback), which is their own choice and the only one with words
-in it.
+sends (POST /feedback) and a failure report the person sends with "Report to
+developer" (POST /report), each their own choice and the only ones with words
+in them; a report is shown whole before it goes.
 
 At start and once a day, unless the updatecheck setting is "0", another thread
 reads the version label in index.html on GitHub's main, with no token and
@@ -5368,6 +5369,18 @@ def _refs_out(record: dict | None, field: str = "refs", owner: str | None = None
     return _refs_live(_refs_of(record, field), owner)
 
 
+REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
+REPLY_REPORT_ERROR = 2000    # and of its raw error
+
+
+def _reply_report_reading(b: dict) -> dict:
+    """{replyReport: {step, error}} for a card whose reply says a failure, the
+    pages' "Report to developer" under it; nothing for every other card, so a
+    card reads as it always did."""
+    report = b.get("reply_report")
+    return {"replyReport": dict(report)} if isinstance(report, dict) else {}
+
+
 def _card_refs_reading(b: dict) -> dict:
     """The refs of a card as a reading carries them, only where there are any, so
     a card that names no other reads exactly as it always did: pendingRefs, one
@@ -6877,6 +6890,7 @@ def _phone_box(b: dict) -> dict:
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
+        **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -7177,6 +7191,7 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
+                **_reply_report_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
                 # been moved; the bar reads the lane's standing branch then
@@ -12901,6 +12916,15 @@ def _post_reply(q: Query, text: str):
             box["reply_refs"] = refs
         else:
             box.pop("reply_refs", None)
+        # a reply that says a failure (the operator's, for an agent that could not
+        # start) names where it failed and the raw error: the pages show "Report to
+        # developer" under it, which sends those with the reply's words (POST
+        # /report). The next reply replaces it, as with the refs above
+        report = q.one("report").strip()[:REPLY_REPORT_STEP] if q.agent else ""
+        if report:
+            box["reply_report"] = {"step": report, "error": q.one("error")[:REPLY_REPORT_ERROR]}
+        else:
+            box.pop("reply_report", None)
         box["replies"] += 1
         # and the count the history arrows walk, which the aggregate above
         # cannot be: it counts progress notes too. The card is showing this

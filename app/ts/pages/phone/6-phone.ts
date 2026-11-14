@@ -896,6 +896,7 @@ function drawSent(el: CardParts, id: string, arrive?: boolean){
 // nothing, the fade says it; one being tried again on its own wears the ring;
 // one the phone has stopped sending wears the red mark and the cross
 function opBadge(op: PhoneOp){
+  if (op.state === "failed" && op.refused) return "refused";   // the board's no: "Report to developer" in the arrow's place
   return op.state === "failed" || op.state === "unsure" ? "fail" : op.waiting ? "ring" : "";
 }
 // the arrow on a message that is not through. it sends again under the same id,
@@ -929,6 +930,7 @@ function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
   if (!op) return;
   if (act === "retry") resendOp(op);
   else if (act === "cross") crossOp(op);
+  else if (act === "report" && op.refused) openReport(sentRefusedReport(op.why));
 }
 // a new answer that waited for a merge of the waiting bubbles is shown by
 // drawing the reading this page already holds, since the board has nothing
@@ -1333,7 +1335,9 @@ function failOp(op: PhoneOp, why: string, by?: string){
     ops = ops.filter(o => o !== op);
     letGoTitleCatch();
     drawCreatePending();
-    if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why);
+    // one the board turned down carries "Report to developer"
+    if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why,
+      op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
     const el = els[op.box];
     if (el) drawSent(el, op.box);
@@ -1412,21 +1416,23 @@ function drawCreatePending(){
   plus.setAttribute("aria-busy", making ? "true" : "false");
   plus.title = making ? "making the card" : "new card";
 }
-function drawerNote(text: string){
+function drawerNote(text: string, report: ReportFieldsIn | null = null){
   const tik = document.getElementById("tiklist")!;
-  const note = h("div", "tiknote", text);
+  const note = h("div", "tiknote");
+  reportNote(note, text, report);
   tik.prepend(note);
   setTimeout(() => note.remove(), 6000);
   // the plus is on the row now, pressed with the drawer shut, so the note is
   // said in the one-line toast as well while the drawer is not out
-  if (!drawerOpen()) toastNote(text);
+  if (!drawerOpen()) toastNote(text, report);
 }
 let noteToastTimer: number | null = null;
-function toastNote(text: string){
+// a line that says a failure carries "Report to developer" after its words (reportNote)
+function toastNote(text: string, report: ReportFieldsIn | null = null){
   const toast = document.getElementById("diagnostictoast")!;
-  toast.textContent = text;
+  reportNote(toast, text, report);
   clearTimeout(noteToastTimer);
-  noteToastTimer = setTimeout(() => { if (toast.textContent === text) toast.textContent = ""; }, 6000);
+  noteToastTimer = setTimeout(() => { if (toast.dataset.said === text) reportNote(toast, "", null); }, 6000);
 }
 
 // ---- sending and making ------------------------------------------------------------
@@ -4375,6 +4381,10 @@ async function readBoard(){
       pageCodeSeen(data.page);
       versionSeen(data.version);
       speechWatch(data);
+      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js)
+      try { crashNotices(data.live && data.live.crashes); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -5858,7 +5868,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     return null;
   },
   shown: () => shownId,
-  note: (to, text) => toastNote(text),
+  // a line that goes with "Report to developer" carries the button after it
+  note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
+                                                         error: "speech problem kind: " + report } : null),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
 }) : null;

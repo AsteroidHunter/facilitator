@@ -1000,6 +1000,31 @@ test("a listening that cannot start says why, and the microphone is closed in ev
   }
 });
 
+test("only the two lines Report to developer goes with name their kind beside the note", async () => {
+  const cases: [string, any, string][] = [
+    ["any other error from Cartesia", { status: 200, data: { events: [], error: "failed" } }, "failed"],
+    ["the session gone", { status: 410, data: { kind: "ended" } }, "ended"],
+    ["the key refused", { status: 200, data: { events: [], error: "refused" } }, ""],
+    ["no credit left", { status: 200, data: { events: [], error: "no-credit" } }, ""],
+    ["the board out of reach", "network", ""],
+  ];
+  for (const [name, answer, kind] of cases) {
+    const clock = fakeClock(), board = fakeBoard((u: string) => (u.startsWith("/speech/audio") ? answer : undefined));
+    const { mic, push } = fakeMic();
+    const reports: (string | undefined)[] = [];
+    const talk = D.session({
+      fetch: board.fetch, clock, platform: "mac", mic: async () => mic, compose: fakeCompose(),
+      note: (to, text, report) => reports.push(report), shown: () => "b1",
+    });
+    talk.start({ box: "b1", ta: {} as any });
+    await settle();
+    push(3200);
+    clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(reports, [kind], name);
+  }
+});
+
 test("a listening the board or the provider ends says why", async () => {
   const cases: [string, any, string[]][] = [
     ["Cartesia unreachable", { status: 200, data: { events: [], error: "unreachable" } }, [DRAFTS.unreachable]],

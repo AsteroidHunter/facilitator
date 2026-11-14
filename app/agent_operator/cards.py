@@ -726,21 +726,24 @@ def holding(board, lane):
     return held if isinstance(held, str) else None
 
 
-def let_go(board, lane, card, text, claim=None):
+def let_go(board, lane, card, text, claim=None, report=None):
     """Post text on the card when the lane still holds it, which lets the claim
     go. claim, when given, is the claim's receipt (ack): the post then names it,
     and the board takes it only while the lane holds the card under that same
     claim, so text sent again after its answer was lost never lands twice, nor
-    on a newer claim made by words that came since. True when it was posted,
+    on a newer claim made by words that came since. report, when given, is
+    (where it failed, the raw error) of a failure the reply says (an agent
+    that could not start): the board then shows "Report to developer" under
+    the reply. True when it was posted,
     False when the lane holds no claim on the card, or not that one (it was
     answered, or taken back). Raises Refused when the board turns the text
     down, and BoardError when it cannot be reached."""
     if not claim:
         if holding(board, lane) != card:
             return False
-        _line(board, card, text)
+        _refused_unless_ok(*_post(board, card, text, report=report))
         return True
-    status, posted = _post(board, card, text, claim)
+    status, posted = _post(board, card, text, claim, report)
     if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
         return False
     _refused_unless_ok(status, posted)
@@ -928,8 +931,13 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
         turn = ask(text)
 
 
-def _post(board, card, reply, claim=None):
+REPORT_ERROR_MOST = 1500  # characters of a failure's raw error a reply's report carries
+
+
+def _post(board, card, reply, claim=None, report=None):
     query = {"box": card, "claim": claim} if claim else {"box": card}
+    if report is not None:
+        query["report"], query["error"] = str(report[0]), _cut(report[1], REPORT_ERROR_MOST)
     return board.call("POST", "/reply", query, body=reply.encode("utf-8"))
 
 

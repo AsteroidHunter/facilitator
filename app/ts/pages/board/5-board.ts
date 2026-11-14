@@ -1073,9 +1073,9 @@ function reopenTab(ow: string){
 // pill's list goes straight to the folder chooser (pickFolder).
 const DRAFT = "__new__";
 let draft: BoardDraft | null = null;   // {path} while the new tab is choosing its folder
-function projNote(msg: string){
+function projNote(msg: string, report: ReportFieldsIn | null = null){
   const n = document.getElementById("projnote")!;
-  n.textContent = msg;
+  reportNote(n, msg, report);
   n.classList.add("show");
   clearTimeout(projNote.t);
   projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
@@ -3154,11 +3154,20 @@ async function newCard(owner: string, how: string){
   // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
   const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
-  if (!r?.id) return;
+  if (!r?.id){ createRefused(r); return; }
   handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
   localStorage.setItem("focusbox", r.id);
   if (els[r.id]) landFocus();
   else await poll();   // the reading that draws the card lands on it
+}
+
+// a card the board turned down (an answer with its error, not one that never came): the
+// pop-up says so, with OK and "Report to developer"
+function createRefused(r: { error?: unknown } | null){
+  if (!r || typeof r.error !== "string") return;
+  // DRAFT-WORDS: the pop-up for a card the board turned down
+  const said = "The board did not make the card: " + r.error + ".";
+  openReport({ step: "card: the board turned it down", reason: said, error: r.error }, { notice: said });
 }
 
 // a new card in the open project: command+T (boardShortcutActions.create) and the plus
@@ -3401,6 +3410,7 @@ function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
   if (!item) return;
   if (act === "retry") sentRetry(el, item);
   else if (act === "cross") sentCross(el, item);
+  else if (act === "report" && item.refused) openReport(sentRefusedReport(item.why));
 }
 
 // ---- older replies --------------------------------------------------------
@@ -7992,6 +8002,7 @@ async function miniCreate(){
   const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
+  else createRefused(r);
   poll();
 }
 // renaming in place, the same shape as the large card's: a click edits where you
@@ -9295,6 +9306,9 @@ async function poll(timed = false){
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { crashNotices(clock.crashes); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9315,6 +9329,11 @@ async function poll(timed = false){
   }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
+  // card-logic.js), on its own try for the same reason
+  try { crashNotices(state.crashes); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -10521,12 +10540,17 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   },
   // the card on show where the reply box is: the small card walks its own
   shown: to => (miniTarget(to) ? miniId : shownId),
-  note: (to, text) => {
-    if (miniTarget(to)) { projNote(text); return; }
+  // a line that goes with "Report to developer" (the provider could not transcribe, or the
+  // listening ended for a reason the person cannot act on) carries the button after it
+  note: (to, text, report) => {
+    const fields = report ? { step: "speech to text: " + report, reason: text, error: "speech problem kind: " + report } : null;
+    if (miniTarget(to)) { projNote(text, fields); return; }
     flagNote(to.box, text);
+    const shown = els[to.box] && (els[to.box].metaNote || els[to.box].meta);
+    if (shown && fields) reportNote(shown, text, fields);
     setTimeout(() => {
       const note = els[to.box] && els[to.box].metaNote;
-      if (note && note.textContent === text) flagNote(to.box, "");
+      if (note && (note.textContent === text || (note.dataset.said === text && note.textContent.startsWith(text)))) flagNote(to.box, "");
     }, SPEECH_NOTE_MS);
   },
 }) : null;
