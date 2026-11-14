@@ -510,7 +510,7 @@ def day_counts(days: list[dt.date], transcript: Path, active: dict | None = None
                 continue
             seen.add((kind, op))
         if kind == "user" and row.get("by") == "agent":
-            continue   # an agent put this message on the card: not his message, not his time
+            continue   # an agent put this message on the card: not the person's message, not their time
         if kind in OWNER_KINDS:
             t["used"] = True
         if kind == "user" or kind == "widget":
