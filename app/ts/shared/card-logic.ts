@@ -3652,6 +3652,25 @@ function trayForget(it: TrayItem){
   if (it.xhr){ const xhr = it.xhr; it.xhr = null; xhr.abort(); }
 }
 
+// a send pressed while speech to text still has words for the card's box (the
+// faint words heard so far, or the last words of a listening that has just
+// ended, Dictation.wire's pending) does not take the box as it stands, which
+// would send the black words and leave the rest to land in the empty box
+// afterwards as a second message. At the press the box's words, where its caret
+// stands in them, whether any were dictated, and the message's files as the page
+// puts them with words (build, made before the tray empties) are taken here;
+// the page then empties the box as any send does, and the send itself waits for
+// the last words (Dictation.wire's wait). When they are in, the message is what
+// the box would have held had they landed first (wordsHeldMessage): the words
+// in place of the faint ones, at the caret, and the dictation mark as ever
+function wordsHeldTake(ta: HTMLTextAreaElement, build: (typed: string) => string): WordsHeld{
+  return { row: ta.value, at: ComposeFormat.caretOf!(ta), dictated: ComposeFormat.dictated!(ta), build };
+}
+function wordsHeldMessage(held: WordsHeld, words: string){
+  const typed = ComposeFormat.outgoing!(ComposeFormat.withWords!(held.row, held.at, words));
+  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) };
+}
+
 // a send pressed while files were still on their way: the words stay in the
 // row until the files have landed
 function trayHoldSend(id: string, opts: { advance?: boolean }){

@@ -131,6 +131,14 @@ interface PhoneOpBase {
   since?: number;
   refused?: boolean;
 }
+// what a send is asked to do (doSend): move on to the next card, the step to take with the
+// operation once it is made when the send waited for the last spoken words, and, from that
+// wait, the box and files the press took with the words that came
+interface PhoneSendOpts {
+  advance?: boolean;
+  minted?: (op: PhoneSendOp) => void;
+  late?: { held: WordsHeld; words: string };
+}
 // a send (doSend): its card, its words, whether it opens a done card again, and the card
 // list's move it may ask for once it lands (captureSentView). it names no project
 interface PhoneSendOp extends PhoneOpBase {

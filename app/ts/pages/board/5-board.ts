@@ -3297,7 +3297,7 @@ function askEnterAdvance(id: string, source = "enter"){
 function composerArrow(id: string){
   if (arrowAgainFor(id) && askEnterAdvance(id, "arrow")) return;
   const el = els[id];
-  if (!el?.ta.value.trim() && !traySendable(el)) return;
+  if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
   // a send held for a file still on its way arms no second press: it goes by
   // itself once the file lands
   const intent = trayBusy(el) ? null : armEnterAgain(id, "arrow");
@@ -3312,7 +3312,7 @@ function composerEnter(e: KeyboardEvent, id: string){
   if (!el) return;
   // control+shift+enter is a double Enter pressed at once: the send, then the
   // move once the board has the message
-  if (!el.ta.value.trim() && !traySendable(el)){
+  if (!el.ta.value.trim() && !traySendable(el) && !speechHeard(id)){
     if (askEnterAdvance(id)) return;
     cancelAutoNext();
     if (now) boardAdvance(id);
@@ -3343,30 +3343,62 @@ function deskMessage(el: CardParts, typed: string){
   return [typed, ...urls].filter(Boolean).join("\n");
 }
 
+// whether speech to text still has words for a card's reply box that are not in it
+// (Dictation.wire's pending): the faint words heard so far, or the last words of a
+// listening that has just ended
+function speechHeard(id: string){
+  const el = els[id];
+  return !!dictation && !!el && dictation.pending({ box: id, ta: el.ta });
+}
+
 async function doSend(id: string, opts: DeskSendOpts){
   opts = opts || {};
   const el = els[id];
-  const typed = ComposeFormat.outgoing(el.ta.value);
-  if (!typed && !traySendable(el)) return;
+  // a send that waited for the last spoken words comes back here once they are in, with
+  // the box and the files it took at the press (late): nothing is taken from the box
+  // again, since what is in it now is the next message's
+  const late = opts.late;
+  if (late && !el) return;
+  const typed = late ? "" : ComposeFormat.outgoing(el.ta.value);
+  if (!late && !typed && !traySendable(el) && !speechHeard(id)) return;
   // a file still on its way holds the send: the words stay in the row and go
   // with their files the moment the last one lands (trayLanded)
-  if (trayBusy(el)){ trayHoldSend(id, opts); return; }
-  const text = deskMessage(el, typed);
+  if (!late && trayBusy(el)){ trayHoldSend(id, opts); return; }
+  const to = { box: id, ta: el.ta };
+  if (!late && dictation && dictation.waits(to)){
+    // speech to text still has words for the box, or an earlier send of this card is
+    // waiting for its words: the box clears now, as at any send, and the message
+    // waits for the last words and goes as one, to this card whichever card is on
+    // screen then (a send behind an earlier one goes after it)
+    const urls = el.trayItems!.filter(it => it.state === "done").map(it => it.url);
+    const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    trayTake(el);       // the files that went leave the tray with the words
+    draftClear(id);     // and the kept draft with them
+    el.tick!();
+    dictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
+    return;
+  }
+  const said = late ? wordsHeldMessage(late.held, late.words) : null;
+  const text = said ? said.text : deskMessage(el, typed);
   if (!text) return;
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its bubble wears the microphone
-  const dictated = ComposeFormat.dictated(el.ta);
+  const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
   const reopen = boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
-  const motion = armSentMotion(el);
-  el.ta.value = "";
-  composeTurn(id, el);   // a send gives the empty box its next line
-  trayTake(el);       // the files that went leave the tray with the words
-  draftClear(id);     // and the kept draft with them
-  el.tick!();
+  const motion = late ? null : armSentMotion(el);
+  if (!late){
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    trayTake(el);       // the files that went leave the tray with the words
+    draftClear(id);     // and the kept draft with them
+    el.tick!();
+  }
   // The empty arrow remains tappable while its first delivery is in flight.
   const send = el.send;
   send.disabled = !opts.enterIntent || opts.enterIntent.source !== "arrow";
@@ -8199,19 +8231,35 @@ function renderMiniCards(state: BoardReading){
         placeholder: () => composeLine(b.id), heard: () => { if (ta.offsetParent) fit(); } });
       cardLinkPicker(ta, () => b.id);
       // answers true once the board has the message, false when it did not
-      // arrive, and null when there was nothing to send
-      const fire = async () => {
-        const text = ComposeFormat.outgoing(ta.value);
+      // arrive, and null when there was nothing to send. a send pressed while
+      // speech to text still has words for the row (or behind an earlier one of
+      // the card that waits for its words) empties the row at once and answers
+      // when the message, which went when the last words were in, has had its answer
+      const fire = async (late?: { held: WordsHeld; words: string }): Promise<boolean | null> => {
+        const to = { box: b.id, ta };
+        const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
+        if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
+        if (!late && dictation && dictation.waits(to)){
+          const held = wordsHeldTake(ta, typed => typed);
+          ta.value = ""; miniEls[b.id].tick();
+          composeTurn(b.id, miniEls[b.id]);   // and so does a send from the small card
+          return new Promise<boolean | null>(resolve => {
+            dictation.wait(to, words => { resolve(fire({ held, words })); });
+          });
+        }
+        const said = late ? wordsHeldMessage(late.held, late.words) : null;
+        const text = said ? said.text : text0;
         if (!text) return null;
-        const dictated = ComposeFormat.dictated(ta);
+        const own = miniEls[b.id];
+        if (!own) return null;
+        const dictated = said ? said.dictated : ComposeFormat.dictated(ta);
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview
         // and faded until the board has saved it, the way it does on the large
         // card, and the words leave the row with it: one that does not get
         // through stays in the panel under its mark, and the cross gives them back
-        const own = miniEls[b.id];
         holdListOrder(b.id);
-        const motion = armSentMotion(own);
+        const motion = late ? null : armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
         // server can hold a small card answer to a small card's worth of room.
@@ -8219,8 +8267,10 @@ function renderMiniCards(state: BoardReading){
         // that room and wears the microphone
         const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) +
           "&via=" + (dictated ? "mini-dictation" : "mini"), dictated);
-        ta.value = ""; own.tick();
-        composeTurn(b.id, own);   // and so does a send from the small card
+        if (!late){
+          ta.value = ""; own.tick();
+          composeTurn(b.id, own);   // and so does a send from the small card
+        }
         motion?.play();
         try {
           const result = await sentTry(sentItem);
@@ -8232,7 +8282,7 @@ function renderMiniCards(state: BoardReading){
         } finally { send.disabled = false; }
         return false;
       };
-      send.addEventListener("click", fire);
+      send.addEventListener("click", () => { fire(); });
       // the board's own arrow keys must never see this typing; a command of the
       // page's goes on, and so does Escape, which takes the caret out as it does
       // in the large card. control+shift+enter sends, then hands the keys back to

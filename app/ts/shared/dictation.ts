@@ -14,6 +14,11 @@
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
+ * A send pressed while words are still faint, or while the last words of a
+ * listening that has just ended have not come, does not take the box as it
+ * stands: it takes the words (takeWords, wait) and goes as one message once the last
+ * words are in, with every one of them in it and none left to land in the box
+ * afterwards.
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -425,7 +430,17 @@
       "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
 
     function show(r: DictationRun) {
-      if (cur === r) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      // the words of a listening a send has taken are no longer the box's to draw
+      if (cur === r && !r.claim) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+    }
+    // a finished phrase, put where it belongs: into the box as the reader's own
+    // words, or, once a send has taken the listening's words, among the words
+    // that send is waiting for
+    function land(r: DictationRun, text: string) {
+      if (r.claim) {
+        const words = String(text || "").trim();
+        if (words) r.taken.push(words);
+      } else o.compose.insertWords(r.target.ta, String(text || ""));
     }
     // the microphone closed, and the page's step after it taken, once each
     function closeMic(r: DictationRun) {
@@ -449,7 +464,7 @@
         r.words = String(event.text || "");
         show(r);
       } else if (event.kind === "final") {
-        o.compose.insertWords(r.target.ta, String(event.text || ""));
+        land(r, String(event.text || ""));
         r.words = "";
         show(r);
       }
@@ -461,19 +476,21 @@
     // for the phrase, and nothing heard is put in twice: whatever comes for
     // this listening after it is over is dropped. The box is left with the
     // words that landed, the board is told the session is over unless it has
-    // said so itself, and the page that its listening is over
+    // said so itself, and the page that its listening is over. A listening a
+    // send has taken (takeWords) puts none of its words in the box: they are handed
+    // to that send, in the order they came, before the page is told
     function close(r: DictationRun, kind: string) {
       if (cur !== r) return;
       for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
         const event = r.ahead.get(n)!;
         if (event.kind === "update") r.words = String(event.text || "");
         else if (event.kind === "final") {
-          o.compose.insertWords(r.target.ta, String(event.text || ""));
+          land(r, String(event.text || ""));
           r.words = "";
         }
       }
       r.ahead.clear();
-      if (r.words) o.compose.insertWords(r.target.ta, r.words);
+      if (r.words) land(r, r.words);
       r.words = "";
       cur = null;
       clear(r);
@@ -485,6 +502,9 @@
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
       if (said) o.note(r.target, said, reported(said, kind));
+      const claim = r.claim;
+      r.claim = null;
+      if (claim) claim(r.taken.join(" "));
       if (o.listens) o.listens(false);
     }
 
@@ -496,6 +516,7 @@
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
+        spoke: false, claim: null, taken: [],
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -546,6 +567,7 @@
       // still held, or allowed after a hold the question ended: this listens
       clear(r);
       r.state = "listening";
+      r.spoke = true;
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
@@ -696,12 +718,37 @@
       finish(r, why);
     }
 
+    // Whether a reply box has words speech to text has not put in it yet: the
+    // words heard so far stand faint there, or words came ahead of one still on
+    // its way, or the listening ended after it had listened and its last words
+    // have not come. A listening still open with nothing faint heard has none
+    // yet, and one a send has already taken has none left to take
+    function pending(ta: unknown) {
+      const r = cur;
+      return !!r && r.target.ta === ta && !r.claim && !!(r.words || r.ahead.size || (r.state === "ending" && r.spoke));
+    }
+    // A send takes the listening's words for itself: the faint words leave the
+    // box at once, a listening still open ends as a letting go does, and from
+    // now on none of its words go into the box. fn is called once, with every
+    // word the listening has, joined, when its last words are in: when the
+    // board has answered the end (the board waits up to 3 seconds for the last
+    // words), or END_MS has passed, with the words as they stand, faint ones
+    // included. False, and nothing taken, where nothing is pending
+    function takeWords(ta: unknown, fn: (words: string) => void) {
+      const r = cur;
+      if (!r || !pending(ta)) return false;
+      r.claim = fn;
+      o.compose.listening(r.target.ta, null);
+      if (r.state === "listening") finish(r, "send");
+      return true;
+    }
+
     return {
       state: () => (cur ? cur.state : "idle"),
       // listening on after its hold, or waiting on the answer to the question
       // that ended the hold, whose Allow would listen on
       latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
-      start, end,
+      start, end, pending, takeWords,
     };
   }
 
@@ -1075,7 +1122,47 @@
       if (!want) stopAll("off");
     }
 
-    return { setOn, on: () => on, stop: why => stopAll(why) };
+    // ---- a send that waits for the last words -----------------------------------
+    // A page's send, pressed while speech to text has words for its reply box
+    // (pending: faint words in it, or a listening just ended whose last words
+    // have not come) takes the box's words and files at the press and hands the
+    // rest to wait: go is called once, with the words the listening has, when
+    // they are all in. A send pressed while an earlier send of the same card is
+    // still waiting waits behind it, with no words of its own, so a card's
+    // messages go in the order they were pressed. waits says whether a press must
+    // wait, and wait is called only after it said so
+    const lines = new Map<string, { words: string | null; go: (words: string) => void }[]>();
+    const behind = (to: DictationTarget) => (lines.get(to.box) || []).length > 0;
+    function drain(box: string) {
+      const line = lines.get(box);
+      while (line && line.length && line[0].words !== null) {
+        const next = line.shift()!;
+        // a send that fails to start must not stop the listening from closing or
+        // the sends behind it from going; the error is left to the page
+        try { next.go(next.words!); } catch (error) { clock.wait(0, () => { throw error; }); }
+      }
+      if (line && !line.length) lines.delete(box);
+    }
+    function wait(to: DictationTarget, go: (words: string) => void) {
+      const line = lines.get(to.box) || [];
+      const entry: { words: string | null; go: (words: string) => void } = { words: null, go };
+      if (talk.pending(to.ta)) {
+        line.push(entry);
+        lines.set(to.box, line);
+        return talk.takeWords(to.ta, words => { entry.words = words; drain(to.box); });
+      }
+      if (!line.length) return false;
+      entry.words = "";
+      line.push(entry);
+      return true;
+    }
+
+    return {
+      setOn, on: () => on, stop: why => stopAll(why),
+      pending: to => talk.pending(to.ta),
+      waits: to => talk.pending(to.ta) || behind(to),
+      wait,
+    };
   }
 
   // ---- Settings, Editor: the Speech to text item -------------------------------

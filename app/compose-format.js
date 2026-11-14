@@ -2646,6 +2646,27 @@
     return true;
   }
 
+  // Where insertWords would put a phrase in the row now: its caret, in the
+  // words as sendable text reads them
+  function caretOf(ta) {
+    const field = fieldOf(ta);
+    if (field && field.view) return field.view.state.selection.main.to;
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string") return 0;
+    return el.selectionEnd == null ? el.value.length : Math.min(el.selectionEnd, el.value.length);
+  }
+
+  // The row's words `text` as they would read once a phrase had landed at `at`,
+  // exactly as insertWords puts it in: a space apart from a word before it. A
+  // send that took the row's words and is waiting for a phrase puts it together
+  // with this, so the message is what the row would have held
+  function withWords(text, at, words) {
+    const kept = String(text == null ? "" : text), phrase = String(words == null ? "" : words).trim();
+    if (!phrase) return kept;
+    const here = Math.max(0, Math.min(Number.isFinite(at) ? at : kept.length, kept.length));
+    return kept.slice(0, here) + spaced(kept.slice(0, here), phrase) + kept.slice(here);
+  }
+
   // The characters just before the caret taken back, when they are still the
   // ones given: the space a held space bar typed before it became a hold.
   function unType(ta, ch) {
@@ -2674,7 +2695,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, heardHeight, insertWords, unType, dictated,
+    settled, available, outgoing, listening, shownText, heardHeight, insertWords, caretOf, withWords, unType, dictated,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,
