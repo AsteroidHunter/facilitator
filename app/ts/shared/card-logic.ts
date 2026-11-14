@@ -4408,6 +4408,56 @@ function answeredFill(msg: Element, text: string, sent: boolean, refs?: CardRefs
   msg.dataset.refs = refsKey(refs);
   if (sent) sentStills(msg);
 }
+// the inline elements a message's first word can open, which its microphone
+// stands before rather than inside: a link, an emphasis, inline code
+const ANSWERED_INLINE = new Set(["A", "STRONG", "EM", "B", "I", "U", "S", "DEL", "INS", "CODE", "MARK", "SPAN",
+  "SMALL", "SUB", "SUP", "KBD"]);
+// where a message's written words start: the text the first of them is in, or
+// the link or emphasis that text opens, and null for a message with none. a
+// picture, a player and a file's own name (a document's link, a player's
+// hidden name) are not written words, nor is the mark a message wears
+function answeredWords(msg: Element): ChildNode | null {
+  const first = (node: Node): ChildNode | null => {
+    for (const kid of node.childNodes){
+      if (kid.nodeType === 3){
+        if (!ANSWERED_BLANK.test(kid.textContent || "")) return kid;
+        continue;
+      }
+      if (kid.nodeType !== 1) continue;
+      const part = kid as Element;
+      if (ANSWERED_SEEN.has(part.tagName.toUpperCase()) || part.classList.contains("attachment") ||
+          part.classList.contains("answmark") || part.classList.contains("answvia")) continue;
+      const found = first(part);
+      if (found) return found;
+    }
+    return null;
+  };
+  const opens = (parent: Element, node: ChildNode) =>
+    [...parent.childNodes].find(kid => !(kid.nodeType === 3 && ANSWERED_BLANK.test(kid.textContent || ""))) === node;
+  let at = first(msg);
+  while (at){
+    const parent = at.parentNode as Element | null;
+    if (!parent || parent === msg || !ANSWERED_INLINE.has(parent.tagName.toUpperCase()) || !opens(parent, at)) break;
+    at = parent;
+  }
+  return at;
+}
+// a message sent with dictated words in it wears the microphone (card-tokens.css)
+// on a mark of its own before the first of its written words, so a picture, a
+// player or a document the message starts with stands as it does in any other
+// message, with the microphone before the first word after it, and a message
+// with no written words wears none. the mark is drawn with the words: a row
+// drawn again (answeredFill) is marked again on the pass that drew it
+function answeredVia(msg: Element, on: boolean){
+  const mark = msg.querySelector(".answvia");
+  if (!on){
+    if (mark) mark.remove();
+    return;
+  }
+  if (mark) return;
+  const at = answeredWords(msg);
+  if (at && at.parentNode) at.parentNode.insertBefore(h("span", "answvia"), at);
+}
 function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
   const stack = panel.querySelector(".answstack")!;
   const want = batch.filter(m => !ANSWERED_BLANK.test(answeredText(m)));
@@ -4432,10 +4482,11 @@ function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
     msg.classList.toggle("undelivered", sentUndelivered(m));
     // a message an agent sent for the reader wears the robot before its first
     // word (card-tokens.css), here and in the panel over the answer alike, and
-    // one the reader sent with dictated words in it the microphone. one sent
-    // by an agent wears the robot whatever it says of how it came
+    // one the reader sent with dictated words in it the microphone, before its
+    // first written word (answeredVia). one sent by an agent wears the robot
+    // whatever it says of how it came
     msg.classList.toggle("agent", sentBy(m) === "agent");
-    msg.classList.toggle("dictated", sentVia(m) === "dictation");
+    answeredVia(msg, msg.classList.toggle("dictated", sentVia(m) === "dictation"));
     if (m.op) msg.dataset.op = m.op;
     else delete msg.dataset.op;
     const kind = m.badge || "";
