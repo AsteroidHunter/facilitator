@@ -4497,13 +4497,20 @@ test("the sheet draws the microphone before a dictated message's first word, at 
   // the robot's box, room and drop, word for word
   const box = (text: string) => text.replace(/background:[^;]*;/, "").replace(/\s+/g, " ").trim();
   assert.equal(box(body), box(robot), "the microphone does not stand where the robot does, at its size");
-  assert.match(body, /viewBox='0 0 24 24'/);
-  // drawn at the robot's own line weight, whatever it is
-  const weight = robot.match(/stroke-width='([\d.]+)'/)![1];
-  assert.ok(body.includes(`stroke='%2375695A' stroke-width='${weight}' stroke-linecap='round' stroke-linejoin='round'`),
-    "the microphone is not drawn at the robot's line weight");
-  assert.match(body, /%3Crect x='8\.5' y='2\.8' width='7' height='11\.5' rx='3\.5'\/%3E/);
-  assert.match(body, /%3Cpath d='M5\.2 11a6\.8 6\.8 0 0 0 13\.6 0'\/%3E%3Cpath d='M12 17\.8v3\.4'\/%3E/);
+  // the record button's microphone, Phosphor's microphone-fill with its path unchanged, cut to
+  // its own bounds, one solid shape in the robot's own ink, still and with no red
+  const PHOSPHOR = "M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0," +
+    "8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z";
+  const ink = robot.match(/stroke='(%23[0-9A-Fa-f]{6})'/)![1];
+  assert.equal(ink, "%2375695A");
+  assert.ok(body.includes(`viewBox='48 16 160 232' fill='${ink}'%3E%3Cpath d='${PHOSPHOR}'/%3E%3C/svg%3E`),
+    "the microphone is not Phosphor's, in the robot's ink");
+  assert.doesNotMatch(body, /stroke|ff3b30|--fill|animation|transition/, "a still mark, with no red and no outline");
+  for (const page of [DESKTOP, PHONE]) assert.ok(page.includes(PHOSPHOR), "the record button wears the same drawing");
+  // as tall in the box as the line microphone it took over from stood, 20.6 of its 24, and
+  // centred as that one was; as wide as the shape's own 160 by 232 makes it
+  assert.match(body, /no-repeat center \/ 59\.2% 85\.83%;/);
+  assert.ok(Math.abs(85.83 - 20.6 / 24 * 100) < 0.01 && Math.abs(59.2 - 85.83 * 160 / 232) < 0.01);
   // the mark is the message's alone, and a voice call's message has none
   assert.doesNotMatch(TOKENS.replace(/\/\*[\s\S]*?\*\//g, ""), /\.answered[^{,]*\.dictated|\.dictated[^{,]*::after|\.voice\b/);
 });

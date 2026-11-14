@@ -238,6 +238,9 @@ interface BoardState {
   speech?: SpeechFlag;
   // the run a lean reading came from (_desk_reading)
   epoch?: string;
+  // the mark of the files the board's page is made of (_board_code_mark); a board from
+  // before it sends none
+  code?: string;
 }
 // the reading's speech to text flag (speech)
 interface SpeechFlag {
