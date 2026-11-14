@@ -17,6 +17,12 @@ interface MessageSender {
   agent?: string;
 }
 
+// how a message came, where its bubble shows it (_dictated): only "dictation" today, for
+// one the reader sent with words speech to text put in the box still in it
+interface MessageVia {
+  via?: "dictation";
+}
+
 // the cards a message or a reply names by [[title]]: each title to the card's id, as the
 // board found them when the words were written, or to "" for a title no card has yet and so
 // is read against the cards as they are now (CardRefs); absent where it named none
@@ -25,7 +31,7 @@ interface MessageRefs {
 }
 
 // one message a completed reply was given (_answered_out)
-interface AnsweredMessage extends MessageSender, MessageRefs {
+interface AnsweredMessage extends MessageSender, MessageVia, MessageRefs {
   text: string;
   ts: number;
 }
@@ -69,6 +75,8 @@ interface BoardBox {
   // the operation id each queued message was sent under, null for one sent without
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, null for any other
+  pendingVia?: ("dictation" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
@@ -273,6 +281,8 @@ interface PhoneBox {
   pendingStamps: number[];
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, null for any other
+  pendingVia?: ("dictation" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];
@@ -362,7 +372,7 @@ interface FreshMessages {
 }
 
 // one row of a card's conversation (_get_thread)
-interface ThreadMessage extends MessageSender, MessageRefs {
+interface ThreadMessage extends MessageSender, MessageVia, MessageRefs {
   kind: "user" | "agent" | "note";
   text: string;
   ts: number;

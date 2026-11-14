@@ -1642,6 +1642,9 @@
       C.EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
         field.edited = true;
+        // the words speech to text put in the row, carried through the change
+        if (spoken.has(field.ta))
+          spokenEdit(field.ta, update.startState.doc.toString(), update.changes, update.state.doc.toString());
         const reader = update.transactions.some(tr => READER_EDITS.some(kind => tr.isUserEvent(kind)));
         // the page is told inside the editor's own update, so anything it does
         // in answer must not reach back into the editor's measuring
@@ -2232,6 +2235,20 @@
       },
     };
     trackListeners(field);
+    // the plain field's own changes, carried through the words speech to text
+    // put in it (spokenSeen). these are put on the field itself, so they never
+    // move to the editor, which hands its changes over in its own update. before
+    // each change the record is brought up to the words the field holds then,
+    // as the editor does: a page that emptied the field or wrote a draft into it
+    // told nobody, and the change is read against what was there before it
+    if (typeof Element === "function" && ta instanceof Element) {
+      Element.prototype.addEventListener.call(ta, "beforeinput", () => {
+        if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), null);
+      }, true);
+      Element.prototype.addEventListener.call(ta, "input", () => {
+        if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), field.ta.selectionEnd ?? null);
+      }, true);
+    }
     fields.add(field);
     applyMode(field);
     return field;
@@ -2412,6 +2429,118 @@
     else ta.style.removeProperty("-webkit-text-fill-color");
   }
 
+  // ---- the words speech to text put in a row ----------------------------------
+  // Which of the row's characters came from speech to text (insertWords), so a
+  // page can tell at a send whether the message still holds any of them
+  // (dictated). They are kept as spans of the row's words, and every change made
+  // to the words since is carried through them: characters deleted or typed
+  // over leave their span, words typed inside a span are not part of it, and
+  // words before a span move it along. The editor hands over each change it
+  // makes (spokenEdit); the plain field's is read off its words before and
+  // after each input (spokenSeen), with the caret standing at the end of what
+  // changed, as typing, a paste or a deletion leaves it. A write of the page's
+  // that tells nobody, a send emptying the row or a draft put back, is read the
+  // same way, before the next change and at the next look at the row. The spans
+  // live as long as the page: a draft put back after a reload carries none.
+  const spoken = new WeakMap();
+
+  // the spans once [from, to) of the words is replaced by `length` new characters
+  function spokenCut(spans, from, to, length) {
+    const shift = length - (to - from), out = [];
+    const keep = (a, b) => { if (b > a) out.push([a, b]); };
+    for (const [a, b] of spans) {
+      if (b <= from) keep(a, b);
+      else if (a >= to) keep(a + shift, b + shift);
+      else {
+        keep(a, from);
+        keep(from + length, b + shift);
+      }
+    }
+    return out;
+  }
+
+  // the one change that turns the words `was` into `now`: the part of `was` it
+  // replaced, [from, to), and how many characters it put in their place. caret,
+  // where known, is where the caret stands after the change, the end of what
+  // was put in: the words after it are untouched, which places a change made
+  // among repeated characters where it was made
+  function spokenChange(was, now, caret) {
+    const most = Math.min(was.length, now.length);
+    const endMost = caret == null ? most : Math.max(0, Math.min(most, now.length - caret));
+    let end = 0, start = 0;
+    while (end < endMost && was[was.length - 1 - end] === now[now.length - 1 - end]) end++;
+    while (start < most - end && was[start] === now[start]) start++;
+    return { from: start, to: was.length - end, length: now.length - end - start };
+  }
+
+  // the row's record brought up to the words it holds now, or null once none of
+  // the words it holds came from speech to text
+  function spokenSeen(host, now, caret) {
+    const rec = spoken.get(host);
+    if (!rec) return null;
+    if (rec.text !== now) {
+      const change = spokenChange(rec.text, now, caret);
+      rec.spans = spokenCut(rec.spans, change.from, change.to, change.length);
+      rec.text = now;
+    }
+    if (rec.spans.length) return rec;
+    spoken.delete(host);
+    return null;
+  }
+
+  // a change the editor made, carried through the spans exactly: each of its
+  // pieces from the last to the first, so each is read where it stands
+  function spokenEdit(host, before, changes, after) {
+    const rec = spokenSeen(host, before, null);
+    if (!rec) return;
+    const steps = [];
+    changes.iterChanges((fromA, toA, fromB, toB) => { steps.push([fromA, toA, toB - fromB]); });
+    for (let i = steps.length - 1; i >= 0; i--) rec.spans = spokenCut(rec.spans, ...steps[i]);
+    rec.text = after;
+    spokenSeen(host, after, null);
+  }
+
+  // the row as dictated reads it: the element its record is kept by, which is
+  // the field whichever face it wears, its words and its caret
+  function spokenRow(ta) {
+    const field = fieldOf(ta);
+    if (field && field.view) {
+      const state = field.view.state;
+      return { host: field.ta, text: state.doc.toString(), caret: state.selection.main.head };
+    }
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string") return null;
+    return { host: el, text: el.value, caret: el.selectionEnd == null ? null : el.selectionEnd };
+  }
+
+  // the spans of a row about to take a phrase, as they stand now
+  function spokenBefore(host, text, caret) {
+    const rec = spokenSeen(host, text, caret);
+    return rec ? rec.spans.slice() : [];
+  }
+
+  // the phrase landed: `insert` put in at `at` over the spans as they stood, the
+  // words of it, `length` characters at its end, a span of their own. Words that
+  // did not land as they were put in are left out rather than guessed at
+  function spokenPut(host, spans, at, insert, length, text) {
+    if (text.slice(at, at + insert.length) !== insert) { spokenSeen(host, text, null); return; }
+    const out = spokenCut(spans, at, at, insert.length);
+    const span = [at + insert.length - length, at + insert.length];
+    const after = out.findIndex(([a]) => a >= span[1]);
+    out.splice(after < 0 ? out.length : after, 0, span);
+    spoken.set(host, { text, spans: out });
+  }
+
+  // Whether words speech to text put in the row (insertWords) are still in it:
+  // any character of theirs but a space, through every change made since,
+  // whichever face the row is wearing.
+  function dictated(ta) {
+    const row = spokenRow(ta);
+    if (!row) return false;
+    const rec = spokenSeen(row.host, row.text, row.caret);
+    return !!rec && rec.spans.some(([a, b]) => /\S/.test(rec.text.slice(a, b)));
+  }
+
   // The words heard so far at the row's caret, or null to clear them,
   // whichever face the row is wearing. The focus is never moved. A page that
   // sizes the row to its words is told each time they change (heard), since
@@ -2490,24 +2619,28 @@
     if (field && field.view) {
       const view = field.view, at = view.state.selection.main.to;
       const insert = spaced(view.state.doc.sliceString(Math.max(0, at - 1), at), words);
+      const spans = spokenBefore(field.ta, view.state.doc.toString(), view.state.selection.main.head);
       // no scroll of its own: the page brings the caret's line into view on the
       // input the change sends it, as it does for typed words
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length },
                       userEvent: "input.dictate" });
+      spokenPut(field.ta, spans, at, insert, words.length, view.state.doc.toString());
       return true;
     }
     const el = (field ? field.ta : ta);
     if (!el || typeof el.value !== "string" || typeof el.setRangeText !== "function") return false;
     const at = el.selectionEnd == null ? el.value.length : el.selectionEnd;
     const insert = spaced(el.value.slice(0, at), words);
+    const spans = spokenBefore(el, el.value, at);
     if (document.activeElement === el) {
       // with the caret in it, the field's own typing: its undo and its input
       el.setSelectionRange(at, at);
       let done = false;
       try { done = document.execCommand("insertText", false, insert); } catch (error) {}
-      if (done) return true;
+      if (done) { spokenPut(el, spans, at, insert, words.length, el.value); return true; }
     }
     el.setRangeText(insert, at, at, "end");
+    spokenPut(el, spans, at, insert, words.length, el.value);
     readerChange(el);
     return true;
   }
@@ -2540,7 +2673,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, heardHeight, insertWords, unType,
+    settled, available, outgoing, listening, shownText, heardHeight, insertWords, unType, dictated,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,

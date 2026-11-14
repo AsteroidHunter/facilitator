@@ -213,6 +213,7 @@ import errno
 import fcntl
 import hashlib
 import http.client
+import importlib.util
 import io
 import json
 import os
@@ -966,16 +967,61 @@ def moved_line(old, new, linked, cfg):
 # names, start time and all: the guard by its command line naming this checkout,
 # the app by an executable inside the bundle. A stale record, from a crash or a
 # guard killed outright, counts as the app not running.
+#
+# Facilitator Uno (app/uno.py) is the owner's own build of the app, laid out as a
+# downloaded app is: the app in /Applications, its board in its own folder in the
+# Library, whose uno.json names the cloned folder the board's program is copied
+# from after each merge (_uno-program) and the app is built from. On that board
+# this command builds the app from the cloned folder under Uno's name and puts it
+# in /Applications, copies the program in first at restart, has nothing to update,
+# and never touches the cloned folder at uninstall. Everywhere else nothing here
+# changes. uno.py is loaded from beside this file by its path, so it is always
+# this program's own whatever a process that loads this file as a module (the
+# board guard, a test) has imported before, and without writing bytecode, since
+# this command also runs in the cloned folder, where _uno-program writes nothing.
+
+
+def load_uno():
+    """app/uno.py as a module; None for a program from before it, which no
+    Uno board holds."""
+    path = HERE / "uno.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("facilitator_uno_names", str(path))
+    module = importlib.util.module_from_spec(spec)
+    wrote = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = wrote
+    return module
+
+
+uno = load_uno()
+# on a Facilitator Uno board, the cloned folder its program is copied from and its
+# app is built from; None everywhere else
+UNO_CHECKOUT = uno.checkout_of(CLONE) if uno is not None and uno.is_uno_board(CLONE) else None
+
 DESKTOP_APP = DATA / "desktop-app.json"
 APP_WAIT = 40.0          # seconds run gives the app to bring the board up
 APP_QUIT_WAIT = 15.0     # seconds stop gives the app to quit and free both ports
-APP_FOLDER = Path.home() / "Applications"
 # where a downloaded app is moved to, and the name every Facilitator app has
 SYSTEM_APPS = Path("/Applications")
 APP_NAME = "Facilitator.app"
-# what the app stores for itself: its window cookie, page storage, settings, and
-# window and terminal state
-APP_PROFILE = Path.home() / "Library" / "Application Support" / "Facilitator"
+# where facilitator app install puts the app it builds: ~/Applications for a cloned
+# folder's own copy, and /Applications for Facilitator Uno
+APP_FOLDER = SYSTEM_APPS if UNO_CHECKOUT else Path.home() / "Applications"
+# this board's app by name, in what the command says and in the bundle's own name:
+# Facilitator, or Facilitator Uno on a Uno board
+APP_TITLE = uno.NAME if UNO_CHECKOUT else "Facilitator"
+APP_BUNDLE = APP_TITLE + ".app"
+# what an app named Facilitator stores for itself, a cloned folder's own copy and a
+# downloaded one alike: its window cookie, page storage, settings, and window and
+# terminal state, and a downloaded app's board folder too
+FACILITATOR_PROFILE = Path.home() / "Library" / "Application Support" / "Facilitator"
+# the folder this board's app stores all that in: Uno has a folder of its own
+APP_PROFILE = uno.library() if UNO_CHECKOUT else FACILITATOR_PROFILE
 # what facilitator app install makes in desktop/electron: the packages, the Electron
 # download and what was built
 APP_BUILD_FILES = ("node_modules", ".cache", "out")
@@ -1060,13 +1106,13 @@ def open_desktop_app(bundle, dry, background=False):
     background (-g), the app is not made the active one. False when macOS would
     not open it (said in one line), True otherwise."""
     if dry:
-        print(f"app: would open the Facilitator app at {bundle}")
+        print(f"app: would open the {APP_TITLE} app at {bundle}")
         return True
     command = ["open", "-g", "-a", str(bundle)] if background else ["open", "-a", str(bundle)]
     opened = subprocess.run(command, capture_output=True, text=True, check=False)
     if opened.returncode != 0:
         said = (opened.stderr or "").strip().splitlines()
-        print(f"could not open the Facilitator app{' (' + said[0] + ')' if said else ''}")
+        print(f"could not open the {APP_TITLE} app{' (' + said[0] + ')' if said else ''}")
         return False
     return True
 
@@ -1108,8 +1154,14 @@ def app_board_port(wait):
 # board over. The board, the phone link and listening agents keep running through
 # it. A change only to the terminal's page goes the same way: the page is sealed in
 # the app's signature, so it cannot be swapped in place, and a reload would clear
-# the terminal's screens.
-APP_PROJECT = CLONE / "desktop" / "electron"
+# the terminal's screens. On a Facilitator Uno board the checkout is the cloned
+# folder uno.json names: Uno is built there (build:uno) and staged and switched in
+# under its own name (--kind uno). Nothing that runs then runs from inside the
+# bundle being switched: the board, its guard and its operator run on data/.venv,
+# which the app makes from its copy of its Python beside the board folder, and this
+# command on python3 or that same .venv; the guard's own script, which is in the
+# bundle, has ended with the copy that closed.
+APP_PROJECT = UNO_CHECKOUT / "desktop" / "electron" if UNO_CHECKOUT else CLONE / "desktop" / "electron"
 
 
 def app_layout():
@@ -1200,8 +1252,9 @@ def app_change(app):
 def build_new_copy(packages_changed):
     """The person's copy built again from this checkout, as facilitator app
     install builds it, without installing it: npm ci and the Electron download
-    first only when the app's packages changed or were never installed. None
-    once built, else the lines that say why not."""
+    first only when the app's packages changed or were never installed. On a
+    Uno board that is the Uno build, from the cloned folder. None once built,
+    else the lines that say why not."""
     npm = app_npm()
     if not npm:
         return ["node and npm were not found."]
@@ -1210,8 +1263,11 @@ def build_new_copy(packages_changed):
     if packages_changed or not (APP_PROJECT / "node_modules").is_dir():
         steps += [[npm, "--prefix", project, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
                   [npm, "--prefix", project, "run", "fetch-electron"]]
-    steps += [[npm, "--prefix", project, "run", "build:test"],
-              [npm, "--prefix", project, "run", "build:owner", "--", "--checkout", str(CLONE)]]
+    if UNO_CHECKOUT:
+        steps += [[npm, "--prefix", project, "run", "build:uno"]]
+    else:
+        steps += [[npm, "--prefix", project, "run", "build:test"],
+                  [npm, "--prefix", project, "run", "build:owner", "--", "--checkout", str(CLONE)]]
     for argv in steps:
         done = run_held(argv, CLONE, app_tool_env())
         if done.returncode != 0:
@@ -1220,12 +1276,13 @@ def build_new_copy(packages_changed):
 
 
 def app_install_step(verb, folder):
-    """stage or switch (desktop/electron/scripts/build.mjs): None once done, else
-    the lines that say why not."""
+    """stage or switch (desktop/electron/scripts/build.mjs), of the Uno build on a
+    Uno board: None once done, else the lines that say why not."""
     node = app_node()
     if not node:
         return ["node was not found."]
-    done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder)], CLONE, app_tool_env())
+    kind = ["--kind", "uno"] if UNO_CHECKOUT else []
+    done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder), *kind], CLONE, app_tool_env())
     return None if done.returncode == 0 else held_lines("build", done.stdout, done.stderr)
 
 
@@ -1267,38 +1324,40 @@ def bring_in_new_copy(app, port, dry, always=False):
     changed. Returns the app as it is afterwards, or exits with a sentence when
     the app could not be brought back; the board keeps running either way. In an
     update a rebuild that fails is only noted (app_rebuild_failed) and the old
-    copy is returned: the update says it after the board's restart."""
+    copy is returned: the update says it after the board's restart. On a Uno
+    board the app is Facilitator Uno, built from the cloned folder uno.json
+    names, and every line names it so."""
     global app_rebuild_failed
     # the app of an app layout is not built from this folder, so there is nothing to
     # compare and nothing to rebuild; only facilitator app restart has a meaning here,
-    # and it says why it cannot be done
-    if app_layout() and not always:
+    # and it says why it cannot be done. Facilitator Uno's is built from its cloned folder
+    if app_layout() and not UNO_CHECKOUT and not always:
         return app
     changed, packages = app_change(app)
     if changed is None:
         if always:
             sys.exit(f"app restart: {packages}, so nothing was done.")
         if APP_PROJECT.is_dir():
-            print(f"app: could not tell whether Facilitator changed ({packages}); it was left as it is.")
+            print(f"app: could not tell whether {APP_TITLE} changed ({packages}); it was left as it is.")
         return app
     if not changed and not always:
         if dry:
-            print("app: Facilitator is up to date with this folder; nothing to rebuild")
+            print(f"app: {APP_TITLE} is up to date with {UNO_CHECKOUT or 'this folder'}; nothing to rebuild")
         return app
     bundle = Path(app["bundle"])
     folder = bundle.parent
     if dry:
         if changed:
-            print("app: Facilitator's code changed since it was built; would build it again, "
+            print(f"app: {APP_TITLE}'s code changed since it was built; would build it again, "
                   f"stage it beside {bundle}, close the running copy with the board left running, "
                   "put the new copy in place and open it in the background")
         else:
-            print("app: Facilitator is up to date; would close it with the board left running "
+            print(f"app: {APP_TITLE} is up to date; would close it with the board left running "
                   "and open it again in the background")
         return app
     # from the app's own terminal, closing the app would end this very command
     if app["running"] and os.environ.get("TERM_PROGRAM") == "Facilitator":
-        said = ("This is Facilitator's own terminal, which closing the app would end: run facilitator "
+        said = (f"This is {APP_TITLE}'s own terminal, which closing the app would end: run facilitator "
                 "app restart in another terminal" + (" to bring in its new code." if changed else "."))
         if always:
             sys.exit(said)
@@ -1306,14 +1365,14 @@ def bring_in_new_copy(app, port, dry, always=False):
         return app
     if changed:
         stage("updating-app")
-        print("app: Facilitator's code changed since it was built; building the new copy.")
+        print(f"app: {APP_TITLE}'s code changed since it was built; building the new copy.")
         failed = build_new_copy(packages) or app_install_step("stage", folder)
         if failed:
             if updating:
                 # the update says it in its own words, after the board's restart
                 app_rebuild_failed = list(failed)
                 return app
-            print(problem("Facilitator was not rebuilt, so the copy you have was left as it is.", *failed))
+            print(problem(f"{APP_TITLE} was not rebuilt, so the copy you have was left as it is.", *failed))
             if always:
                 sys.exit(1)
             return app
@@ -1324,13 +1383,13 @@ def bring_in_new_copy(app, port, dry, always=False):
         if failed:
             print(problem("The new copy could not be put in place, so the old one stays.", *failed))
         else:
-            print("app: Facilitator rebuilt; the next time it opens, it is the new copy.")
+            print(f"app: {APP_TITLE} rebuilt; the next time it opens, it is the new copy.")
         return desktop_app()
     old_pid = app["app_pid"] if app["running"] else None
     if app["running"]:
-        print("app: closing Facilitator; the board keeps running.")
+        print(f"app: closing {APP_TITLE}; the board keeps running.")
         if not close_for_new_copy(app):
-            sys.exit("Facilitator is still open: it may be asking something before it closes; answer it "
+            sys.exit(f"{APP_TITLE} is still open: it may be asking something before it closes; answer it "
                      "there, then run facilitator app restart. The board keeps running.")
     if changed:
         failed = app_install_step("switch", folder)
@@ -1340,9 +1399,9 @@ def bring_in_new_copy(app, port, dry, always=False):
     now = wait_for_new_copy(old_pid, port)
     board = "the board keeps running" if this_board(board_state(port)) else "the board is not running"
     if now is None:
-        sys.exit(f"The new Facilitator did not open within {APP_WAIT:.0f} s, so no app shows the board; "
-                 f"{board} on port {port}. Open Facilitator ({bundle}) to try again.")
-    print("app: Facilitator " + ("rebuilt and " if changed else "") + "opened again; it took the running board over.")
+        sys.exit(f"The new {APP_TITLE} did not open within {APP_WAIT:.0f} s, so no app shows the board; "
+                 f"{board} on port {port}. Open {APP_TITLE} ({bundle}) to try again.")
+    print(f"app: {APP_TITLE} " + ("rebuilt and " if changed else "") + "opened again; it took the running board over.")
     return now
 
 
@@ -2167,6 +2226,12 @@ def cmd_restart(args):
     cfg = load_config()
     port = cfg["port"]
     dry = "--dry-run" in args
+
+    # on a Facilitator Uno board, the program is copied in from the cloned folder
+    # before anything else, by that folder's own command; a copy that fails says so
+    # and the restart goes on with the program in place
+    if UNO_CHECKOUT:
+        uno_copy_first(dry)
 
     # a change to the app's own code first: the new copy takes the board over as it
     # runs, and nothing happens when the app did not change. then, while the app
@@ -3900,6 +3965,23 @@ built, close the running copy with the board left running, put the new copy in
 place and open it in the background, where it takes the board over. With no
 change it is opened again as it is. facilitator restart does the same, only when
 the app changed, before it restarts the board."""
+# on a Facilitator Uno board
+UNO_APP_HELP = """usage: facilitator app install
+       facilitator app restart [--dry-run]
+
+install: build Facilitator Uno from desktop/electron in the cloned folder its
+program comes from and put it in /Applications as Facilitator Uno, then note it
+in data/desktop-app.json so facilitator run opens it. Needs node and npm. Open
+it once while the board runs and it takes the board over; from then on Quit
+stops the board.
+
+restart: build Facilitator Uno again when its code in the cloned folder changed
+since your copy was built, close the running copy with the board left running,
+put the new copy in place and open it in the background, where it takes the
+board over. With no change it is opened again as it is. facilitator restart does
+the same, only when the app changed, before it restarts the board."""
+if UNO_CHECKOUT:
+    APP_HELP = UNO_APP_HELP
 
 
 def cmd_app(args):
@@ -3908,46 +3990,67 @@ def cmd_app(args):
     ~/Applications by the build itself, which refuses while it runs from there.
     install stops before building when the board's own Python is missing, which
     the app needs to start the board. restart puts a new copy in place of the
-    running one with the board left running (bring_in_new_copy)."""
+    running one with the board left running (bring_in_new_copy). On a
+    Facilitator Uno board both build Facilitator Uno from the cloned folder
+    uno.json names, with the node and npm its record names first, as restart
+    builds it, and install puts it in /Applications; its data/.venv is the
+    app's to make, from its own Python, as a downloaded app's is."""
     if args[1:2] == ["restart"] and all(a == "--dry-run" for a in args[2:]):
         app = desktop_app()
         if not app["installed"]:
-            sys.exit("Facilitator is not installed for this folder; run facilitator app install first.")
+            sys.exit(f"{APP_TITLE} is not installed for this folder; run facilitator app install first.")
         bring_in_new_copy(app, int(load_config()["port"]), "--dry-run" in args, always=True)
         return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)
-    npm = find_node_tools()
+    if UNO_CHECKOUT:
+        npm, node, env = app_npm(), app_node(), app_tool_env()
+    else:
+        npm, node, env = find_node_tools(), shutil.which("node"), None
     if not npm:
         sys.exit(problem("facilitator app install needs node and npm, and they were not found.",
                          "Install Node.js, then run facilitator app install again."))
-    project = CLONE / "desktop" / "electron"
+    project = APP_PROJECT
     if not (project / "package.json").is_file():
+        if UNO_CHECKOUT:
+            sys.exit(problem(f"{UNO_CHECKOUT} has no desktop/electron to build Facilitator Uno from."))
         sys.exit(problem("This checkout has no desktop/electron to build the app from.",
                          "Run facilitator update, then try again."))
-    if not VENV_PYTHON.exists():
+    if not UNO_CHECKOUT and not VENV_PYTHON.exists():
         sys.exit(problem("The board's own Python (data/.venv) is missing, and the Facilitator app needs it to start the board.",
                          f"Run ./install.sh in {CLONE} first, then run: facilitator app install"))
     steps = [
         ("Installing the app's packages.", [npm, "--prefix", str(project), "ci", "--ignore-scripts", "--no-audit", "--no-fund"]),
         ("Fetching Electron.", [npm, "--prefix", str(project), "run", "fetch-electron"]),
-        ("Building and checking the app.", [npm, "--prefix", str(project), "run", "build:test"]),
-        ("Making your copy and putting it in Applications.",
-         [npm, "--prefix", str(project), "run", "build:owner", "--", "--checkout", str(CLONE),
-          "--install", str(APP_FOLDER)]),
     ]
+    if UNO_CHECKOUT:
+        steps += [("Making your copy and putting it in Applications.",
+                   [npm, "--prefix", str(project), "run", "build:uno", "--", "--install", str(APP_FOLDER)])]
+    else:
+        steps += [
+            ("Building and checking the app.", [npm, "--prefix", str(project), "run", "build:test"]),
+            ("Making your copy and putting it in Applications.",
+             [npm, "--prefix", str(project), "run", "build:owner", "--", "--checkout", str(CLONE),
+              "--install", str(APP_FOLDER)]),
+        ]
     for said, argv in steps:
         print(said)
-        done = run_held(argv, CLONE)
+        # on a Uno board with the tools its record names first, as restart's rebuild runs them
+        done = run_held(argv, CLONE, env) if UNO_CHECKOUT else run_held(argv, CLONE)
         if done.returncode != 0:
             sys.exit(problem("The app could not be built.", *held_lines("npm", done.stdout, done.stderr),
                              "See the output above, then run facilitator app install again."))
-    bundle = APP_FOLDER / "Facilitator.app"
-    tools = {"node": shutil.which("node"), "npm": npm}
-    if os.environ.get("FACILITATOR_SIGN_IDENTITY"):
-        tools["sign_identity"] = os.environ["FACILITATOR_SIGN_IDENTITY"]
+    bundle = APP_FOLDER / APP_BUNDLE
+    tools = {"node": node, "npm": npm}
+    # on a Uno board the build ran with the identity the record names when this shell names none
+    identity = (env or os.environ).get("FACILITATOR_SIGN_IDENTITY")
+    if identity:
+        tools["sign_identity"] = identity
+    # a Uno board laid out before the move has no data/ yet; the record goes in its own
+    if UNO_CHECKOUT:
+        make_data()
     write_desktop_app(bundle, {k: v for k, v in tools.items() if v})
-    ok(f"Facilitator is in {APP_FOLDER}.")
+    ok(f"{APP_TITLE} is in {APP_FOLDER}.")
     print("Open it once: it takes over the board that runs now, and facilitator run opens it from now on.")
     left = [name for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if os.environ.get(name)]
     if left:
@@ -4141,6 +4244,17 @@ def bundle_checkout(bundle):
     return checkout if isinstance(checkout, str) and checkout else None
 
 
+def built_for_this_board(bundle):
+    """Whether an app bundle was built for this folder: one whose baked checkout
+    is this folder, or on a Facilitator Uno board a Uno build, which bakes
+    {"layout": "uno"} and no checkout (an account has one Uno board, and
+    facilitator app install there built its app)."""
+    if UNO_CHECKOUT:
+        return app_fingerprints_built(bundle).get("layout") == "uno"
+    checkout = bundle_checkout(bundle)
+    return bool(checkout) and os.path.realpath(checkout) == os.path.realpath(CLONE)
+
+
 def remove_desktop_app(app, keep_data=True, delete_profile=False):
     """The app's record goes, unless the board's data is being deleted (the data
     step takes it with the rest, and a data/ that is a link is left whole), and
@@ -4158,8 +4272,7 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
         if delete_profile:
             remove_app_profile(bundle)
         return
-    checkout = bundle_checkout(bundle)
-    built_here = bool(checkout) and os.path.realpath(checkout) == os.path.realpath(CLONE)
+    built_here = built_for_this_board(bundle)
     running = subprocess.run(["/usr/bin/pgrep", "-f", os.path.join(bundle, "Contents", "MacOS") + "/"],
                              capture_output=True, text=True).returncode == 0
     if built_here and not running:
@@ -4176,7 +4289,10 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
 def remove_app_build_files():
     """What facilitator app install made in desktop/electron goes on every
     uninstall, whatever is done with the board's data. A link is unlinked,
-    never followed."""
+    never followed. Never on a Facilitator Uno board, whose app is built in
+    the cloned folder, which nothing here may change."""
+    if UNO_CHECKOUT:
+        return
     for name in APP_BUILD_FILES:
         if remove_path(APP_PROJECT / name):
             ok(f"Removed desktop/electron/{name}.")
@@ -4185,8 +4301,9 @@ def remove_app_build_files():
 def app_left_in_place(bundle):
     """Whether an app is still there once uninstall has done with it, whichever
     checkout built it, or a downloaded one: the one the record names, or the
-    one in /Applications or ~/Applications."""
-    return any(path and os.path.isdir(path) for path in (bundle, SYSTEM_APPS / APP_NAME, APP_FOLDER / APP_NAME))
+    one in /Applications or ~/Applications. On a Facilitator Uno board, a
+    Facilitator Uno.app, the only app that uses Uno's folder."""
+    return any(path and os.path.isdir(path) for path in (bundle, SYSTEM_APPS / APP_BUNDLE, APP_FOLDER / APP_BUNDLE))
 
 
 def holds_other_board():
@@ -4396,11 +4513,12 @@ Login Items yourself; cleanup says so at the end.
 def app_library():
     """The downloaded app's own Library folder when this folder is its board
     folder: a board folder the app laid out (app_layout), named board, inside
-    ~/Library/Application Support/Facilitator. None for anything else."""
+    ~/Library/Application Support/Facilitator. None for anything else, a
+    Facilitator Uno board in its own folder included."""
     if not app_layout() or CLONE.name != "board":
         return None
     library = CLONE.parent
-    if os.path.realpath(library) != os.path.realpath(APP_PROFILE):
+    if os.path.realpath(library) != os.path.realpath(FACILITATOR_PROFILE):
         return None
     return library
 
@@ -4955,16 +5073,6 @@ UPDATE_LOOK_FAILED_LINE = "Facilitator could not reach GitHub to look for an upd
 UPDATE_REFUSED_LINE = "The board did not look for an update: {reason}."
 
 
-def downloaded_app():
-    """Whether this is the downloaded app's board folder (app_layout), and not a
-    Facilitator Uno board, whose uno.json names a cloned folder: the one place
-    update tells the downloaded app apart."""
-    if not app_layout():
-        return False
-    import uno
-    return uno.checkout_of(CLONE) is None
-
-
 def update_downloaded_app():
     """facilitator update in the downloaded app's board folder: the board looks
     at once, and one line says what it found."""
@@ -4995,7 +5103,12 @@ def cmd_update(args):
     if words:
         sys.exit(problem("update takes no options; got " + " ".join(words) + ".")
                  + "\n\n" + UPDATE_HELP)
-    if downloaded_app():
+    # Facilitator Uno never updates: its program is copied in from its cloned folder
+    # after each merge. This stays before anything a later kind of board adds here
+    if UNO_CHECKOUT:
+        print(UNO_NOTHING_TO_UPDATE.format(folder=UNO_CHECKOUT))
+        return
+    if app_layout():
         update_downloaded_app()
         return
     if hasattr(sys.stdout, "reconfigure"):
@@ -5273,14 +5386,37 @@ def cmd_move_check(args):
 UNO_NOT_COPIED = "Facilitator Uno: the program was not copied ({reason}). facilitator restart tries again."
 UNO_HOLDS_BOARD = "Facilitator Uno already holds a board, so nothing was set up."
 UNO_SET_UP_FOR = "Facilitator Uno is set up for {folder}, so nothing was changed."
+UNO_NOTHING_TO_UPDATE = ("This is Facilitator Uno: its program comes from {folder} after each merge, "
+                         "so there is nothing to update.")
 # how long a copy waits for one already running
 UNO_LOCK_WAIT = 60
+
+
+def uno_copy_first(dry):
+    """restart's first step on a Facilitator Uno board: the cloned folder's own
+    `facilitator _uno-program`, so the copy is made by that folder's code, as
+    its git hooks make it, on this command's own Python. A copy that fails has
+    said W3 on standard error, and restart goes on with the program in place,
+    whatever the copy's status."""
+    command = UNO_CHECKOUT / "facilitator"
+    if dry:
+        print(f"program: would copy the program in from {UNO_CHECKOUT} if it changed")
+        return
+    if not command.is_file():
+        print(UNO_NOT_COPIED.format(reason=f"{command} is not there"), file=sys.stderr)
+        return
+    sys.stdout.flush()
+    try:
+        subprocess.run([sys.executable, str(command), "_uno-program"], cwd=str(UNO_CHECKOUT),
+                       stdin=subprocess.DEVNULL, check=False)
+    except OSError as error:
+        print(UNO_NOT_COPIED.format(reason=f"the cloned folder's command could not be started: "
+                                           f"{error.strerror or error}"), file=sys.stderr)
 
 
 def uno_first_refusal(board):
     """W4's line when --first must change nothing: the board already holds
     cards, or its uno.json names another folder; else None."""
-    import uno
     if (board / "data" / "state.json").exists():
         return UNO_HOLDS_BOARD
     checkout = uno.checkout_of(board)
@@ -5330,7 +5466,6 @@ def cmd_uno_program(args):
     that fails says W3 on standard error and exits 1. It writes only in Uno's
     folder, never here: no record, no log line, no bytecode."""
     sys.dont_write_bytecode = True
-    import uno
     words = args[1:]
     if words not in ([], ["--first"]):
         sys.exit("usage: facilitator _uno-program [--first]")

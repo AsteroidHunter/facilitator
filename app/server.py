@@ -95,16 +95,23 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini|voice][&by=agent][&agent=NAME][&op=OP] -> body = the message text (plain text).
+  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP] -> body = the message text (plain text).
                                via states where it was typed: mini is the small
                                card in the corner, voice is words spoken through
                                the voice layer (app/voice), whose reply is read
                                aloud, no via at all is the big card in the
-                               middle. Only the literals "mini" and "voice" are
-                               stored (as the message's via field), so any other
-                               value and any older caller land exactly as before.
-                               A card sent a voice message is never held for
-                               typing (see /wait).
+                               middle. dictation is a message the big card or
+                               the phone sent with words speech to text put in
+                               the reply box still in it, and mini-dictation the
+                               same from the small card, which keeps the small
+                               card's rules; either is typed into the box as
+                               any message is, held for typing the same way,
+                               and its bubble shows a small microphone
+                               (pendingVia). Only those literals are stored (as
+                               the message's via field), so any other value and
+                               any older caller land exactly as before. A card
+                               sent a voice message is never held for typing
+                               (see /wait).
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
@@ -1333,7 +1340,9 @@ Endpoints:
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
-                               spoken one and null for a big card one, and
+                               spoken one, "dictation" or "mini-dictation" for
+                               one sent with dictated words in it, and null for
+                               a big card one, and
                                message_by and message_agent as /wait has them.
                                A reminder that went off is never handed over
                                here: it waits for the next /wait. held=1 adds
@@ -1382,8 +1391,11 @@ Endpoints:
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
-                               "voice" for a spoken one (its reply is read aloud)
-                               and null for a big card one. message_by and
+                               "voice" for a spoken one (its reply is read aloud),
+                               "dictation" for one the big card or the phone sent
+                               with words speech to text put in the box still in
+                               it, "mini-dictation" for the same from the small
+                               card, and null for a big card one. message_by and
                                message_agent run beside it the same way: "agent"
                                and the sending agent's name (null when it gave
                                none) for a message an agent sent for the reader
@@ -1470,7 +1482,8 @@ Endpoints:
                                an overlong strip is still refused (400), never
                                silently truncated.
                                When the newest message the claim covers came
-                               from the small card (via=mini), its displayed
+                               from the small card (via=mini or
+                               mini-dictation), its displayed
                                variant over 100 whitespace separated words is
                                refused (400, nothing stored). With no short
                                value that means the full body. A big card
@@ -1634,6 +1647,12 @@ try:
     import speech_to_text
 except ImportError:
     speech_to_text = None
+# Facilitator Uno's shared names (uno.py): a Uno board never looks for an update. A
+# copy of the board without the file, as the tests' fixtures make, is no Uno board
+try:
+    import uno
+except ImportError:
+    uno = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -4080,8 +4099,9 @@ def _row_reply_full(event: dict, legacy: bool) -> str:
 
 def _answered_out(value, owner: str | None = None) -> list | None:
     """One answered batch as a client reads it: the words and the send time of
-    each message that reply was given, in the order they were sent, and by and
-    agent on a message an agent sent for the reader (_sender).
+    each message that reply was given, in the order they were sent, by and
+    agent on a message an agent sent for the reader (_sender), and via on one
+    sent with dictated words in it (_dictated).
 
     None is the honest answer for a reply the board recorded nothing for, and an
     empty list is a reply that was handed nothing. Those are different facts and
@@ -4098,7 +4118,7 @@ def _answered_out(value, owner: str | None = None) -> list | None:
         refs = _refs_out(rec, owner=owner)
         out.append({"text": rec.get("text", ""),
                     "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
-                    **({"refs": refs} if refs else {})})
+                    **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
 
@@ -6072,6 +6092,19 @@ def _sender(m: dict) -> dict:
     return out
 
 
+def _dictated(m: dict) -> dict:
+    """{"via": "dictation"} for a message the reader sent with words speech to
+    text put in the reply box still in it (DICTATION_VIAS: the big card and the
+    phone, or the small card), for every place the pages draw the message, whose
+    bubble shows a small microphone before its first word. Nothing for any other
+    message: a typed one, one spoken through the voice layer (via=voice), which
+    keeps what it shows, an agent's, which wears the robot, and every record from
+    before the field."""
+    if m.get("via") not in DICTATION_VIAS or _sender(m):
+        return {}
+    return {"via": "dictation"}
+
+
 def _reminder_let_go(b: dict, held: bool) -> None:
     """The reminders a claim on the card handed over leave the card's
     reminder queue with the claim (held: the lane's claim is this card's),
@@ -6858,6 +6891,9 @@ def _phone_box(b: dict) -> dict:
         # "agent" for each queued message an agent sent for the reader, null
         # for the reader's own: the bubble holding it carries the robot
         "pendingBy": [_sender(m).get("by") for m in b["pending"]],
+        # "dictation" for each one sent with dictated words in it, null for
+        # any other: its row carries the microphone (_dictated)
+        "pendingVia": [_dictated(m).get("via") for m in b["pending"]],
         # where each queued message stands with the agent, and what a saved
         # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
@@ -7153,6 +7189,9 @@ def _ui_state() -> dict:
                 # a message an agent sent for the reader, null for the reader's
                 # own. the bubble holding an agent's message carries the robot
                 "pendingBy": [_sender(m).get("by") for m in b["pending"]],
+                # "dictation" for each sent with dictated words in it, null for
+                # any other, one to one: its row carries the microphone
+                "pendingVia": [_dictated(m).get("via") for m in b["pending"]],
                 # where each queued message stands with the agent, one entry per
                 # pendingTexts entry: sent or delivered, and the messages a
                 # saved note has already taken toward the answer still to come,
@@ -7767,7 +7806,8 @@ def _get_fresh(q: Query, _):
         if fresh or typed:
             _save()
         # the same marker /wait hands over, in the same shape and order:
-        # "mini" for the small card, "voice" for a spoken message, null for
+        # "mini" for the small card, "voice" for a spoken message, "dictation"
+        # and "mini-dictation" for one sent with dictated words in it, null for
         # the big one. A mini message that lands mid-work becomes the newest
         # claimed one and brings /reply's 100 word cap with it, so an agent
         # that never sees the marker gets its reply refused out of nowhere.
@@ -7832,8 +7872,10 @@ def _get_thread(q: Query, _):
                         seen_ops.add((e["kind"], op))
                     item = {"kind": e["kind"], "text": e.get("text", ""), "ts": e.get("ts", 0)}
                     if e["kind"] == "user":
-                        # a message an agent sent for the reader says so here too
+                        # a message an agent sent for the reader says so here
+                        # too, and so does one sent with dictated words in it
                         item.update(_sender(e))
+                        item.update(_dictated(e))
                         refs = _refs_out(e, owner=thread_owner)
                     else:
                         refs = _refs_out(e, "reply_refs", thread_owner)
@@ -9024,8 +9066,9 @@ def _wait_poll(owner: str):
                     "messages": [m["text"] for m in box["pending"]],
                     # where each message was typed, one entry per
                     # message in the same order: "mini" for the small
-                    # card, "voice" for a spoken message, null for the
-                    # big one. It rides beside messages instead of
+                    # card, "voice" for a spoken message, "dictation" and
+                    # "mini-dictation" for one sent with dictated words in
+                    # it, null for the big one. It rides beside messages instead of
                     # inside it because agent loops elsewhere read
                     # messages as plain strings
                     "message_via": [m.get("via") for m in box["pending"]],
@@ -10181,8 +10224,15 @@ def _get_expletives(q: Query, _):
     return 200, {"on": on, "rules": rules}
 
 
-# the via values /send keeps on a message: the small card, and the voice layer
-SEND_VIAS = ("mini", "voice")
+# the via values /send keeps on a message: the small card, the voice layer, and a
+# message sent with words speech to text put in the reply box still in it:
+# dictation from the big card or the phone, mini-dictation from the small card,
+# which keeps the small card's own rules as well
+SEND_VIAS = ("mini", "voice", "dictation", "mini-dictation")
+# the vias of a message from the small card, whose answer is held to its room
+MINI_VIAS = ("mini", "mini-dictation")
+# the vias of a message sent with dictated words in it, which the pages mark
+DICTATION_VIAS = ("dictation", "mini-dictation")
 # the by values /send keeps on a message: an agent that sent it for the reader
 SEND_BYS = ("agent",)
 
@@ -10230,9 +10280,11 @@ def _post_send(q: Query, text: str):
         text = kept
         msg = {"mid": _state["next_mid"], "text": text, "ts": time.time()}
         # where it was typed: via=mini means the small card in the corner,
-        # via=voice that it was spoken through the voice layer. Only those
-        # literals are kept, so a caller that passes nothing (the big card,
-        # any older sender) stores exactly what it always did
+        # via=voice that it was spoken through the voice layer, and
+        # via=dictation (mini-dictation from the small card) that words speech
+        # to text put in the reply box were still in it at the send. Only
+        # those literals are kept, so a caller that passes nothing (the big
+        # card, any older sender) stores exactly what it always did
         if via:
             msg["via"] = via
         # who sent it, separate from where: by=agent is an agent that put the
@@ -10287,7 +10339,8 @@ def _post_send(q: Query, text: str):
         # installed, so a save that failed and rolled the message back leaves
         # no row for a message the board never durably had
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
-             **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg))
+             **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg),
+             **({"via": via} if _dictated(msg) else {}))
         _link_refs(box, refs, agent, msg["ts"], _card_ref_kinds(text))
         _save()
         # a send is one more change: the reader may be sending a word at a
@@ -12867,7 +12920,7 @@ def _post_reply(q: Query, text: str):
         # context strip above, never silently chopped
         held = _state["claimed"][ow] if _state["busy"][ow] == bid else []
         answering = next((m for m in box["pending"] if m["mid"] == held[-1]), None) if held else None
-        if answering is not None and answering.get("via") == "mini":
+        if answering is not None and answering.get("via") in MINI_VIAS:
             words = len((text if short is None else short).split())
             if words > 100:
                 return 400, {"error": f"small card reply over 100 words: {words} words"}
@@ -15851,8 +15904,7 @@ def _update_app_address() -> str | None:
         return None
     if not isinstance(program, dict) or program.get("layout") != "app":
         return None
-    import uno
-    if uno.checkout_of(CLONE) is not None:
+    if uno is not None and uno.is_uno_board(CLONE):
         return None
     arch = UPDATE_CHIPS.get(os.uname().machine)
     try:
@@ -15895,11 +15947,15 @@ def _update_app_feed() -> str | None:
 
 def _update_checkout() -> str | None:
     """None when `facilitator update` would bring this checkout up to GitHub's
-    main, else the word for why not: not a checkout of its own, on no branch, on
-    a branch that does not follow main, with uncommitted changes, or with
-    commits of its own on top of main, which the update's fast-forward pull
-    would refuse. The downloaded app's board folder can always update: the app
-    does it."""
+    main, else the word for why not: a Facilitator Uno board, whose program
+    comes from its cloned folder after each merge ("uno", asked first, before
+    anything else that may tell a board can update), not a checkout of its
+    own, on no branch, on a branch that does not follow main, with uncommitted
+    changes, or with commits of its own on top of main, which the update's
+    fast-forward pull would refuse. The downloaded app's board folder can
+    always update: the app does it."""
+    if uno is not None and uno.is_uno_board(CLONE):
+        return "uno"
     if _update_app_feed():
         return None
     top = _update_git("rev-parse", "--show-toplevel")

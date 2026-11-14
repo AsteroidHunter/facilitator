@@ -4417,8 +4417,11 @@ function stackAnswered(panel, batch){
     for (const state of ANSWERED_STATES) msg.classList.toggle(state, m.state === state);
     msg.classList.toggle("undelivered", sentUndelivered(m));
     // a message an agent sent for the reader wears the robot before its first
-    // word (card-tokens.css), here and in the panel over the answer alike
+    // word (card-tokens.css), here and in the panel over the answer alike, and
+    // one the reader sent with dictated words in it the microphone. one sent
+    // by an agent wears the robot whatever it says of how it came
     msg.classList.toggle("agent", sentBy(m) === "agent");
+    msg.classList.toggle("dictated", sentVia(m) === "dictation");
     if (m.op) msg.dataset.op = m.op;
     else delete msg.dataset.op;
     const kind = m.badge || "";
@@ -5708,12 +5711,14 @@ function sentRefsFor(text, id){
 // after it; route is the path it is posted to, without the id. saved is the
 // words the board will keep, when they are not the ones typed (sentCurseFree):
 // the bubble shows them, and the typed words are what is sent, kept in the
-// draft and given back
-function sentLaunch(el, text, route){
+// draft and given back. dictated says words speech to text put in the box were
+// still in it at the press (ComposeFormat.dictated): the bubble wears the
+// microphone from the press, and the route already says so to the board
+function sentLaunch(el, text, route, dictated){
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
-    ...(refs ? { refs } : {}) };
+    ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" } : {}) };
   el.sentItems = [...el.sentItems, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -5853,14 +5858,17 @@ function newOpId(){
 // the panel's list, out of the board's reading of a card: what a note has
 // already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
-// by whom (pendingBy), and the operation id it was sent under (pendingOps),
+// by whom (pendingBy), for one sent with dictated words in it, how it came
+// (pendingVia), and the operation id it was sent under (pendingOps),
 // which keeps a page's own send in its bubble when the words saved are not
 // the words typed (sentGroups)
 function sentFrom(b){
   const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
+  const via = (b && b.pendingVia) || [];
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
+    ...(via[i] === "dictation" ? { via: via[i] } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
 // the mark's own motion, which the sheet draws (card-tokens.css): a word comes
@@ -5978,6 +5986,11 @@ function sentRows(panel){
 // /send), and "" for the reader's own, which is every message a board without
 // the field reports
 function sentBy(m){ return m && m.by === "agent" ? "agent" : ""; }
+// how a message came, where its bubble shows it: "dictation" for one the reader
+// sent with words speech to text put in the box still in it (via=dictation on
+// /send, pendingVia), and "" for any other, an agent's among them, which wears
+// the robot, and every message a board without the field reports
+function sentVia(m){ return m && m.via === "dictation" && !sentBy(m) ? "dictation" : ""; }
 // where a message stands, one of three places: not delivered yet, and the two
 // words a mark says. a board too old to say leaves it nowhere, which is a
 // place of its own. an agent's message stands apart from the reader's own in
@@ -6070,9 +6083,10 @@ function sentDropPanel(panel){
 // the messages this page sent that did not get through (el.sentHeld) stand in
 // the seat after what the board has, since a reading of the board knows
 // nothing of them. what a run of messages is drawn from: the words, and the
-// state, the badge, the stage and the sender of each
+// state, the badge, the stage, the sender of each and how it came
 function sentKeyOf(msgs){
-  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m), refsKey(m.refs)]));
+  return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m),
+    refsKey(m.refs), sentVia(m)]));
 }
 function syncSent(el, batch, arrive){
   if (!el || !el.sentwrap) return;

@@ -7,7 +7,9 @@
             twice as long after each failure in a row, never longer than a day
   checkout  only a checkout that `facilitator update` would bring up to main is
             looked for: on a branch that follows main, with no uncommitted
-            changes and no commits of its own on top
+            changes and no commits of its own on top; a Facilitator Uno board
+            answers "uno" before anything else is asked, and is never looked
+            for or offered anything
   offer     /state carries update while a newer version waits for a yes, and
             not while the setting is off, the checkout cannot update or the
             person put it off until the next day's look
@@ -298,6 +300,30 @@ class Checkout(Case):
         git(self.clone, "checkout", "main")
         git(self.clone, "branch", "--unset-upstream")
         self.assertEqual(S._update_checkout(), "notmain")
+
+    def test_a_uno_board_answers_uno_first_and_is_never_looked_for(self):
+        # the clone that could update, holding what makes a folder a Uno board: its
+        # program.json and a uno.json naming a cloned folder (both untracked, which
+        # alone stops nothing)
+        self.assertIsNone(S._update_checkout())
+        (self.clone / "program.json").write_text(json.dumps({"layout": "app", "version": "0.2.513", "files": {}}))
+        self.assertIsNone(S._update_checkout(), "program.json alone makes no Uno board")
+        S.uno.write_record(self.clone, self.dir / "other clone")
+        self.assertEqual(S._update_checkout(), "uno")
+        with mock.patch.object(S, "_update_fetch", lambda base: self.fail("asked GitHub")):
+            S._update_look()
+        self.assertEqual(S._update_fit, "uno")
+        with S._update_lock:
+            S._update_write(checked=time.time(), latest="v0.2.516", failures=0, retry=None)
+        self.assertIsNone(S._update_reading())
+        # a board folder laid out by the app with no uno.json is no Uno board
+        board = self.dir / "Application Support" / "Facilitator" / "board"
+        board.mkdir(parents=True)
+        (board / "program.json").write_text(json.dumps({"layout": "app", "version": "0.2.513", "files": {}}))
+        with mock.patch.object(S, "CLONE", board):
+            self.assertEqual(S._update_checkout(), "notcheckout")
+            S.uno.write_record(board, self.clone)
+            self.assertEqual(S._update_checkout(), "uno")
 
     def test_a_folder_inside_another_checkout_is_not_one_of_its_own(self):
         inner = self.clone / "app"

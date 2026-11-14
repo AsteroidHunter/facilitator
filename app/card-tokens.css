@@ -596,6 +596,17 @@
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695A' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.6V7M2.3 11.6v3.4M21.7 11.6v3.4'/%3E%3Crect x='4.5' y='7' width='15' height='12.5' rx='3.2'/%3E%3Cg fill='%2375695A' stroke='none'%3E%3Ccircle cx='12' cy='2.6' r='1.6'/%3E%3Ccircle cx='9.3' cy='13.2' r='1.55'/%3E%3Ccircle cx='14.7' cy='13.2' r='1.55'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / 100% 100%;
   pointer-events:none;
 }
+/* a message the reader sent with words speech to text put in the box still in
+   it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
+   small microphone before its first word the same way, at the robot's size,
+   room, drop, ink and line weight, a line icon in the same 24 unit box. a message spoken on
+   a voice call (via=voice) carries neither, and an agent's wears the robot */
+.answmsg.dictated > :first-child::before{
+  content:""; display:inline-block; width:calc(12em / 15); height:calc(12em / 15);
+  margin-right:calc(6em / 15); vertical-align:calc(-2em / 15);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695A' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8.5' y='2.8' width='7' height='11.5' rx='3.5'/%3E%3Cpath d='M5.2 11a6.8 6.8 0 0 0 13.6 0'/%3E%3Cpath d='M12 17.8v3.4'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  pointer-events:none;
+}
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
    height, taller than the panel's air, with the arrow centred in it so it has
    the same clear room over it as under it. it stands at the foot both ways, cut
