@@ -36,15 +36,16 @@ function configPort(checkout?) {
   }
 }
 
-// throws when a launch would break a rule; returns the fixture folder. a release build
-// keeps its board in a folder of its own, which the run names (FACILITATOR_APP_BOARD) and
-// which may lie anywhere inside the fixture, as the app's Application Support folder does
-// on a person's Mac; the other builds run in the fixture's board
+// throws when a launch would break a rule; returns the fixture folder. a release build and
+// a Facilitator Uno build keep their board in a folder of their own, which the run names
+// (FACILITATOR_APP_BOARD) and which may lie anywhere inside the fixture, as the app's
+// Application Support folder does on a person's Mac; the other builds run in the
+// fixture's board
 function checkLaunch({ env, executable, allowNoProfile = false }) {
   const fail = why => { throw new Error("isolation: " + why); };
-  const release = executable.includes("/out/release-");
-  if (release && !env.FACILITATOR_APP_BOARD) fail("a release build needs FACILITATOR_APP_BOARD, or it runs in the account's own folder");
-  if (!release && env.FACILITATOR_APP_BOARD) fail("only a release build takes FACILITATOR_APP_BOARD");
+  const release = executable.includes("/out/release-") || executable.includes("/out/uno/");
+  if (release && !env.FACILITATOR_APP_BOARD) fail("a release or Uno build needs FACILITATOR_APP_BOARD, or it runs in the account's own folder");
+  if (!release && env.FACILITATOR_APP_BOARD) fail("only a release or Uno build takes FACILITATOR_APP_BOARD");
   const port = String(env.FACILITATOR_APP_PORT || configPort(real(env.FACILITATOR_APP_BOARD || env.FACILITATOR_APP_CHECKOUT || "/")) || "");
   if (!port || LIVE_PORTS.has(port) || LIVE_PORTS.has(String(Number(port) + 1)))
     fail("the port must be a fixture's, never 8877 or 8878");

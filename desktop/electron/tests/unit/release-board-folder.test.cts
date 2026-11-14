@@ -3,7 +3,9 @@
 // stand-in Resources folder (a small program with its program.json, a small Python that
 // makes environments, with its python.json) in a temporary folder whose path has a space
 // in it: the program copied into the board folder, the Python copied beside it, and the
-// environment made from that copy
+// environment made from that copy. and Facilitator Uno's board folder, whose program is
+// already there (the "present" program step): nothing copied or stopped for it, nothing
+// made before it is set up, and the Python and the environment as a release's
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -515,4 +517,146 @@ test("the checked install is exported for Facilitator Uno's copy, and on its own
   assert.deepEqual(fs.readdirSync(s.resources).sort(), ["board", "python", "python.json"]);
   assert.equal(fs.existsSync(s.python), false, "the Python was copied");
   assert.deepEqual(called(s), []);
+});
+
+// a Facilitator Uno stand: the bundle holds the Python and its list but no program, and the
+// board folder in Uno's own folder already holds the program (as facilitator _uno-program
+// copies it in, program.json last), uno.json naming the cloned folder, and data/ with the
+// setup marker the move writes; each left out when asked
+function unoStand({ program = true, record = true, marker = true }: { program?: boolean; record?: boolean; marker?: boolean } = {}, py: PythonStand = {}): Stand {
+  const s = stand(PROGRAM, "0.4.15", {}, py);
+  fs.rmSync(path.join(s.resources, "board"), { recursive: true, force: true });
+  const library = path.join(root, "Application Support", "Facilitator Uno");
+  const folder = path.join(library, "board");
+  const listed: Record<string, string> = {};
+  for (const [rel, text] of Object.entries(PROGRAM)) {
+    const file = path.join(folder, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    fs.chmodSync(file, text.startsWith("#!") ? 0o755 : 0o644);
+    listed[rel] = sha(text);
+  }
+  if (program) fs.writeFileSync(path.join(folder, "program.json"), manifest(listed, "0.4.20"));
+  if (record) fs.writeFileSync(path.join(folder, "uno.json"), JSON.stringify({ version: 1, checkout: path.join(root, "the clone") }, null, 2) + "\n");
+  if (!fs.existsSync(path.join(folder, "data"))) fs.mkdirSync(path.join(folder, "data"), { mode: 0o700 });
+  fs.writeFileSync(path.join(folder, "data", "state.json"), "the cards");
+  if (marker) fs.writeFileSync(path.join(folder, SETUP_MARKER), "{}\n");
+  return { ...s, folder, python: path.join(library, "python") };
+}
+
+// the times of every file under a folder, to tell a file written from one left alone
+function timesOf(dir: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const walk = (here: string) => {
+    for (const entry of fs.readdirSync(here, { withFileTypes: true })) {
+      const full = path.join(here, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+      else out[path.relative(dir, full)] = fs.lstatSync(full).mtimeMs;
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+const NOT_SET_UP_RESULT = { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: true };
+
+test("a Uno board's program is used as it is: nothing is copied or stopped for it, and the Python copy and the environment are made as a release's", async () => {
+  const s = unoStand();
+  const before = treeOf(s.folder);
+  const old = new Date(Date.now() - 3600 * 1000);
+  for (const rel of [...Object.keys(PROGRAM), "program.json", "uno.json"]) fs.utimesSync(path.join(s.folder, rel), old, old);
+  const times = timesOf(s.folder);
+  const { result, lines } = await prepare(s, { program: "present" });
+  assert.deepEqual(result, { ok: true, copied: false, pythonCopied: true, stopped: false, venvMade: true, setupNeeded: false });
+  // the program, its list and the record are as they were, byte for byte and untouched
+  const after = treeOf(s.folder);
+  for (const rel of Object.keys(before)) assert.equal(after[rel], before[rel], rel);
+  for (const [rel, t] of Object.entries(times)) assert.equal(fs.lstatSync(path.join(s.folder, rel)).mtimeMs, t, rel + " was written");
+  assert.deepEqual(fs.readdirSync(s.folder).sort(), [".agents", "app", "data", "facilitator", "facilitator-command", "install.sh", "program.json", "uno.json"]);
+  for (const left of [".program-new", ".program-old", "program.json.tmp"]) assert.equal(fs.existsSync(path.join(s.folder, left)), false, left);
+  // the Python is copied beside the board folder, in Uno's own folder, and the environment made from that copy
+  assert.equal(read(path.join(s.python, "python.json")), read(path.join(s.resources, "python.json")));
+  const copied = treeOf(s.python);
+  delete copied["python.json"];
+  assert.deepEqual(copied, treeOf(path.join(s.resources, "python")));
+  const venv = path.join(s.folder, "data", ".venv");
+  assert.equal(venvHome(read(path.join(venv, "pyvenv.cfg"))), path.join(s.python, "bin"));
+  assert.equal(read(s.marker + ".python").trim(), `-m venv --without-pip --system-site-packages ${venv}`);
+  assert.equal(fs.realpathSync(path.join(venv, "bin", "python3")), path.join(s.python, "bin", "python3.14"));
+  assert.deepEqual(fs.readdirSync(path.dirname(s.python)).sort(), ["board", "python"]);
+  // nothing was stopped, and the board's data is as it was
+  assert.deepEqual(called(s), []);
+  assert.equal(read(path.join(s.folder, "data", "state.json")), "the cards");
+  const ready = lines.find(l => l.kind === "board-folder" && l.event === "ready")!;
+  assert.deepEqual([ready.copied, ready.python_copied, ready.stopped, ready.venv_made, ready.setup_needed, ready.version],
+                   [false, true, false, true, false, "0.4.20"]);
+  // the bundle carries no program, and none was asked for
+  assert.deepEqual(fs.readdirSync(s.resources).sort(), ["python", "python.json"]);
+
+  // the next start: nothing copied, made or stopped, and no board looked for
+  fs.writeFileSync(path.join(venv, "kept"), "same environment");
+  const again = await prepare(s, { program: "present", probe: async () => { throw new Error("a board was looked for"); } });
+  assert.deepEqual(again.result, { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: false });
+  assert.equal(read(path.join(venv, "kept")), "same environment");
+  for (const [rel, t] of Object.entries(times)) assert.equal(fs.lstatSync(path.join(s.folder, rel)).mtimeMs, t, rel + " was written");
+});
+
+test("a Uno board's program differing from the app's version is still left as it is; a newer Python stops the board, as a release's", async () => {
+  const s = unoStand();
+  await prepare(s, { program: "present" });
+  // the cloned folder copied a newer program in while the board ran: the app copies nothing over it
+  fs.writeFileSync(path.join(s.folder, "app", "server.py"), "print('server from the clone')\n");
+  const listed = parseManifest(read(path.join(s.folder, "program.json")))!;
+  fs.writeFileSync(path.join(s.folder, "program.json"),
+                   manifest({ ...listed.files, "app/server.py": sha("print('server from the clone')\n") }, "0.4.21"));
+  const same = await prepare(s, { program: "present", probe: async () => { throw new Error("a board was looked for"); } });
+  assert.deepEqual(same.result, { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: false });
+  assert.equal(read(path.join(s.folder, "app", "server.py")), "print('server from the clone')\n");
+  // a new Uno build carrying a newer Python: the running board is stopped with the folder's
+  // own command, the copy replaced and the environment made again, the program untouched
+  const newer = { ...PYTHON, "lib/python3.14/os.py": "# os, newer\n" };
+  const s2 = unoStand({}, { files: newer, version: "3.14.11+20261201" });
+  fs.writeFileSync(path.join(s2.folder, "app", "server.py"), "print('server from the clone')\n");
+  const { result } = await prepare(s2, { program: "present", probe: async () => true });
+  assert.deepEqual(result, { ok: true, copied: false, pythonCopied: true, stopped: true, venvMade: true, setupNeeded: false });
+  assert.deepEqual(called(s2), ["stop"]);
+  assert.equal(read(path.join(s2.python, "lib", "python3.14", "os.py")), "# os, newer\n");
+  assert.equal(read(path.join(s2.folder, "app", "server.py")), "print('server from the clone')\n");
+});
+
+test("W2: a Uno board folder without its program, its record or its setup marker makes nothing and stops nothing", async () => {
+  const library = path.join(root, "Application Support", "Facilitator Uno");
+  const cases: [string, () => Stand, string][] = [
+    ["no board folder at all", () => { const s = unoStand(); fs.rmSync(library, { recursive: true, force: true }); return s; }, "program.json"],
+    ["no program.json", () => unoStand({ program: false }), "program.json"],
+    ["a program.json that does not read", () => { const s = unoStand(); fs.writeFileSync(path.join(s.folder, "program.json"), "{ broken"); return s; }, "program.json"],
+    ["no uno.json", () => unoStand({ record: false }), "uno.json"],
+    ["a uno.json naming no absolute folder", () => { const s = unoStand(); fs.writeFileSync(path.join(s.folder, "uno.json"), '{"version": 1, "checkout": "clone"}'); return s; }, "uno.json"],
+    ["no setup marker", () => unoStand({ marker: false }), SETUP_MARKER],
+  ];
+  for (const [name, make, missing] of cases) {
+    for (const entry of fs.readdirSync(root)) fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+    const s = make();
+    const tree = fs.existsSync(library) ? treeOf(library) : null;
+    const { result, lines } = await prepare(s, { program: "present", probe: async () => { throw new Error("a board was looked for"); } });
+    assert.deepEqual(result, NOT_SET_UP_RESULT, name);
+    assert.deepEqual(fs.existsSync(library) ? treeOf(library) : null, tree, name + ": something was written");
+    assert.equal(fs.existsSync(s.python), false, name + ": the Python was copied");
+    assert.equal(fs.existsSync(path.join(s.folder, "data", ".venv")), false, name + ": an environment was made");
+    assert.deepEqual(called(s), [], name);
+    assert.equal(fs.existsSync(s.marker + ".python"), false, name + ": python ran");
+    const said = lines.filter(l => l.kind === "board-folder");
+    assert.deepEqual(said, [{ kind: "board-folder", event: "not-set-up", folder: s.folder, missing }], name);
+  }
+});
+
+test("a release board's folder is laid out as before when no program step is named", async () => {
+  const s = stand(PROGRAM);
+  const named = await prepare(s, { program: "bundle" });
+  assert.equal(named.result.ok && named.result.copied, true);
+  for (const entry of fs.readdirSync(root)) fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+  const s2 = stand(PROGRAM);
+  const unnamed = await prepare(s2);
+  assert.deepEqual(unnamed.result, named.result);
+  assert.equal(fs.existsSync(path.join(s2.folder, "uno.json")), false);
 });

@@ -2,7 +2,8 @@
 // checkMoveFrom in ts/board-folder.ts): the pure decision from the move's record and the
 // check's answer, and the folder acted on, with a stand-in `facilitator-command` that
 // answers as the real check does and a recorder in place of the Trash, in a temporary
-// folder whose path has a space. nothing real is ever moved to the Trash
+// folder whose path has a space; and that it is a release build's start step alone, never
+// asked on Facilitator Uno. nothing real is ever moved to the Trash
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
@@ -10,6 +11,7 @@ const path: typeof import("node:path") = require("node:path");
 const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
 const { parseAnswer, decideMoveAction }: import("../../ts/pure/move-check").Api = require("../../src/pure/move-check");
 const { checkMoveFrom, MOVE_RECORD }: import("../../ts/board-folder").Api = require("../../src/board-folder");
+const { startSteps }: import("../../ts/pure/uno").Api = require("../../src/pure/uno");
 
 test("the answer is the command's last line of JSON, or nothing", () => {
   assert.deepEqual(parseAnswer('{"answer": "ok"}\n'), { answer: "ok" });
@@ -120,4 +122,10 @@ test("a command that cannot answer touches nothing and keeps the countdown", asy
   command('{"answer": "due"}');
   assert.equal((await check()).did, "nothing");
   assert.deepEqual(trashed, []);
+});
+
+test("the check is a release build's start step alone: Facilitator Uno never asks it, so its old folder, the cloned one, never goes to the Trash", () => {
+  assert.equal(startSteps("app").moveCheck, true);
+  // main.js calls checkMoveFrom only when the steps say so (uno.test.cts reads that)
+  for (const layout of ["uno", "checkout", null] as Layout[]) assert.equal(startSteps(layout).moveCheck, false, String(layout));
 });
