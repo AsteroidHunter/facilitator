@@ -8618,6 +8618,13 @@ function fitTitle(t: HTMLElement | null | undefined){
     fit = titleFitSize(at, base);
     at(fit.size);
   }
+  // the headings in the card's words are sized off its title (card-tokens.css,
+  // "a heading is sized off the card's title"), so a title fitted smaller names
+  // its size on its card and they come down with it. the title's own rule does
+  // not read the name, so the sheet's size above is still the one it starts from
+  const card = typeof t.closest === "function" ? t.closest<HTMLElement>(".box") : null;
+  if (card && fit.size < base) card.style.setProperty("--title-size", fit.size + "px");
+  else if (card) card.style.removeProperty("--title-size");
   if (!fit.over){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
   s.setProperty("max-height", TITLE_LINES * titlePitch(t) + "px");
   s.setProperty("overflow", "hidden");
