@@ -1,5 +1,5 @@
-// What the board writes about its owner's work (state, transcript, logs, the
-// push key, settings, token counts, uploads) can be read by the owner's Mac
+// What the board writes about the person's work (state, transcript, logs, the
+// push key, settings, token counts, uploads) can be read by the person's Mac
 // account alone, whatever the account's umask. A board that earlier left such
 // files readable by other accounts is tightened when it starts, and nothing
 // that is not the board's own is touched.
@@ -59,7 +59,7 @@ const mode: (file: string) => number = file => fs.lstatSync(file).mode & 0o777;
 const logsOf = (b: BoardFixture, pattern: RegExp) => fs.readdirSync(b.logs).filter(name => pattern.test(name)).map(name => path.join(b.logs, name));
 const octal: (file: string) => string = file => `${path.basename(file)} is ${mode(file).toString(8)}`;
 
-test("every file a fresh board writes is readable by its owner alone", async () => {
+test("every file a fresh board writes is readable by this account alone", async () => {
   const b = await board();
   await exercise(b);
   const written = ["state.json", "transcript.jsonl", "settings.json", "vapid-key.pem", "tokens-cache.json", "server.lock"]

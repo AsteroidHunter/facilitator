@@ -278,7 +278,7 @@ async function painterIn({ ua, standalone = false, touch = 0, screen = { width: 
 }
 
 test("on the gate the painter paints this phone's picture from the squid alone", async () => {
-  // Safari on the owner's phone, before installing, with no session of any kind
+  // Safari on the person's phone, before installing, with no session of any kind
   const phone = await painterIn({ ua: IPHONE });
   phone.run("installStartupImage(SPLASH_LOGO)");
   assert.equal(phone.images.length, 1);

@@ -140,7 +140,7 @@ def request(method, route, *, timeout=3, data=None):
 
 
 def start_words():
-    """What a down answer tells the owner to do: open the Facilitator app when
+    """What a down answer tells the person to do: open the Facilitator app when
     this checkout's app is installed (data/desktop-app.json names a bundle that
     is there), else facilitator run. An agent never starts the board itself."""
     try:
@@ -239,7 +239,7 @@ def resolve_path(state, requested):
     path = Path(requested).expanduser().resolve()
     if not path.is_dir():
         return [], "path_missing"
-    # a project on one of the owner's servers names a path on that server,
+    # a project on one of the person's servers names a path on that server,
     # which on this Mac is some other folder or none
     elsewhere = {p.get("id") for p in state.get("projects", []) if isinstance(p, dict) and p.get("server")}
     roots = []
@@ -273,7 +273,7 @@ def resolve_board(state, name):
     return sorted(set(matches))
 
 
-# ---- on one of the owner's servers ----------------------------------------------
+# ---- on one of the person's servers ----------------------------------------------
 
 def remote_record():
     """remote.json, which the setup program (app/agent_operator/pair.py) wrote beside

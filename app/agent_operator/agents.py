@@ -165,6 +165,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -262,12 +263,14 @@ class AgentUnavailable(Exception):
     installed), "sign-in" (not signed in the one way allowed), or None.
     programs: for a sign-in, the program whose sign-in was read, {"claude" or
     "codex": its path}, which a paired server's card names its fix by
-    (server_words)."""
+    (server_words). why: for an install, which kind of trouble stopped it, as
+    fetch.FetchError says it ("network", "server", "checksum", "disk"), or None."""
 
-    def __init__(self, message, kind=None, programs=None):
+    def __init__(self, message, kind=None, programs=None, why=None):
         super().__init__(message)
         self.kind = kind
         self.programs = dict(programs or {})
+        self.why = why
 
 
 # ---- Node ---------------------------------------------------------------------------
@@ -400,11 +403,12 @@ def installed(name, entry, environ=None, base=None, folder=None):
     return None
 
 
-def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS):
+def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS, progress=None):
     """Install the entry's pinned package into the operator folder's
     agents/<name>/<pin> (fetch.py: no npm, no Node), and return that folder. One
     install at a time: a second waits for the first, then finds its work done.
-    Raises AgentUnavailable, with the reason, when it cannot."""
+    progress, when given, is called with the bytes downloaded so far
+    (fetch.install_pin). Raises AgentUnavailable, with the reason, when it cannot."""
     label = entry.get("label") or name
     source = Path(base or HERE) / entry["package"]
     wanted = lock_sha256(source)
@@ -418,7 +422,8 @@ def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS):
         lock = os.open(str(room / INSTALL_LOCK), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as problem:
         raise AgentUnavailable("%s cannot be downloaded: %s cannot be written (%s)."
-                               % (copy_of(label), room, problem.strerror or type(problem).__name__), "install")
+                               % (copy_of(label), room, problem.strerror or type(problem).__name__), "install",
+                               why=fetch.disk_full(problem))
     try:
         ends = time.monotonic() + seconds + 60
         while True:
@@ -445,11 +450,16 @@ def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS):
                 shutil.copyfile(str(source / part), str(target / part))
         except OSError as problem:
             raise AgentUnavailable("%s cannot be downloaded: its package files could not be copied (%s)."
-                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install")
+                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install",
+                                   why=fetch.disk_full(problem))
         try:
-            fetch.install_pin(source, target, machine(), seconds=seconds)
+            if progress is None:
+                fetch.install_pin(source, target, machine(), seconds=seconds)
+            else:
+                fetch.install_pin(source, target, machine(), seconds=seconds, progress=progress)
         except fetch.FetchError as problem:
-            raise AgentUnavailable("%s could not be downloaded: %s." % (copy_of(label), problem), "install")
+            raise AgentUnavailable("%s could not be downloaded: %s." % (copy_of(label), problem), "install",
+                                   why=getattr(problem, "why", None))
         if not (target / entry["program"]).is_file():
             raise AgentUnavailable("%s was downloaded, but %s is missing from it." % (copy_of(label), entry["program"]),
                                    "install")
@@ -458,7 +468,8 @@ def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS):
         except OSError as problem:
             # no agent starts from a folder with no stamp, so the next start may install into it again
             raise AgentUnavailable("%s was downloaded, but the stamp saying so could not be written (%s)."
-                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install")
+                                   % (copy_of(label), problem.strerror or type(problem).__name__), "install",
+                                   why=fetch.disk_full(problem))
         return target
     finally:
         os.close(lock)
@@ -502,6 +513,142 @@ def tidy(name, entry, folder, keep=(), base=None):
     finally:
         os.close(lock)
     return removed
+
+
+def download_size(entry, base=None):
+    """The bytes an install of the entry's pinned package is to download here
+    (fetch.pin_size), or None when that cannot be told."""
+    return fetch.pin_size(Path(base or HERE) / entry["package"], machine())
+
+
+# ---- what the operator downloads ahead, as the board is told it ---------------------------
+
+WHYS = ("network", "server", "checksum", "disk", "other")
+
+
+class Downloads:
+    """The copies the operator downloads ahead for the agents it starts
+    (lanes.Lanes.finish_installs), as each of its polls tells the board
+    (agent_operator.py), whose pages cover the board while they run: one run at
+    a time, numbered from 1; the copies the run found missing, in the order they
+    are downloaded, each waiting, downloading, ready or failed, with the bytes
+    it is to bring (None when that cannot be told, fetch.pin_size) and has
+    brought; the copy downloading now; and how the run ended, ready or failed,
+    with the first copy that failed and why (WHYS: fetch.FetchError's kinds, and
+    "other"). A copy's bytes never go past what it is to bring: one that brings
+    more than it said is to bring as much as it brought. Each run is told with by,
+    this operator's own mark, new at each start, so a page can tell a run of an
+    operator that replaced this one from a run of this one with the same number.
+    Thread-safe."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._by = secrets.token_hex(8)     # this operator's own: its runs are numbered from 1 again
+        self._runs = 0
+        self._items = []        # [{agent, state, done, total, why}]
+        self._state = None      # None before the first run; running, ready or failed
+
+    def start(self, names):
+        """A new run of these copies, all waiting; its number."""
+        with self._lock:
+            self._runs += 1
+            self._items = [{"agent": n, "state": "waiting", "done": 0, "total": None, "why": None} for n in names]
+            self._state = "running"
+            return self._runs
+
+    def _of(self, name):
+        return next((i for i in self._items if i["agent"] == name), None)
+
+    def sized(self, name, total):
+        """The bytes the copy is to bring, or None when that cannot be told."""
+        with self._lock:
+            item = self._of(name)
+            if item is not None:
+                item["total"] = total if isinstance(total, int) and total >= 0 else None
+                if item["total"] is not None and item["done"] > item["total"]:
+                    item["total"] = item["done"]
+
+    def begin(self, name):
+        with self._lock:
+            item = self._of(name)
+            if item is not None:
+                item["state"] = "downloading"
+
+    def moved(self, name, done):
+        """The bytes the copy has brought so far."""
+        with self._lock:
+            item = self._of(name)
+            if item is not None and isinstance(done, int) and done >= item["done"]:
+                item["done"] = done
+                if item["total"] is not None and done > item["total"]:
+                    item["total"] = done
+
+    def ready(self, name):
+        with self._lock:
+            item = self._of(name)
+            if item is not None:
+                item["state"], item["why"] = "ready", None
+                if item["total"] is not None:
+                    item["done"] = item["total"]
+
+    def failed(self, name, why=None):
+        with self._lock:
+            item = self._of(name)
+            if item is not None:
+                item["state"], item["why"] = "failed", why if why in WHYS else "other"
+
+    def end(self):
+        """The run is over: failed when a copy failed, else ready."""
+        with self._lock:
+            self._end()
+
+    def _end(self):
+        if self._state is not None:
+            self._state = "failed" if any(i["state"] == "failed" for i in self._items) else "ready"
+
+    def settle(self, run, names):
+        """Run number run, which failed, finds these failed copies there after all
+        (a start installed them): each is ready, and the run ends ready once none
+        is left failed. Nothing changes once another run has started."""
+        with self._lock:
+            if run != self._runs or self._state != "failed":
+                return
+            for item in self._items:
+                if item["agent"] in names and item["state"] == "failed":
+                    item["state"], item["why"] = "ready", None
+                    if item["total"] is not None:
+                        item["done"] = item["total"]
+            self._end()
+
+    def running(self):
+        with self._lock:
+            return self._state == "running"
+
+    def brings(self, name=None):
+        """Whether the run that runs now is still to bring this copy (any copy,
+        for None): it is waiting or downloading."""
+        with self._lock:
+            return self._state == "running" and any(
+                i["state"] in ("waiting", "downloading") and name in (None, i["agent"]) for i in self._items)
+
+    def report(self):
+        """The last run as a poll tells the board: {by, run, state, now, items:
+        [{agent, state}], done, total} and, for a run that failed, failed and why; None
+        before the first run. done and total are bytes across all its copies,
+        total None while any copy's cannot be told."""
+        with self._lock:
+            if self._state is None:
+                return None
+            totals = [i["total"] for i in self._items]
+            out = {"by": self._by, "run": self._runs, "state": self._state,
+                   "now": next((i["agent"] for i in self._items if i["state"] == "downloading"), None),
+                   "items": [{"agent": i["agent"], "state": i["state"]} for i in self._items],
+                   "done": sum(i["done"] for i in self._items),
+                   "total": None if any(t is None for t in totals) else sum(totals)}
+            first = next((i for i in self._items if i["state"] == "failed"), None)
+            if self._state == "failed" and first is not None:
+                out["failed"], out["why"] = first["agent"], first["why"]
+            return out
 
 
 def _private_write(path, text):

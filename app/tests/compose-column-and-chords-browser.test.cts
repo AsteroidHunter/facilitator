@@ -15,7 +15,7 @@
 // Everything here types or presses the way a reader does and then measures what
 // was actually drawn, so the checks read the row and never the file. The board
 // is invented and lives in a temp directory. Nothing here touches the real
-// board, the owner's browser or port 8877.
+// board, the person's browser or port 8877.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");

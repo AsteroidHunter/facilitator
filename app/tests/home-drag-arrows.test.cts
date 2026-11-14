@@ -66,7 +66,7 @@ for (const [page, text, u] of [["index.html", html, 1], ["m.html", phone, null]]
       if (!m[1].includes(".tik-page") || !/:active|\.pressed|:hover/.test(m[1])) continue;
       for (const sel of m[1].split(",")) assert.match(sel, /:not\(\[aria-disabled="true"\]\)/, sel);
     }
-    assert.doesNotMatch(stripped(css.slice(css.indexOf("#tikhead{margin"), css.indexOf("/* ---- the owner"))), /--accent|432BFF|purple/i);
+    assert.doesNotMatch(stripped(css.slice(css.indexOf("#tikhead{margin"), css.indexOf("/* ---- the grey"))), /--accent|432BFF|purple/i);
   });
 
   test(`${page}: the triangle keeps the glass, size and shape it had, cut from its own box in the middle of the square`, () => {

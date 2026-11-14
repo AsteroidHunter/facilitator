@@ -93,7 +93,7 @@ async function feedbackWalk(surface: string) {
   const fs: typeof import("node:fs") = require("node:fs"), path: typeof import("node:path") = require("node:path");
   const file = path.join(fx.board.data, "profile.json");
   const profile = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...profile, email: "owner@example.invalid", email_yes: false }));
+  fs.writeFileSync(file, JSON.stringify({ ...profile, email: "person@example.invalid", email_yes: false }));
   const id = await fx.card("IME feedback " + surface);
   const phone = surface === "phone";
   const { page, problems } = await fx.open(phone ? `/m?box=${id}` : "/", phone ? F.PHONE : F.DESKTOP,

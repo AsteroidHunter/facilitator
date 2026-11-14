@@ -329,7 +329,7 @@ test("a reply that lands is read at once on the selected card while the window i
   assertSelected(await look(p), "1.3", "after the reply landed");
   await p.close();
   // selected, but the window is behind another app: it stays unread, and is read
-  // once the owner is back and uses the card
+  // once the person is back and uses the card
   p = await openPhone({ selbox: "1.5" });
   await tap(p, READING);
   assertSelected(await look(p), "1.5", "selected");

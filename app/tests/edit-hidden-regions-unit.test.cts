@@ -17,7 +17,7 @@
 //   - per-project visibility, the three-widget default layout, an explicit
 //     reveal, and a data-driven file navigator all still resolve correctly.
 //
-// Every lane/owner name here is invented, never a configured project name.
+// Every lane name here is invented, never a configured project name.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");

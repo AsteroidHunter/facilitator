@@ -280,7 +280,7 @@
       const other = this.machines.find(x => x.id === id);
       return other ? this.switchMachine(other) : null;
     }
-    // another machine, one of the owner's servers: its home, listed there. the
+    // another machine, one of the person's servers: its home, listed there. the
     // listings kept are this machine's, so they go with it, and a switch that
     // could not list the other machine stays where it was and says why. an
     // offline machine is not asked at all

@@ -4,11 +4,11 @@ workflow to another without a workflow artifact (any signed-in GitHub user can
 download an artifact of a public repository; a draft release is seen only by
 people with write access).
 
-    staging.py create   --repo OWNER/NAME --sha COMMIT --name staging-<run>   prints its id
-    staging.py upload   --repo OWNER/NAME --id ID FILE...
-    staging.py download --repo OWNER/NAME --id ID --dir FOLDER
-    staging.py delete   --repo OWNER/NAME --id ID
-    staging.py sweep    --repo OWNER/NAME --days N [--keep ID]
+    staging.py create   --repo ACCOUNT/NAME --sha COMMIT --name staging-<run>   prints its id
+    staging.py upload   --repo ACCOUNT/NAME --id ID FILE...
+    staging.py download --repo ACCOUNT/NAME --id ID --dir FOLDER
+    staging.py delete   --repo ACCOUNT/NAME --id ID
+    staging.py sweep    --repo ACCOUNT/NAME --days N [--keep ID]
 
 It only ever makes a draft whose name starts with "staging-" and only deletes
 one: a release that is published, or not so named, is refused. The gh command

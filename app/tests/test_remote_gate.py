@@ -204,7 +204,7 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "owner=notes", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "owner=mine", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "owner=facilitator", key=self.demo)[0], 403)
-                # no owner would be the facilitator lane's, and two would be read as the first
+                # no lane named would be the facilitator lane's, and two would be read as the first
                 self.assertEqual(call(self.gate, method, path, "", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "owner=demo&owner=notes", key=self.demo)[0], 403)
 
@@ -222,7 +222,7 @@ class Gate(unittest.TestCase):
 
     def test_the_title_search_reaches_its_route_with_the_keys_own_lane(self):
         # the route answers the lane it is handed and nothing else, whatever
-        # owner the request names (test_checked_links.py)
+        # lane the request names (test_checked_links.py)
         for query in ("q=mic", "q=mic&owner=notes", "q=mic&owner=demo"):
             with self.subTest(query=query):
                 self.assertTrue(self.reached("GET", "/titles", query, key=self.demo))
@@ -625,7 +625,7 @@ class Gate(unittest.TestCase):
 
     def profile(self, **fields):
         server.PROFILE_PATH.write_text(json.dumps({
-            "email": "owner@example.invalid", "email_yes": True, "work": "garden notes",
+            "email": "person@example.invalid", "email_yes": True, "work": "garden notes",
             "time_zone": "Europe/Madrid", "picture": 20, **fields}))
 
     def test_a_ready_join_carries_the_first_name_and_nothing_else_of_the_profile(self):

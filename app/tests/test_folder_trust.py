@@ -93,7 +93,7 @@ async def ask(app, method, path, query="", body=b"", headers=None):
 
 
 class Server:
-    """One of the owner's servers, as _remote answers for it: a folder's real path there."""
+    """One of the person's servers, as _remote answers for it: a folder's real path there."""
 
     def __init__(self, sid):
         self.sid = sid

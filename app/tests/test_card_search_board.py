@@ -83,7 +83,7 @@ class Sandbox:
             (self.fake / name).write_text(json.dumps(value))
         self.config = config
         (self.data / "profile.json").write_text(json.dumps(
-            {"name": "Sandbox Owner", "email": None, "email_yes": False, "work": None, "time_zone": None}))
+            {"name": "Sandbox Person", "email": None, "email_yes": False, "work": None, "time_zone": None}))
         (self.data / "seed.json").write_text(json.dumps({"title": "sandbox board", "items": [
             {"id": "1", "bucket": "meta", "title": "Seeded fence card", "owner": "facilitator"}]}))
         self.child = None

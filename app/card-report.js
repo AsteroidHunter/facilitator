@@ -914,7 +914,7 @@
     function compatibleV3(report) {
       // A receiver can be rolled back after its last /m/state. Its strict v3
       // validator rejects the new event, so keep the ordinary incident and
-      // tell the owner that the Enter evidence needs the updated receiver.
+      // tell the person that the Enter evidence needs the updated receiver.
       const omitted = report.events.some(e => e.event === "enter");
       const newer = new Set(["base", "inner", "scale", "keyCode", "shift", "repeat",
         "composing", "prevented", "draft", "minted", "step", "branch", "key",

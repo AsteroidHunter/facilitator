@@ -20,7 +20,7 @@
 //
 // The board is invented, seeded in a temp directory and served on an ephemeral
 // port by a copy of server.py with its port patched. No live board, no real
-// card, no port 8877, and none of the owner's own tabs are touched.
+// card, no port 8877, and none of the person's own tabs are touched.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -290,7 +290,7 @@ async function open(route: string, viewport: import("puppeteer-core").Viewport, 
   page.on("console", message => {
     if (message.type() !== "error") return;
     const where = (message.location() && message.location().url) || "";
-    // a browser the owner also uses carries console noise from extensions and
+    // a browser the person also uses carries console noise from extensions and
     // from pages this file never opened. Only the fixture's own scripts count.
     if (!where.startsWith(board.origin)) return;
     if (/favicon/.test(message.text() + " " + where)) return;

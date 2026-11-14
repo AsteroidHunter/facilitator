@@ -182,7 +182,7 @@ test("a row under an hour old still updates each minute", () => {
   assert.equal(s.paint(paint, pool), false, "an hour-old row keeps 1h for the rest of the hour");
 });
 
-test("a section the size of the owner's Done rebuilds only as often as a shown age changes", () => {
+test("a section the size of the person's Done rebuilds only as often as a shown age changes", () => {
   // 411 done rows aged a few hours to two months, spread by the second
   const pool = Array.from({ length: 411 }, (_, i) => done(i + 1, 2 * HOUR + (i * 15013) % (60 * DAY)));
   const s = section(), paint = painter();

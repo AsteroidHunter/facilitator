@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Pair this server with the owner's Facilitator board, from the server.
+"""Pair this server with the person's Facilitator board, from the server.
 
-The owner runs it here, logged in to this server by hand, with the line
+The person runs it here, logged in to this server by hand, with the line
 `facilitator remote pair` prints on the Mac:
 
     curl -fsS --noproxy '*' http://ADDRESS:8870/remote/setup | python3 -c "CHECK" http://ADDRESS:8870 SHA256

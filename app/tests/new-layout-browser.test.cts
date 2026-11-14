@@ -97,7 +97,7 @@ function assertLaidOut(g: Awaited<ReturnType<typeof geometry>>, label: string) {
   assert.ok(Math.abs(mid(g.list.left, g.list.right) - mid(g.box.left, g.box.right)) < 1,
     `${label}: the list and the composer do not share a centre line`);
   assert.ok(g.group.top >= g.bar, `${label}: the group reaches under the bar`);
-  // the shares the owner set: the card, the list's holder and the box
+  // the shares set: the card, the list's holder and the box
   assert.ok(Math.abs(g.card.width / g.W - 0.31) < 0.002 && Math.abs(g.card.height / g.H - 0.77) < 0.002, `${label}: card size`);
   assert.ok(Math.abs(g.box.width / g.W - 0.28) < 0.002 && Math.abs(g.box.height / g.H - 0.25) < 0.002, `${label}: composer size`);
   assert.ok(g.card.right < g.box.left && g.list.bottom < g.box.top, `${label}: the boxes overlap`);

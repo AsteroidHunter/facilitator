@@ -9,7 +9,7 @@
 // in, and the board page rewrites its tag from the board's title on every
 // reading. A board that was never given a title carries the tool's lowercase
 // lane name, which the board keeps; as the app's name it is written
-// Facilitator on every path, and a title the owner chose goes through as is.
+// Facilitator on every path, and a title the person chose goes through as is.
 //
 // The server here is a real copy in a temp directory behind a fake Tailscale
 // CLI, on ports the OS picks, and every request is plain HTTP. The board page's
@@ -159,7 +159,7 @@ test("the local manifest route names the untitled board Facilitator, and a chose
   assert.equal(manifest.name, APP_NAME);
   assert.equal(manifest.short_name, APP_NAME);
   // the one exception, and nothing wider: run the server's own rule on titles
-  // the owner could have chosen
+  // the person could have chosen
   const python = process.env.FACILITATOR_TEST_PYTHON ||
     execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
   const names = JSON.parse(execFileSync(python, ["-c", [
@@ -218,7 +218,7 @@ test("an icon added from the board page is offered as Facilitator, before and af
   assert.equal(named, APP_NAME, "a reading of the board put the lowercase name back");
   const manifest = JSON.parse((await request(port + 1, "/m-manifest.json", { Cookie: cookie })).text);
   assert.equal(suggestedName(named, manifest, state.title), APP_NAME);
-  // a title the owner chose still reaches the tag exactly as written
+  // a title the person chose still reaches the tag exactly as written
   assert.equal(nameAfterReading(served.text, initial, "my board"), "my board");
   assert.equal(nameAfterReading(served.text, initial, "Tab bar test"), "Tab bar test");
 });

@@ -1,4 +1,4 @@
-"""The skill's helper (scripts/onboard.py) on one of the owner's servers,
+"""The skill's helper (scripts/onboard.py) on one of the person's servers,
 against a stand-in for the board's agent door over TCP, and on the Mac,
 where it must never take a server lane's path for a folder there.
 

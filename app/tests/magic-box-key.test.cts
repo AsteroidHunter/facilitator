@@ -1,4 +1,4 @@
-// Control+Option+Right puts the owner into the card's magic box, as a click in
+// Control+Option+Right puts the person into the card's magic box, as a click in
 // it does (the box is the held one, the card settles), from the card or from
 // typing in its box; Control+Option+Left puts them back where they were, the
 // typing box with its caret and selection or the card itself. With no box on
@@ -164,7 +164,7 @@ test("left returns to the card itself when nothing was focused there", () => {
   assert.equal(w.held(), false);
   assert.equal(w.doc.activeElement, w.doc.body, "nothing is focused, so the card's keys act on the card");
   assert.deepEqual(w.calls, [], "the typing box is not touched");
-  // the owner clicked into a frame (the page has the focus): left lets it go
+  // the person clicked into a frame (the page has the focus): left lets it go
   const framed = world({ typing: false });
   framed.press("ArrowRight");
   framed.doc.activeElement = framed.frame;
@@ -218,7 +218,7 @@ test("the page's own page can say left when the sealed frame keeps the key to it
   for (const miss of [{ key: "ArrowRight" }, { altKey: false }, { shiftKey: true }, { metaKey: true }, { ctrlKey: false }])
     key.f({ ...hit, ...miss, preventDefault() {} });
   assert.equal(posted.length, 1, "only control+option+left");
-  // the board hears it from that frame alone and takes the owner back
+  // the board hears it from that frame alone and takes the person back
   const view = read("card-logic.js");
   assert.match(view, /else if \(hooks\.back && e\.data === run\.word \+ " back"\) hooks\.back\(\);/);
   assert.match(HTML, /MB\.view = magicView\(MB\.el, \{ placed: \(\) => magicPlace\(\), openSite: magicOpenSite, sized: true,\s*back: \(\) => magicBack\(\),/);

@@ -1040,7 +1040,7 @@ const CARD_SHORTCUT_DEFINITIONS = [
       (e.key === "ArrowUp" || e.key === "ArrowDown")
       ? (e.key === "ArrowUp" ? -1 : 1) : null,
   },
-  // control+option+right puts the owner into the card's magic box, as a click
+  // control+option+right puts the person into the card's magic box, as a click
   // in it does, and control+option+left puts them back where they were on the
   // card: left is -1, right 1. the same chord pair as the one above, so the
   // same reasoning: no text, editor or browser here gives it a meaning, and
@@ -3024,7 +3024,7 @@ function projectRefusal(pr, st, name){
   return msg;
 }
 
-// which replies the owner has laid eyes on: box id -> how many replies the
+// which replies the person has laid eyes on: box id -> how many replies the
 // card carried when it was last opened; selecting a card counts as reading the
 // reply it shows. the board keeps this, one record per card, so a card opened
 // on the phone counts as read on the desktop too. the map below is this page's
@@ -4594,13 +4594,13 @@ function syncAnswered(el, meta, room = answeredRoomChanged){
 // which bubbles become one, and how, is further down (sentCoalesce)
 const SENT_ARRIVE_MS = 400;   // the sheet's --answ-come
 
-// The field becomes the bubble in the owner's two beats:
+// The field becomes the bubble in two beats:
 // the box moves sideways, then up, and compresses on its
 // way from the typing box into the bubble the way a reference app's send does in
-// the owner's reference recording. The copy of the
+// the reference recording. The copy of the
 // iPhone's send that stood here before shrank the box to 77%
 // and grew it back past whole, and rose past its landing and came back; the
-// owner found that zoom in and out bouncy, and the stretch and close at the
+// person found that zoom in and out bouncy, and the stretch and close at the
 // end that replaced it no better. Nothing widens past the bubble, shrinks and
 // grows back, or goes past its landing.
 // - Sideways: the box sets off on the first frame and its sideways move is in
@@ -4638,7 +4638,7 @@ const SENT_ARRIVE_MS = 400;   // the sheet's --answ-come
 // the page was busy in the air (the board's answer, the bubbles redrawn, the
 // next reading) and then jumped on, while the glide of the bubbles standing,
 // already the browser's, went on smoothly: six of the seven sends in the
-// owner's Mac recording. The
+// person's Mac recording. The
 // page now only watches the seat, and hands the rest of the flight over again
 // if the seat moves.
 const SENT_FLIGHT_MS = 650;
@@ -6036,7 +6036,7 @@ function sentBadgePress(el, e){
 // bubble of its own under the others, the one the flight above lands on. two
 // bubbles side by side become one only when they stand in the same place, read
 // off the newest message in each: both not delivered yet, both Delivered, or
-// both Read (the owner's rule). while
+// both Read (the person's rule). while
 // they differ they stay two, each under its own word. once they match, the word
 // under the earlier bubble fades out, and the moment it is gone the earlier
 // bubble falls into the later one while the word comes in under it (sentMove,
@@ -6599,7 +6599,7 @@ function typingTurn(){
 }
 
 // ---- the merge ---------------------------------------------------------------------------
-// the order is the owner's: the later bubble has landed and stands where the
+// the order is the person's: the later bubble has landed and stands where the
 // earlier one stands; the word under the earlier one fades out (MERGE_OUT_MS,
 // gentler than a word giving way to the next), and the moment it is gone the
 // earlier bubble starts to fall, gently, into the later one (MERGE_MS), while
@@ -7400,7 +7400,7 @@ function sentColumnShape({ falls, L0, L1, r, pull }, ms){
 // the joint settles into one rounded bubble. ey is the fall, ew across: the
 // narrower bubble flowing out to the wider's width, and its words, a shorter
 // message's moving left to the joined bubble's edge, which go at the gentler
-// pace the owner asked for:
+// pace the person asked for:
 // over the whole of the travel from a tenth in, 700ms, rather than 450ms from
 // a fifth in, the fastest frame a little under two thirds as fast as it was
 const MERGE_ACROSS_FROM = .1;
@@ -7579,7 +7579,7 @@ function sentBand(el, band){
 }
 // the answer stands still under the bubbles, whatever they do: it is a thing
 // of its own, and nothing the bubbles do is a reason for it to move (the
-// owner's word). the band is also the
+// person's word). the band is also the
 // depth of the run-out at the foot of the answer's scroll, so a band coming
 // down, as two bubbles join or one is cut back, shortened the scroll, and a
 // reader standing at the very end of the answer was pulled down with it in
@@ -8834,7 +8834,7 @@ function watchTitle(el){
 //     out at 1440 by 900 and scales it to the window, so this room is the same in
 //     every window: the title's 459.8px less its two 15.36px side insets
 //   phone: the card on a 375 point wide phone, the narrowest phone the app runs on
-//     (every iPhone that runs iOS 26 is 375 or wider) and the owner's own: WebKit
+//     (every iPhone that runs iOS 26 is 375 or wider) and the person's own: WebKit
 //     lays the title out 356.25px wide there, less its two 11.82px side insets. a
 //     wider phone has more room
 // both cards set the title in the same face and weight, and wrap a word too long for
@@ -9542,13 +9542,13 @@ function setCardSpinner(spin, on){
 }
 
 // ---- quick notes ------------------------------------------------------------------
-// a quick note is plain text the owner jots down without leaving what they are
+// a quick note is plain text the person jots down without leaving what they are
 // doing. it stands alone unless its words name a card: "card 12", "card12" or
 // "c12" attaches it to the card the board numbers 12, the way a date typed into
 // a task is picked out of its words. kept here, where both pages can reach it,
 // is everything that is not the desktop's pointer corner or its card chip:
 // reading a reference out of the text, finding the card it names, what an edit
-// does to the attachment, the session that saves as the owner types, and the
+// does to the attachment, the session that saves as the person types, and the
 // overlay itself, so the phone can open the same element once it has a way in.
 // hidden in this version: no page builds the overlay or starts a session, and
 // the server answers 404 on every quick note route (QUICK_NOTES_ON, server.py).
@@ -9623,7 +9623,7 @@ function quickNotesByCard(notes){
 
 const QUICK_NOTE_KEY = "quicknote.current";   // the note being written, per browser
 const QUICK_NOTE_SAVE_MS = 600;               // a pause in the typing this long saves it
-// the note being written, saved as the owner types. one request is out at a
+// the note being written, saved as the person types. one request is out at a
 // time and each save sends the words as they are by then, so a slow answer can
 // never put older words over newer ones. the first save is the one that makes
 // the note, so a note nobody typed in is never stored, and a note emptied and
@@ -11298,7 +11298,7 @@ function magicView(el, hooks = {}){
     for (const node of [...view.body.childNodes]) if (!stay.has(node)) node.remove();
   };
   // a page made ahead, before its card is shown, and kept as a page shown
-  // and left is: the board makes the ones its owner is likely to go to
+  // and left is: the board makes the ones the person is likely to go to
   // (wanted, a set of card:revision). at hooks.keep, the oldest kept page
   // that is not wanted makes room, and with none nothing is made
   view.prepare = (box, wanted) => {
@@ -11339,7 +11339,7 @@ function magicView(el, hooks = {}){
       bands();
     } else if (box.kind === "image"){
       // the board's own copy, served sandboxed, so the picture's site never
-      // sees the owner's browser
+      // sees the person's browser
       const img = h("img", "mbimg");
       img.alt = box.title || "";
       img.addEventListener("load", placed);
@@ -11816,8 +11816,8 @@ function magicView(el, hooks = {}){
   return view;
 }
 
-// ---- projects on the owner's servers -------------------------------------------------
-// a project whose folder is on one of the owner's servers names that server
+// ---- projects on the person's servers -------------------------------------------------
+// a project whose folder is on one of the person's servers names that server
 // (state.projects[i].server), and the board says for each server whether its
 // link, which the server keeps connected out to the board, is up and whether
 // it has gone unheard long enough that its projects fade (remote.servers[id]
@@ -12330,6 +12330,372 @@ function updateView(host, opts){
       if (typeof update.offer === "string" && !putAway.has(update.offer)) ask(update);
     },
     mode: () => mode,
+    root: veil,
+  };
+}
+
+// ---- the downloads the agents wait on -----------------------------------------------
+// while the board's operator downloads a copy of an agent the person uses that is
+// missing (server.py, the downloads the agents wait on), its readings carry setup,
+// and the Mac board and the phone cover the board with this, over everything the
+// board draws: one calm surface of the board's paper over a deep blur, and in its
+// middle one line naming the copy downloading now, which changes as the next one
+// starts, with one bar under it as wide as the line, for all of them, filled by the
+// bytes brought of all there are to bring (by the copies done while their size
+// cannot be told), and never moving back within a run. while the copies download it
+// has no close: Escape does nothing, and no press, touch or key reaches the board
+// under it, while the app's own Command keys (quit, hide, the menu) still reach the
+// app. each reading is settled by what the board says now, whatever this page saw
+// before: a run the board reports ready takes the cover down on any page, after the
+// full bar and the ready line, a page that never saw that run start included; a
+// running run shows; a failed one puts the update's glass box over the same surface,
+// saying why in plain words, with Try again (opts.again, POST /setup/again), which
+// shows the work until the operator's next run comes, or for SETUP_AGAIN_MS at most;
+// a 409, a run going or done already, has the page read the board again
+// (opts.refresh) and follow it. it goes at once when the readings stop naming a run
+// (an operator that went away). SETUP_MAY_CLOSE is the one switch for whether the
+// person may close a failure and use the board, whose agents wait until the download
+// works: on, as it is, the box has Close beside Try again, Escape closes it too, and
+// that run never covers the board again in this browser, on this page, on the Mac's
+// narrow view or on a page opened again (SETUP_CLOSED_KEY), while a new run, asked
+// for on any page or started by the operator, covers it as before. the line is read
+// out as it changes; with reduced motion nothing glides
+const SETUP_MAY_CLOSE = true;
+// the failed run the person closed last (setupRun), kept in this browser's
+// localStorage for every page of the board, which hear it at once
+const SETUP_CLOSED_KEY = "setupclosed";
+// a product's name is never split over two lines: its words are held by a no-break space
+const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
+const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
+const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
+const SETUP_TITLE = "The download stopped";
+const SETUP_TRYING = "Trying again.";
+// why a run failed, in the person's words, {copy} being the copy that failed
+const SETUP_WHY = {
+  network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+  server: "{copy} could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+  checksum: "The download of {copy} did not match its fingerprint, so none of it was kept. Try again.",
+  disk: "There is not enough free space on the Mac for {copy}. Free up some space, then try again.",
+  other: "{copy} could not be set up. Try again.",
+};
+
+// how a line names a copy, as setup's lines name it (agents.copy_of)
+function setupCopy(agent){ return "Facilitator's copy of " + (SETUP_LABELS[agent] || agent); }
+
+// which run a reading's setup is of: its number and the mark of the operator that
+// runs it, since an operator that replaced another numbers its runs from 1 again
+function setupRun(setup){ return (setup.by || "") + "/" + setup.run; }
+
+// whether a reading's setup names a run the cover is for, of the shape server.py sends
+function setupLive(setup){
+  return !!setup && typeof setup === "object" && typeof setup.run === "number" && Array.isArray(setup.items) &&
+    setup.items.length > 0 && setup.items.every(i => i && typeof i.agent === "string");
+}
+
+// the one line over the bar: the copy downloading now (the first still to come
+// before one starts), or, once all are there, that they are ready
+function setupLine(setup){
+  if (setup.state === "ready"){
+    const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
+    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready."
+      : setupCopy(setup.items[0].agent) + " is ready.";
+  }
+  const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
+  return "Downloading " + setupCopy(now) + ".";
+}
+
+// how far along the bar stands, 0 to 1: the bytes brought of all there are to
+// bring, or, while that cannot be told, the copies that are there of all of them
+function setupFill(setup){
+  if (setup.state === "ready") return 1;
+  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number")
+    return Math.max(0, Math.min(1, setup.done / setup.total));
+  return setup.items.filter(i => i.state === "ready").length / setup.items.length;
+}
+
+// why a failed run stopped, in plain words
+function setupFailure(setup){
+  const words = SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
+  return words.replace("{copy}", setupCopy(setup.failed || setup.items[0].agent));
+}
+
+// the cover, built once into host. opts.again() asks for a failed run once more
+// (the status the board answered, 0 when nothing answered); opts.refresh() reads
+// the board again. see(setup, held) is handed each reading's setup and whether
+// something else holds the screen (the onboarding, the update, the Mac's phone
+// view): held, the cover is not up
+function setupView(host, opts){
+  const veil = h("div", "qn-veil sp-veil up-veil su-veil");
+  veil.id = "setupcover";
+  veil.setAttribute("aria-hidden", "true");
+  const work = h("div", "up-work su-work");
+  work.setAttribute("role", "dialog");
+  work.setAttribute("aria-modal", "true");
+  work.setAttribute("aria-labelledby", "suline");
+  work.tabIndex = -1;   // the focus while the copies download, so no key reaches the board
+  const words = h("div", "up-head su-words");
+  words.id = "suline";
+  words.setAttribute("role", "status");
+  words.setAttribute("aria-live", "polite");
+  const bar = h("div", "up-bar");
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-labelledby", "suline");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  const fill = h("div", "up-fill");
+  bar.appendChild(fill);
+  work.append(words, bar);
+  const box = h("div", "qn-glass up-box su-box");
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "sutitle");
+  box.setAttribute("aria-describedby", "suwhy");
+  box.tabIndex = -1;
+  const title = h("div", "up-title", SETUP_TITLE);
+  title.id = "sutitle";
+  const why = h("p", "up-line");
+  why.id = "suwhy";
+  const row = h("div", "up-row");
+  const close = h("button", "up-later", "Close");
+  close.type = "button";
+  close.hidden = !SETUP_MAY_CLOSE;
+  const again = h("button", "qn-glass up-yes", "Try again");
+  again.type = "button";
+  row.append(close, again);
+  box.append(title, why, row);
+  veil.append(box, work);
+  host.appendChild(veil);
+
+  // shut, work (the copies downloading, or trying again), told (a failed run, its
+  // box) or done (all there: the full bar and the ready line, before the cover goes)
+  // run and trying are runs as setupRun names them, "" for none
+  let mode = "shut", run = "", best = 0, trying = "", timer = 0, waited = 0, last = null;
+  let back = null, guarding = false;
+  const putAway = new Set();   // the failed runs the person closed (SETUP_MAY_CLOSE)
+  // whether the person closed this failed run, here or on another page of the board
+  function closed(r){
+    if (putAway.has(r)) return true;
+    try { return localStorage.getItem(SETUP_CLOSED_KEY) === r; } catch (_) { return false; }
+  }
+  // everything beside the cover in host is inert while it shows, so no screen reader
+  // or key can press the board under it, and given back exactly as it was after:
+  // what was inert already is left alone, and what came in while the cover showed
+  // is made inert too. the Mac's phone view, which makes the same siblings inert
+  // while it holds the window and keeps what it found (data-phone-inert), is told
+  // they were not inert, for the cover gives way to it and leaves them to it
+  const benched = new Set();
+  const bench1 = (el) => {
+    const one = el;
+    if (one === veil || one.tagName === "SCRIPT" || one.inert) return;
+    one.inert = true;
+    benched.add(one);
+  };
+  const arrivals = typeof MutationObserver === "function"
+    ? new MutationObserver(found => { for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.parentNode === host && n.nodeType === 1) bench1(n); })
+    : null;
+  function bench(on){
+    if (on){
+      for (const el of Array.from(host.children)) bench1(el);
+      if (arrivals) arrivals.observe(host, { childList: true });
+      return;
+    }
+    if (arrivals) arrivals.disconnect();
+    for (const el of benched){
+      if (el.hasAttribute("data-phone-inert")) el.dataset.phoneInert = "0";
+      else el.inert = false;
+    }
+    benched.clear();
+  }
+  function show(){
+    if (veil.classList.contains("open")) return;
+    back = document.activeElement;
+    veil.classList.add("open");
+    veil.setAttribute("aria-hidden", "false");
+    bench(true);
+  }
+  // where the focus belongs: Try again on the failure, else the work
+  function home(){ return mode === "told" ? again : work; }
+  function hold(on){
+    guarding = true;
+    try { on.focus({ preventScroll: true }); } finally { guarding = false; }
+  }
+  function shut(){
+    mode = "shut";
+    clearTimeout(timer);
+    clearTimeout(waited);
+    trying = "";
+    veil.classList.remove("open", "frost", "full");
+    veil.setAttribute("aria-hidden", "true");
+    bench(false);
+    const to = back;
+    back = null;
+    if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
+  }
+  function fillTo(part){
+    fill.style.transform = "scaleX(" + part + ")";
+    bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
+  }
+  function say(line){
+    if (words.textContent !== line) words.textContent = line;
+  }
+  // the work, the line and the bar from the reading
+  function working(setup, line){
+    const was = mode;
+    mode = "work";
+    clearTimeout(timer);
+    show();
+    veil.classList.add("frost");
+    veil.classList.remove("full");
+    say(line);
+    if (setup) best = Math.max(best, setupFill(setup));
+    fillTo(best);
+    if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
+  }
+  function tell(setup){
+    const was = mode;
+    mode = "told";
+    clearTimeout(timer);
+    clearTimeout(waited);
+    trying = "";
+    why.textContent = setupFailure(setup);
+    show();
+    veil.classList.remove("frost");
+    if (was !== "told" || !veil.contains(document.activeElement)) hold(again);
+  }
+  // the bar reads full at once, with no glide still on its way
+  function finish(setup){
+    clearTimeout(waited);
+    trying = "";
+    working(setup, setupLine(setup));
+    mode = "done";
+    best = 1;
+    veil.classList.add("full");
+    fillTo(1);
+    timer = setTimeout(shut, SETUP_READY_MS);
+  }
+  // one reading, settled by what it says now
+  function settle(setup){
+    last = setup;
+    if (setup.state === "ready"){
+      // a cover up for this run or any other goes; none goes up for a run already over
+      if (mode === "work" || mode === "told") finish(setup);
+      return;
+    }
+    if (setupRun(setup) !== run){ run = setupRun(setup); best = 0; }
+    if (setup.state === "failed"){
+      if (closed(run)){
+        if (mode !== "shut") shut();
+        return;
+      }
+      // the person's ask to try again is still on its way to the operator
+      if (setup.again || trying === run){
+        working(null, SETUP_TRYING);
+        return;
+      }
+      tell(setup);
+      return;
+    }
+    trying = "";
+    clearTimeout(waited);
+    working(setup, setupLine(setup));
+  }
+  again.addEventListener("click", async () => {
+    if (mode !== "told" || !last) return;
+    const from = setupRun(last);
+    trying = from;
+    best = 0;
+    working(null, SETUP_TRYING);
+    clearTimeout(waited);
+    // no new run heard by then: the board's word as it stands then
+    waited = setTimeout(() => {
+      if (trying !== from) return;
+      trying = "";
+      if (mode !== "shut" && last) settle(last);
+    }, SETUP_AGAIN_MS);
+    const status = await opts.again();
+    if (trying !== from || mode !== "work") return;     // a reading settled it meanwhile
+    if (status === 200) return;                         // the operator's next run comes in a reading
+    // a run is going or done already: the board is read again and followed
+    if (status === 409){ opts.refresh(); return; }
+    trying = "";
+    clearTimeout(waited);
+    settle(last);
+  });
+  function closeIt(){
+    if (!SETUP_MAY_CLOSE || mode !== "told") return;
+    putAway.add(run);
+    try { localStorage.setItem(SETUP_CLOSED_KEY, run); } catch (_) {}
+    shut();
+  }
+  close.addEventListener("click", closeIt);
+  // the same run closed on another page of the board: this one's failure goes too
+  addEventListener("storage", e => {
+    if (e.key !== SETUP_CLOSED_KEY || mode !== "told" || e.newValue !== run) return;
+    putAway.add(run);
+    shut();
+  });
+  // nothing reaches the board under it: a press, a touch or a wheel goes no
+  // further than the veil, and a press off the cover's buttons leaves the focus
+  // where it belongs. a key is the cover's own: Tab stays on its buttons, and
+  // Escape closes it only where the switch lets it
+  const onButton = (e) => !!(e.target)?.closest?.("button");
+  veil.addEventListener("mousedown", e => {
+    e.stopPropagation();
+    if (!onButton(e)){ e.preventDefault(); hold(home()); }
+  });
+  veil.addEventListener("click", e => {
+    e.stopPropagation();
+    if (!onButton(e) && !veil.contains(document.activeElement)) hold(home());
+  });
+  for (const type of ["pointerdown", "touchstart", "touchend", "wheel"])
+    veil.addEventListener(type, e => e.stopPropagation(), { passive: true });
+  veil.addEventListener("touchmove", e => { e.stopPropagation(); e.preventDefault(); }, { passive: false });
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Tab"){
+      e.preventDefault();
+      const stops = mode === "told" ? [close, again].filter(b => !b.hidden) : [];
+      if (stops.length) hold(stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]);
+      else hold(home());
+      return;
+    }
+    if (e.key === "Escape" && !imeKey(e)){
+      e.preventDefault();
+      closeIt();
+    }
+  });
+  // and a key pressed with the focus somewhere else never reaches the board: the
+  // focus is brought back, and the key goes no further, but a Command key keeps
+  // its default, so the app's own quit, hide and menu still work
+  addEventListener("keydown", e => {
+    if (mode === "shut" || veil.contains(e.target)) return;
+    e.stopPropagation();
+    if (!e.metaKey) e.preventDefault();
+    hold(home());
+  }, true);
+  // and focus cannot wander onto the board behind it
+  document.addEventListener("focusin", e => {
+    if (mode === "shut" || guarding || veil.contains(e.target)) return;
+    hold(home());
+  });
+  return {
+    see(setup, held){
+      if (held){
+        if (mode !== "shut") shut();
+        return;
+      }
+      if (!setupLive(setup)){
+        if (mode !== "shut" && mode !== "done") shut();
+        return;
+      }
+      if (mode === "done" && setup.state === "ready"){
+        last = setup;
+        return;
+      }
+      settle(setup);
+    },
+    mode: () => mode,
+    isOpen: () => mode !== "shut",
     root: veil,
   };
 }

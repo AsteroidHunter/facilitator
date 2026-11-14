@@ -3,7 +3,7 @@
 // the phone's two keydown listeners and its action tables are cut out of m.html
 // and run as written. No browser, no board, no network.
 //
-// What the owner's arrows do is not what the keys do. The triangles only slide
+// What the person's arrows do is not what the keys do. The triangles only slide
 // the names between their two pages (Doing, Docked | Deferred, Done); choosing
 // a section is a tap on its name, which is setView. The keys take that path, so
 // each one is compared here with the tap on the name it lands on.

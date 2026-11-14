@@ -501,7 +501,7 @@ WORDS = """board card lane reply message agent server window caret composer sect
     pane portrait wide screen phone bridge upload image sound video link folder file editor
     navigator wiki internal token chart heatmap week month year morning evening plan check
     build test measure memory speed open close quit launch start stop restart guard port
-    socket state transcript history marker title owner doing deferred done later must could
+    socket state transcript history marker title person doing deferred done later must could
     small large quick slow steady clear plain simple careful exact rough early late first
     last next previous older newer every each some many few one two three four five six
     seven eight nine ten hundred thousand the a an of to in on at by for with from into over

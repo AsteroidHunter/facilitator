@@ -1,4 +1,4 @@
-// the sent bubbles coming together, without a browser: the owner's rule for
+// the sent bubbles coming together, without a browser: the person's rule for
 // which bubbles may join (only when the new message stands in
 // the same place as the one before it: not delivered, Delivered or Read),
 // the order and lengths of the merge, and the
@@ -26,7 +26,7 @@ const m = (text: string, stage: string) => ({ text, stage });
 // the groups a pass gives, as the words in each
 const words: (groups: SentCoalesceGroup[]) => string[][] = groups => plain(groups.map(group => group.msgs.map(one => one.text)));
 
-test("where a message stands is the owner's three places: not delivered yet, Delivered and Read", () => {
+test("where a message stands is the person's three places: not delivered yet, Delivered and Read", () => {
   const { context } = load();
   assert.equal(context.sentState(m("a", "local")), "local");
   assert.equal(context.sentState(m("a", "sent")), "Delivered");
@@ -150,7 +150,7 @@ test("an agent's messages and the reader's never share a bubble, however they ar
   assert.ok(ids.slice(1).every(id => id >= 1), "a bubble after the split took a standing bubble's id");
 });
 
-test("the merge keeps the owner's order: the word goes out, and the earlier bubble falls the moment it is gone", () => {
+test("the merge keeps the person's order: the word goes out, and the earlier bubble falls the moment it is gone", () => {
   const { run } = load();
   // the word under the earlier bubble goes out more gently than a word giving
   // way to the next, and comes in under the later one on the mark's own run

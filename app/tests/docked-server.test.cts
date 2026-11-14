@@ -128,7 +128,7 @@ test("Docked keeps reply colors, a page that ignores docked sees Doing, and a wo
   }
 });
 
-test("docking, Deferred, Done, close and owner messages clear the other section and its time", async () => {
+test("docking, Deferred, Done, close and person messages clear the other section and its time", async () => {
   const id = await make("Section moves");
   await post(`/park?box=${id}&v=1`);
   const dock = await post(`/dock?box=${id}&v=1`);
@@ -157,7 +157,7 @@ test("docking, Deferred, Done, close and owner messages clear the other section 
   assert.equal((await desk(id)).dockedTs, 0);
 });
 
-test("phone lean readings include docking and the owner message's return to Doing", async () => {
+test("phone lean readings include docking and the person message's return to Doing", async () => {
   const id = await make("Lean docking");
   const held = (await api<PhoneState>("/m/state?since=")).body;
   await post(`/dock?box=${id}&v=1`);
@@ -177,7 +177,7 @@ test("phone lean readings include docking and the owner message's return to Doin
 
 test("the dock guard rejects stale messages, malformed orders and missing cards", async () => {
   const id = await make("Dock guard");
-  await post(`/send?box=${id}`, "A newer owner message.");
+  await post(`/send?box=${id}`, "A newer person message.");
   const refused = await post(`/dock?box=${id}&v=1&after=1&sid=page&seq=2`);
   assert.equal(refused.stale, "message");
   assert.deepEqual(flags(refused), [false, false, false]);

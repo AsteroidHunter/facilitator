@@ -3,7 +3,7 @@
 GitHub release tagged `updates`, without a moment in which an installed app
 reads an update file that points at a zip that is missing or is the wrong one.
 
-    replace_updates.py --repo OWNER/NAME --dir FOLDER --sums FILE \
+    replace_updates.py --repo ACCOUNT/NAME --dir FOLDER --sums FILE \
         --zip NAME [--zip NAME] --feed NAME [--feed NAME] [--target COMMIT]
 
 FOLDER holds the files; FILE is the build's own SHA-256 list ("<hash>  <name>"

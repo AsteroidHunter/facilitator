@@ -171,9 +171,9 @@ test("a board answered before the count existed is counted once, from its transc
   // Four cards built through the board's own routes, so state.json and the
   // transcript hold exactly what a working board would have left behind.
   const twice = (await post("/create?owner=facilitator", "Answered twice")).body.id;
-  await post(`/send?box=${twice}`, "First owner message.");
+  await post(`/send?box=${twice}`, "First person message.");
   await post(`/reply?box=${twice}`, "First answer.");
-  await post(`/send?box=${twice}`, "Second owner message.");
+  await post(`/send?box=${twice}`, "Second person message.");
   await post(`/reply?box=${twice}`, "Second answer.");
 
   const noteOnTop = (await post("/create?owner=facilitator", "A note over one answer")).body.id;

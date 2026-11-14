@@ -1,9 +1,9 @@
-"""The owner's own servers: the agent door they connect out to, the keys that
+"""The person's own servers: the agent door they connect out to, the keys that
 let an agent on one reach its own lane, and the board's side of each
 server's operator.
 
 Nothing here logs in to a server, and nothing here runs anything on one. A
-server is paired from the server itself: the owner, logged in there by hand,
+server is paired from the server itself: the person, logged in there by hand,
 runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup) and runs it only when its
 SHA-256 is the one the line carries. The program asks for the pairing code at
@@ -15,7 +15,7 @@ pinned package files among them), kept only when their SHA-256 is the one writte
 in the program (setup_program), and the agents the person chose at setup on this
 Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
-owner's account there) connects out to the door and holds a short poll (POST
+person's account there) connects out to the door and holds a short poll (POST
 /remote/link, which proves itself and sends no key; one of a server paired
 before the operator's key carries the server's key): the board hands it the folder picker's questions about that
 server on one poll and takes the answers on the next, and each poll says which
@@ -46,7 +46,7 @@ here) where on this Mac it reads the board's whole state, and lets a claim go
 with POST /release.
 
 The door is a listener bound only to this Mac's own Tailscale addresses
-(tailnet_addresses, listen_door), so only machines on the owner's tailnet can
+(tailnet_addresses, listen_door), so only machines on the person's tailnet can
 reach it, never the open internet, and the tailnet's own access rules can
 narrow that to the servers. BoardProtocol marks every connection on it with
 SERVER_MARK, an address no request on the board's own ports can carry, so a
@@ -132,11 +132,20 @@ VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 # the first version of the operator that starts the agents of its server's projects: an
 # earlier one is never sent wanted, and its server is shown as one to pair again
 AGENTS_VERSION = 17
+# the first version of this Mac's operator whose poll says how the copies it downloads
+# ahead for its agents stand (setup): what an earlier one sends there is never read
+SETUP_VERSION = 30
+SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
+SETUP_STATES = ("running", "ready", "failed")
+SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
+SETUP_WHYS = ("network", "server", "checksum", "disk", "other")
+SETUP_BYTES_MAX = 1 << 40               # bytes a poll's setup may name
+SETUP_BY = re.compile(r"[0-9a-f]{8,32}")   # the mark of the operator a run is of (agents.Downloads)
 # the three questions a server's operator answers
 OPS = frozenset({"dirs", "mkdir", "describe"})
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
-MAC_KEY_FILE = "operator.key"  # in data/operator, for the owner alone
+MAC_KEY_FILE = "operator.key"  # in data/operator, for this account alone
 MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
@@ -232,6 +241,55 @@ def runs_agents(version) -> bool:
     return isinstance(version, str) and version.isdigit() and int(version) >= AGENTS_VERSION
 
 
+def tells_setup(version) -> bool:
+    """Whether this Mac's operator of this version, as its poll said it, says
+    how the copies it downloads ahead stand (SETUP_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= SETUP_VERSION
+
+
+def _bytes(value, none=False) -> bool:
+    if none and value is None:
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= SETUP_BYTES_MAX
+
+
+def setup_of(said) -> dict | None:
+    """The copies this Mac's operator downloads ahead for its agents, as its
+    poll says them (setup, agents.Downloads.report), in the shape the pages
+    read: {by, run, state, now, items: [{agent, state}], done, total}, by being
+    the operator's own mark, which a replaced operator's runs differ by, and for a run
+    that failed, failed and why. None for none, and for anything not of that
+    shape, which is never passed on in part."""
+    if not isinstance(said, dict):
+        return None
+    run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
+    if not (isinstance(run, int) and not isinstance(run, bool) and run > 0) or state not in SETUP_STATES:
+        return None
+    by = said.get("by")
+    if not isinstance(by, str) or not SETUP_BY.fullmatch(by):
+        return None
+    if not isinstance(items, list) or not 1 <= len(items) <= len(SETUP_AGENTS):
+        return None
+    kept = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("agent") not in SETUP_AGENTS \
+                or item.get("state") not in SETUP_ITEM_STATES or any(k["agent"] == item["agent"] for k in kept):
+            return None
+        kept.append({"agent": item["agent"], "state": item["state"]})
+    done, total = said.get("done"), said.get("total")
+    if not _bytes(done) or not _bytes(total, none=True) or (total is not None and done > total):
+        return None
+    if now is not None and now not in [k["agent"] for k in kept]:
+        return None
+    out = {"by": by, "run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
+    if state == "failed":
+        failed, why = said.get("failed"), said.get("why")
+        if failed not in [k["agent"] for k in kept] or why not in SETUP_WHYS:
+            return None
+        out.update(failed=failed, why=why)
+    return out
+
+
 def short(text: str) -> str:
     """A server's id as a log line may carry it: a short hash, so lines about
     one server can be told apart without a machine's name in the file."""
@@ -239,7 +297,7 @@ def short(text: str) -> str:
 
 
 def new_code() -> str:
-    """A pairing code as the owner reads it, in groups of four."""
+    """A pairing code as the person reads it, in groups of four."""
     raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     return "-".join(raw[i:i + 4] for i in range(0, CODE_LENGTH, 4))
 
@@ -372,7 +430,7 @@ class Door:
 # ---- files on this Mac --------------------------------------------------------------
 
 def _write_private(path: Path, text: str) -> None:
-    """Written whole or not at all, for the owner alone."""
+    """Written whole or not at all, for this account alone."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.stat().st_mode & 0o077:
         os.chmod(path.parent, 0o700)
@@ -397,7 +455,7 @@ class Store:
     server lane has, by its SHA-256; and forgotten.json, {servers: {id:
     operator_key}}, the operator key of each server forgotten since it was
     last paired, with which the board seals the answer that tells its operator
-    so. All for the owner alone."""
+    so. All for this account alone."""
 
     def __init__(self, data: Path):
         self.dir = Path(data) / "remote"
@@ -472,7 +530,7 @@ class Store:
 # This Mac's operator polls the board's own port on 127.0.0.1, which a program of
 # another account on this Mac can take while the board is down. So neither side
 # sends a secret there. The two share one, data/operator/operator.key, for the
-# owner alone, made by the operator at its first start in that folder, which is
+# this account alone, made by the operator at its first start in that folder, which is
 # its own; the board only reads it. The operator proves it holds it with each poll:
 # an HMAC over a challenge the board handed it, good once and only on the board
 # process that made it, and over the poll's body. The board seals each answer to
@@ -865,6 +923,8 @@ class Channel:
         self.version = None    # the operator's version, as its last poll said
         self.proven = False    # its last poll proved itself (a paired server's operator: proofs)
         self.nudged = False    # its held poll is to go home now (Remote.nudge_mac)
+        self.setup = None      # this Mac's: the copies it downloads ahead, as its last poll said (setup_of)
+        self.again = None      # this Mac's: "asked" once the person asks for them again, "sent" once told
 
     def up(self, now: float) -> bool:
         return self.held > 0 or (self.heard and now - self.seen < GRACE)
@@ -1037,7 +1097,7 @@ class Remote:
     # -- pairing
     def new_code(self, name: str) -> str:
         """A pairing code for one server, good once for CODE_LIFE seconds,
-        named for the server it will pair. The name is the owner's, given on
+        named for the server it will pair. The name is the person's, given on
         the Mac, and never the server's own: a server could otherwise take
         the name of one already paired and with it that server's record.
         ValueError when there is no name."""
@@ -1313,6 +1373,54 @@ class Remote:
         with self._lock:
             return {"connected": self.mac.up(now), "version": self.mac.version}
 
+    # -- the copies this Mac's operator downloads ahead for its agents
+    def mac_heard(self, said: dict) -> None:
+        """A proven poll of this Mac's operator, before it is held: what it says of
+        the copies it downloads ahead (setup_of), kept while it is connected, from
+        an operator of SETUP_VERSION on; an earlier one's is none. The first poll
+        after the answer that asked for them again ends that ask."""
+        setup = setup_of(said.get("setup")) if tells_setup(said.get("version")) else None
+        with self._lock:
+            if self.mac.again == "sent":
+                self.mac.again = None
+            self.mac.setup = setup
+
+    def mac_setup(self, now: float | None = None) -> dict | None:
+        """The copies this Mac's operator downloads ahead, as its last poll said,
+        while it is connected, else None; again: true beside a run that failed
+        while the person's ask to try again has not been answered yet."""
+        now = time.time() if now is None else now
+        with self._lock:
+            if self.mac.setup is None or not self.mac.up(now):
+                return None
+            out = dict(self.mac.setup)
+            if self.mac.again is not None and out["state"] == "failed":
+                out["again"] = True
+            return out
+
+    def setup_again(self) -> bool:
+        """The person asks for the copies whose download failed to be tried again:
+        the poll held now goes home with the ask (take_setup_again), or the next
+        one does. False, with nothing asked, unless the connected operator's last
+        poll said its run failed."""
+        with self._lock:
+            setup = self.mac.setup
+            if setup is None or setup["state"] != "failed" or not self.mac.up(time.time()):
+                return False
+            self.mac.again = "asked"
+            self.mac.nudged = True
+            self._wake(self.mac)
+        return True
+
+    def take_setup_again(self) -> bool:
+        """Whether the answer to this Mac's operator's poll asks for the downloads
+        again: once, for the person's ask (setup_again)."""
+        with self._lock:
+            if self.mac.again != "asked":
+                return False
+            self.mac.again = "sent"
+            return True
+
     async def _poll(self, ch: Channel, answers, gone: asyncio.Event, hold: float, version, proven: bool = False):
         """One poll of a server's operator, on the board's loop: its answers are
         handed in, then it waits up to hold seconds for questions and takes
@@ -1551,7 +1659,7 @@ REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per wi
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
-                     found=None) -> None:
+                     found=None, heard=None) -> None:
     """One operator's poll as the board answers it, the same for a paired
     server (through the agent door) and for this Mac's own (on the board's own
     port): the body's answers and version go to poll, a coroutine taking
@@ -1561,7 +1669,8 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
     whether it did; one that did not is refused with unknown and nothing in it
     is read. extra gives more fields for the answer and the refusal; found, a
     coroutine function, more fields for the answer alone, read once the poll
-    has ended."""
+    has ended; heard, a function, is handed the body of a poll that passed
+    those checks before it is held (this Mac's: Remote.mac_heard)."""
     if screen is not None and not screen():
         await _reply(send, 401, {"error": unknown, **(extra() if extra else {})})
         return
@@ -1580,6 +1689,8 @@ async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extr
         hold = HOLD
     if not math.isfinite(hold):
         hold = HOLD
+    if heard is not None:
+        heard(said)
     gone = asyncio.Event()
     watcher = asyncio.ensure_future(_watch_gone(receive, gone))
     try:
@@ -1832,7 +1943,7 @@ class RemoteGate:
         lane = matches[0]
         self.board.log("remotejoin", server=short(rec["id"]), status="ready", operator=True)
         answer = {"status": "ready", "owner": lane, "server": rec["name"], "key": remote.mint(lane, rec["id"])}
-        # the first word of the name in the owner's profile, the one thing of
+        # the first word of the name in the person's profile, the one thing of
         # it an agent here is given, and none for no name
         name = await self._in_thread(self.board.first_name)
         if name:

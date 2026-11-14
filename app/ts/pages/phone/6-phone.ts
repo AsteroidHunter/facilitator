@@ -218,7 +218,7 @@ let activeOwner = localStorage.getItem("activeproj") || "facilitator";
 let validOwners = new Set<string>();
 // the drawer's tab (doing, docked, deferred, done) is one choice per project and lives
 // in card-logic.js; curView() answers with the open project's own
-const lastSel: Record<string, string> = keptLastCards(); // owner -> the card that was open when that tab was left, kept across loads
+const lastSel: Record<string, string> = keptLastCards(); // lane -> the card that was open when that tab was left, kept across loads
 let pendingFocus: string | null = null;        // a card just made: name it as soon as it is drawn
 // an entry the page wrote into its own history (the spare page, at the end) keeps
 // the address the page was opened by: loaded on one again, that tap is not news
@@ -1308,7 +1308,7 @@ function applyOp(op: PhoneOp, result: OpResult){
 }
 // nothing more is sent for this operation and nothing is decided: the words
 // stay on the card, the readings keep asking the board about it, and it is
-// settled only by a receipt or by the owner's own hand
+// settled only by a receipt or by the person's own hand
 function markUnsure(op: PhoneOp, why: string){
   if (op.state !== "pending") return;
   const diagnostic = op.kind === "create" ? createDiagnostics.get(op.id) : null;
@@ -3874,7 +3874,7 @@ function apply(state: PhoneBoard){
 // the board's own default title is the tool's lowercase lane name, which the
 // board keeps as it is. under a home screen icon it is the app's name, so it
 // is written the way the gate and the manifest write it; any other title is
-// the owner's own words and goes through untouched. the server's _app_name
+// the person's own words and goes through untouched. the server's _app_name
 // makes the same one exception for the manifest
 function appNameFor(title: string){
   return title === "facilitator" ? "Facilitator" : title;
@@ -4373,9 +4373,14 @@ async function readBoard(){
       restart.answered(data.epoch);
       restart.codeSeen(data.page);
       versionSeen(data.version);
+      // whether the downloads the agents wait on cover the page, on its own try
+      try { setupCover.see(data.live?.setup, false); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
       speechWatch(data);
-      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js)
-      try { crashNotices(data.live && data.live.crashes); } catch (e) {
+      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js),
+      // or once the downloads the agents wait on no longer cover the page, one screen at a time
+      try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
@@ -4486,6 +4491,16 @@ async function readBoard(){
   }
   if (!opsStarted){ opsStarted = true; wakeOps(); }
 }
+// THE DOWNLOADS THE AGENTS WAIT ON. While the Mac's operator downloads a copy of
+// an agent that no agent of its kind can start without (server.py, the downloads
+// the agents wait on), every reading's live section names it (setup), changed or
+// not, and the page is covered until the copies are there (setupView in
+// card-logic.js). In the Mac's phone view this page puts it up in the Mac's
+// window, and the Mac page's own keeps away
+const setupCover = setupView(document.body, {
+  again: () => fetch("/setup/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
 // waking up: the phone was locked, the app was put away, the page was shown
 // again, the network came back. one reading at once, which reconciles every
 // pending operation, and every sleeping retry is woken. with the white screen

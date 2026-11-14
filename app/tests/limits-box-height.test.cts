@@ -53,7 +53,7 @@ function answer(n: number) {
   WINDOWS.slice(0, n).forEach(([tool, span], i) => { (out[tool] ||= {})[span] = win(10 + i); });
   return out;
 }
-// the owner's case: Claude 5-hour and weekly, Codex weekly only
+// the person's case: Claude 5-hour and weekly, Codex weekly only
 const THREE = { claude: { five_hour: win(30), weekly: win(48) }, codex: { weekly: win(12) }, fetched: 1000, now: 1000 };
 const kept: (a: object) => LimitsBoxHeightStorage = a => storage({ "home.limits": JSON.stringify({ at: 900000, answer: a }) });
 const never = () => new Promise(() => {});
@@ -93,7 +93,7 @@ for (const mac of [true, false]) for (const unit of [1, 0.9, 1.2]) {
   });
 }
 
-test("the owner's three bars make a box of heading, gap, three rows and timestamp: 133.6px with a pointer", async () => {
+test("the person's three bars make a box of heading, gap, three rows and timestamp: 133.6px with a pointer", async () => {
   const host = await draw(THREE);
   assert.equal(barsOf(host), 3);
   assert.ok(Math.abs(height(host, true) - 133.6) < 1e-9, `got ${height(host, true)}`);
@@ -129,7 +129,7 @@ test("first paint: the box is made from the kept answer at the height it will ha
   }
 });
 
-test("first paint with the owner's three bars is the finished height, and a reload keeps it", async () => {
+test("first paint with the person's three bars is the finished height, and a reload keeps it", async () => {
   const store = kept(THREE);
   const { W, root } = widgets(store);
   const host = root();

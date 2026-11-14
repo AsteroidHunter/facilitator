@@ -31,7 +31,7 @@ const BOXES = [
   { id: "n1", title: "Seeded row" },
 ];
 
-test("all three forms the owner named are read, in any case", () => {
+test("all three forms the person named are read, in any case", () => {
   for (const [words, figure] of [
     ["card 12", "12"], ["card12", "12"], ["c12", "12"],
     ["Card 12", "12"], ["CARD12", "12"], ["C12", "12"],

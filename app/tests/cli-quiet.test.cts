@@ -213,7 +213,7 @@ test("run stops on lanes it cannot use before it starts anything", async () => {
   const cases: Record<string, [object, RegExp]> = {
     "has no lanes": [{ port: PORT }, /^run\.config\.json has no "lanes"/],
     "has a lane that is not an object": [{ port: PORT, lanes: ["facilitator"] }, /^run\.config\.json: lane 1 must be an object, not a string/],
-    "has a lane with no owner": [{ port: PORT, lanes: [{ tmux: "x" }] }, /^run\.config\.json: lane 1 has no "owner"/],
+    "has a lane with no `owner`": [{ port: PORT, lanes: [{ tmux: "x" }] }, /^run\.config\.json: lane 1 has no "owner"/],
   };
   for (const [what, [config, says]] of Object.entries(cases)) {
     const done = await run(["run"], { config });

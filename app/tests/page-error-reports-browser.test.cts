@@ -419,7 +419,7 @@ test("the page view and the phone page, in Chrome, say chrome and carry an id", 
 // ---- the banner and the render ------------------------------------------------
 // One try used to wrap the fetch and the render together, so three throws from
 // anywhere in the render path painted "the server is unreachable" over a server
-// that was answering perfectly, and the owner was sent to restart a healthy
+// that was answering perfectly, and the person was sent to restart a healthy
 // process. The banner keeps its wording and its three strikes; what changes is
 // when it is right.
 

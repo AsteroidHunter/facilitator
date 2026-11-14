@@ -26,7 +26,7 @@ const DRAWER = between(html, '{\n  const EDGE = 28;    // how far in from an edg
 const POLICY = between(html, 'function menuAvailable(panel){', '\nfunction syncMenuAvailability(){');
 const CLICK = between(html, '// a tap on the card with the list out', '// the two circles at the ends');
 
-// the owner's phone is 375 wide, as is the simulator's iPhone 13 mini; there
+// the person's phone is 375 wide, as is the simulator's iPhone 13 mini; there
 // the square spans 326 to 354 and the strip begins at 347
 const WIDTH = 375, ROW_Y = 290;
 const row: PhoneSendKeyboardTarget = { closest: s => s === '.bottombar' ? row : null };

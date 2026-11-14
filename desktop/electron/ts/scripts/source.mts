@@ -6,7 +6,7 @@
 // icon and the menu bar item are made from, and the requirements the bundled Python's
 // libraries are installed from, for the builds that carry it); and packages, the
 // lockfile's own, which says whether npm ci must run before a build. a change to the
-// requirements rebuilds an owner build too, once. the board's version label is left
+// requirements rebuilds a personal build too, once. the board's version label is left
 // out, and so is the version in package.json and in the lockfile: the build stamps
 // the label into the archive's package.json by itself, so a board that only changed
 // brings no rebuild. run directly, it prints {"source": ..., "packages": ...} for

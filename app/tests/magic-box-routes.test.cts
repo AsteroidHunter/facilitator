@@ -64,7 +64,7 @@ test("a picture is kept by what it is and served unable to run anything", async 
   }
 });
 
-test("only the newest revision's files are kept, owner-only", async () => {
+test("only the newest revision's files are kept, readable only by this account", async () => {
   await open("0", "image", PNG);
   const last = (await json(await open("0", "markdown", "kept"))).body.rev;
   assert.deepEqual(await files(), [`0-${last}.json`]);

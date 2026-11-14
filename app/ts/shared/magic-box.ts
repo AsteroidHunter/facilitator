@@ -6,7 +6,7 @@
    length on the board is in the 1440 by 900 stage's own pixels. */
 (function (root) {
   "use strict";
-  // the box at full size, as shares of the card's height: the size the owner
+  // the box at full size, as shares of the card's height: the size
   // set in the layout mock, 67 by 125 edit steps (385.92 by 720)
   // beside the starting card, 133 steps (766.08) tall. SHAPE is width over
   // height. Shares only, so the box's size always comes from the card and the
@@ -17,7 +17,7 @@
   // the most the box stands from its card at the board's full size, as a share
   // of the card's width: the gap the Mac laptop's window gives the box, never
   // more, so on a larger window it stays as near its card as it is there. with
-  // the starting card that is 52.19, where the owner set it in the mock
+  // the starting card that is 52.19, where it was set in the mock
   const GAP = 0.1007;
   // card: the card's rectangle, {left, top, width, height}. fit: the stage's
   // transform and the workspace, {scale, tx, right, clear}, right the screen x
@@ -124,11 +124,11 @@
     "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; " +
     "form-action 'none'; base-uri 'none'";
   // the page may not take the keys by itself: it comes beside the card while the
-  // owner may be typing there. Run ahead of anything the agent wrote, this
+  // person may be typing there. Run ahead of anything the agent wrote, this
   // makes focusing anything in the page, or the page itself, do nothing unless
-  // the owner has just clicked or typed in it, so a field the owner clicks
+  // the person has just clicked or typed in it, so a field the person clicks
   // still takes the caret and a widget may still move it on after a click.
-  // A browser that cannot tell whether the owner did leaves focus alone
+  // A browser that cannot tell whether the person did leaves focus alone
   const KEYS_GUARD = "(() => {" +
     "const ua = navigator.userActivation, asked = () => !!ua && ua.isActive;" +
     "for (const P of [HTMLElement.prototype, SVGElement.prototype, globalThis.MathMLElement && MathMLElement.prototype]) {" +
@@ -399,7 +399,7 @@
       'f.srcdoc = ' + P + '; document.body.append(f); })();</script>';
   }
   // a website runs as itself, on its own origin, which is never the board's;
-  // its frame is credentialless, so the owner's cookies, storage and saved
+  // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
   root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, SITE_SANDBOX };

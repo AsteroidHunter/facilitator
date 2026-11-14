@@ -846,7 +846,7 @@ test("in the history, an older batch's blank tails are taken off the same way", 
 
 test("a batch with no text past the cut has no strip and no fade, and stands exactly as tall as its text", () => {
   const { context } = sandbox();
-  // the owner's case: two lines of text and a third that is blank
+  // the person's case: two lines of text and a third that is blank
   const el = card("c1");
   context.syncAnswered(el, context.liveAnswered(liveBox([{ text: "Invented line one\nInvented line two\n" + ZWSP, ts: 1 }])));
   const two = layOut(el.answ!, FakeResizeObserver.made[0], { tops: [0, 21], cut: 42, whole: 42 });
@@ -1156,7 +1156,7 @@ test("a send is measured as it is drawn, so it lands on the preview it will keep
 }));
 
 // ---- the same rule on the panel over the answer ------------------------------------------
-// the owner's messages shown there once the reply has answered them are cut the way
+// the person's messages shown there once the reply has answered them are cut the way
 // the sent bubbles are: whole to two lines, cut at two lines past them, or at
 // three with a blank second line, the dissolve over the last line shown, and opened
 // they show everything
@@ -3561,7 +3561,7 @@ test("a send the board saves with other words keeps its flight and its bubble, a
 });
 
 // ---- one bubble for each send, and the merge ------------------------------------------
-// the owner's rule: a new message goes as
+// the person's rule: a new message goes as
 // a bubble of its own and joins the one above it only once the two stand in the
 // same place, not delivered, Delivered or Read: the word under the earlier one
 // fades out, and the moment it is gone the earlier bubble falls into the new
