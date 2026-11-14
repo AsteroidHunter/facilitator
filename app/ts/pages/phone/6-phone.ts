@@ -4619,6 +4619,18 @@ function rowMetrics(ta: HTMLTextAreaElement){
 function twinLines(twin: HTMLTextAreaElement, m: ReturnType<typeof rowMetrics>){
   return Math.max(1, Math.round((twin.scrollHeight - m.pt - m.pb) / m.lh));
 }
+// the width the twin wraps at: the row's own, to the fraction of a pixel it is
+// laid out at, less the room a scrollbar takes from its words. clientWidth is
+// a whole pixel, and a twin up to half a pixel wider than the row keeps on its
+// line a word the row has already carried to the next, so it counts a line
+// fewer and the row grows a letter or a word late; one narrower counts a line
+// early
+function twinWidth(ta: HTMLTextAreaElement){
+  const cs = getComputedStyle(ta);
+  const gutter = Math.max(0, ta.offsetWidth - ta.clientWidth -
+    (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0));
+  return Math.max(0, (parseFloat(cs.width) || 0) - gutter);
+}
 // the row's height from its text; whether it grew, for the blink. a row not on
 // screen has no width to wrap at and keeps the height it had, and is fitted on
 // the frame its card is shown (watchShown)
@@ -4633,7 +4645,7 @@ function fitRow(ta: HTMLTextAreaElement, twin: HTMLTextAreaElement){
   if (field && field.formatted()){
     want = field.contentHeight();
   } else {
-    twin.style.width = ta.clientWidth + "px";
+    twin.style.width = twinWidth(ta) + "px";
     twin.value = ta.value;
     want = Math.ceil(twinLines(twin, m) * m.lh + m.pt + m.pb);
   }
