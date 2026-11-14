@@ -13164,6 +13164,7 @@ def _post_crash(q: Query, text: str):
         title = (box.get("title") or "").strip() or "…"
         words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
         _crash_count += 1
+        # DRAFT-WORDS: the step its report's preview shows
         step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
         _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "owner": ow,
                          "restartable": rec["restartable"], "text": words,

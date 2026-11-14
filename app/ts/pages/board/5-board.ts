@@ -10541,7 +10541,8 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   // the card on show where the reply box is: the small card walks its own
   shown: to => (miniTarget(to) ? miniId : shownId),
   // a line that goes with "Report to developer" (the provider could not transcribe, or the
-  // listening ended for a reason the person cannot act on) carries the button after it
+  // listening ended for a reason the person cannot act on) carries the button after it.
+  // DRAFT-WORDS: the step and error its report's preview shows
   note: (to, text, report) => {
     const fields = report ? { step: "speech to text: " + report, reason: text, error: "speech problem kind: " + report } : null;
     if (miniTarget(to)) { projNote(text, fields); return; }
