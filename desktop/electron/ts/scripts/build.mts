@@ -17,7 +17,8 @@
 // (program.mjs) in Resources/python and Resources/board, bakes {"layout": "app"}
 // where the others bake a checkout, is signed inside out with the hardened runtime
 // under its own app ID (release.mjs; ad hoc, or with the identity
-// FACILITATOR_SIGN_IDENTITY names) and is moved to out/release-<arch>/. the Uno build
+// FACILITATOR_SIGN_IDENTITY names), which also writes the Python's fingerprint list,
+// Resources/python.json, from the signed files, and is moved to out/release-<arch>/. the Uno build
 // (this Mac's chip only, no --arch) is packaged like the release build under its own
 // name and app ID with the inspect fuse off, carries the board's Python but no program,
 // bakes {"layout": "uno"} and no checkout, is signed and checked as the owner build is
