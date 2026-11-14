@@ -56,6 +56,10 @@
   // the provider's last words and then answers, so this runs out only on an
   // answer that never comes; words arriving after it are dropped
   const END_MS = 6000;
+  // the board keeps the last words of a listening it ended for want of audio
+  // this long (STALL_KEEP in speech_to_text.py), and answers each post on that
+  // session with them: words that come after it are dropped
+  const KEEP_MS = 30 * 1000;
   // a hold that ended while the microphone and the board's session were still
   // opening waits this long for them: one still opening after it is waiting on
   // the person's answer to the browser's question, or on a board that does not
@@ -385,6 +389,19 @@
   }
 
   // ---- one listening ----------------------------------------------------------
+  // The words of `words` that come after `landed`, when `landed` is how they
+  // begin, and "" when they are no more than it: a phrase the provider finished
+  // reads as its faint words did with a capital and a full stop added, so the
+  // two are compared word by word without case or punctuation. null when
+  // `landed` is not the beginning of `words`, which cannot be put after it
+  function after(words, landed) {
+    const key = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const split = (text) => text.split(/\s+/).filter(word => key(word));
+    const said = split(words), had = split(landed);
+    if (had.length > said.length || had.some((word, at) => key(word) !== key(said[at]))) return null;
+    return said.slice(had.length).join(" ");
+  }
+
   // From the hold to the last words: the microphone and the board's session
   // are asked for together; the words are listened for once both are open. A
   // hold that brings the browser's question about the microphone waits for
@@ -411,6 +428,13 @@
   // heard so far in a phrase the provider did not finish, so no way of ending
   // takes away words that stood faint. The page is told a listening is open
   // (listens) from its start until close has put its words in.
+  // When the audio stopped reaching the board and it ended the session, it asked
+  // the provider for its last words and answers the next post on that session
+  // with them (410 ended, words): the whole phrase, which stands in place of the
+  // faint words (finished), so what was heard is in the box once. Where an
+  // answer comes after the listening is over, the faint words have already gone
+  // into the box (landed), and what the board's words add to them is put in
+  // after them (late), never the same words again.
   function session(o) {
     let cur = null;
 
@@ -490,6 +514,11 @@
         }
       }
       r.ahead.clear();
+      // the board's last words are newer than every word that came before
+      // them, and stand in place of the faint ones
+      if (r.finished) r.words = r.finished;
+      r.landed = r.claim ? null : r.words;
+      r.closedAt = o.clock.now();
       if (r.words) land(r, r.words);
       r.words = "";
       cur = null;
@@ -497,7 +526,7 @@
       closeMic(r);
       if (r.id && !r.endSent && kind !== "ended") {
         r.endSent = true;
-        ask(route(r, "end", r.seq), null);
+        ask(route(r, "end", r.seq), null).then(answer => late(r, answer));
       }
       o.compose.listening(r.target.ta, null);
       const said = line(kind, o.platform);
@@ -508,6 +537,20 @@
       if (o.listens) o.listens(false);
     }
 
+    // an answer that comes after the listening is over, from a post that was
+    // still on its way or from the end that closing sent: the board's last words
+    // for a session it ended for want of audio. What the faint words that went
+    // into the box did not already hold is put in after them, once, while the
+    // box has no listening of its own and the board still keeps the words
+    function late(r, answer) {
+      if (cur || r.landed === null || !answer || answer.status !== 410) return;
+      const words = answer.data && typeof answer.data.words === "string" ? answer.data.words.trim() : "";
+      if (!words || o.clock.now() - r.closedAt > KEEP_MS) return;
+      const rest = after(words, r.landed);
+      r.landed = null;
+      if (rest) o.compose.insertWords(r.target.ta, rest);
+    }
+
     function start(to) {
       if (cur) return;
       const r = {
@@ -516,7 +559,7 @@
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
-        spoke: false, claim: null, taken: [],
+        spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0,
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -622,7 +665,7 @@
       // each piece of audio posted while the person talks is activity (the page's active minutes)
       if (name === "audio" && o.talked) o.talked();
       ask(route(r, name, seq), body).then(answer => {
-        if (cur !== r) return;
+        if (cur !== r) { late(r, answer); return; }
         r.inFlight--;
         take(r, answer);
         send(r);
@@ -644,7 +687,10 @@
     // since one may still carry words heard before it.
     function take(r, answer) {
       if (!answer) { close(r, "offline"); return; }
-      const data = answer.ok ? answer.data || {} : {};
+      // a session the board ended for want of audio says so with the last words
+      // its provider had (410 ended, words); no other refusal's body is read
+      const data = answer.ok || answer.status === 410 ? answer.data || {} : {};
+      if (typeof data.words === "string" && data.words.trim()) r.finished = data.words.trim();
       for (const event of data.events || []) {
         if (typeof event.n === "number") { if (event.n >= r.next) r.ahead.set(event.n, event); }
         else put(r, event);
@@ -1252,7 +1298,7 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
     RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS,
     line, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
