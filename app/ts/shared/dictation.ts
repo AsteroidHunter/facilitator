@@ -698,7 +698,9 @@
 
     return {
       state: () => (cur ? cur.state : "idle"),
-      latched: () => !!cur && cur.latched && cur.state === "listening",
+      // listening on after its hold, or waiting on the answer to the question
+      // that ended the hold, whose Allow would listen on
+      latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
       start, end,
     };
   }
@@ -968,12 +970,24 @@
       fillOn(el);
     }
 
+    // the Space that stopped a listening that went on after its hold, still
+    // held: its repeats come until it is let go, after the listening is over
+    // too, and type nothing either
+    let stopper = false;
     const keydown = (event: KeyboardEvent) => {
+      if (stopper && isSpace(event)) {
+        if (event.repeat) { event.preventDefault(); return; }
+        stopper = false;
+      }
       if (space.state() === "idle" && talk.state() !== "idle") {
         // a hold of the paperclip or the reply box is on, or a listening that
         // goes on after its hold: another key typed stops it. Space stops the
-        // second too, and is then the person stopping it, so it types nothing
-        if (talk.latched() && plainSpace(event) && !event.repeat) event.preventDefault();
+        // second too, pressed or still held from the hold the question ended,
+        // and is then the person stopping it, so it types nothing
+        if (talk.latched() && plainSpace(event)) {
+          event.preventDefault();
+          stopper = true;
+        }
         if (!MODIFIERS.has(event.key)) stopAll("key");
         return;
       }
@@ -982,7 +996,10 @@
       if (space.state() === "held" && isSpace(event)) audio.prime();
       space.keydown(event);
     };
-    const keyup = (event: KeyboardEvent) => space.keyup(event);
+    const keyup = (event: KeyboardEvent) => {
+      if (isSpace(event)) stopper = false;
+      space.keyup(event);
+    };
     const clipOf = (event: Event) => {
       const at = event.target as Element | null;
       return at && typeof at.closest === "function" ? at.closest(".clipbtn") : null;
