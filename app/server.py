@@ -1634,6 +1634,12 @@ try:
     import speech_to_text
 except ImportError:
     speech_to_text = None
+# Facilitator Uno's shared names (uno.py): a Uno board never looks for an update. A
+# copy of the board without the file, as the tests' fixtures make, is no Uno board
+try:
+    import uno
+except ImportError:
+    uno = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -15815,10 +15821,14 @@ def _update_git(*args: str) -> str | None:
 
 def _update_checkout() -> str | None:
     """None when `facilitator update` would bring this checkout up to GitHub's
-    main, else the word for why not: not a checkout of its own, on no branch, on
-    a branch that does not follow main, with uncommitted changes, or with
-    commits of its own on top of main, which the update's fast-forward pull
-    would refuse."""
+    main, else the word for why not: a Facilitator Uno board, whose program
+    comes from its cloned folder after each merge ("uno", asked first, before
+    anything else that may tell a board can update), not a checkout of its
+    own, on no branch, on a branch that does not follow main, with uncommitted
+    changes, or with commits of its own on top of main, which the update's
+    fast-forward pull would refuse."""
+    if uno is not None and uno.is_uno_board(CLONE):
+        return "uno"
     top = _update_git("rev-parse", "--show-toplevel")
     if not top or os.path.realpath(top) != os.path.realpath(CLONE):
         return "notcheckout"

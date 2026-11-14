@@ -17,6 +17,12 @@ writes down that it ran. Nothing real is read, stopped, marked or moved.
             byte as before plus one marker file
   refuse    a second run, an old folder mid-move, a board folder that already
             holds cards, a developer install and a folder with no cards
+  uno       a Facilitator Uno board folder is never moved (W6); a Uno board
+            takes only the cloned folder its uno.json names, a developer
+            install, through a link to it too; every other folder is refused,
+            another developer install with exit 3 as on every board; on an
+            account with no status line, Claude Code's settings stay as they
+            are, and none are made
   find      the old folder is found through the command link or a skill link
   marker    the old folder's own new code will not start a board with it
   check     ok, due after 7 days, and fail for a changed file, a missing
@@ -47,6 +53,7 @@ APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
 import app_move  # noqa: E402
 import data_folder  # noqa: E402
+import uno  # noqa: E402
 
 CARDS = [{"id": "m1", "title": "first"}, {"id": "m2", "title": "second"}, {"id": "m3", "title": "third"}]
 
@@ -392,6 +399,97 @@ class MoveTest(unittest.TestCase):
             self.assertIn("This board moved into the Facilitator app. Open the app to resume working on your projects.", done.stderr)
         self.assertIn("moved into the Facilitator app", " ".join(data_folder.moved_to_app(clone)))
         self.assertIsNone(data_folder.moved_to_app(f.board))
+
+
+MOVED = "Your cards and settings are now in the Facilitator app!"
+# the owner's words (W6), exactly
+W6 = "{} is a Facilitator Uno board, so it was not moved."
+
+
+class UnoMoveTest(unittest.TestCase):
+    """The move into a Facilitator Uno board (its uno.json names a cloned folder),
+    and of one."""
+
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.clean)
+
+    def as_developer_install(self):
+        f = self.f
+        shutil.rmtree(f.old)
+        shutil.rmtree(f.home)
+        f.make_home()
+        f.make_old(dev=True)
+
+    def refused_untouched(self, done, code, line):
+        f = self.f
+        self.assertEqual(done.returncode, code, done.stderr + done.stdout)
+        self.assertEqual(done.stderr.strip(), line)
+        self.assertFalse(f.stop_log.exists())
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+        self.assertFalse((f.board / "data" / "state.json").exists())
+
+    def test_a_uno_board_is_never_moved(self):
+        f = self.f
+        uno.write_record(f.old, f.dir / "Some Clone")
+        (f.old / "program.json").write_text(json.dumps({"layout": "app", "version": "0.0.0", "files": {}}))
+        before = tree(f.old)
+        self.refused_untouched(f.move(), 1, W6.format(f.old))
+        self.assertEqual(tree(f.old), before)
+        # a Uno board refuses one too, its own cloned folder named or not
+        uno.write_record(f.board, f.old)
+        self.refused_untouched(f.move(), 1, W6.format(f.old))
+        self.assertEqual(tree(f.old), before)
+
+    def test_a_uno_board_takes_its_own_cloned_folder_a_developer_install(self):
+        f = self.f
+        self.as_developer_install()
+        uno.write_record(f.board, f.old)
+        before = tree(f.old)
+        # named through a link, as a person may type it: real paths are compared
+        link = f.dir / "Link to the clone"
+        link.symlink_to(f.old)
+        done = f.run("_move-from", str(link))
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertEqual(done.stdout.strip(), MOVED)
+        self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
+        marker = "data/" + data_folder.APP_MARKER
+        self.assertEqual(set(tree(f.old)) - set(before), {marker})
+        self.assertEqual({k: v for k, v in tree(f.old).items() if k != marker}, before)
+        self.assertEqual(json.loads((f.board / "data" / ".moved-from.json").read_text())["old"], str(f.old))
+        self.assertEqual(json.loads(f.run("_move-check").stdout)["answer"], "ok")
+
+    def test_a_uno_board_refuses_every_other_folder(self):
+        f = self.f
+        other = f.dir / "Second Clone"
+        uno.write_record(f.board, other)
+        self.refused_untouched(f.move(), 1, f"Facilitator Uno is set up for {other}, so {f.old} was not moved.")
+        # another developer install is refused as on every board
+        self.as_developer_install()
+        done = f.move()
+        self.refused_untouched(done, 3, f"{f.old} is a developer install, which keeps running from its folder, so it was not moved.")
+        # and on a board that is no Uno board, a developer install still is
+        (f.board / uno.RECORD).unlink()
+        self.refused_untouched(f.move(), 3, f"{f.old} is a developer install, which keeps running from its folder, so it was not moved.")
+
+    def test_with_no_status_line_claude_codes_settings_stay_as_they_are(self):
+        f = self.f
+        (f.old / "data" / ".facilitator-statusline.json").unlink()
+        text = '{\n  "model": "x",\n  "env": {"K": "x\\u00e9y"}\n}\n'
+        f.settings.write_text(text)
+        uno.write_record(f.board, f.old)
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertEqual(f.settings.read_text(), text)
+        # and with no settings file at all, none is made
+        g = Fixture()
+        self.addCleanup(g.clean)
+        (g.old / "data" / ".facilitator-statusline.json").unlink()
+        g.settings.unlink()
+        uno.write_record(g.board, g.old)
+        self.assertEqual(g.move().returncode, 0)
+        self.assertFalse(os.path.lexists(g.settings))
+        self.assertEqual(os.listdir(g.home / ".claude"), ["skills"])
 
 
 # what each stage looks like when it is told: run in a child on the fixture's HOME, so

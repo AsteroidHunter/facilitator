@@ -28,6 +28,13 @@ from pathlib import Path
 
 import data_folder
 
+# Facilitator Uno's shared names (uno.py). A copy of the program without the file,
+# as some tests' fixtures make, holds no Uno board and refuses none
+try:
+    import uno
+except ImportError:
+    uno = None
+
 RECORD = ".moved-from.json"
 MARKER = data_folder.APP_MARKER
 SETUP = ".facilitator-app-setup.json"
@@ -59,6 +66,11 @@ class Refused(Exception):
 # the plain reason when the old board's stop fails without saying why; a draft for
 # the person to approve
 STOP_FAILED = "Could not stop your old board."
+# a Facilitator Uno board (uno.py) is never moved anywhere, and takes cards only from
+# the cloned folder its uno.json names. The first line is the owner's own; the second
+# is a draft (DRAFT-WORDS uno-4)
+UNO_NOT_MOVED = "{folder} is a Facilitator Uno board, so it was not moved."
+UNO_ONLY_FROM = "Facilitator Uno is set up for {checkout}, so {folder} was not moved."
 
 
 def _skipped(name):
@@ -176,13 +188,24 @@ def _write_json(path, value):
 
 
 def _refuse_checks(old, clone):
+    """Raises Refused when the move must not start. Every board refuses a
+    folder that is itself a Facilitator Uno board. A Uno board (clone holds
+    uno.json naming a cloned folder) takes only that cloned folder, real paths
+    compared, and takes it although it is a developer install; every other
+    developer install is refused as on every board."""
     old, clone = Path(old), Path(clone)
     if os.path.realpath(old) == os.path.realpath(clone):
         raise Refused("That is this board's own folder, so there is nothing to move.")
+    if uno is not None and os.path.lexists(old / uno.RECORD):
+        raise Refused(UNO_NOT_MOVED.format(folder=old))
+    own = uno.checkout_of(clone) if uno is not None and uno.is_uno_board(clone) else None
+    its_own = own is not None and uno.names(clone, old)
     if not (old / data_folder.DATA_NAME / "state.json").is_file():
         raise Refused(f"{old} is not a finished Facilitator install: it has no data/state.json.")
-    if is_dev_install(old):
+    if is_dev_install(old) and not its_own:
         raise Refused(f"{old} is a developer install, which keeps running from its folder, so it was not moved.", code=3)
+    if own is not None and not its_own:
+        raise Refused(UNO_ONLY_FROM.format(checkout=own, folder=old))
     held = data_folder.unfinished(old)
     if held:
         raise Refused(f"{held[0]} {held[1]}")
