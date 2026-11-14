@@ -37,9 +37,13 @@ after(async () => {
   if (formatted) await formatted.stop();
 });
 
-// the fixture's copy of the board serves no dictation.js; the checks below make
-// the calls it makes on the box themselves
-const pageProblems = (problems: string[]) => problems.filter(p => !/\/dictation\.js\b/.test(p));
+// what the fixture's copy of the board cannot answer, which is nothing to do
+// with the box: it serves no dictation.js or hover-labels.js (the checks below
+// make the calls dictation.js makes on the box themselves), and its lane's
+// folder is outside the home it gives the server, so the folder trust read is
+// refused
+const pageProblems = (problems: string[]) =>
+  problems.filter(p => !/\/(dictation|hover-labels)\.js\b|\/trust\?/.test(p));
 
 async function openPhone(fx: BoxTypingBoard, width: number) {
   const id = await fx.card("Growth " + width + " " + Date.now().toString(36));
