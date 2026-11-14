@@ -4490,7 +4490,7 @@ test("a dictated message wears the microphone in the sent panel, over the answer
 });
 
 test("the sheet draws the microphone before a dictated message's first word, at the robot's size and ink", () => {
-  const rule = TOKENS.match(/\.answmsg\.dictated > :first-child::before\{([^}]*)\}/);
+  const rule = TOKENS.match(/\.answmsg\.dictated \.answvia::before\{([^}]*)\}/);
   assert.ok(rule, "the sheet draws nothing before a dictated message");
   const body = rule[1];
   const robot = TOKENS.match(/\.answmsg\.agent > :first-child::before\{([^}]*)\}/)![1];

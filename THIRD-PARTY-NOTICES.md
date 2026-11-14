@@ -123,6 +123,14 @@ like the bar's other icons. It was copied from `icons/waypoints.svg` on Lucide's
 main branch on 2026-10-18; it is not part of Feather's set either, so it is
 covered by the same ISC License.
 
+The board restarting screen, on the Mac board and the phone, draws Lucide's
+`rotate-cw` the same way (inline static SVG path data, geometry unchanged, a 2
+stroke at the words' size, the `COVER_ICONS` constant in `app/card-logic.js`). It
+was copied from `icons/rotate-cw.svg` at commit
+`55782beff3a0133df79c417eb68f96e8f19e2404` of `https://github.com/lucide-icons/lucide`
+on 2026-11-13; it is not part of Feather's set either, so it is covered by the
+same ISC License.
+
 ### ISC License
 
 Copyright (c) 2026 Lucide Icons and Contributors

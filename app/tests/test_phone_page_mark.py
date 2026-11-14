@@ -1,6 +1,8 @@
 """The phone reading's run and its mark of the phone page's own files
-(server.py PHONE_EPOCH, PHONE_CODE, _phone_code_mark), on a scratch board
-(scratch_board.py), so the real board on 8877 and its data are never touched.
+(server.py PHONE_EPOCH, PHONE_CODE, _phone_code_mark), and the board reading's
+mark of the board page's own files (BOARD_CODE, _board_code_mark), on a scratch
+board (scratch_board.py), so the real board on 8877 and its data are never
+touched.
 
   carried   every /m/state answer, a whole one and one with nothing new, names
             the run (epoch) and the mark (page), twelve hex characters
@@ -12,6 +14,10 @@
   rings     the board's live line (/events) rings when it moves, so a phone
             holding the line hears of it with no save
   restart   a restart names a new run and keeps the mark
+  board     every /state answer, whole and lean, names the board page's mark
+            (code), over the files BOARD_CODE lists; it moves when one of them
+            changes and holds when only a file the phone page loads does, and a
+            restart keeps it
 
     python3 -m unittest tests/test_phone_page_mark.py
 """
@@ -35,18 +41,22 @@ from scratch_board import NO_PROXY, ScratchBoard, until  # noqa: E402
 MARK = re.compile(r"^[0-9a-f]{12}$")
 
 
-def phone_code(app: Path) -> tuple:
-    """PHONE_CODE as server.py states it."""
+def listed(app: Path, name: str = "PHONE_CODE") -> tuple:
+    """PHONE_CODE, or another list of the page's files, as server.py states it."""
     tree = ast.parse((app / "server.py").read_text())
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "PHONE_CODE" for t in node.targets):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
             return ast.literal_eval(node.value)
-    raise AssertionError("server.py has no PHONE_CODE")
+    raise AssertionError("server.py has no " + name)
 
 
-def expected_mark(app: Path) -> str:
+def phone_code(app: Path) -> tuple:
+    return listed(app)
+
+
+def expected_mark(app: Path, name: str = "PHONE_CODE") -> str:
     digest = hashlib.sha256()
-    for name in phone_code(app):
+    for name in listed(app, name):
         p = app / name
         data = p.read_bytes() if p.is_file() else None
         digest.update(name.encode() + b"\0")
@@ -138,14 +148,52 @@ class PhonePageMark(unittest.TestCase):
             self.assertIsNotNone(rung, "the line did not ring when the page's files changed")
             self.assertEqual(rung["rev"], first["rev"], "a save rang it, not the mark")
 
+    def board_reading(self, since="", delta=None):
+        route = "/state?since=" + str(since) + ("&delta=" + delta if delta else "")
+        status, said = self.board.call("GET", route)
+        self.assertEqual(status, 200, said)
+        return said
+
+    def board_mark(self):
+        return self.board_reading()["code"]
+
+    def test_the_board_reading_carries_the_board_page_mark(self):
+        whole = self.board_reading()
+        self.assertRegex(whole["code"], MARK)
+        lean = self.board_reading(whole["rev"], whole["epoch"])
+        self.assertEqual(lean.get("delta"), whole["rev"], lean)
+        # laid over the reading held, the lean answer names the same mark
+        self.assertEqual(lean.get("set", {}).get("code", whole["code"]), whole["code"])
+        self.assertEqual(self.board.call("GET", "/state")[1]["code"], whole["code"])
+
+    def test_the_board_mark_is_over_the_board_page_files(self):
+        board = listed(self.app, "BOARD_CODE")
+        for name in ("index.html", "sw.js", "card-logic.js", "card-tokens.css", "board-line.js", "dictation.js"):
+            self.assertIn(name, board)
+        self.assertNotIn("m.html", board)
+        for name in board:
+            self.assertTrue((self.app / name).is_file(), f"{name} is listed and is not beside server.py")
+        self.assertEqual(self.board_mark(), expected_mark(self.app, "BOARD_CODE"))
+        before = self.board_mark()
+        self.change("m.html")                                   # the phone page's alone
+        self.assertEqual(self.board_mark(), before)
+        for name in ("index.html", "card-logic.js"):
+            self.change(name)
+            now = self.board_mark()
+            self.assertNotEqual(now, before, f"new bytes in {name} did not move the board's mark")
+            self.assertEqual(now, expected_mark(self.app, "BOARD_CODE"))
+            before = now
+
     def test_restart_names_a_new_run_and_keeps_the_mark(self):
         before = self.reading()
+        board_before = self.board_mark()
         self.board.stop()
         self.board.start()
         self.assertTrue(until(lambda: self.board.call("GET", "/m/state")[0] == 200, 20))
         after = self.reading()
         self.assertNotEqual(after["epoch"], before["epoch"])
         self.assertEqual(after["page"], before["page"])
+        self.assertEqual(self.board_mark(), board_before)
 
 
 if __name__ == "__main__":

@@ -1000,9 +1000,10 @@
   .cardmd .shotgrid[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
   .cardmd .shotgrid[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
   .cardmd .shotgrid .shot{margin:0 auto}
+  /* a code span that wraps carries its tint's padding and round corners onto each line */
   .cardmd .inlinecode{font-family:var(--mono); font-size:inherit; line-height:inherit;
     color:var(--ink); background:var(--paper); border-radius:var(--sq);
-    padding:1px 0; white-space:pre-wrap}
+    padding:1px 0; white-space:pre-wrap; -webkit-box-decoration-break:clone; box-decoration-break:clone}
   /* the same code block rules as card-tokens.css, which the phone and the board
      load; this page does not, so they are repeated here at one pixel a unit */
   .cardmd .codeblockwrap{position:relative; isolation:isolate; margin:0 0 9px}
