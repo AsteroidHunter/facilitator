@@ -10643,7 +10643,11 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   },
   // the page reloading itself onto new files waits while a reply box listens
   listens: on => restart.listens(on),
+  // each piece of audio posted while the person talks counts toward the active minutes
+  talked: activityTouch,
 }) : null;
+// the minutes this page is in front and touched, told to the board (card-logic.js)
+activityStart();
 function speechWatch(state: BoardReading){
   if (dictation) dictation.setOn(!!state.speech);
 }

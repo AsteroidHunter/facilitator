@@ -656,6 +656,8 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  // called with each piece of audio posted while it listens: the person is talking
+  talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
   listens?(on: boolean): void;
 }
@@ -739,6 +741,7 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  talked?(): void;
   listens?(on: boolean): void;
 }
 // the page around wire, which a test hands in: its document and window

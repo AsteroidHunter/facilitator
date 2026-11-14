@@ -4623,7 +4623,7 @@
     </div>
     <div class="setrow">
       <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-        <small class="sethelp">We collect basic usage counts and daily token counts to gauge the product's retention rate and its effect on token use. Personal data such as the contents of a card or project names is <em>never</em> collected.</small></label>
+        <small class="sethelp">We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
       <input type="checkbox" role="switch" id="setusage" checked>
     </div>
     <div class="setrow">
@@ -15437,7 +15437,11 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   },
   // the page reloading itself onto new files waits while a reply box listens
   listens: on => restart.listens(on),
+  // each piece of audio posted while the person talks counts toward the active minutes
+  talked: activityTouch,
 }) : null;
+// the minutes this page is in front and touched, told to the board (card-logic.js)
+activityStart();
 function speechWatch(state){
   if (dictation) dictation.setOn(!!state.speech);
 }

@@ -597,6 +597,8 @@
       const seq = r.seq++;
       r.inFlight++;
       if (name === "end") r.endSent = true;
+      // each piece of audio posted while the person talks is activity (the page's active minutes)
+      if (name === "audio" && o.talked) o.talked();
       ask(route(r, name, seq), body).then(answer => {
         if (cur !== r) return;
         r.inFlight--;
@@ -835,6 +837,7 @@
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
+      talked: page.talked,
       recording: (to, rec) => record(to, rec),
       listens: page.listens,
     });

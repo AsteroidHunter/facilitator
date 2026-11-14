@@ -1207,6 +1207,9 @@ async function tryOp(op: PhoneOp){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
+      // the Mac's narrow window shows this page: the board says the message came from there (the phone's own
+      // door ignores it)
+      + (macHost ? "&device=mac-narrow" : "")
     : "/create?owner=" + encodeURIComponent(op.owner) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(createSource(op));
   let r;
   const trace = tracePhone("begin", "request", { route: op.kind === "send" ? "/send" : "/create", box: op.box, op: op.id });
@@ -5947,7 +5950,12 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
+  // each piece of audio posted while the person talks counts toward the active minutes
+  talked: activityTouch,
 }) : null;
+// the minutes this page is in front and touched, told to the board (card-logic.js); the
+// Mac's narrow window runs it too, since input inside its frame never reaches the board page
+activityStart();
 function speechWatch(data: PhoneState){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);
 }

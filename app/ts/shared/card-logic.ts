@@ -11484,6 +11484,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       return;
     }
     if (typeof e.data !== "string") return;
+    // the person's input in the page shown, which the board never hears from a
+    // sealed frame, counts toward the active minutes (activityWord)
+    if (run === view.page && activityWord(run.word, e.data)) activityTouch();
     // a kept page that has loaded is told to go quiet, which it could not hear
     // before it had loaded, and is said to the board, which makes the next one
     // ahead (hooks.made)
@@ -11532,6 +11535,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       const [kind, mods] = e.data.slice(run.word.length + 7).split(" ");
       if (hooks.trail) hooks.trail(kind, mods || "");
     }
+    // a touch, scroll gesture or wheel in the page, for the active minutes alone
+    else if (e.data === run.word + " touch"){}
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
       // a height said while the box is expanded is for that width alone, which
@@ -12878,3 +12883,81 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     root: cover,
   };
 }
+
+// ---- the active minutes -----------------------------------------------------------
+// The board counts the minutes the person was at a page of it, by device, for the
+// daily usage counts (usage_counts.py ActiveMinutes). A page tells it so with
+// POST /active?age=N when it is in front and the person's last touch, key,
+// scroll gesture or spoken word on it was N whole seconds ago, N from 0 to 120. The
+// board takes the device from the door the request came through and the minute from
+// its own clock, so the page says nothing else: no body, no card, no word.
+//
+// In front is the page visible and either focused (document.hasFocus) or, in the
+// Mac app, in the app's focused window (the app says so with facilitator-window-focus
+// and facilitator-window-blur, which matters while the terminal panel, a view of its
+// own, holds the keys). An input is a trusted key press, pointer press, touch start or
+// wheel on the page itself; a key, touch or scroll word from a box's frame
+// (MagicBox.pageDoc, below); a piece of audio speech to text posted while it listens
+// (dictation.js); and, in the Mac app, an input in its terminal panel or find bar
+// (facilitator-app-input). Pointer moves and scroll events are not input: a page
+// scrolls itself. While in front with fresh input the page reports at most every 30
+// seconds, so every minute of an active stretch gets a report; nothing is posted
+// otherwise, a post that fails is not tried again, and the look stops while the page is
+// hidden. The Mac's narrow window runs this too, since input inside its frame never
+// reaches the board page around it
+const ACTIVITY_FRESH = 120;   // seconds old the last input may be for a minute to count
+const ACTIVITY_EVERY = 30;    // seconds between two reports
+const ACTIVITY_TICK = 5;      // seconds between two looks at whether a report is due
+let activityInput = 0;        // when the page last had input, in ms
+let activityPosted = 0;       // when it last reported, in ms
+let activityApp: boolean | null = null;   // the Mac app's word on its window's focus; null without the app
+let activityTimer: number | null = null;
+let activityOn = false;
+// what to report now: the whole seconds since the last input (0 to 120), or null for
+// nothing. now, input and posted are times in ms and front says the page is in front
+function activityPlan(now: number, input: number, posted: number, front: boolean){
+  if (!front || !(input > 0)) return null;
+  const age = Math.max(0, Math.floor((now - input) / 1000));
+  if (age > ACTIVITY_FRESH) return null;
+  if (posted > 0 && now - posted < ACTIVITY_EVERY * 1000) return null;
+  return age;
+}
+// whether a word a box's frame posted (word is the frame's own) is the person's input:
+// a touch, the kind of a key, or a key pressed down (never one let go)
+function activityWord(word: string, data: unknown){
+  if (typeof data !== "string") return false;
+  return data === word + " touch" || data.startsWith(word + " trail ") || data.startsWith(word + ' key ["down"');
+}
+function activityTouch(){
+  activityInput = Date.now();
+}
+function activityStart(win: Window = window){
+  if (activityOn) return;
+  activityOn = true;
+  const doc = win.document;
+  const touch = (e: Event) => { if (e.isTrusted) activityTouch(); };
+  for (const type of ["keydown", "pointerdown", "touchstart", "wheel"])
+    win.addEventListener(type, touch, { capture: true, passive: true });
+  win.addEventListener("facilitator-app-input", activityTouch);
+  win.addEventListener("facilitator-window-focus", () => { activityApp = true; });
+  win.addEventListener("facilitator-window-blur", () => { activityApp = false; });
+  const tick = () => {
+    const now = Date.now();
+    const age = activityPlan(now, activityInput, activityPosted,
+                             doc.visibilityState === "visible" && (doc.hasFocus() || activityApp === true));
+    if (age === null) return;
+    activityPosted = now;
+    try { win.fetch("/active?age=" + age, { method: "POST", credentials: "same-origin" }).catch(() => {}); } catch (_) {}
+  };
+  const look = () => {
+    if (doc.visibilityState === "visible"){
+      if (activityTimer === null) activityTimer = win.setInterval(tick, ACTIVITY_TICK * 1000);
+    } else if (activityTimer !== null){
+      win.clearInterval(activityTimer);
+      activityTimer = null;
+    }
+  };
+  doc.addEventListener("visibilitychange", look);
+  look();
+}
+// ---- end of the active minutes ----------------------------------------------------
