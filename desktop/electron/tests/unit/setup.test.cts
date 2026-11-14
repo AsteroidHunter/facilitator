@@ -236,6 +236,112 @@ test("once the installer has stopped, the box hides its cursor; the next run's c
   assert.match(page, /message\.type === "clear"\) \{ wrap\.reset\(\); term\.reset\(\);/);
 });
 
+// setup.js on a page whose xterm.js loads, with a stand-in for xterm that keeps what the
+// page writes to it, in a box cols cells wide; the installer's text is handed to it as the
+// app hands it, and what was written comes back once the page has let it all out
+async function setupBox(cols: number) {
+  const els: Record<string, any> = {};
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again"]) els[id] = fakeElement(id);
+  Object.assign(els.term, { clientWidth: cols * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} } });
+  const written: string[] = [];
+  let listen: (message: unknown) => void = () => {};
+  class Terminal {
+    cols = 80;
+    rows = 24;
+    _core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
+    open() {}
+    resize(c: number, r: number) { this.cols = c; this.rows = r; }
+    write(text: string) { written.push(text); }
+    onData() {}
+    focus() {}
+    reset() {}
+  }
+  const bridge = { start: async () => true, write() {}, resize() {}, again() {}, reload() {}, open() {},
+                   on: (f: (message: unknown) => void) => { listen = f; } };
+  const document = {
+    getElementById: (id: string) => els[id],
+    createElement: (tag: string) => fakeElement(tag),
+    head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+    document, location: { search: "?vendor=/vendor&version=v0.0.0" }, URLSearchParams, setTimeout, clearTimeout,
+    window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
+    ResizeObserver: class { observe() {} },
+  });
+  await new Promise(done => setTimeout(done, 20));
+  return async (text: string) => {
+    written.length = 0;
+    listen({ type: "data", text: text.replace(/\n/g, "\r\n") });
+    await new Promise(done => setTimeout(done, 60));
+    return written.join("");
+  };
+}
+
+// what a terminal cols cells wide shows for text: each row's characters and which of its
+// cells are on a background colour, and whether a row was carried on by the terminal's own
+// wrap. it knows only what the box is sent: text, CR, LF, a colour sequence setting or taking
+// off a background, and erase to the end of the line (which colours the cells it erases)
+function drawn(text: string, cols: number) {
+  const rows: { chars: string[]; tinted: boolean[]; carried: boolean }[] = [];
+  const row = (n: number) => (rows[n] ||= { chars: Array(cols).fill(" "), tinted: Array(cols).fill(false), carried: false });
+  let x = 0, y = 0, tint = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\x1b") {
+      const m = /^\x1b\[([0-9;]*)([A-Za-z])/.exec(text.slice(i))!;
+      assert.ok(m, JSON.stringify(text.slice(i, i + 12)));
+      i += m[0].length - 1;
+      const ps = m[1].split(";");
+      if (m[2] === "m") {
+        for (let k = 0; k < ps.length; k++) {
+          if (ps[k] === "" || ps[k] === "0" || ps[k] === "49") tint = false;
+          else if (ps[k] === "48") { tint = true; k += ps[k + 1] === "2" ? 4 : 2; }
+          else if (ps[k] === "38") k += ps[k + 1] === "2" ? 4 : 2;
+        }
+      } else if (m[2] === "K") for (let k = x; k < cols; k++) { row(y).chars[k] = " "; row(y).tinted[k] = tint; }
+      continue;
+    }
+    if (c === "\r") { x = 0; continue; }
+    if (c === "\n") { y += 1; continue; }
+    if (x >= cols) { x = 0; y += 1; row(y).carried = true; }
+    row(y).chars[x] = c;
+    row(y).tinted[x] = tint;
+    x += 1;
+  }
+  return rows;
+}
+
+test("a raw line longer than the setup box stays one even block: every line begins at its first line's edge and is coloured to the box's", async () => {
+  const COLS = 47;   // the box at its full 520px, as the app draws it
+  const TINT = "\x1b[48;2;245;244;241m";
+  const write = await setupBox(COLS);
+  const stop = (raw: string) => `⚠ Facilitator could not set up the board's Python.\n  ${TINT} ${raw} \x1b[0m\n`;
+  const cases = [
+    // a path longer than a line of the block is broken where the block's line ends
+    { raw: "/Users/you/PycharmProjects/facilitator/Facilitator.app/Contents/Resources/python/bin/python3 is not there.", joined: "" },
+    // words go on to the next line whole
+    { raw: "PermissionError: [Errno 1] Operation not permitted: '/Users/you/Library/Application Support/Facilitator/board'", joined: " " },
+  ];
+  for (const { raw, joined } of cases) {
+    const rows = drawn(await write(stop(raw)), COLS);
+    assert.ok(rows.every(r => !r.carried), "the box broke no line of it itself");
+    const block = rows.filter(r => r.tinted.includes(true));
+    assert.ok(block.length >= 3, raw);
+    for (const r of block) {
+      // uncoloured up to the cell the block began on, then coloured to the box's edge, with
+      // a space at each end
+      assert.deepEqual(r.tinted, [false, false, ...Array(COLS - 2).fill(true)], r.chars.join(""));
+      assert.equal(r.chars.slice(0, 3).join(""), "   ");
+      assert.equal(r.chars[COLS - 1], " ");
+    }
+    // the raw line's text, as it was
+    assert.equal(block.map(r => r.chars.slice(3).join("").trimEnd()).join(joined), raw);
+  }
+  // a raw line that fits is written exactly as the installer wrote it, its colour round its words
+  const short = "  " + TINT + " python3 -m venv ended with 1. \x1b[0m\r\n";
+  assert.ok((await write(stop("python3 -m venv ended with 1."))).endsWith(short));
+});
+
 // status.js with the query a step's failure gives it
 function statusPage(query: Record<string, string>) {
   const els: Record<string, any> = {};

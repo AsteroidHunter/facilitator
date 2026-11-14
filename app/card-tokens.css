@@ -380,9 +380,11 @@
 .cardmd .shotgrid[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cardmd .shotgrid[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .cardmd .shotgrid .shot{margin:0 auto}
+/* a code span that wraps carries its tint's padding and round corners onto each of its
+   lines, so no line of it ends in a square cut */
 .cardmd .inlinecode{font-family:var(--mono); font-size:inherit; line-height:inherit;
   color:var(--ink); background:var(--paper); border-radius:var(--sq);
-  padding:1px 0; white-space:pre-wrap}
+  padding:1px 0; white-space:pre-wrap; -webkit-box-decoration-break:clone; box-decoration-break:clone}
 .cardmd .codeblockwrap{position:relative; isolation:isolate; margin:0 0 calc(9 * var(--u))}
 .cardmd .codeblock{margin:0; padding:calc(10 * var(--u)) calc(12 * var(--u)); border-radius:calc(8 * var(--u));
   background:#EFF1F4; border:0; font:calc(12.5 * var(--u))/1.5 var(--mono); color:var(--ink);

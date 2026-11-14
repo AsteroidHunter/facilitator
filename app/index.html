@@ -2307,9 +2307,10 @@
   :is(#magic3, #magic4) .cm-emphasis{font-style:italic}
   :is(#magic3, #magic4) .cm-strikethrough{text-decoration:line-through; color:var(--sub)}
   /* inline code is a control-sized chip: the card's own 4px corner on the
-     board's paper, set in the board's mono */
+     board's paper, set in the board's mono. one that wraps carries its padding
+     and corners onto each of its lines */
   :is(#magic3, #magic4) .cm-code{font:12.5px var(--mono); background:var(--paper);
-    border-radius:var(--sq); padding:1px 4px}
+    border-radius:var(--sq); padding:1px 4px; -webkit-box-decoration-break:clone; box-decoration-break:clone}
   :is(#magic3, #magic4) .cm-link, :is(#magic3, #magic4) .cm-link-widget{color:var(--accent);
     text-decoration:none; cursor:pointer}
   :is(#magic3, #magic4) .cm-link-widget:hover{text-decoration:underline}
