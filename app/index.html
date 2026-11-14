@@ -814,6 +814,12 @@
      title's box stays the full width of the card and only the words step in.
      its own 8px margin goes: it was the second of two amounts stacked over one
      line, and two numbers for one gap is how the gap stopped being nameable */
+  /* the title's size, as the rule below draws it, and the share of it a heading
+     in the card's words takes at each level (card-tokens.css, "a heading is
+     sized off the card's title"); the phone names its own shares. named on the
+     root, so the response piped out beside the card and the magic box's words
+     take the card's; the small card names its own title's size */
+  :root{--title-size:calc(30px * var(--ts)); --md-h1:.8; --md-h2:.7; --md-h3:.6}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
     font:625 calc(30px * var(--ts))/1.25 var(--inter); margin-top:0;
@@ -2742,6 +2748,9 @@
   /* a message of yours is sent and unanswered: the card stays put and takes the
      same pastel green the cards themselves use, so nothing new is introduced */
   #magic2 .mbox.mwait{background:var(--green-bg); border-color:var(--line)}
+  /* the small card's title's size, as the rule below draws it, which the
+     headings in its words are sized off (card-tokens.css) */
+  #magic2{--title-size:15px}
   #magic2 .mtitle{font:625 15px/1.25 var(--inter); color:var(--ink);
     margin-top:8px; padding-right:96px; flex:none; cursor:text}
   #magic2 .mtitle[contenteditable]{outline:none}
