@@ -316,12 +316,14 @@ class Checkout(Case):
         with S._update_lock:
             S._update_write(checked=time.time(), latest="v0.2.516", failures=0, retry=None)
         self.assertIsNone(S._update_reading())
-        # a board folder laid out by the app with no uno.json is no Uno board
+        # a board folder laid out by the app with no uno.json is no Uno board: it is the
+        # downloaded app's, which updates itself, so it can update; with a uno.json it is
+        # Uno's, and "uno" is answered before the app's layout is looked at
         board = self.dir / "Application Support" / "Facilitator" / "board"
         board.mkdir(parents=True)
         (board / "program.json").write_text(json.dumps({"layout": "app", "version": "0.2.513", "files": {}}))
         with mock.patch.object(S, "CLONE", board):
-            self.assertEqual(S._update_checkout(), "notcheckout")
+            self.assertIsNone(S._update_checkout())
             S.uno.write_record(board, self.clone)
             self.assertEqual(S._update_checkout(), "uno")
 
