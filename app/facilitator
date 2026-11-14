@@ -4265,7 +4265,7 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
     bundle = app["bundle"]
     if keep_data and (DESKTOP_APP.exists() or DESKTOP_APP.is_symlink()):
         DESKTOP_APP.unlink()
-        ok("Removed the Facilitator app's record.")
+        ok(f"Removed the {APP_TITLE} app's record.")
     if not bundle or not os.path.isdir(bundle):
         if delete_profile:
             remove_app_profile(bundle)
@@ -4275,12 +4275,12 @@ def remove_desktop_app(app, keep_data=True, delete_profile=False):
                              capture_output=True, text=True).returncode == 0
     if built_here and not running:
         remove_path(Path(bundle))
-        ok(f"Removed the Facilitator app at {bundle}.")
-        print("If Facilitator is still listed in System Settings > General > Login Items, remove it there.")
+        ok(f"Removed the {APP_TITLE} app at {bundle}.")
+        print(f"If {APP_TITLE} is still listed in System Settings > General > Login Items, remove it there.")
         if delete_profile:
             remove_app_profile(bundle)
     else:
-        skipped(f"Kept the Facilitator app at {bundle}: "
+        skipped(f"Kept the {APP_TITLE} app at {bundle}: "
                 + ("it is running." if running else "it was built for another checkout."))
 
 

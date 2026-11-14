@@ -380,9 +380,11 @@
 .cardmd .shotgrid[data-n="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cardmd .shotgrid[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .cardmd .shotgrid .shot{margin:0 auto}
+/* a code span that wraps carries its tint's padding and round corners onto each of its
+   lines, so no line of it ends in a square cut */
 .cardmd .inlinecode{font-family:var(--mono); font-size:inherit; line-height:inherit;
   color:var(--ink); background:var(--paper); border-radius:var(--sq);
-  padding:1px 0; white-space:pre-wrap}
+  padding:1px 0; white-space:pre-wrap; -webkit-box-decoration-break:clone; box-decoration-break:clone}
 .cardmd .codeblockwrap{position:relative; isolation:isolate; margin:0 0 calc(9 * var(--u))}
 .cardmd .codeblock{margin:0; padding:calc(10 * var(--u)) calc(12 * var(--u)); border-radius:calc(8 * var(--u));
   background:#EFF1F4; border:0; font:calc(12.5 * var(--u))/1.5 var(--mono); color:var(--ink);
@@ -1573,6 +1575,47 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   transform:scaleX(0); transform-origin:0 50%; transition:transform .6s var(--gentle)}
 @media (prefers-reduced-motion: reduce){
   .sp-veil.up-veil.open.frost, .up-fill{transition-duration:0s}
+}
+
+/* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)
+   a white screen over the whole page, or the whole window on the Mac, buttons
+   and all, the phone's and the Mac's alike. each page says how high it stands
+   (its z-index), just under its startup curtain. the words are the server-down
+   screen's (m-sw.js DOWN_PAGE, #serverdown) in their face, size and ink, and
+   laid out as those are: the two lines start at one left edge with no indent,
+   the block is in the middle, and the first line is the middle of the screen,
+   the second standing under it out of the box's height but in its width. the
+   line drawing hangs to the left of the first line and the card's working
+   spinner (.cardspin) to the left of the second, directly under it, both a
+   1em square out of the lines, the box's margin being their width and their
+   .4em gap, so neither moves a letter. the spinner rides the cover's own
+   fades rather than its own.
+   the motion is the cover mock's "White first, then the words": the white
+   fades in over .5s on an ease, and .275s in, a little past half way, the
+   words and the two marks come in together, rising 3px into place over .5s on
+   a soft ease out (.said, put on with .on). the white fades out over .3s, the
+   length the script waits for it (COVER_FADE_MS), with the words standing in
+   it, and .said comes off once it has faded. with less motion asked for it
+   comes and goes at once */
+#restarting{
+  display:flex; position:fixed; left:0; right:0; top:0; height:var(--screen-h, var(--root-h, 100%));
+  align-items:center; justify-content:center; padding:0 24px;
+  background:#FFFFFF; color:var(--ink); font:400 17px/1.4 var(--sans); text-align:center;
+  -webkit-user-select:none; user-select:none;
+  opacity:0; visibility:hidden; pointer-events:none;
+  transition:opacity .3s cubic-bezier(.4,0,.6,1), visibility 0s linear .3s;
+}
+#restarting.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .5s cubic-bezier(.25,.1,.25,1)}
+#restarting .say{position:relative; padding-left:1.4em; text-align:left; opacity:0; transform:translateY(3px)}
+#restarting.said .say{opacity:1; transform:none;
+  transition:opacity .5s cubic-bezier(.2,.8,.2,1) .275s, transform .5s cubic-bezier(.2,.8,.2,1) .275s}
+#restarting p{margin:0; position:relative; white-space:nowrap}
+#restarting p + p{height:0; overflow:visible}
+#restarting .ic, #restarting .cardspin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
+#restarting .ic svg{display:block; width:100%; height:100%}
+#restarting .cardspin{--cardspin-s:1em; transition:none}
+@media (prefers-reduced-motion: reduce){
+  #restarting, #restarting.on, #restarting .say, #restarting.said .say{transition:none !important}
 }
 
 /* ---- a card's magic box -------------------------------------------------- */

@@ -7793,10 +7793,14 @@ fileNavPoll(); setInterval(fileNavPoll, FILENAV_POLL);
 // a reload or a closed window is one more way off a file, and the one way the
 // panel has no line of its own to answer with, so chrome's own question about
 // leaving the page asks it instead. unsaved work is unsaved wherever it is
-// held: in the open editor, or kept whole for a tab that has been left
-addEventListener("beforeunload", e => {
+// held: in the open editor, or kept whole for a tab that has been left. the
+// page's own reload onto new files waits while there is any (restartCover)
+function fileNavUnsaved(){
   const open = !!fileNavView && !!fileNavOpen && fileNavView.state.sliceDoc() !== fileNavClean;
-  if (!open && !Object.values(fileNavKeep).some(k => k.state.sliceDoc() !== k.clean)) return;
+  return open || Object.values(fileNavKeep).some(k => k.state.sliceDoc() !== k.clean);
+}
+addEventListener("beforeunload", e => {
+  if (!fileNavUnsaved()) return;
   e.preventDefault();
   e.returnValue = "";
 });
@@ -9178,6 +9182,7 @@ async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unkno
 // that is refused again from opening itself over and over, and the next good
 // reading lets it go
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
+const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
     if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
@@ -9185,7 +9190,7 @@ function lockRefused(){
       location.reload();
     }
   } catch (e) {}
-  return new Error("the board's lock refused this window");
+  return new Error(LOCK_REFUSED);
 }
 async function lockChecked(answer: Response){
   if (answer.status === 401) throw lockRefused();
@@ -9256,6 +9261,34 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
 }
 // ---- the board's reading ends
 
+// ---- the board restarting, and the page's own new code ----------------------------
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, as card-logic.js says
+// (restartCover), as on the phone: the page's cover, over the whole window, handed
+// what each reading says (poll). Every reading names the run of the board (epoch)
+// and the files this page is made of by a mark (code, server.py _board_code_mark).
+// Besides what holds the phone's, the reload onto new files waits while the narrow
+// view is on show (MacPhoneView), whose page has the cover and the reload of its
+// own and stands over this one, until the board is on show again (changed), and
+// while a file in the panel has work not saved, which a reload would ask about
+// (fileNavUnsaved). A box holding the caret in a frame of the board's own (the
+// onboarding) holds it as one on the board does. While the update's progress, or
+// how it ended, is up (updateView), that is the one screen: the cover stays back
+// and the page leaves its reload to it (updateWatch). The mark it reloads for is
+// kept under a key of its own, since the narrow view's page shares this tab's
+const BOARD_RELOAD_MARK = "facilitator-board-reload";
+const restart = restartCover({
+  root: document.body,
+  kept: BOARD_RELOAD_MARK,
+  typing: () => {
+    let at = document.activeElement as PageElement | null;
+    while (at instanceof HTMLIFrameElement) at = at.contentDocument?.activeElement ?? null;
+    return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+  },
+  held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
+  back: () => updates.mode() === "work" || updates.mode() === "told",
+  reload: () => location.reload(),
+});
+
 let pollFails = 0;
 let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whether a timed reading that finds the board standing still may skip the
@@ -9298,6 +9331,10 @@ async function poll(timed = false){
     if (state !== DESK_SAME) state.fetchedAt = asked;
   } catch (e) {
     curtainTrouble();
+    // a reading the board did not answer brings the cover nearer, and one its lock
+    // refused is the board answering (lockRefused)
+    if (e instanceof Error && e.message === LOCK_REFUSED) restart.answered(null);
+    else restart.away();
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
@@ -9307,6 +9344,10 @@ async function poll(timed = false){
   }
   pollFails = 0;
   curtain?.classList.remove("down");
+  // the board has answered: the run and the mark of this page's own files in the
+  // reading held, which has taken this answer in (restartCover)
+  restart.answered(deskHeld ? deskHeld.run : null);
+  restart.codeSeen(deskHeld ? deskHeld.reading.code : null);
   // the board has answered: it is asked once about each message held on a card
   // that did not get through, so one that landed after all is not left as failed
   for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
@@ -10524,6 +10565,9 @@ const updates = updateView(document.body, {
 });
 function updateWatch(state: BoardReading){
   updates.see(state.update, !!state.onboarding || !!onboard.frame);
+  // the update's progress coming up over a cover that was up puts the cover away:
+  // one screen at a time
+  restart.recheck();
 }
 
 // ---- speech to text --------------------------------------------------------
@@ -10574,6 +10618,8 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
       if (note && (note.textContent === text || (note.dataset.said === text && note.textContent.startsWith(text)))) flagNote(to.box, "");
     }, SPEECH_NOTE_MS);
   },
+  // the page reloading itself onto new files waits while a reply box listens
+  listens: on => restart.listens(on),
 }) : null;
 function speechWatch(state: BoardReading){
   if (dictation) dictation.setOn(!!state.speech);
@@ -12189,7 +12235,8 @@ if ("serviceWorker" in navigator){
       for (const type of ["pointerdown", "click", "keydown"])
         child.addEventListener(type, chimeEnsure, true);
     },
-    changed() { fitStage(); },
+    // a reload onto new files that waited for the board to be on show goes ahead
+    changed() { fitStage(); restart.retry(); },
   });
   window.macPhoneHost.request(phoneWanted);
 }

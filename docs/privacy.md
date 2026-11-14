@@ -12,11 +12,12 @@ What leaves the Mac, exactly:
 - Once per install, unless the switch is off: one message of weekly token numbers from the 8 weeks before the board's first day, under the same id. Numbers only.
 - Only after a yes to feedback emails (an email given, in the onboarding or in Settings, Profile; there is no switch for it), and only while the "Share daily usage counts" switch is on: your email, name, what you will mostly use Facilitator for and your time zone, each only if given. They go once, at the yes; after that, an answer you change goes again on its own, and one you clear is removed there.
 - Taking the yes back, by clearing the email in Settings, Profile, sends nothing more, and the Mac forgets your email and answers; what PostHog already holds stays there. A later yes sends them all again.
-- With the switch off nothing leaves, the profile included, except a message you write in the feedback box and send, and a failure report you send.
+- With the switch off nothing leaves, the profile included, except a message you write in the feedback box and send, a failure report you send, and what you say with speech to text, which goes to Cartesia.
 - Without the yes, the profile never leaves the Mac, except the first word of your name, which an agent on one of your own servers is given when it joins (see [Agents on your own servers](servers.md)).
 - When the board starts and once a day, while "Check for updates" in Settings, Improvements, is on and only on a folder that can update: one request to GitHub for the app's page on main, read only as far as its version number. Nothing is sent with it, no id and no token. A folder on another branch, or with changes of its own, never makes it.
 - A message from the feedback box in Settings, Improvements: one of the two things sent with words (the other is a failure report, below). Only when you press send and let the three seconds to cancel pass (text only, at most 5000 characters), as one "feedback sent" event under the install id with your name and email attached to it. It goes whether or not the switch is on, because sending feedback is its own choice, and its words are never written to a log.
 - A failure report, only when you press "Report to developer" where something failed and let the three seconds to cancel pass: where it failed, what you were shown, the error, the last lines of that step's output, the app version and the macOS version, as one "something failed" event under the install id (or an id made for that report alone, when there is no install id yet), with no name or email. You see the whole report before it goes, since the last lines can hold folder names such as your Mac account's name. It goes whether or not the switch is on, and its words are never written to a log.
+- Speech to text, only after you add a Cartesia key and only while a typing box listens: the audio of that listening, from your Mac to Cartesia, with your key. When you add a key, one check of it with Cartesia, with no audio. It goes whether or not the switch is on (see [Speech to text](#speech-to-text)).
 
 ## Who can reach the board
 
@@ -27,6 +28,20 @@ What this cannot stop: while the board is down, as during a restart, a program o
 ## Search
 
 The search index (`data/search-index.sqlite`) holds the words of your cards so the board can search them, and it never leaves the Mac. The model that searches by meaning, once you set one up, runs on this Mac too: the board sends text only to a model at a `127.0.0.1` or `localhost` address. See [Searching cards and messages](search.md).
+
+## Speech to text
+
+Speech to text sends nothing until you add a Cartesia key (see [Speech to text](settings.md#speech-to-text)), and after that only while a typing box listens, from the moment you hold to talk (see [Speech to text](board.md#speech-to-text)).
+
+Where your voice goes: the microphone opens when a hold starts and closes when the listening ends. While it is open, the page turns its sound into plain 16 kHz mono audio and sends it in small pieces, about five a second, to the board on your Mac. From the phone the pieces go over the phone link to the Mac first, so the phone never talks to Cartesia. The board sends them straight on to Cartesia, at `api.cartesia.ai`, over one connection opened with your Cartesia key, with no proxy in between, and hands the words Cartesia sends back to the page. Nothing goes to Cartesia between listenings, except the one check of a key you add, which sends no audio.
+
+What the board keeps:
+
+- Your Cartesia key, in `data/settings.json`, a plain text file only your Mac account can read, in the `data` folder that never goes into the repository. It is not in the macOS keychain. No page, phone, agent, answer, error or log line is ever given it, and it is never put on a command line. It leaves the Mac only for Cartesia, when a listening starts and when the key is checked. Remove in Settings deletes it from the file.
+- No audio and no words heard: the board writes neither anywhere. The faint words are never saved. The words that land in the typing box are like typed words: kept as a draft on that device until you send or clear them, and once sent, kept on the card like any message, marked as dictated.
+- Log lines that say a listening started and ended, with the card, how long it ran, how many bytes of audio went to Cartesia and why it ended, or the kind of problem that stopped it; and a line when a key is added, removed or refused. Never a word heard and never the key.
+
+Only the board's own pages on this Mac and the signed-in phone can use speech to text: an agent's request is refused, and an agent on one of your own servers cannot reach it. "Report to developer" on a speech to text line sends that line and the kind of problem, never the words heard or the key. The daily usage counts do not say whether you used speech to text.
 
 ## The log
 

@@ -87,6 +87,9 @@ interface AnsweredPanel extends HTMLDivElement {
   // the refs its messages were drawn with, and the titles they named then (syncAnswered)
   answRefs?: string;
   answSpan?: { from: number; to: number; band: number | null } | null;
+  // a cut back is on its way or landing (openAnswered), which the band coming down
+  // with a sent bubble reads (sentKeepScroll)
+  answCut?: boolean;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
   sentMsgs?: PanelMessage[];
@@ -1198,4 +1201,31 @@ interface CrashNotice {
   restartable: boolean;
   text: string;
   report: ReportFieldsIn;
+}
+// what a page's cover for the board restarting is made with (restartCover's o): the
+// element it goes in, the tab's key for the mark the page last reloaded for, what holds
+// the page's reload onto new files back, whether another screen of the page's own stands
+// for the restart now, what it does just before, and the reload
+interface RestartCoverOptions {
+  root: HTMLElement;
+  kept: string;
+  typing: () => boolean;
+  held?: () => boolean;
+  back?: () => boolean;
+  leaving?: () => void;
+  reload: () => void;
+}
+// the cover for its page (restartCover): what each reading says handed to it, a reply
+// box listening or done, a reload that waited tried again, and where the reload stands
+interface RestartCoverApi {
+  away(): void;
+  answered(run: string | null | undefined): void;
+  codeSeen(mark: string | null | undefined): void;
+  listens(on: boolean): void;
+  retry(): void;
+  recheck(): void;
+  reloading(): boolean;
+  waiting(): boolean;
+  listening(): boolean;
+  root: HTMLElement;
 }

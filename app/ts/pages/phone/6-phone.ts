@@ -4244,9 +4244,9 @@ function typingHere(){
   return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
 function versionReloadNow(){
-  // a reload for the page's own new code (pageCodeSeen, below) is the same
+  // a reload for the page's own new code (restart.codeSeen, below) is the same
   // reload, said first, so this one leaves it to that
-  if (!typingHere() && !pageListening && pageWanted === null) location.reload();
+  if (!typingHere() && !restart.listening() && !restart.waiting()) location.reload();
 }
 function versionSeen(version: string){
   if (typeof version !== "string" || !version) return;
@@ -4257,132 +4257,37 @@ function versionSeen(version: string){
   document.addEventListener("focusout", () => setTimeout(versionReloadNow, 0));
   versionReloadNow();
 }
-// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING.
-//
-// While the board is away, a white screen over the whole page (#restarting) says
-// "Your board is restarting…", so a page that has stopped working is seen to be
-// waiting and not broken. It comes up after AWAY_READS readings in a row have
-// not been answered, never on one alone, and when an answered reading names
-// another run of the board (epoch) than the last one did: a restart quicker
-// than those readings. It goes when a reading is answered, and once up it
-// stays at least COVER_MIN_MS, so it is never a flicker. A refusal (401, 403)
-// is the board answering. The cover takes every touch while it is up and no
-// focus, so a reply box that has the caret keeps it. It fades in and out over
-// COVER_FADE_MS, the sheet's length for it. Its words are written a sentence
-// to a line, with the card's working spinner (makeCardSpinner, card-logic.js)
-// beside the last line, turned on the spinner's own frames and step
-// (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded.
-// The spinner stands on no card, so the cards' own ticker does not turn it. In
-// the Mac's narrow view (macHost) the cover is as it was there: over the card
-// only, its words on one line, with no spinner.
-//
-// Every reading also names the files this page is made of by a mark (page,
-// server.py _phone_code_mark), which moves when a merge changes them with no
-// restart. The first mark heard is the one this page loaded with. When another
-// comes, the page reloads onto the new files, which the worker never answers
-// from a copy and the board sends with no-store, as reopening the app would:
-// once no box holds the caret, no input method is composing and no reply box
-// listens (the words in a box are kept as they are typed, draftSave in
-// card-logic.js; a hold that talks into a box puts no caret in it, and the words
-// it heard land when it ends, pageListens), with
-// "Facilitator was updated. Reloading…" on the cover for RELOAD_SAY_MS first.
-// The mark it reloads for is kept for the tab (PAGE_RELOAD_MARK), and a page
-// told that mark again does not reload for it a second time, so a page that
-// still comes up on the old files cannot reload over and over
-const AWAY_READS = 2;
-const COVER_MIN_MS = 1000;
-const COVER_FADE_MS = 300;
-const RELOAD_SAY_MS = 1000;
+// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, as card-logic.js says
+// (restartCover): the page's cover, over the whole page, and in the Mac's narrow
+// view over the whole window the page fills. Every reading names the run of the
+// board (epoch) and the files this page is made of by a mark (page, server.py
+// _phone_code_mark). A page a notification opened by its address reloads onto the
+// card it is on, not that one again: the entry is marked as seen, as the spare
+// page marks its own
 const PAGE_RELOAD_MARK = "facilitator-page-reload";
-const RESTART_WORDS = "Your board is restarting…";
-const UPDATED_WORDS = "Facilitator was updated. Reloading…";
-let awayReads = 0, boardRun: string | null = null;
-let coverWords = "", coverAt = 0, coverTimer: number | null = null;
-let coverSpin: HTMLElement | null = null, coverTurn: number | null = null, coverFaded: number | null = null;
-let pageMark: string | null = null, pageWanted: string | null = null, pageReloading = false, pageComposing = false;
-let pageListening = false;
-// the words, a sentence to a line, the spinner beside the last
-function coverWrite(cover: HTMLElement, words: string){
-  const say = cover.firstElementChild!;
-  if (macHost){ say.replaceChildren(h("p", null, words)); return; }
-  say.replaceChildren(...words.replace(/\. /g, ".\n").split("\n").map(line => h("p", null, line)));
-  if (!coverSpin) coverSpin = makeCardSpinner();
-  say.lastElementChild!.prepend(coverSpin);
-}
-// the spinner turns from when the cover comes up until it has faded
-function coverTurning(on: boolean){
-  const spin = coverSpin;
-  if (!spin || (on && coverTurn !== null)) return;
-  clearInterval(coverTurn); coverTurn = null;
-  spin.classList.toggle("on", on);
-  if (!on) return;
-  const step = () => { spin.dataset.f = SPIN_FRAMES[Math.floor(Date.now() / SPIN_STEP_MS) % SPIN_FRAMES.length]; };
-  step();
-  coverTurn = setInterval(step, SPIN_STEP_MS);
-}
-function coverShow(words: string){
-  const cover = document.getElementById("restarting");
-  if (!cover) return;
-  clearTimeout(coverTimer); coverTimer = null;
-  clearTimeout(coverFaded); coverFaded = null;
-  if (!coverWords) coverAt = Date.now();
-  if (words !== coverWords) coverWrite(cover, words);
-  coverWords = words;
-  coverTurning(true);
-  cover.classList.add("on");
-}
-function coverHide(){
-  if (!coverWords || pageReloading) return;
-  clearTimeout(coverTimer); coverTimer = null;
-  const left = coverAt + COVER_MIN_MS - Date.now();
-  if (left > 0){ coverTimer = setTimeout(coverHide, left); return; }
-  coverWords = "";
-  document.getElementById("restarting")?.classList.remove("on");
-  coverFaded = setTimeout(() => { coverFaded = null; coverTurning(false); }, COVER_FADE_MS);
-}
-// a reading that was not answered: the response, when one came
+const restart = restartCover({
+  root: document.body,
+  kept: PAGE_RELOAD_MARK,
+  typing: typingHere,
+  leaving(){
+    try {
+      if (!history.state?.phonePage) history.replaceState({ ...(history.state || {}), phonePage: "board" }, "");
+    } catch (_) {}
+  },
+  reload: () => location.reload(),
+});
+// a reading that was not answered: the response, when one came. A refusal (401,
+// 403) is the board answering
 function boardAway(response: Response | null){
-  if (response && (response.status === 401 || response.status === 403)){ boardAnswered(null); return; }
-  awayReads++;
-  if (awayReads >= AWAY_READS && !pageReloading) coverShow(RESTART_WORDS);
-}
-// a reading that was answered, and the run of the board it names
-function boardAnswered(run: string | null | undefined){
-  awayReads = 0;
-  if (typeof run === "string" && run){
-    if (boardRun !== null && run !== boardRun && !pageReloading) coverShow(RESTART_WORDS);
-    boardRun = run;
-  }
-  coverHide();
-}
-function pageCodeSeen(mark: string | null | undefined){
-  if (typeof mark !== "string" || !mark) return;
-  if (pageMark === null){ pageMark = mark; return; }
-  if (mark === pageMark || mark === pageWanted) return;
-  try { if (sessionStorage.getItem(PAGE_RELOAD_MARK) === mark) return; } catch (_) {}
-  pageWanted = mark;
-  pageReloadNow();
-}
-function pageReloadNow(){
-  if (pageWanted === null || pageReloading || pageComposing || pageListening || typingHere()) return;
-  pageReloading = true;
-  try { sessionStorage.setItem(PAGE_RELOAD_MARK, pageWanted); } catch (_) {}
-  // a page a notification opened by its address reloads onto the card it is on,
-  // not that one again: the entry is marked as seen, as the spare page marks its own
-  try {
-    if (!history.state?.phonePage) history.replaceState({ ...(history.state || {}), phonePage: "board" }, "");
-  } catch (_) {}
-  coverShow(UPDATED_WORDS);
-  setTimeout(() => location.reload(), RELOAD_SAY_MS);
+  if (response && (response.status === 401 || response.status === 403)) restart.answered(null);
+  else restart.away();
 }
 // a reply box listening (dictation.js) holds both reloads back, from its start until
 // the words it heard have landed in the box and the faint ones have gone; then a
 // reload that waited goes ahead
 function pageListens(on: boolean){
-  pageListening = on;
-  if (on) return;
-  setTimeout(pageReloadNow, 0);
-  if (versionReload) setTimeout(versionReloadNow, 0);
+  restart.listens(on);
+  if (!on && versionReload) setTimeout(versionReloadNow, 0);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is
@@ -4437,8 +4342,8 @@ async function readBoard(){
       linkUp(asked);
       try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
       startupAnswered();   // a reading got through: the startup globe turns again
-      boardAnswered(data.epoch);
-      pageCodeSeen(data.page);
+      restart.answered(data.epoch);
+      restart.codeSeen(data.page);
       versionSeen(data.version);
       speechWatch(data);
       // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js)
@@ -6586,8 +6491,8 @@ if (macHost) {
     },
   };
   macHost.connect(window, adapter);
-  // a page reloading itself onto new code (pageReloadNow) says so, and the view stays up
-  addEventListener("pagehide", () => macHost.lost(window, pageReloading));
+  // a page reloading itself onto new code (restartCover) says so, and the view stays up
+  addEventListener("pagehide", () => macHost.lost(window, restart.reloading()));
 }
 
 // ---- the board's live line ------------------------------------------------------
@@ -6610,23 +6515,6 @@ if (macHost) {
   else if (typeof BoardLine === "object") pollRings = BoardLine.connect({ ...page, own: true });
 }
 
-// ---- the board restarting, and the page's own new code ----------------------------
-// (THE BOARD RESTARTING, with the reading.) the cover takes the touches that land
-// on it, so nothing under it is pressed, swiped or pulled, and it moves the focus
-// nowhere, so a box that has the caret keeps it. a reload waiting for the typing to
-// end tries again whenever a box lets the caret go or an input method is done. in
-// the Mac's narrow view it stands in the card, as it did there before it took the
-// whole page on the phone
-{
-  const cover = document.getElementById("restarting")!;
-  if (macHost) document.getElementById("pane")!.insertBefore(cover, document.getElementById("home"));
-  const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
-  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
-  cover.addEventListener("pointerdown", e => e.stopPropagation());
-  document.addEventListener("compositionstart", () => { pageComposing = true; }, true);
-  document.addEventListener("compositionend", () => { pageComposing = false; setTimeout(pageReloadNow, 0); }, true);
-  document.addEventListener("focusout", () => setTimeout(pageReloadNow, 0));
-}
 // a reading that brings no new revision draws no list (readBoard), and the ages
 // in the list move with the clock alone, so while the page is on screen the
 // list is drawn again from the reading held every LIST_TICK_MS, except while a

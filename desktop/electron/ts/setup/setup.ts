@@ -38,16 +38,131 @@
   // does not fit on what is left of the line begins the next one, the escape sequences that
   // colour it take no room, and a word longer than a line is left for xterm to break. the
   // last word of what has arrived waits a moment for its end, so a prompt that ends in a
-  // space (nothing after it until a key is pressed) is shown whole
+  // space (nothing after it until a key is pressed) is shown whole.
+  // a code block (the installer's raw line, on a background colour) that does not fit on
+  // its line stays one even block: each line it goes on to begins at the cell the block
+  // began on, uncoloured before it, then coloured with the same space the first line has,
+  // and every line of it is coloured to the box's right edge, keeping a space there too,
+  // so its colour is one clean rectangle. a word longer than a line of the block is broken
+  // where the block's line ends, and not by xterm at the box's left edge
   function wrapper(columns: () => number, out: (text: string) => void) {
     let col = 0;          // the cells used on the line so far
     let word = "";        // the word being read, with any escape sequences in it
     let width = 0;        // its cells
     let gap = "";         // the spaces before it
     let escape = "";      // "", or what an escape sequence in progress is: esc, csi, osc
+    let begun = 0;        // where in the word the escape sequence being read begins
+    // the code block being laid out: the cell it began on, the escape sequence that gave
+    // its colour, whether it has gone on to another line, and whether its line has words
+    let block: { left: number; tint: string; wrapped: boolean; words: boolean } | null = null;
     let timer = 0;
+    // what an escape sequence in progress is once c has been read; "" once it has ended
+    const escaping = (state: string, c: string) =>
+      state === "esc" ? (c === "[" ? "csi" : c === "]" ? "osc" : "")
+        : state === "csi" ? (c >= "@" && c <= "~" ? "" : "csi")
+          : (c === "\x07" || c === "\\" ? "" : "osc");
+    // the start of text that takes cells cells; its escape sequences take none
+    const cut = (text: string, cells: number) => {
+      let at = 0, taken = 0, state = "";
+      for (const c of text) {
+        if (!state && taken === cells) break;
+        at += c.length;
+        if (state) state = escaping(state, c);
+        else if (c === "\x1b") state = "esc";
+        else taken += 1;
+      }
+      return text.slice(0, at);
+    };
+    // what a colour sequence (its parameters) does to the background: true where it sets
+    // one, false where it takes it off, null where it leaves it as it was
+    const background = (params: string) => {
+      let set: boolean | null = null;
+      const codes = params.split(";").map(p => (p === "" ? 0 : Number(p)));
+      for (let i = 0; i < codes.length; i++) {
+        const n = codes[i];
+        const more = codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0;
+        if (n === 0 || n === 49) set = false;
+        else if ((n >= 40 && n <= 47) || (n >= 100 && n <= 107)) set = true;
+        else if (n === 48) { set = true; i += more; }
+        else if (n === 38 || n === 58) i += more;
+      }
+      return set;
+    };
+    // the block goes on at the next line: this one coloured to the box's edge, the next
+    // uncoloured up to the cell the block began on, then coloured, with the block's space
+    const breakLine = () => {
+      const b = block!;
+      out("\x1b[K\x1b[49m\r\n" + " ".repeat(b.left) + b.tint + " ");
+      col = b.left + 1;
+      gap = "";
+      b.wrapped = true;
+      b.words = false;
+    };
+    // a word in the block: on its line when it fits there with a cell to spare for the
+    // block's space at the right, else on the block's next line; a word that no line of the
+    // block holds, or that a line with no words yet cannot hold, goes in pieces
+    const releaseInBlock = () => {
+      const b = block!;
+      const last = columns() - 1;
+      if (!word) gap = gap.slice(0, Math.max(0, last - col));
+      else if (col + gap.length + width > last) {
+        if (b.words && width <= last - b.left - 1) breakLine();
+        else {
+          gap = gap.slice(0, Math.max(0, last - col));
+          out(gap);
+          col += gap.length;
+          gap = "";
+          while (col + width > last) {
+            const room = last - col;
+            if (room > 0) {
+              const head = cut(word, room);
+              out(head);
+              word = word.slice(head.length);
+              width -= room;
+              col += room;
+            }
+            breakLine();
+          }
+        }
+      }
+      out(gap + word);
+      col += gap.length + width;
+      if (width) b.words = true;
+      gap = "";
+      word = "";
+      width = 0;
+    };
+    // a colour sequence has been read, at the end of the word: where it sets a background
+    // a block begins at the cell it lands on, and where it takes it off the block ends, its
+    // last line coloured to the box's edge when the block went on to another line
+    const colour = (sequence: string) => {
+      const set = background(sequence.slice(2, -1));
+      if (set === null || (set && block)) {
+        if (set && block) block.tint = sequence;
+        return;
+      }
+      if (set) {
+        word = word.slice(0, begun);
+        release();
+        out(sequence);
+        // a block needs a cell for each space and one for its words
+        if (columns() - col >= 3) block = { left: col, tint: sequence, wrapped: false, words: false };
+        return;
+      }
+      if (!block) return;
+      word = word.slice(0, begun);
+      if (word) release();
+      gap = gap.slice(0, Math.max(0, columns() - col));
+      out(gap);
+      col += gap.length;
+      gap = "";
+      if (block.wrapped) out("\x1b[K");
+      block = null;
+      out(sequence);
+    };
     const release = () => {
       if (!word && !gap) return;
+      if (block) return releaseInBlock();
       // spaces at the end of a full line are left out: xterm would carry them to a line of their own
       if (!word) gap = gap.slice(0, Math.max(0, columns() - col));
       if (word && col > 0 && col + gap.length + width > columns() && width <= columns()) {
@@ -64,10 +179,11 @@
     function feed(c: string) {
       if (escape) {
         word += c;
-        if (escape === "esc") escape = c === "[" ? "csi" : c === "]" ? "osc" : "";
-        else if (escape === "csi") { if (c >= "@" && c <= "~") escape = ""; }
-        else if (c === "\x07" || c === "\\") escape = "";
+        const was = escape;
+        escape = escaping(escape, c);
+        if (was === "csi" && !escape && c === "m") colour(word.slice(begun));
       } else if (c === "\x1b") {
+        begun = word.length;
         word += c;
         escape = "esc";
       } else if (c === "\n" || c === "\r") {
@@ -98,7 +214,7 @@
       },
       reset() {
         clearTimeout(timer);
-        col = 0; word = ""; width = 0; gap = ""; escape = "";
+        col = 0; word = ""; width = 0; gap = ""; escape = ""; begun = 0; block = null;
       },
     };
   }
