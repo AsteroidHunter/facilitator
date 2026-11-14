@@ -5839,8 +5839,7 @@ function keyBytes(b64url: string){
 // bar do exactly what they did before. a hold switches the phone's sound to record as
 // well as play, and every end of it puts the sound back to playback, the setting the
 // box sounds play through in silent mode. a line it has for the person goes in the
-// page's one-line toast (toastNote). the words a paperclip hold hears also stand in a
-// strip over the typing row (heardStrip), since the thumb on the paperclip covers the row
+// page's one-line toast (toastNote)
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
   // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
@@ -5862,35 +5861,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   note: (to, text) => toastNote(text),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
-  clipWords: (to, heard) => heardStrip(to, heard),
 }) : null;
-// the words a paperclip hold hears, in a strip laid over the card just above the typing
-// row, where the thumb on the paperclip does not cover them: the phrases already put in
-// the box in this hold in the row's own ink, then the phrase still being heard as faint
-// as it stands at the caret, newest last. the strip is one or two lines of the row's
-// type, and a longer run loses its first lines. it stands from the moment the hold
-// listens until the listening ends, takes no touch and never the focus, and the words go
-// into the box exactly as before. a space hold has none: no thumb is on the screen
-let heardEl: HTMLElement | null = null;
-function heardStrip(to: DictationTarget, heard: DictationHeard | null){
-  if (!heard){
-    if (heardEl) heardEl.remove();
-    heardEl = null;
-    return;
-  }
-  const el = els[to.box];
-  if (!el || el.ta !== to.ta) return;
-  // the strip, the window its lines stand in at its foot, and the lines
-  if (!heardEl){
-    heardEl = h("div", "heardstrip");
-    heardEl.setAttribute("aria-hidden", "true");
-    heardEl.appendChild(h("div", "heardwords")).appendChild(h("div"));
-  }
-  if (heardEl.parentElement !== el.bottombar) el.bottombar.appendChild(heardEl);
-  const faint = h("span", "cf-faint", (heard.said && heard.words ? " " : "") + heard.words);
-  faint.style.opacity = String(ComposeFormat.FAINT);
-  heardEl.firstElementChild!.firstElementChild!.replaceChildren(document.createTextNode(heard.said), faint);
-}
 function speechWatch(data: PhoneState){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);
 }

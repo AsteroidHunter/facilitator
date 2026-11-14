@@ -2494,9 +2494,6 @@
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
     settled, available, outgoing, listening, insertWords, unType,
-    // how faint the words heard so far stand, for a page that shows them
-    // somewhere else too (the phone's strip over its typing row)
-    FAINT,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,

@@ -1077,25 +1077,6 @@
   /* while speech to text is armed a held paperclip listens (dictation.js), so the
      phone's own long press, its callout and a selection, is kept off it */
   body.speechon .clipbtn{-webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
-  /* the words a paperclip hold hears (heardStrip, in the script), in a strip laid
-     over the card on top of the typing row, the row's own width, where the thumb
-     on the paperclip does not cover them. the row is its anchor. it is the foot's
-     white, standing over the row's top edge and wearing that edge on its own top,
-     and the row's type and ink, so the faint words are as faint as at the caret.
-     the window inside holds one line at least and two at most, its lines stand
-     at its foot and it is clipped, not scrolled, so a longer run loses its first
-     lines. it covers what is under it only while the hold listens, and takes no
-     touch */
-  .bottombar{position:relative}
-  .heardstrip{
-    position:absolute; left:0; right:0; bottom:100%; z-index:2;
-    padding:var(--sp-s) 0; border-top:var(--edge) solid var(--line); background:var(--card);
-    font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
-    pointer-events:none; -webkit-user-select:none; user-select:none;
-  }
-  .heardwords{display:flex; flex-direction:column; justify-content:flex-end;
-    min-height:1.5em; max-height:3em; overflow:hidden; overflow:clip; overflow-wrap:anywhere}
-  .heardwords > div{flex:none}
   .clipfile{display:none}
   /* the field the new-card plus focuses on its own tap, to hold the keyboard up until the card's name exists (titleCatch, in the script). it is on the page and painted, as a field has to be for the phone to raise a keyboard for it, but nothing of it shows or takes a touch. 16px keeps the phone from zooming to it */
   #titlecatch{
@@ -8231,8 +8212,7 @@ function keyBytes(b64url){
 // bar do exactly what they did before. a hold switches the phone's sound to record as
 // well as play, and every end of it puts the sound back to playback, the setting the
 // box sounds play through in silent mode. a line it has for the person goes in the
-// page's one-line toast (toastNote). the words a paperclip hold hears also stand in a
-// strip over the typing row (heardStrip), since the thumb on the paperclip covers the row
+// page's one-line toast (toastNote)
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
   // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
@@ -8254,35 +8234,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   note: (to, text) => toastNote(text),
   beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
-  clipWords: (to, heard) => heardStrip(to, heard),
 }) : null;
-// the words a paperclip hold hears, in a strip laid over the card just above the typing
-// row, where the thumb on the paperclip does not cover them: the phrases already put in
-// the box in this hold in the row's own ink, then the phrase still being heard as faint
-// as it stands at the caret, newest last. the strip is one or two lines of the row's
-// type, and a longer run loses its first lines. it stands from the moment the hold
-// listens until the listening ends, takes no touch and never the focus, and the words go
-// into the box exactly as before. a space hold has none: no thumb is on the screen
-let heardEl = null;
-function heardStrip(to, heard){
-  if (!heard){
-    if (heardEl) heardEl.remove();
-    heardEl = null;
-    return;
-  }
-  const el = els[to.box];
-  if (!el || el.ta !== to.ta) return;
-  // the strip, the window its lines stand in at its foot, and the lines
-  if (!heardEl){
-    heardEl = h("div", "heardstrip");
-    heardEl.setAttribute("aria-hidden", "true");
-    heardEl.appendChild(h("div", "heardwords")).appendChild(h("div"));
-  }
-  if (heardEl.parentElement !== el.bottombar) el.bottombar.appendChild(heardEl);
-  const faint = h("span", "cf-faint", (heard.said && heard.words ? " " : "") + heard.words);
-  faint.style.opacity = String(ComposeFormat.FAINT);
-  heardEl.firstElementChild.firstElementChild.replaceChildren(document.createTextNode(heard.said), faint);
-}
 function speechWatch(data){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);
 }
