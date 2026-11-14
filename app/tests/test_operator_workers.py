@@ -17,6 +17,10 @@ folder.
   itself    a result the agent posted on the card itself is not posted again
   lost      a result posted again after the board's answer was lost shows once,
             and counts as posted
+  own       the operator's own posts on a card between a worker's end and its
+            result's post (another worker's result, lines for blocked steps)
+            never keep the result off the card; a reply anyone else posted
+            there still does
   words     a result is not posted when the person wrote on the card first; the
             card's next hand-over says the result was not posted, and the reply
             to the words is the only one
@@ -280,12 +284,60 @@ class Workers(unittest.TestCase):
         self.assertEqual(result.state, "posted")
         self.assertEqual(Lossy.lost, 1)
         self.assertEqual(self.rows(card), ["The worker's result."])
-        # the board stores nothing for an operation id it answered already, whatever else holds
+        # the board stores nothing for an operation id it answered already, whatever else holds, and answers
+        # it as it did the first time, naming the reply made and the one it followed
+        before = cards.last_reply(real, card)
         status, said = real.call("POST", "/reply", {"box": card, "op": "f" * 32}, body=b"Once.")
-        self.assertEqual((status, said), (200, {"ok": True}))
-        status, said = real.call("POST", "/reply", {"box": card, "op": "f" * 32}, body=b"Once.")
-        self.assertEqual((status, said), (200, {"ok": True, "replayed": True}))
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["ok"], said["after"]), (True, before))
+        self.assertEqual(said["replyId"], cards.last_reply(real, card))
+        status, again = real.call("POST", "/reply", {"box": card, "op": "f" * 32}, body=b"Once.")
+        self.assertEqual((status, again), (200, {**said, "replayed": True}))
         self.assertEqual(self.rows(card), ["The worker's result.", "Once."])
+
+    # -- own
+    def test_the_operators_own_posts_on_a_card_never_keep_a_result_off_it(self):
+        lane = self.board.call("POST", "/project?name=own", str(self.allowed), page=True)[1]["id"]
+        card = self.board.new_card(lane, "Own")
+        real = cards.Board(self.board.base, self.board.key_file)
+        ended = cards.last_reply(real, card)
+
+        class Lossy:
+            """The board, whose answer to the first result's post is lost on the way back."""
+            lost = 0
+
+            def call(self, method, route, query=None, body=None, timeout=30):
+                answer = real.call(method, route, query, body, timeout)
+                if route == "/reply" and (query or {}).get("idle") and not Lossy.lost:
+                    Lossy.lost += 1
+                    raise cards.BoardError("the board did not answer /reply")
+                return answer
+
+        owner = SimpleNamespace(base=self.board.base, key_file=self.board.key_file, seal_file=None, notes=[])
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, lane, "fake", None, "", str(self.allowed), "own")
+        mine.api = Lossy()
+        # two workers of the card ended before anything was posted for either, and a step of the card's was
+        # blocked meanwhile: the first result, the lines for the step and the second result each go on the card
+        first, second = lanes._Result(card), lanes._Result(card)
+        mine._results += [first, second]
+        with mock.patch.object(lanes, "BACKOFF", (0.1,)):
+            mine._post_result(card, "The first worker's result.", ended, mine._take_results([first]))
+        self.assertEqual(Lossy.lost, 1)
+        mine._post_steps(card, [{"id": "s1", "title": "rm -rf build", "reason": "it deletes files"}])
+        mine._post_result(card, "The second worker's result.", ended, mine._take_results([second]))
+        self.assertEqual((first.state, second.state), ("posted", "posted"), owner.notes)
+        rows = self.rows(card)
+        self.assertEqual(len(rows), 3, rows)
+        self.assertEqual((rows[0], rows[2]), ("The first worker's result.", "The second worker's result."))
+        # a reply anyone else posted there, the agent itself say, still keeps a result read before it off the card
+        third = lanes._Result(card)
+        mine._results.append(third)
+        read = cards.last_reply(real, card)
+        self.assertEqual(real.call("POST", "/reply", {"box": card}, body=b"Posted by the agent itself.")[0], 200)
+        mine._post_result(card, "The third worker's result.", read, mine._take_results([third]))
+        self.assertEqual(third.state, "answered")
+        self.assertEqual(self.rows(card)[3:], ["Posted by the agent itself."])
 
     # -- words
     def test_a_result_is_not_posted_when_the_person_wrote_on_the_card_first(self):

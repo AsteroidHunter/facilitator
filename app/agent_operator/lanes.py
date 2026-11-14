@@ -500,7 +500,10 @@ result is posted with no claim (cards.post_result) under one operation id for
 every try, so a post sent again after the board's answer to it was lost shows
 once; only while the card's last reply is the one read when the worker ended,
 once no hand-over of the card was being posted (_ref_of), so a reply the agent
-posted there itself, or any other since, means it is not posted; and only
+posted there itself, or any other since, means it is not posted, but for the
+operator's own posts there with no claim (another worker's result, a request
+for an OK, lines for blocked steps), each kept from the board's answer to it
+(_own_ref); and only
 while no words of the person's, widget message or reminder wait on the card
 and the lane does not hold it, since the result never saw them, as the turn's
 check for new words does for a reply. A result not posted for such words is
@@ -630,6 +633,7 @@ RESULT_WAIT = 10                # seconds a hand-over waits for a result post on
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
+OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
@@ -987,6 +991,10 @@ class Orchestrator:
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
         self._lost_workers = []         # cards whose workers a restart ended, to tell the agent of
         self._results_cv = threading.Condition(self._ask_lock)      # a result's state changed
+        self._own_lock = threading.Lock()
+        self._own_posts = {}            # (card, the reply it followed) -> a reply the operator posted there itself
+                                        # with no claim, as the board's answer named it (_mark_own, _own_ref)
+        self._post_locks = {}           # card -> the lock the operator's own posts there with no claim go under
         self._claiming = False          # a card was taken and is not handed over yet
         self._listening = False         # set up and listening for its lane's cards (_go)
         self._off_now = False           # the agent is going off: no card is taken from here
@@ -1979,20 +1987,23 @@ class Orchestrator:
         it down gets a shorter one; one that turns that down too leaves the agent
         answered with its first option that rejects once (or its turn stopped,
         when it offers none), since nobody can be asked: never with an option
-        that rejects or allows always."""
+        that rejects or allows always. Each text goes under an operation id of
+        its own, so the post is kept as the operator's own (_mark_own)."""
         label = self._label(self.table)
         texts = [cards.ask_text(label, request)]
         short = cards.ask_text(label, request, short=True)
         if short != texts[0]:
             texts.append(short)
-        fails = 0
+        fails, op = 0, secrets.token_hex(16)
         while not self.stopping.is_set() and not request.done.is_set():
             try:
-                cards.post_ask(self.api, card, texts[0])
+                with self._card_lock(card):
+                    self._mark_own(card, cards.post_ask(self.api, card, texts[0], op=op))
                 return True
             except cards.Refused as problem:
                 texts.pop(0)
                 if texts:
+                    op = secrets.token_hex(16)
                     continue
                 self.owner.note("the board turned down a request for an OK (%s), so it was answered No (lane %s)"
                                 % (problem, self.lane))
@@ -2301,9 +2312,12 @@ class Orchestrator:
     def _post_steps(self, card, steps):
         """Post the lines for blocked steps on the card on their own, or keep them
         for its next reply when the lane holds the card now or the board cannot
-        take them."""
+        take them. A post is kept as the operator's own (_mark_own)."""
         try:
-            if cards.post_lines(self.api, self.lane, card, cards.blocked_lines(steps)):
+            with self._card_lock(card):
+                posted = cards.post_lines(self.api, self.lane, card, cards.blocked_lines(steps), op=secrets.token_hex(16))
+                self._mark_own(card, posted)
+            if posted:
                 return
         except cards.BoardError as problem:
             self.owner.note("could not post the steps auto mode blocked on a card (%s); they go with its next reply"
@@ -2564,17 +2578,51 @@ class Orchestrator:
             self._results_cv.notify_all()
         return live
 
+    def _card_lock(self, card):
+        """The lock the operator's own posts on the card with no claim (a
+        worker's result, a request for an OK, lines for blocked steps) go
+        under, one at a time, so each is kept (_mark_own) before the next."""
+        with self._own_lock:
+            return self._post_locks.setdefault(card, threading.Lock())
+
+    def _mark_own(self, card, posted):
+        """Keep a post of the operator's own on the card with no claim, from
+        the board's answer to it (posted): the reply it made, and the one it
+        followed. An answer that names neither (an older board) keeps nothing."""
+        made = posted.get("replyId") if isinstance(posted, dict) else None
+        followed = posted.get("after") if isinstance(posted, dict) else None
+        if not (isinstance(made, str) and made and isinstance(followed, str)):
+            return
+        with self._own_lock:
+            self._own_posts[(card, followed)] = made
+            while len(self._own_posts) > OWN_POSTS_KEPT:
+                self._own_posts.pop(next(iter(self._own_posts)))
+
+    def _own_ref(self, card, ref):
+        """ref, the card's last reply as read for a result, moved past each
+        reply the operator itself posted there after it (_mark_own): another
+        worker's result, a request for an OK or lines for blocked steps are
+        no reply the result gives way to. A reply anyone else posted stops the
+        move, so the result is not posted after it."""
+        seen = set()
+        with self._own_lock:
+            while (card, ref) in self._own_posts and ref not in seen:
+                seen.add(ref)
+                ref = self._own_posts[(card, ref)]
+        return ref
+
     def _post_result(self, card, text, ref, results):
         """Post text, what the agent wrote about work for the card that ended
         after the card's turn, for results (taken for posting, _take_results;
         one a hand-over of the card settled meanwhile is not posted), with
         cards.post_result: under one operation id for every try, so a post sent
         again after its answer was lost shows once; only while the card's last
-        reply is still ref, so nothing goes after a reply posted there since
-        (the agent's own, say); and only while nothing waits on the card and
-        the lane does not hold it, as new words mean the text is not posted:
-        the card's next hand-over then says so (_take_held). Tries until the
-        board answers or the agent is stopped."""
+        reply is still ref, or a reply the operator itself posted there after
+        it (_own_ref), so nothing goes after a reply anyone else posted there
+        since (the agent's own, say); and only while nothing waits on the card
+        and the lane does not hold it, as new words mean the text is not
+        posted: the card's next hand-over then says so (_take_held). Tries
+        until the board answers or the agent is stopped."""
         with self._results_cv:
             live = [r for r in results if r.state == "posting"]
         if not live:
@@ -2583,17 +2631,21 @@ class Orchestrator:
             self._settle(live, "dropped")
             return
         op, fails, outcome = secrets.token_hex(16), 0, "dropped"
+        lock = self._card_lock(card)
         while not self.stopping.is_set():
-            try:
-                outcome = cards.post_result(self.api, card, text, op, ref)
-                break
-            except cards.Refused as problem:
-                self.owner.note("the board turned down what an agent wrote about work that ended after its turn "
-                                "(%s, lane %s)" % (problem, self.lane))
-                break
-            except cards.BoardError:
-                self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
-                fails += 1
+            with lock:
+                try:
+                    outcome, posted = cards.post_result(self.api, card, text, op, self._own_ref(card, ref))
+                    self._mark_own(card, posted)
+                    break
+                except cards.Refused as problem:
+                    self.owner.note("the board turned down what an agent wrote about work that ended after its turn "
+                                    "(%s, lane %s)" % (problem, self.lane))
+                    break
+                except cards.BoardError:
+                    pass
+            self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
+            fails += 1
         # held results and the card's mark change together, so a hand-over waiting on this post sees both
         moved = self._settle(live, "held" if outcome == "waiting" else outcome, card if outcome == "waiting" else None)
         if outcome == "posted":

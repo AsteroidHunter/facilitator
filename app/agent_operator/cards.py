@@ -58,10 +58,11 @@ and the words still waiting on it are read from the board (GET /state), with the
 reminders the claim handed over and the claim's receipt (GET /fresh with
 held=1), and given to the agent anew, with a line saying its earlier turn was
 lost. A card the lane
-no longer holds was answered by the agent itself, which is what an agent does
-before its turn is held open for a worker: its note is on the card, the worker
-died with the agent's program, and nothing would hand the card back. The agent
-is told so in a message with no card attached, and finishes the card itself.
+no longer holds was answered by the agent itself in that turn: its reply is on
+the card, work it started then died with the agent's program, and nothing would
+hand the card back. So is a card a worker running in the background was started
+for (lanes.py, the record's workers). The agent is told so in a message with no
+card attached, and finishes the card itself.
 When words wait on such a card the board hands it out on its own, and nothing is
 done.
 
@@ -89,7 +90,8 @@ own when a worker ends, is posted with post_result: on the card with no claim,
 under an operation id made once for it, so a post sent again after its answer
 was lost lands once; only while the card's last reply is still the one it was
 when the result began, so a reply the agent posted there itself meanwhile is
-never followed by the same words; and only while no words of the person's
+never followed by the same words (the operator's own posts there meanwhile,
+which the board's answers name, do not count: lanes.py); and only while no words of the person's
 wait on the card and the lane does not hold it, since the result never saw
 them. A result not posted for words that came is told with the card's next
 hand-over (result_held_text), and the agent answers them with it.
@@ -605,21 +607,23 @@ def steps_of(turns):
     return [step for turn in turns for step in getattr(turn, "blocked", None) or []]
 
 
-def post_lines(board, lane, card, text):
+def post_lines(board, lane, card, text, op=None):
     """Post text on the card on its own, when the lane holds no claim on it (a
-    post would let a claim go, and answer words it never saw). True when posted,
-    False when the lane holds the card. Raises Refused and BoardError."""
+    post would let a claim go, and answer words it never saw). The board's
+    answer when posted, False when the lane holds the card. Under the
+    operation id op, when given, the answer names the reply made and the one
+    it followed. Raises Refused and BoardError."""
     if holding(board, lane) == card:
         return False
-    _line(board, card, text)
-    return True
+    return _line(board, card, text, op)
 
 
-def post_ask(board, card, text):
-    """Post a request for the person's OK on the card, as a reply. Raises
-    Refused when the board turns it down and BoardError when it cannot be
-    reached."""
-    _line(board, card, text)
+def post_ask(board, card, text, op=None):
+    """Post a request for the person's OK on the card, as a reply: the board's
+    answer, which names the reply made and the one it followed under the
+    operation id op, when given. Raises Refused when the board turns it down
+    and BoardError when it cannot be reached."""
+    return _line(board, card, text, op)
 
 
 def free_omni(board, lane):
@@ -883,19 +887,20 @@ def post_result(board, card, text, op, last):
     the same post sent again after its answer was lost lands once (the board
     answers it as it did the first time); only while the card's last reply is
     still last (last_reply); and only while nothing of the person's waits on
-    the card and the lane does not hold it (idle). "posted" once it is on the
-    card (or was, by this op), "waiting" when words wait on the card or the
-    lane holds it, "answered" when the card got another reply since. Raises
-    Refused when the board turns the text down, and BoardError when it cannot
-    be reached."""
+    the card and the lane does not hold it (idle). (outcome, answer): outcome
+    "posted" once it is on the card (or was, by this op), with the board's
+    answer, which names the reply made and the one it followed; "waiting" when
+    words wait on the card or the lane holds it, and "answered" when the card
+    got another reply since, each with None. Raises Refused when the board
+    turns the text down, and BoardError when it cannot be reached."""
     query = {"box": card, "op": op, "last": last, "idle": "1"}
     status, posted = board.call("POST", "/reply", query, body=text.encode("utf-8"))
     if status == 409 and isinstance(posted, dict) and posted.get("waiting") is True:
-        return "waiting"
+        return "waiting", None
     if status == 409 and isinstance(posted, dict) and posted.get("answered") is True:
-        return "answered"
+        return "answered", None
     _refused_unless_ok(status, posted)
-    return "posted"
+    return "posted", posted
 
 
 def typing(board, card, claim, timeout=TYPING_TIMEOUT):
@@ -919,8 +924,10 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     return status == 200 and _ok(said)
 
 
-def _line(board, card, text):
-    _refused_unless_ok(*_post(board, card, text))
+def _line(board, card, text, op=None):
+    status, posted = _post(board, card, text, op=op)
+    _refused_unless_ok(status, posted)
+    return posted
 
 
 def _refused_unless_ok(status, posted):
@@ -1065,8 +1072,10 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
 REPORT_ERROR_MOST = 1500  # characters of a failure's raw error a reply's report carries
 
 
-def _post(board, card, reply, claim=None, report=None):
+def _post(board, card, reply, claim=None, report=None, op=None):
     query = {"box": card, "claim": claim} if claim else {"box": card}
+    if op is not None:
+        query["op"] = op
     if report is not None:
         query["report"], query["error"] = str(report[0]), _cut(report[1], REPORT_ERROR_MOST)
     return board.call("POST", "/reply", query, body=reply.encode("utf-8"))
