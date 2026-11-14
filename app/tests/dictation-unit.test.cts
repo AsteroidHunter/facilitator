@@ -1263,6 +1263,141 @@ test("in the editor the faint words stand at the caret, and a phrase lands as th
   field.detach();
 });
 
+// ---- which words came from speech to text ------------------------------------------
+// a message counts as dictated when any words speech to text put in the box are
+// still in it at the send (ComposeFormat.dictated): every change made to the
+// box since is carried through them, so words deleted or typed back by hand no
+// longer count, and words typed around or inside them are not theirs
+
+test("the plain field knows whether words speech to text put in it are still there, through every change", () => {
+  const saved = (globalThis as any).document;
+  (globalThis as any).document = { activeElement: null };
+  try {
+    const box = (value: string) => {
+      const el: any = { value, selectionStart: value.length, selectionEnd: value.length,
+        setRangeText(text: string, from: number, to: number) {
+          el.value = el.value.slice(0, from) + text + el.value.slice(to);
+          el.selectionStart = el.selectionEnd = from + text.length;
+        },
+        dispatchEvent() { return true; } };
+      // the reader's change: [from, to) replaced by text, the caret after it, read
+      // as the field's own input reads it (dictated looks at the row the same way)
+      const edit = (from: number, to: number, text: string) => { el.setRangeText(text, from, to); return CF.dictated(el); };
+      return { el, edit };
+    };
+    assert.equal(CF.dictated(box("Typed words").el), false, "typed words alone count as dictated");
+    // a phrase heard after typed words, then words typed after it and before it
+    const a = box("Look at");
+    CF.insertWords(a.el, "the board.");
+    assert.equal(CF.dictated(a.el), true);
+    assert.equal(a.edit(a.el.value.length, a.el.value.length, " Typed after."), true);
+    assert.equal(a.edit(0, 0, "Typed before. "), true);
+    // a word of it fixed by hand leaves the rest dictated
+    const word = a.el.value.indexOf("board");
+    assert.equal(a.edit(word, word + 5, "boat"), true);
+    // the whole phrase deleted, the space before it left: not dictated
+    const b = box("Look at");
+    CF.insertWords(b.el, "the board.");
+    assert.equal(b.edit(8, 18, ""), false, "the space put before the phrase counts as dictated");
+    assert.equal(b.el.value, "Look at ");
+    // deleted and typed back by hand: not dictated
+    const c = box("");
+    CF.insertWords(c.el, "hello there");
+    assert.equal(c.edit(0, 11, ""), false);
+    assert.equal(c.edit(0, 0, "hello there"), false, "words typed back by hand count as dictated");
+    // words typed inside the phrase are not its own: with the phrase's own gone, not dictated
+    const d = box("");
+    CF.insertWords(d.el, "ab");
+    assert.equal(d.edit(1, 1, "XYZ"), true);
+    assert.equal(d.edit(0, 1, ""), true);
+    assert.equal(d.edit(3, 4, ""), false, "words typed inside the phrase were taken for dictated ones");
+    assert.equal(d.el.value, "XYZ");
+    // a change among repeated characters is placed by the caret
+    const e = box("");
+    CF.insertWords(e.el, "aaa");
+    assert.equal(e.edit(0, 0, "a"), true);
+    assert.equal(e.edit(1, 4, ""), false, "the typed a was taken for one of the dictated ones");
+    // the page's own writes, which tell nobody: a send emptying the box, a draft put back
+    const f = box("");
+    CF.insertWords(f.el, "hello");
+    f.el.value = "";
+    assert.equal(CF.dictated(f.el), false);
+    f.el.value = "hello";
+    assert.equal(CF.dictated(f.el), false, "a draft put back counts as dictated");
+    // a second phrase after the first, each its own
+    const g = box("");
+    CF.insertWords(g.el, "one");
+    CF.insertWords(g.el, "two");
+    assert.equal(g.el.value, "one two");
+    assert.equal(g.edit(0, 3, ""), true);
+    assert.equal(g.edit(0, 4, ""), false);
+  } finally {
+    (globalThis as any).document = saved;
+  }
+});
+
+test("in the editor the words speech to text put in are carried through each change it makes, exactly", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const context = vm.createContext({ navigator: { platform: "MacIntel", vendor: "", userAgent: "Macintosh", maxTouchPoints: 0 },
+    console, localStorage: { getItem: () => "0", setItem() {} }, Event: class { type: string; constructor(type: string) { this.type = type; } } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "cm-markdown.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "compose-format.js"), "utf8"), context);
+  const C: any = vm.runInContext("CM6", context), api: ComposeFormatApi = vm.runInContext("ComposeFormat", context);
+  const ta: any = { spellcheck: false, getAttribute: () => null };
+  const field: any = api.attach(ta);
+  // a view that applies what it is handed and tells the editor's update listeners, as a real one does
+  let state = api.freshState(C, field, "Look at", 7);
+  const view: any = { dom: { dispatchEvent: () => true }, get state() { return state; },
+    dispatch(spec: any) {
+      const tr = state.update(spec), startState = state;
+      state = tr.state;
+      for (const fn of state.facet(C.EditorView.updateListener) as any[])
+        fn({ docChanged: tr.docChanged, startState, state, changes: tr.changes, transactions: [tr] });
+    } };
+  field.view = view;
+  assert.equal(api.dictated(ta), false);
+  assert.equal(api.insertWords(ta, "the board."), true);
+  assert.equal(api.dictated(ta), true);
+  // one change in two pieces: the first word typed over, and words typed at the end
+  view.dispatch({ changes: [{ from: 0, to: 4, insert: "Peek" }, { from: state.doc.length, insert: " Typed." }] });
+  assert.equal(state.doc.toString(), "Peek at the board. Typed.");
+  assert.equal(api.dictated(ta), true);
+  // the phrase typed back over itself in one change, the words the same: no longer dictated
+  const at = state.doc.toString().indexOf("the board.");
+  view.dispatch({ changes: { from: at, to: at + 10, insert: "the board." } });
+  assert.equal(state.doc.toString(), "Peek at the board. Typed.");
+  assert.equal(api.dictated(ta), false, "words typed over the phrase still count as dictated");
+  // undo of a phrase takes it back with its mark
+  assert.equal(api.insertWords(ta, "More."), true);
+  assert.equal(api.dictated(ta), true);
+  const undo = C.historyKeymap.find((binding: any) => binding.key === "Mod-z");
+  assert.equal(undo.run(view), true);
+  assert.equal(api.dictated(ta), false);
+  field.view = null;
+  field.detach();
+});
+
+test("both pages ask the box at the press and tell the board, the small card keeping its own mark", () => {
+  const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  // each asks before the words leave the row, and sends what it found
+  const before = (text: string, start: string, ask: string, empty: string, send: string) => {
+    const at = text.indexOf(start), asked = text.indexOf(ask, at), emptied = text.indexOf(empty, at), sent = text.indexOf(send, at);
+    assert.ok(at >= 0 && asked > at && emptied > asked && sent > asked, `${start} does not ask the box before its words leave it`);
+  };
+  // the large card
+  before(desk, "async function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated)');
+  // the small card, which keeps its own mark
+  before(desk, "const fire = async () => {", "const dictated = ComposeFormat.dictated(ta);", 'ta.value = "";',
+    '"&via=" + (dictated ? "mini-dictation" : "mini"), dictated)');
+  // the phone, on the operation every try sends
+  before(phone, "function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+    '...(dictated ? { via: "dictation" } : {})');
+  assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")'),
+    "a try of the phone's send does not tell the board it was dictated");
+});
+
 // ---- the lines -------------------------------------------------------------------
 
 test("each kind gives its drafted line, on each page", () => {
