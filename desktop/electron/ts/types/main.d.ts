@@ -24,20 +24,23 @@ interface AppLog extends Logger {
 
 // what prepareBoardFolder is given (board-folder.js): the folder, the bundle's Resources,
 // the place of the copy of the bundle's Python (pure/board-folder.js, pythonCopyOf), the
-// board's port and the log; the environment for the commands it runs and the probe of
-// the port are the tests' to replace
+// board's port, the log, and how the folder gets its program (a release's from the bundle,
+// the default; Facilitator Uno's already there); the environment for the commands it runs
+// and the probe of the port are the tests' to replace
 interface BoardFolderOptions {
   folder: string;
   resources: string;
   python: string;
   port: number;
   log: Logger;
+  program?: ProgramStep;
   env?: NodeJS.ProcessEnv;
   probe?: (port: number) => Promise<boolean>;
 }
 
 // what laying out a release build's board folder came to (board-folder.js): either
-// ready (what was done, and whether the first-open setup still has to run), or the step
+// ready (what was done, and whether the first-open setup still has to run; for a
+// Facilitator Uno board, whether it is not set up yet, in which case nothing was made), or the step
 // that failed with the sentence the status view shows, and the raw line it shows under it
 // in a code block when the step's command said nothing of its own
 type BoardFolderResult =

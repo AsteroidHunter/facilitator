@@ -252,9 +252,18 @@ export function signPython(app: string, asked: SigningAsked, timestamp: boolean,
     const signed = codesign(codesignArgs(file, asked, timestamp, file === program ? entitlements.python : entitlements.none));
     if (signed.status !== 0) throw new Error(`${path.relative(app, file)} could not be signed: ${signed.out.slice(-1000)}`);
   }
-  const list = pythonList(folder);
-  fs.writeFileSync(path.join(app, PYTHON_LIST_FILE), JSON.stringify(list, null, 2) + "\n");
+  const list = writePythonList(app);
   return { mach_o_files: machO.length, files: Object.keys(list.files).length, links: Object.keys(list.links).length };
+}
+
+// the bundled Python's fingerprint list written beside it (Resources/python.json), from the
+// Python's files as they are now: a release's after its inside-out signing (signPython),
+// the Uno build's before its one signature over the whole bundle, which seals the list and
+// leaves the Python's files as they are (build.mjs, buildUno)
+export function writePythonList(app: string): PythonList {
+  const list = pythonList(path.join(app, PYTHON_FOLDER));
+  fs.writeFileSync(path.join(app, PYTHON_LIST_FILE), JSON.stringify(list, null, 2) + "\n");
+  return list;
 }
 
 // whether Resources/python.json lists the bundled Python as it is now: every file with its

@@ -1,8 +1,8 @@
 // the Uno build (build.mjs uno, the kinds table's uno row in scripts/kinds.mjs): its
 // name, app ID and signing; what it bakes and what the check of a built copy accepts;
-// what it carries beside the archive (the board's Python, never a program); where an
-// install puts it; and the build script's refusals, which stop before anything is built
-// or written. nothing here builds, signs or opens an app
+// what it carries beside the archive (the board's Python with its fingerprint list, never
+// a program); where an install puts it; and the build script's refusals, which stop
+// before anything is built or written. nothing here builds, signs or opens an app
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const childProcess: typeof import("node:child_process") = require("node:child_process");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -15,6 +15,7 @@ const PROJECT = path.resolve(__dirname, "..", "..");
 const SCRIPTS = path.join(PROJECT, "scripts");
 const BUILD = path.join(SCRIPTS, "build.mjs");
 const KINDS_MODULE = pathToFileURL(path.join(SCRIPTS, "kinds.mjs")).href;
+const RELEASE_MODULE = pathToFileURL(path.join(SCRIPTS, "release.mjs")).href;
 const BUILT = { source: "a".repeat(64), packages: "b".repeat(64) };
 
 // a function's text as the generated script has it, from its line to the closing brace
@@ -71,6 +72,43 @@ test("Uno carries the board's Python and no program; the release both; test and 
   assert.match(check, /if \(staged\) Object\.assign\(results, checkPython\(app, kind, staged\)\);/);
   assert.match(check, /if \(staged && holdsBoard\(staged\)\) Object\.assign\(results, checkBoard\(app, staged\)\);/);
   assert.doesNotMatch(functionText(script, "checkPython"), /board/);
+});
+
+test("Uno carries the Python's list beside it, written before its one signature and checked after it, as the app copies the Python by it", async () => {
+  const script = fs.readFileSync(BUILD, "utf8");
+  const buildUno = functionText(script, "buildUno");
+  // the list after the Python is copied in, before the fuses are flipped and the bundle is
+  // signed, so the signature seals it; the Python's own files are left as they are
+  const copied = buildUno.indexOf("for (const name of carried(UNO))");
+  const listed = buildUno.indexOf("const listed = writePythonList(packaged);");
+  assert.ok(copied >= 0 && listed > copied, "the list is not written after the Python is copied in");
+  assert.ok(listed < buildUno.indexOf("await flipFuses(packaged"), "the list is written after the fuses");
+  assert.ok(listed < buildUno.indexOf("await sign(UNO_APP, UNO);"), "the list is written after the signature");
+  // the check holds a plainly signed build's list to its Python; a release's hardened checks already do
+  const checkPython = functionText(script, "checkPython");
+  assert.match(checkPython, /if \(kind\.signing !== "hardened"\) \{\n\s+results\.pythonList = pythonListMatches\(app\);/);
+  // the list itself: every file and link of the Python, beside it, read back by the check
+  const { writePythonList, pythonListMatches, PYTHON_LIST_FILE } = await import(RELEASE_MODULE);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uno python list "));
+  try {
+    const app = path.join(dir, "Facilitator Uno.app");
+    const python = path.join(app, "Contents", "Resources", "python");
+    fs.mkdirSync(path.join(python, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(python, "lib"), { recursive: true });
+    fs.writeFileSync(path.join(python, "bin", "python3.14"), "#!/bin/sh\n");
+    fs.writeFileSync(path.join(python, "lib", "os.py"), "# os\n");
+    fs.symlinkSync("python3.14", path.join(python, "bin", "python3"));
+    const list = writePythonList(app);
+    assert.deepEqual(Object.keys(list.files).sort(), ["bin/python3.14", "lib/os.py"]);
+    assert.deepEqual(list.links, { "bin/python3": "python3.14" });
+    assert.equal(fs.readFileSync(path.join(app, PYTHON_LIST_FILE), "utf8"), JSON.stringify(list, null, 2) + "\n");
+    assert.equal(fs.existsSync(path.join(python, "python.json")), false, "the list went into the Python");
+    assert.equal(pythonListMatches(app), true);
+    fs.appendFileSync(path.join(python, "lib", "os.py"), "# changed\n");
+    assert.equal(pythonListMatches(app), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an install puts each kind under its own name, and the standalone halves install the owner's unless told", async () => {
