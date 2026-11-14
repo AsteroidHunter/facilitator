@@ -687,6 +687,11 @@
       // on the Mac the board itself still answers, so the line is the
       // connection's, not the board's
       if (why === "offline") { close(r, o.platform === "mac" ? "dropped" : "offline"); return; }
+      // the page out of sight while a send waits for this listening's words
+      // (takeWords): that send is in the page's memory alone until it goes, and a
+      // phone may put a page in the background away for good, so it goes now, with
+      // the words as they stand, faint ones included, as at the end of the wait
+      if (why === "hidden" && r.claim) { close(r, r.over || ""); return; }
       // the hold let go of, or the window's focus lost, perhaps to the browser's
       // question about the microphone
       const asking = why === "release" || why === "blur";
@@ -732,8 +737,9 @@
     // now on none of its words go into the box. fn is called once, with every
     // word the listening has, joined, when its last words are in: when the
     // board has answered the end (the board waits up to 3 seconds for the last
-    // words), or END_MS has passed, with the words as they stand, faint ones
-    // included. False, and nothing taken, where nothing is pending
+    // words), or END_MS has passed or the page has gone out of sight, with the
+    // words as they stand, faint ones included. False, and nothing taken, where
+    // nothing is pending
     function takeWords(ta, fn) {
       const r = cur;
       if (!r || !pending(ta)) return false;
@@ -1130,9 +1136,12 @@
     // they are all in. A send pressed while an earlier send of the same card is
     // still waiting waits behind it, with no words of its own, so a card's
     // messages go in the order they were pressed. waits says whether a press must
-    // wait, and wait is called only after it said so
+    // wait, and wait is called only after it said so. held says whether a card has
+    // a send waiting: a message the board has not got yet, which the page counts
+    // before it takes a card it made away as empty
     const lines = new Map();
-    const behind = (to) => (lines.get(to.box) || []).length > 0;
+    const held = (box) => (lines.get(box) || []).length > 0;
+    const behind = (to) => held(to.box);
     function drain(box) {
       const line = lines.get(box);
       while (line && line.length && line[0].words !== null) {
@@ -1161,7 +1170,7 @@
       setOn, on: () => on, stop: why => stopAll(why),
       pending: to => talk.pending(to.ta),
       waits: to => talk.pending(to.ta) || behind(to),
-      wait,
+      wait, held,
     };
   }
 

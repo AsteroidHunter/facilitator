@@ -762,7 +762,8 @@ interface DictationEnv {
 // stop for whatever is listening, and the three calls a send makes: whether speech to
 // text has words for a reply box that are not in it yet (pending), whether a send
 // pressed now must wait, for those words or for an earlier send of the card (waits),
-// and the wait itself, which calls go once with the words when they are all in
+// and the wait itself, which calls go once with the words when they are all in; and
+// whether a card has a send waiting (held)
 interface DictationWiring {
   setOn(on: boolean): void;
   on(): boolean;
@@ -770,6 +771,7 @@ interface DictationWiring {
   pending(target: DictationTarget): boolean;
   waits(target: DictationTarget): boolean;
   wait(target: DictationTarget, go: (words: string) => void): boolean;
+  held(box: string): boolean;
 }
 // GET /speech's answer: the provider in use and each provider with whether a key is
 // kept for it and whether the provider has refused it since

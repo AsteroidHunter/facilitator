@@ -2965,8 +2965,10 @@ test("a send's words are every final in order and the newest faint words, and a 
     s.talk.end(why);
     await settle();
     assert.equal(s.talk.state(), "idle", why);
-    // a dropped connection ends it at once with the words as they stand; any other end waits for the board's last words
-    assert.deepEqual(got, [why === "offline" ? "second part" : "Second part done. and a tail"], why + ": handed over once, the finals and then the newest faint words");
+    // a dropped connection, or the page going out of sight, ends it at once with the words
+    // as they stand; any other end waits for the board's last words
+    const atOnce = why === "offline" || why === "hidden";
+    assert.deepEqual(got, [atOnce ? "second part" : "Second part done. and a tail"], why + ": handed over once, the finals and then the newest faint words");
     assert.deepEqual(s.compose.words(), [], why + ": none in the box");
   }
 });
@@ -3029,4 +3031,130 @@ test("compose-format puts words in a row's text as insertWords would, and says w
     CF.insertWords(box, "xyz");
     assert.equal(box.value, CF.withWords(was, 3, "xyz"));
   });
+});
+
+// ---- a waiting send is never lost ---------------------------------------------------
+
+test("a send waiting for the last words goes at once, with the words as they stand, when the page is put away", async () => {
+  // a phone may put a page in the background away for good, and the waiting send is in the
+  // page's memory alone until it goes: it goes when the page leaves sight, into the phone's
+  // kept store of sends, and the last words that come after are neither sent again nor put in the box
+  for (const leave of ["hidden", "pagehide"]) {
+    await plainBox(async box => {
+      box.type("the part in black ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey");
+      const phone = phoneSender(box, page, compose);
+      await letGo();
+      phone.doSend("b1", { advance: false });
+      assert.equal(phone.ops.length, 0, leave + ": the send waits");
+      if (leave === "hidden") { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }
+      else page.win.fire("pagehide", {});
+      assert.deepEqual(phone.ops.map(o => [o.box, o.text, o.via]), [["b1", "the part in black and the part still grey", "dictation"]],
+        leave + ": the message goes as the page leaves, faint words and all");
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+      await settle();
+      assert.equal(phone.ops.length, 1, leave + ": nothing is sent twice");
+      assert.equal(box.value, "", leave + ": and nothing lands in the box afterwards");
+      assert.deepEqual(compose.words(), []);
+    });
+  }
+  // a page put away with no send waiting is left to its listening's own end, as before
+  await plainBox(async box => {
+    box.type("kept ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "still to come");
+    await letGo();
+    page.doc.hidden = true;
+    page.doc.fire("visibilitychange", {});
+    assert.deepEqual(compose.words(), [], "the faint words wait for the board's answer");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Still to come.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(compose.words(), ["Still to come."]);
+  });
+});
+
+// the small card's send, cut out of the Mac's page, with the large card's own doSend
+// beside it, around stand-ins for both cards
+function miniSender(miniBox: any, page: any, compose: any) {
+  const sent: any[] = [], log: string[] = [];
+  const els: any = { b1: { ta: { value: "" }, send: { disabled: false }, trayItems: [], tick() {} } };
+  const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick") } };
+  const ctx: any = vm.createContext({
+    els, miniEls, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
+    traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
+    trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
+    boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
+    armSentMotion: () => ({ play: () => log.push("motion") }),
+    sentLaunch: (el: any, text: string, route: string, dictated: boolean) => {
+      const item: any = { card: el === els.b1 ? "large" : "small", text, route, dictated };
+      sent.push(item);
+      return item;
+    },
+    sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
+    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone() {}, poll() {},
+  });
+  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(MAC_PAGE, "function speechHeard(") +
+    wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+  const fire = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
+  const made = vm.runInContext("(function (b, ta, send) {\n" + fire + "\nreturn fire;\n})", ctx);
+  return { sent, log, miniEls, fire: made({ id: "b1" }, miniBox, { disabled: false }) as (late?: any) => Promise<boolean | null> };
+}
+
+test("a small card's waiting send still goes when the small card leaves its list before the last words come", async () => {
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and done", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    assert.equal(box.value, "", "the small card's row clears at once");
+    assert.equal(mini.sent.length, 0);
+    // the card leaves Doing (its done cross, its moon), and the small card goes with it
+    delete mini.miniEls.b1;
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
+    await settle();
+    await going;
+    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route, m.dictated]), [
+      ["large", "sent from the small card And done.", "/send?box=b1&via=dictation", true]],
+      "the message goes from the card's large card, whole and marked");
+  });
+  // with the small card still there, it goes from the small card with its own mark, as built
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and kept", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(await going, true, "it answers once the board has it");
+    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route]), [
+      ["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+  });
+});
+
+test("a card made by hand is not taken away as empty while its send waits for the last words", async () => {
+  // a new card is removed when it is left with nothing in it (handMadeLeave, card-logic.js);
+  // a send waiting for its last words is a message the board has not got yet, and each
+  // page's own test for what the record cannot see counts it, as the phone counts a send
+  // not yet confirmed
+  for (const [name, source] of [["phone", PHONE_PAGE], ["mac", MAC_PAGE]] as const) {
+    await plainBox(async box => {
+      box.type("the first message on a new card ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and its end", name === "mac" ? "mac" : "phone");
+      const ctx: any = vm.createContext({ localSends: () => [], shelf: {}, miniEls: {}, phoneDictation: page.wiring,
+        dictation: page.wiring, handMadeView: null });
+      vm.runInContext(between(source, "handMadeView = {", "\n};\n") + "\n};\n", ctx);
+      const more = (id: string) => ctx.handMadeView.more(id);
+      assert.equal(more("b1"), false, name + ": a card with nothing sent holds nothing the record cannot see");
+      await letGo();
+      page.wiring.wait({ box: "b1", ta: box }, () => {});
+      assert.equal(more("b1"), true, name + ": a card whose send waits for its last words is not empty");
+      assert.equal(more("b2"), false, name + ": another card is judged as ever");
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its end.", n: 2 }], done: true } });
+      await settle();
+      assert.equal(more("b1"), false, name + ": once it has gone it is the page's own sends that count it");
+      assert.ok(compose, name);
+    });
+  }
 });

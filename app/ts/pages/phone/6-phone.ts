@@ -6616,9 +6616,10 @@ setInterval(() => {
 // project is not on screen however it came to be selected: one that lands after the
 // reader has moved to another project (a request kept and sent again later) is gone as
 // it lands. the phone also counts what the others cannot see: a send not yet confirmed,
-// and the words a card taken down left on the shelf. the app put in the background (another
-// app, a locked screen) leaves nothing: the reader may be copying something and coming
-// back, so the card is judged when they next move off it
+// a send waiting for the last spoken words (Dictation.wire's held), which the Mac's page
+// counts too, and the words a card taken down left on the shelf. the app put in the
+// background (another app, a locked screen) leaves nothing: the reader may be copying
+// something and coming back, so the card is judged when they next move off it
 handMadeView = {
   shown: () => {
     const on: string[] = [];
@@ -6628,6 +6629,7 @@ handMadeView = {
     if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
     return on;
   },
-  more: id => localSends(id).length > 0 || !!(shelf[id] && shelf[id].value.trim()),
+  more: id => localSends(id).length > 0 || !!(phoneDictation && phoneDictation.held(id)) ||
+    !!(shelf[id] && shelf[id].value.trim()),
 };
 addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });

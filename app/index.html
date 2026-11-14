@@ -7983,7 +7983,8 @@ tikNew.addEventListener("click", newCardHere);
 // shows, the one just made and not yet drawn, none while the home page covers the board,
 // and the one the small card shows. a card of another project is not on screen however
 // it came to be selected: a card that lands after the reader has moved to another
-// project is gone as it lands
+// project is gone as it lands. a send waiting for the last spoken words (Dictation.wire's
+// held) is a message the board has not got yet, and holds the card too
 handMadeView = {
   shown: () => {
     const on = [];
@@ -7997,7 +7998,8 @@ handMadeView = {
   },
   more: id => {
     const el = miniEls[id];
-    return !!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()));
+    return (!!el && (!!el.ta.value.trim() || (el.title.isContentEditable && !!el.title.textContent.trim()))) ||
+      (!!dictation && dictation.held(id));
   },
 };
 addEventListener("pagehide", e => { if (!e.persisted) handMadeMoved(true); });
@@ -13045,7 +13047,13 @@ function renderMiniCards(state){
         const text = said ? said.text : text0;
         if (!text) return null;
         const own = miniEls[b.id];
-        if (!own) return null;
+        if (!own){
+          // the small card left its list while the send waited for the last words (the
+          // card left Doing): the message goes from the card's large card, which every
+          // card on the board has
+          if (late) doSend(b.id, { advance: false, late });
+          return null;
+        }
         const dictated = said ? said.dictated : ComposeFormat.dictated(ta);
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview
