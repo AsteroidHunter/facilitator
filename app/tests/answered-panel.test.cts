@@ -4422,7 +4422,10 @@ test("the sheet draws the microphone before a dictated message's first word, at 
   const box = (text: string) => text.replace(/background:[^;]*;/, "").replace(/\s+/g, " ").trim();
   assert.equal(box(body), box(robot), "the microphone does not stand where the robot does, at its size");
   assert.match(body, /viewBox='0 0 24 24'/);
-  assert.match(body, /stroke='%2375695A' stroke-width='1\.8' stroke-linecap='round' stroke-linejoin='round'/);
+  // drawn at the robot's own line weight, whatever it is
+  const weight = robot.match(/stroke-width='([\d.]+)'/)![1];
+  assert.ok(body.includes(`stroke='%2375695A' stroke-width='${weight}' stroke-linecap='round' stroke-linejoin='round'`),
+    "the microphone is not drawn at the robot's line weight");
   assert.match(body, /%3Crect x='8\.5' y='2\.8' width='7' height='11\.5' rx='3\.5'\/%3E/);
   assert.match(body, /%3Cpath d='M5\.2 11a6\.8 6\.8 0 0 0 13\.6 0'\/%3E%3Cpath d='M12 17\.8v3\.4'\/%3E/);
   // the mark is the message's alone, and a voice call's message has none
