@@ -9368,7 +9368,7 @@ async function poll(timed = false){
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { crashNotices(clock.crashes); } catch (e) {
+    try { if (!setupCover.isOpen()) crashNotices(clock.crashes); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
@@ -9398,8 +9398,9 @@ async function poll(timed = false){
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
-  // card-logic.js), on its own try for the same reason
-  try { crashNotices(state.crashes); } catch (e) {
+  // card-logic.js), on its own try for the same reason; while the downloads the
+  // agents wait on cover the board it waits for them, one screen at a time
+  try { if (!setupCover.isOpen()) crashNotices(state.crashes); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");

@@ -496,3 +496,15 @@ test("both pages hand the cover every reading, and keep it from the onboarding, 
     "the update's pop-up can stand over the cover");
   assert.ok(PHONE.includes("setupCover.see(data.live?.setup, false);"), "the phone does not read it from every reading");
 });
+
+test("an agent's crash notice waits for the cover, and the board restarting stands over it", () => {
+  for (const [name, page, calls] of [["index.html", BOARD, 2], ["m.html", PHONE, 1]] as const) {
+    const all = page.split("crashNotices(").length - 1;
+    const held = page.split("if (!setupCover.isOpen()) crashNotices(").length - 1;
+    assert.equal(all, calls, name + " hands crash notices on in another place");
+    assert.equal(held, calls, name + " opens a crash notice over the cover, where it cannot be pressed");
+  }
+  const layer = (page: string, id: string) => Number(new RegExp("#" + id + "\\{z-index:(\\d+)\\}").exec(page)![1]);
+  assert.ok(layer(BOARD, "setupcover") < layer(BOARD, "restarting"), "the cover stands over the board restarting on the Mac");
+  assert.ok(layer(PHONE, "setupcover") < layer(PHONE, "restarting"), "the cover stands over the board restarting on the phone");
+});

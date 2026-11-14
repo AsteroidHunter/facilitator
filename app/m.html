@@ -514,9 +514,10 @@
   body.oneproject :is(#projnew, #projnewsep){display:none}
 
   /* ---- the cover over the downloads the agents wait on (setupView in card-logic.js):
-     over everything the page draws, and one step under the startup curtain and
-     the white screen below, so a board that stopped answering says so over it */
-  #setupcover{z-index:39}
+     over everything the page draws, and one step under the board restarting
+     (#restarting), the startup curtain and the white screen below, so a board
+     that stopped answering says so over it, as on the Mac board */
+  #setupcover{z-index:38}
 
   /* ---- the app is being opened and the board does not answer: a white screen and one line */
   /* over everything, the startup curtain included, and measured the way the
@@ -6880,8 +6881,9 @@ async function readBoard(){
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       speechWatch(data);
-      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js)
-      try { crashNotices(data.live && data.live.crashes); } catch (e) {
+      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js),
+      // or once the downloads the agents wait on no longer cover the page, one screen at a time
+      try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){

@@ -4378,8 +4378,9 @@ async function readBoard(){
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       speechWatch(data);
-      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js)
-      try { crashNotices(data.live && data.live.crashes); } catch (e) {
+      // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js),
+      // or once the downloads the agents wait on no longer cover the page, one screen at a time
+      try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
