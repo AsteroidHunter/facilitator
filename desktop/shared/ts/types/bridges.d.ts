@@ -27,11 +27,25 @@ interface FacilitatorStatus {
 // the setup page's bridge (setup/setup-preload.js): the installer's window. start asks
 // the app to run the installer once the page has its size; write sends keys, resize
 // the new size; again runs the installer again after it stopped; on hears the
-// installer's output and how it ended, with the button's words when it stopped
+// installer's output and how it ended, with the button's words when it stopped. where the
+// installer ended with an agent left to sign in, the page's second box is the sign-in's: the
+// app says to open it (the words at its top and the button's) and the page slides it in and
+// asks to start the program once it is in place and sized (signInStart); the program's output
+// comes as signin-data, its end as signin-end (the done line, or the failure line with the
+// buttons that run it again and go on without that agent); signin-reset empties the box for
+// the next agent or for another run; signin-close slides it out, and the page says when it has
+// (signInClosed). keys, the new size, and the two buttons go back through signInWrite,
+// signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip
+type SignInBox = { title: string; lines: string[]; button: string };
 type SetupMessage =
   | { type: "data"; text: string }
   | { type: "clear" }
-  | { type: "stopped"; button: string; report?: boolean };
+  | { type: "stopped"; button: string; report?: boolean }
+  | ({ type: "signin-open" } & SignInBox)
+  | ({ type: "signin-reset" } & SignInBox)
+  | { type: "signin-data"; text: string }
+  | { type: "signin-end"; ok: boolean; line: string; button?: string; skip?: string }
+  | { type: "signin-close" };
 interface FacilitatorSetup {
   start: (size: { cols: number; rows: number }) => Promise<boolean>;
   write: (text: string) => void;
@@ -42,6 +56,12 @@ interface FacilitatorSetup {
   on: (listen: (message: SetupMessage) => void) => void;
   reportPreview: () => Promise<ReportPreview | null>;
   reportSend: () => Promise<ReportOutcome | null>;
+  signInStart: (size: { cols: number; rows: number }) => Promise<boolean>;
+  signInWrite: (text: string) => void;
+  signInResize: (cols: number, rows: number) => void;
+  signInAgain: (size: { cols: number; rows: number }) => void;
+  signInSkip: () => void;
+  signInClosed: () => void;
 }
 
 // a shell as the engine started it for the terminal page

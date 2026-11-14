@@ -21,21 +21,49 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #homeversion{position:absolute; top:calc(100% - 1px * var(--k)); left:calc(1px * var(--k));
   font:500 calc(10px * var(--k))/1.1 var(--inter); letter-spacing:.035em; color:var(--sub); opacity:.5; white-space:nowrap}
 
-#boxwrap{flex:0 1 auto; min-height:0; width:min(100%, var(--boxw)); margin:0 auto; display:flex; flex-direction:column}
-#term{flex:0 1 var(--boxh); height:var(--boxh); min-height:120px; overflow:hidden; background:var(--card);
-  border:1px solid var(--edge); border-radius:12px;
+/* the install box stands in #pair, in the middle of the window. where the installer leaves an agent to sign
+   in to, a second box of the same size (#signwrap) is placed beside it, and the page slides it in and
+   moves the install box left (setup.js), so the two stay centred together; --pairw is each box's width
+   then. --pair-gap, --slide-ms, --slide-ease and --fade-ms are set on <html> by the page, from the app's
+   SIGN_IN_LAYOUT. the boxes move on transform alone */
+#pair{flex:0 1 auto; min-height:0; width:var(--pairw, min(100%, var(--boxw))); margin:0 auto; position:relative;
+  display:flex; flex-direction:column}
+#boxwrap{flex:0 1 auto; min-height:0; width:100%; display:flex; flex-direction:column}
+.termbox{overflow:hidden; background:var(--card); border:1px solid var(--edge); border-radius:12px;
   box-shadow:0 1px 2px rgba(33,29,23,.05), 0 10px 28px rgba(33,29,23,.07)}
-#term .xterm{padding:16px 18px; height:100%}
-#term .xterm-viewport{background:transparent !important; scrollbar-width:none}
+#term{flex:0 1 var(--boxh); height:var(--boxh); min-height:120px}
+.termbox .xterm{padding:16px 18px; height:100%}
+.termbox .xterm-viewport{background:transparent !important; scrollbar-width:none}
 /* xterm draws its own scrollbar: none is shown, as on the mock; the wheel and trackpad still scroll */
-#term .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
+.termbox .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
+
+/* the sign-in box: beside the install box, its height set by the page to the install box's at every moment;
+   hidden until the page slides it in. in a window too narrow for two it takes the install box's place, which
+   is hidden once it is covered */
+#signwrap{position:absolute; top:0; left:calc(100% + var(--pair-gap)); width:100%; display:flex; flex-direction:column;
+  visibility:hidden}
+#signwrap.shown{visibility:visible}
+#signterm{flex:none; height:var(--boxh); min-height:120px}
+#pair.narrow #signwrap{left:0}
+#pair.covered #boxwrap{visibility:hidden}
+#pair.sliding #boxwrap, #pair.sliding #signwrap{transition:transform var(--slide-ms) var(--slide-ease)}
+#pair.fading #signwrap{transition:opacity var(--fade-ms) linear}
 
 #notstarted{flex:none; margin:12px 0 0; text-align:center}
 #action{flex:none; display:flex; justify-content:center; margin-top:12px}
 #action[hidden]{display:none}
-#again{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
-#again:active{opacity:.85}
-#again:disabled{opacity:.5}
+#again, #signbutton{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
+#again:active, #signbutton:active{opacity:.85}
+#again:disabled, #signbutton:disabled{opacity:.5}
+
+/* under the sign-in box, as under the install box: the button that runs the sign-in again, and, where the
+   app offers it, the one that goes on without that agent */
+#signaction{flex:none; display:flex; justify-content:center; margin-top:12px}
+#signaction[hidden]{display:none}
+#signskip{margin-left:8px; font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+  border-radius:9px; padding:8px 16px; cursor:pointer}
+#signskip[hidden]{display:none}
+#signskip:disabled{opacity:.5}
 
 /* "Report to developer", beside the button where the installer stopped with Try again; the
    report as the app will send it is laid over the box, with its seconds to cancel, and the

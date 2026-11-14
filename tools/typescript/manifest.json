@@ -317,6 +317,10 @@
       "output": "desktop/electron/src/share.js"
     },
     {
+      "source": "desktop/electron/ts/setup-sign-in.ts",
+      "output": "desktop/electron/src/setup-sign-in.js"
+    },
+    {
       "source": "desktop/electron/ts/setup-view.ts",
       "output": "desktop/electron/src/setup-view.js"
     },

@@ -10,14 +10,82 @@ const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
 const { test }: typeof import("node:test") = require("node:test");
-const { setupOutcome, BUTTONS, LINKS, movesToApplications }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
+const { setupOutcome, setupReport, BUTTONS, LINKS, movesToApplications, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_HOSTS, isSignInAddress,
+        signInLine, installLine }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
 
-test("exit 0 starts the board, exit 3 is Check again, every other end is Try again", () => {
+test("exit 0 starts the board, exit 3 is Check again, exit 4 is the sign-in, every other end is Try again", () => {
   assert.equal(setupOutcome(0), "done");
   assert.equal(setupOutcome(3), "check-again");
-  for (const code of [1, 2, 130, 127, 255, null, undefined]) assert.equal(setupOutcome(code), "try-again", String(code));
+  assert.equal(setupOutcome(4), "sign-in");
+  for (const code of [1, 2, 5, 130, 127, 255, null, undefined]) assert.equal(setupOutcome(code), "try-again", String(code));
   assert.deepEqual(BUTTONS, { "check-again": "Check again", "try-again": "Try again" });
+  // the sign-in has no button of the installer's and nothing to report
+  assert.equal(setupReport("4. Signing in\n─────────────\nSign in so Facilitator can start your agents.\n", 4), null);
+});
+
+test("the sign-in box's constants are in one object and its words in one table", () => {
+  assert.deepEqual(SIGN_IN_LAYOUT, { PAIR_GAP_PX: 24, SLIDE_MS: 300, SLIDE_EASE: "cubic-bezier(0.25, 1, 0.5, 1)", ENTER_FROM: "right-edge",
+                                     FADE_MS: 160, PAIR_MIN_BOX_PX: 420, DONE_HOLD_MS: 1200 });
+  // the drafts, every one the app writes (the installer's own two are in install.sh)
+  assert.equal(SIGN_IN_WORDS.signedIn("Claude Code"), "✓ Signed in to Claude Code.");
+  assert.equal(SIGN_IN_WORDS.signedIn("Codex"), "✓ Signed in to Codex.");
+  assert.equal(SIGN_IN_WORDS.wentOn("Claude Code"), "⊘ Going on without Claude Code.");
+  assert.equal(SIGN_IN_WORDS.ready, "✦ Facilitator is ready!");
+  assert.equal(SIGN_IN_WORDS.starting, "Starting the board.");
+  assert.equal(SIGN_IN_WORDS.couldNotStart, "⚠ Facilitator could not start the sign-in.");
+  assert.equal(SIGN_IN_WORDS.title("Codex"), "Sign in to Codex");
+  assert.equal(SIGN_IN_WORDS.waiting.claude, "Your browser opens a sign-in page. Sign in with your Claude account, then come back here.");
+  assert.equal(SIGN_IN_WORDS.waiting.codex, "Your browser opens a sign-in page. Sign in with your ChatGPT account, then come back here.");
+  assert.equal(SIGN_IN_WORDS.freePlan, "Claude Code needs a paid Claude plan, Pro or higher.");
+  assert.equal(SIGN_IN_WORDS.failure.notYet("Codex"), "Codex is not signed in yet.");
+  assert.equal(SIGN_IN_WORDS.failure.stopped, "Sign-in stopped.");
+  assert.equal(SIGN_IN_WORDS.failure.codexApiKey, "Codex is signed in with an API key. Facilitator needs your ChatGPT account.");
+  assert.equal(SIGN_IN_WORDS.failure.claudeOtherWay, "Claude Code is signed in without a Claude plan. Facilitator needs your Claude account with a paid plan.");
+  assert.equal(SIGN_IN_WORDS.failure.codexOtherWay, "Codex is signed in another way. Facilitator needs your ChatGPT account.");
+  assert.equal(SIGN_IN_WORDS.failure.unread, "Facilitator could not check the sign-in.");
+  assert.equal(SIGN_IN_WORDS.failure.notStarted, "The sign-in could not start.");
+  assert.equal(SIGN_IN_WORDS.openAgain, "Open the page again");
+  assert.equal(SIGN_IN_WORDS.tryAgain, BUTTONS["try-again"]);
+  assert.equal(SIGN_IN_WORDS.goOn("Claude Code"), "Go on without Claude Code");
+});
+
+test("which failure line the box shows follows the operator's read, and the exit only says the person stopped it", () => {
+  const line = (state: string, name = "claude", code: number | null = 1, signal = 0) => signInLine(state, name, name === "claude" ? "Claude Code" : "Codex", code, signal);
+  assert.equal(line("signed-out"), "Claude Code is not signed in yet.");
+  assert.equal(line("signed-out", "codex"), "Codex is not signed in yet.");
+  assert.equal(line("signed-out", "claude", 130), "Sign-in stopped.");
+  assert.equal(line("signed-out", "claude", 1, 2), "Sign-in stopped.");
+  assert.equal(line("signed-out", "claude", null, 2), "Sign-in stopped.");
+  assert.equal(line("api-key", "codex", 0), SIGN_IN_WORDS.failure.codexApiKey);
+  assert.equal(line("other-way", "claude", 0), SIGN_IN_WORDS.failure.claudeOtherWay);
+  assert.equal(line("other-way", "codex", 0), SIGN_IN_WORDS.failure.codexOtherWay);
+  assert.equal(line("unread", "claude", 0), SIGN_IN_WORDS.failure.unread);
+  // a stopped program whose sign-in is read some other way is told by the read
+  assert.equal(line("other-way", "claude", 130), SIGN_IN_WORDS.failure.claudeOtherWay);
+  assert.equal(line("unread", "codex", 130), SIGN_IN_WORDS.failure.unread);
+});
+
+test("only https addresses on the four sign-in hosts, with no user name or port, are opened for a sign-in", () => {
+  assert.deepEqual(SIGN_IN_HOSTS, ["claude.com", "claude.ai", "platform.claude.com", "auth.openai.com"]);
+  for (const host of SIGN_IN_HOSTS) {
+    assert.equal(isSignInAddress(`https://${host}/oauth/authorize?code=true&state=abc`), true, host);
+    assert.equal(isSignInAddress(`https://${host}`), true, host);
+  }
+  for (const url of ["http://claude.com/x", "https://claude.com.example.org/x", "https://evilclaude.com/x", "https://example.com/claude.com",
+                     "https://claude.com@example.org/x", "https://user@claude.com/x", "https://user:pw@claude.com/x", "https://claude.com:8443/x",
+                     "https://claude.com:443@evil.example/x", "https://sub.claude.com/x", "https://auth.openai.com.evil.test/x", "https://claude.com./x",
+                     "file:///etc/passwd", "javascript:alert(1)", "claude.com", "", "https://", "ftp://claude.com/x",
+                     "https://code.claude.com/docs/en/setup", LINKS[0]]) assert.equal(isSignInAddress(url), false, url);
+  for (const value of [undefined, null, 42, {}, ["https://claude.com/"]]) assert.equal(isSignInAddress(value), false, String(value));
+});
+
+test("the app's lines in the install box carry the installer's colour on their mark and end with a line end", () => {
+  assert.equal(installLine("✓ Signed in to Codex."), "\x1b[32m✓\x1b[0m Signed in to Codex.\r\n");
+  assert.equal(installLine("✦ Facilitator is ready!"), "\x1b[32m✦\x1b[0m Facilitator is ready!\r\n");
+  assert.equal(installLine("⊘ Going on without Codex."), "\x1b[2m⊘\x1b[0m Going on without Codex.\r\n");
+  assert.equal(installLine("Starting the board."), "Starting the board.\r\n");
+  assert.equal(installLine("⚠ Facilitator could not start the sign-in."), "⚠ Facilitator could not start the sign-in.\r\n");
 });
 
 test("only a release build, outside a test run and outside Applications, moves itself", () => {
@@ -28,10 +96,13 @@ test("only a release build, outside a test run and outside Applications, moves i
   for (const layout of ["checkout", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
 });
 
-test("the test channel's setup verb takes state, type, lines and again", () => {
+test("the test channel's setup verb takes state, type, lines and again, and for the sign-in box type, lines, press, skip and places", () => {
   assert.deepEqual(parseCommand('{"do":"setup"}'), { verb: "setup", op: "state" });
   assert.deepEqual(parseCommand('{"do":"setup","op":"type","text":"y"}'), { verb: "setup", op: "type", text: "y" });
   assert.deepEqual(parseCommand('{"do":"setup","op":"lines"}'), { verb: "setup", op: "lines" });
+  assert.deepEqual(parseCommand('{"do":"setup","op":"signin-type","text":"\\r"}'), { verb: "setup", op: "signin-type", text: "\r" });
+  for (const op of ["signin-lines", "signin-press", "signin-skip", "places", "again"]) assert.deepEqual(parseCommand(`{"do":"setup","op":"${op}"}`), { verb: "setup", op }, op);
+  assert.ok(parseCommand('{"do":"setup","op":"signin-type"}').error);
   assert.ok(parseCommand('{"do":"setup","op":"type"}').error);
   assert.ok(parseCommand('{"do":"setup","op":"boom"}').error);
   assert.deepEqual(parseCommand('{"do":"capture","path":"/tmp/a.png","view":"setup"}'), { verb: "capture", path: "/tmp/a.png", view: "setup" });
@@ -128,19 +199,35 @@ test("a setup page that could not start shows its line with the window's Try aga
   assert.match(css, /#notstarted\{[^}]*text-align:center/);
 });
 
-// setup-view.js with stand-ins for electron and the shells: the handlers it gives the page
-function setupView(reports: AppReportsApi | null = null) {
+// setup-view.js with stand-ins for electron and the shells: the handlers it gives the page. the
+// shells' programs started for a sign-in are written down (commands), as are what was written to
+// them and which were ended; the page's messages are kept in sent
+function setupView(reports: AppReportsApi | null = null, extra: Partial<SetupViewOptions> = {}) {
   const handlers = new Map<string, Function>();
   const reloads: string[] = [];
   const opened: string[] = [];
+  const sent: SetupMessage[] = [];
+  const commands: { argv: string[]; cwd: string; env: Record<string, string>; cols?: number; rows?: number; lane?: string }[] = [];
+  const written: { id: number; text: string }[] = [];
+  const ended: number[] = [];
+  const done: string[] = [];
   // what the installer was started with
   const started: { folder: string; appPython?: string }[] = [];
   const page: any = { reload: () => reloads.push("reload"), setWindowOpenHandler() {}, on() {}, loadFile: async () => {},
-                      isDestroyed: () => false, send() {} };
-  class FakeShells { startSetup(options: { folder: string; appPython?: string }) { started.push(options); return { id: 7 }; } }
+                      isDestroyed: () => false, send: (channel: string, message: SetupMessage) => sent.push(message) };
+  class FakeShells {
+    startSetup(options: { folder: string; appPython?: string }) { started.push(options); return { id: 7 }; }
+    startCommand(options: (typeof commands)[number]) { commands.push(options); return { id: 7 + commands.length }; }
+    write(id: number, text: string) { written.push({ id, text }); return true; }
+    resize() { return true; }
+    end(id: number) { ended.push(id); return Promise.resolve(); }
+    endAll() { return Promise.resolve({ ended: 0, left: 0 }); }
+    endAllNow() {}
+  }
   const modules: Record<string, unknown> = {
     "node:path": path, "./pure/window-options": { PAPER: "#F5F4F1" }, "./shells": { Shells: FakeShells },
     "./pure/setup": require("../../src/pure/setup"), "./pure/board-folder": require("../../src/pure/board-folder"),
+    "./setup-sign-in": require("../../src/setup-sign-in"),
     electron: {
       WebContentsView: class { webContents = page; setBackgroundColor() {} setBounds() {} },
       app: { isPackaged: false, getSystemLocale: () => "en-US" },
@@ -150,13 +237,13 @@ function setupView(reports: AppReportsApi | null = null) {
   const module: any = { exports: {} };
   vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8"), {
     require: (name: string) => modules[name], module, exports: module.exports, __dirname: "/app/src",
-    process: { env: {}, resourcesPath: "/app/Resources" }, setTimeout, Error, String, Number,
+    process: { env: {}, resourcesPath: "/app/Resources" }, setTimeout, Error, String, Number, JSON,
   });
   const win = { on() {}, isDestroyed: () => false, getContentSize: () => [900, 700], contentView: { addChildView() {}, removeChildView() {} } };
-  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone() {}, reports,
-                                                   openOutside: (url: string, why: string) => opened.push(`${url} ${why}`) });
+  const view = new module.exports.SetupView(win, { folder: "/board", version: "0.0.0", log() {}, onDone: () => done.push("done"), reports,
+                                                   openOutside: (url: string, why: string) => opened.push(`${url} ${why}`), ...extra });
   view.show();
-  return { view, handlers, page, reloads, opened, started };
+  return { view, handlers, page, reloads, opened, started, sent, commands, written, ended, done };
 }
 
 test("the installer is handed the copy of the app's Python beside the board folder, never the bundle's", () => {
@@ -201,6 +288,174 @@ test("the box opens the two official install pages outside the app and nothing e
   assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => bridge\.open\(uri\) \}/);
   // it shows each address without its https://, so each fits one line of the box
   assert.ok(install.includes(`printf '\\033]8;;%s\\007%s\\033]8;;\\007' "$1" "\${1#https://}"`), "the shown address");
+});
+
+// the operator's sign-in command's answer for the view tests: Claude Code signed out, Codex signed in
+const HELPER_ENV = { HOME: "/home/p", PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" };
+const agentLine = (name: string, state: string) => ({ name, label: name === "claude" ? "Claude Code" : "Codex",
+  argv: [`/pin/${name}`, ...(name === "claude" ? ["auth", "login"] : ["login"])], state });
+const tick = (ms = 10) => new Promise(done => setTimeout(done, ms));
+
+// a view whose installer is running (id 7) and whose operator command is a stand-in that answers
+// from states, and records how it was asked and with what environment
+function signingView(states: Record<string, string>) {
+  const asked: { words: string[]; env: unknown }[] = [];
+  const guardEnv = { HOME: "/home/p", PATH: "/usr/bin:/bin", FACILITATOR_FROM: "guard" };
+  const runHelper = async (words: string[], env: unknown) => {
+    asked.push({ words, env });
+    return JSON.stringify({ env: HELPER_ENV, agents: Object.keys(states).map(name => agentLine(name, states[name])) });
+  };
+  const made = setupView(null, { agentEnv: () => guardEnv, runHelper: runHelper as RunHelper });
+  made.handlers.get("facilitator-setup-start")!({ sender: made.page }, { cols: 40, rows: 20 });
+  made.sent.length = 0;     // the installer's own clear
+  return { ...made, asked, guardEnv, states };
+}
+
+test("an installer that ends with status 4 hands over to the sign-in, which asks the operator in the guard's environment, opens the box for the first agent that needs it and starts its program once the page says the box is in", async () => {
+  const { view, handlers, page, asked, guardEnv, commands, sent } = signingView({ claude: "signed-out", codex: "ok" });
+  view.exited(7, 4, 0);
+  await tick();
+  // no button and no report: the installer did not stop, it went on to the sign-in
+  assert.equal(sent.some(m => m.type === "stopped"), false);
+  assert.deepEqual({ ...view.facts(), signIn: null }, { shown: true, running: false, button: null, report: false, signIn: null });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].words, []);
+  assert.strictEqual(asked[0].env, guardEnv, "the sign-in command is started with the guard's environment");
+  assert.deepEqual(sent.map(m => m.type), ["signin-open"]);
+  assert.deepEqual({ ...sent[0] }, { type: "signin-open", title: "Sign in to Claude Code",
+    lines: [SIGN_IN_WORDS.waiting.claude, SIGN_IN_WORDS.freePlan], button: "Open the page again" });
+  assert.equal(commands.length, 0, "no program starts before the box is in place");
+  await handlers.get("facilitator-setup-signin-start")!({ sender: page }, { cols: 41, rows: 19 });
+  assert.equal(commands.length, 1);
+  const [c] = commands;
+  // Facilitator's own copy and the words that sign in; the environment is the command's, plus the box's two
+  assert.deepEqual(c.argv, ["/pin/claude", "auth", "login"]);
+  assert.deepEqual(c.env, { ...HELPER_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" });
+  assert.equal(c.cwd, HELPER_ENV.HOME);
+  assert.deepEqual([c.cols, c.rows, c.lane], [41, 19, "sign-in"]);
+  assert.equal(view.facts().signIn!.phase, "running");
+  assert.equal(view.facts().signIn!.agent, "claude");
+});
+
+test("with nothing left to sign in to, the ready lines are written and the board starts without a box", async () => {
+  const { view, asked, sent, done } = signingView({ claude: "ok" });
+  view.exited(7, 4, 0);
+  await tick(30);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(sent.map(m => m.type), ["data"]);
+  assert.equal((sent[0] as { text: string }).text, "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board.\r\n");
+  await tick(30);
+  assert.deepEqual(done, ["done"]);
+});
+
+test("when the last sign-in is done and the page says its box has slid out, the ready lines are written and the board starts", async () => {
+  const { view, handlers, page, sent, done, states, commands } = signingView({ claude: "signed-out" });
+  view.exited(7, 4, 0);
+  await tick();
+  await handlers.get("facilitator-setup-signin-start")!({ sender: page }, { cols: 41, rows: 19 });
+  states.claude = "ok";
+  view.exited(8, 0, 0);          // the program ends and the operator is asked again
+  await tick();
+  assert.deepEqual(sent.slice(1).map(m => m.type), ["signin-end", "data"], "the done line goes in the sign-in box and the install box");
+  const tail = (sent.slice(1) as any[]);
+  assert.deepEqual({ ...tail[0] }, { type: "signin-end", ok: true, line: "✓ Signed in to Claude Code." });
+  assert.equal(tail[1].text, "\r\n\x1b[32m✓\x1b[0m Signed in to Claude Code.\r\n");
+  await tick(SIGN_IN_LAYOUT.DONE_HOLD_MS + 100);
+  assert.equal(sent.at(-1)!.type, "signin-close", "the box is told to slide out once the done line has been shown");
+  assert.deepEqual(done, [], "the board does not start before the box is out");
+  handlers.get("facilitator-setup-signin-closed")!({ sender: {} });
+  await tick(30);
+  assert.deepEqual(done, []);
+  handlers.get("facilitator-setup-signin-closed")!({ sender: page });
+  await tick(30);
+  const lines = sent.filter(m => m.type === "data").map(m => (m as { text: string }).text);
+  assert.equal(lines.at(-1), "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board.\r\n");
+  assert.deepEqual(done, ["done"]);
+  assert.equal(commands.length, 1);
+});
+
+test("a sign-in command that cannot run is shown in the install box with Try again and a report, which runs the whole installer again", async () => {
+  const reports: AppReportsApi = { preview: fields => ({ step: String(fields.step), reason: String(fields.reason), error: String(fields.error) }) as unknown as ReportProperties,
+                                   send: async () => ({ ok: true, report: {} as ReportProperties }) };
+  const runHelper = async () => { throw new Error("Facilitator's copy of Claude Code is not downloaded."); };
+  const { view, handlers, page, sent, started } = setupView(reports, { agentEnv: () => HELPER_ENV, runHelper: runHelper as RunHelper });
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  sent.length = 0;
+  view.exited(7, 4, 0);
+  await tick();
+  assert.equal((sent[0] as { text: string }).text, "\r\n⚠ Facilitator could not start the sign-in.\r\n");
+  assert.deepEqual({ ...sent[1] }, { type: "stopped", button: "Try again", report: true });
+  const preview: any = await handlers.get("facilitator-setup-report-preview")!({ sender: page });
+  assert.deepEqual(preview, { step: "setup: 4. Signing in", reason: "Facilitator could not start the sign-in.",
+                              error: "Facilitator's copy of Claude Code is not downloaded." });
+  // its Try again is the installer's own: the whole installer runs again
+  handlers.get("facilitator-setup-again")!({ sender: page }, { cols: 40, rows: 20 });
+  assert.equal(started.length, 2);
+});
+
+test("the sign-in answers its own page alone, and a link opens only while a sign-in program runs", async () => {
+  const { view, handlers, page, opened, commands, written, ended, sent } = signingView({ claude: "signed-out", codex: "signed-out" });
+  const other = { sender: {} };
+  view.exited(7, 4, 0);
+  await tick();
+  // another page cannot start the program, type to it, resize it, run it again, skip, or say the box is out
+  await assert.rejects(async () => handlers.get("facilitator-setup-signin-start")!(other, { cols: 40, rows: 20 }));
+  assert.equal(commands.length, 0);
+  await handlers.get("facilitator-setup-signin-start")!({ sender: page }, { cols: 40, rows: 20 });
+  assert.equal(commands.length, 1);
+  const link = "https://claude.com/cai/oauth/authorize?code=true&state=x";
+  const open = handlers.get("facilitator-setup-open")!;
+  open(other, link);
+  assert.deepEqual(opened, [], "another page asked");
+  open({ sender: page }, link);
+  assert.deepEqual(opened, [`${link} setup-sign-in`]);
+  for (const url of ["http://claude.com/x", "https://example.com/", "https://claude.com.example.org/", "https://claude.com:8080/", "https://u@claude.com/", 42]) open({ sender: page }, url);
+  assert.equal(opened.length, 1, "only the sign-in pages open");
+  handlers.get("facilitator-setup-signin-write")!(other, { text: "x\r" });
+  handlers.get("facilitator-setup-signin-write")!({ sender: page }, { text: "pasted-code\r" });
+  assert.deepEqual(written, [{ id: 8, text: "pasted-code\r" }]);
+  handlers.get("facilitator-setup-signin-again")!(other, { cols: 40, rows: 20 });
+  assert.deepEqual(ended, []);
+  handlers.get("facilitator-setup-signin-again")!({ sender: page }, { cols: 40, rows: 20 });
+  assert.deepEqual(ended, [8], "Open the page again ends the program");
+  handlers.get("facilitator-setup-signin-skip")!(other);
+  handlers.get("facilitator-setup-signin-closed")!(other);
+  assert.equal(sent.some(m => m.type === "signin-close"), false);
+  // the program ended because it was asked to: no failure, and the same command runs again (a fresh page)
+  view.exited(8, 143, 15);
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1].argv, commands[0].argv);
+  assert.equal(sent.some(m => m.type === "signin-end"), false);
+  // it ends by itself and the sign-in is read: a link no longer opens
+  view.exited(9, 0, 0);
+  open({ sender: page }, link);
+  assert.equal(opened.length, 1, "no program runs now, so no sign-in link opens");
+  // and the install pages still open as before
+  open({ sender: page }, LINKS[0]);
+  assert.equal(opened.at(-1), `${LINKS[0]} setup-link`);
+});
+
+test("the installer is not started again, nor the page loaded again, while a sign-in is under way", async () => {
+  const { view, handlers, page, started, reloads } = signingView({ claude: "signed-out" });
+  view.exited(7, 4, 0);
+  await tick();
+  assert.equal(started.length, 1);
+  handlers.get("facilitator-setup-start")!({ sender: page }, { cols: 40, rows: 20 });
+  handlers.get("facilitator-setup-again")!({ sender: page }, { cols: 40, rows: 20 });
+  handlers.get("facilitator-setup-reload")!({ sender: page });
+  assert.equal(started.length, 1, "the installer ran again under a sign-in");
+  assert.deepEqual(reloads, []);
+  assert.equal(view.signing(), true);
+});
+
+test("the sign-in's programs are ended with the installer's when the app quits, and nothing reads the sign-in after that", async () => {
+  const { view, asked } = signingView({ claude: "signed-out" });
+  view.exited(7, 4, 0);
+  await tick();
+  view.endAllNow();
+  view.exited(8, 130, 2);
+  await tick();
+  assert.equal(asked.length, 1, "the operator was not asked again once the app was quitting");
 });
 
 test("a run that stopped with Try again offers its report, built from its own output, to its own page alone", async () => {
@@ -393,4 +648,385 @@ test("the status view hands the raw line to its page, and main hands it a step's
     { state: "starting", text: "Starting the board", button: "Try again", code: "" },
   ]);
   assert.match(between("async function prepareThenStart() {", "// the old folder to the Trash"), /status!?\.show\("error", got\.text, begin, undefined, got\.code, \{/);
+});
+
+// ---- the sign-in box on the page ----
+// setup.js on stand-ins with enough of a DOM to keep what it does to both boxes: the classes and
+// styles it sets, with a model of where setup.css puts the boxes (the pair centred in the window
+// and as wide as --pairw, or the install box's width; the install box at the pair's left; the
+// sign-in box beside it or, in the narrow layout, over it; each moved by its own translateX), so
+// the numbers can be measured. the motion's time is made short; a transition's end is the page's
+// own timer, since nothing here runs a transition
+type Fake = any;
+async function signPage({ width = 1200, height = 800, reduce = false, layoutOverride = {} }: { width?: number; height?: number; reduce?: boolean; layoutOverride?: object } = {}) {
+  const layout = { ...SIGN_IN_LAYOUT, SLIDE_MS: 10, FADE_MS: 10, ...layoutOverride };
+  const win: Fake = { innerWidth: width, innerHeight: height, facilitatorSetup: null, setTimeout, clearTimeout };
+  const resizes: Function[] = [];
+  const observers: { callback: Function; element: Fake }[] = [];
+  const root: Fake = { vars: {} as Record<string, string>, style: { setProperty(name: string, value: string) { root.vars[name] = value; } } };
+  const terms: Fake[] = [];
+  const calls: { name: string; args: unknown[] }[] = [];
+  let listen: (message: unknown) => void = () => {};
+  const transforms: Record<string, string[]> = {};
+  const num = (text: string | undefined) => (text ? parseFloat(text) : 0);
+  const shiftOf = (transform: string | undefined) => (transform && /translateX\(([-\d.]+)px\)/.exec(transform)) ? parseFloat(/translateX\(([-\d.]+)px\)/.exec(transform)![1]) : 0;
+  const els: Record<string, Fake> = {};
+  function element(id: string): Fake {
+    const listeners: Record<string, Function[]> = {};
+    const classes = new Set<string>();
+    const vars: Record<string, string> = {};
+    const style: Fake = {
+      setProperty(name: string, value: string) { vars[name] = value; },
+      removeProperty(name: string) { delete vars[name]; },
+      get transform() { return this._transform || ""; },
+      set transform(value: string) { this._transform = value; (transforms[id] ||= []).push(value); },
+    };
+    const e: Fake = {
+      id, textContent: "", hidden: false, disabled: false, href: "", src: "", style, vars, classes, focused: 0,
+      classList: {
+        add: (...names: string[]) => names.forEach(n => classes.add(n)),
+        remove: (...names: string[]) => names.forEach(n => classes.delete(n)),
+        toggle: (name: string, on?: boolean) => { if (on === undefined ? !classes.has(name) : on) classes.add(name); else classes.delete(name); },
+        contains: (name: string) => classes.has(name),
+      },
+      addEventListener(type: string, f: Function) { (listeners[type] ||= []).push(f); },
+      removeEventListener(type: string, f: Function) { listeners[type] = (listeners[type] || []).filter(g => g !== f); },
+      fire(type: string, event: object = {}) { for (const f of [...(listeners[type] || [])]) f({ target: e, ...event }); },
+      click() { e.fire("click"); },
+      focus() { e.focused += 1; },
+      before() {},
+      get offsetWidth() { return e.rect().width; },
+      get offsetHeight() { return e.rect().height; },
+      get clientWidth() { return e.rect().width - 2; },
+      get clientHeight() { return e.rect().height - 2; },
+      firstElementChild: { style: {} },
+      rect() { return { left: 0, top: 0, width: 0, height: 0 }; },
+      getBoundingClientRect() { const r = e.rect(); return { ...r, right: r.left + r.width, bottom: r.top + r.height }; },
+    };
+    els[id] = e;
+    return e;
+  }
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "pair", "boxwrap", "signwrap", "signterm", "signaction", "signbutton", "signskip"]) element(id);
+  // where setup.css puts things
+  const boxMax = 520;
+  const pairWidth = () => (els.pair.vars["--pairw"] ? parseFloat(els.pair.vars["--pairw"]) : Math.min(win.innerWidth - 28, boxMax));
+  const pairLeft = () => (win.innerWidth - pairWidth()) / 2;
+  const gap = layout.PAIR_GAP_PX;
+  els.pair.rect = () => ({ left: pairLeft(), top: 120, width: pairWidth(), height: 560 });
+  els.term.rect = () => ({ left: pairLeft() + shiftOf(els.boxwrap.style.transform), top: 120, width: pairWidth(), height: 530 });
+  els.signterm.rect = () => {
+    const natural = pairLeft() + (els.pair.classes.has("narrow") ? 0 : pairWidth() + gap);
+    return { left: natural + shiftOf(els.signwrap.style.transform), top: 120, width: pairWidth(), height: num(els.signterm.style.height) || 530 };
+  };
+  els.signwrap.rect = () => ({ ...els.signterm.rect(), height: 560 });
+  els.boxwrap.rect = () => els.pair.rect();
+  class Terminal {
+    cols = 80; rows = 24; writes: string[] = []; resets = 0; focused = 0; typed: (text: string) => void = () => {}; providers: Fake[] = []; opened: Fake = null;
+    rowsOfText: { text: string; isWrapped: boolean }[] = [];
+    _core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
+    open(box: Fake) { this.opened = box; }
+    resize(c: number, r: number) { this.cols = c; this.rows = r; }
+    write(text: string) { this.writes.push(text); }
+    onData(f: (text: string) => void) { this.typed = f; }
+    focus() { this.focused += 1; }
+    reset() { this.resets += 1; this.writes.push("<reset>"); }
+    registerLinkProvider(p: Fake) { this.providers.push(p); }
+    get buffer() {
+      const rows = this.rowsOfText;
+      return { active: { length: rows.length, getLine: (n: number) => (rows[n] ? { isWrapped: rows[n].isWrapped, translateToString: () => rows[n].text } : undefined) } };
+    }
+    options: Fake;
+    constructor(options: Fake) { this.options = options; terms.push(this); }
+  }
+  const bridge: Fake = { on: (f: (message: unknown) => void) => { listen = f; } };
+  for (const name of ["start", "write", "resize", "again", "reload", "open", "signInStart", "signInWrite", "signInResize", "signInAgain", "signInSkip", "signInClosed"]) {
+    bridge[name] = (...args: unknown[]) => { calls.push({ name, args }); return Promise.resolve(true); };
+  }
+  win.facilitatorSetup = bridge;
+  win.matchMedia = () => ({ matches: reduce });
+  win.getComputedStyle = () => ({ getPropertyValue: (name: string) => (name === "--boxw" ? "520px" : "") });
+  win.addEventListener = (type: string, f: Function) => { if (type === "resize") resizes.push(f); };
+  const document = {
+    documentElement: root, getElementById: (id: string) => els[id], createElement: (tag: string) => element(tag),
+    head: { appendChild: (script: Fake) => setTimeout(() => script.onload()) },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+    document, location: { search: "?vendor=/vendor&version=v0.0.0&layout=" + encodeURIComponent(JSON.stringify(layout)) }, URLSearchParams, JSON, Math, Number,
+    parseFloat, setTimeout, clearTimeout, window: win, Promise, Error, Terminal, ResizeObserver: class { callback: Function; constructor(callback: Function) { this.callback = callback; } observe(element: Fake) { observers.push({ callback: this.callback, element }); } },
+  });
+  await tick(30);
+  const send = (message: object) => listen(message);
+  // the text a terminal was given, its colour sequences taken out
+  const shown = (t: Fake) => t.writes.join("").replace(/<reset>/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+  return { els, terms, calls, send, root, resizes, observers, transforms, win, layout, shown, install: terms[0], sign: () => terms[1], tick,
+           named: (name: string) => calls.filter(c => c.name === name) };
+}
+const OPEN_CLAUDE = { type: "signin-open", title: "Sign in to Claude Code", lines: [SIGN_IN_WORDS.waiting.claude, SIGN_IN_WORDS.freePlan], button: SIGN_IN_WORDS.openAgain };
+
+test("the layout constants the app hands over become CSS variables before anything is drawn, and setup.css holds no copy of them", async () => {
+  const p = await signPage();
+  assert.deepEqual(p.root.vars, { "--pair-gap": "24px", "--slide-ms": "10ms", "--slide-ease": "cubic-bezier(0.25, 1, 0.5, 1)", "--fade-ms": "10ms" });
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  for (const name of ["--pair-gap", "--slide-ms", "--slide-ease", "--fade-ms"]) assert.match(css, new RegExp(`var\\(${name}\\)`), name);
+  assert.doesNotMatch(css, /300ms|160ms|cubic-bezier|420px|\b24px/, "no copy of a constant");
+  // the page asks for no second terminal until the app opens the box
+  assert.equal(p.terms.length, 1);
+  assert.equal(p.sign(), undefined);
+  // and the app hands the page the same object, as a query
+  const view = fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8");
+  assert.match(view, /layout: JSON\.stringify\(SIGN_IN_LAYOUT\)/);
+});
+
+test("the app's second box is made at its first signin-open, takes the focus, and the program is started only once the slide has ended", async () => {
+  const p = await signPage();
+  const installFocus = p.install.focused;
+  p.send(OPEN_CLAUDE);
+  const sign = p.sign();
+  assert.ok(sign, "the second terminal was made");
+  assert.strictEqual(sign.opened, p.els.signterm);
+  assert.equal(p.terms.length, 2);
+  // the install box's cursor goes; the box's title, its rule and its lines are drawn
+  assert.ok(p.install.writes.includes("\x1b[?25l"));
+  // its size is known before its words are written: they are put on rows by word at the box's width (48 cells here)
+  assert.equal(sign.cols, 48);
+  assert.equal(p.shown(sign), "Sign in to Claude Code\r\n──────────────────────\r\n\r\nYour browser opens a sign-in page. Sign in with\r\nyour Claude account, then come back here.\r\n\r\nClaude Code needs a paid Claude plan, Pro or\r\nhigher.\r\n\r\n");
+  assert.ok(sign.writes.join("").includes("\x1b[1mSign in to Claude Code\x1b[0m"), "the title is bold");
+  assert.equal(p.els.signbutton.textContent, "Open the page again");
+  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.els.signskip.hidden, true);
+  assert.equal(p.els.signwrap.classes.has("shown"), true);
+  assert.equal(p.named("signInStart").length, 0, "nothing starts while the box is still moving");
+  await tick(120);
+  assert.equal(p.named("signInStart").length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.named("signInStart")[0].args)), [{ cols: sign.cols, rows: sign.rows }]);
+  assert.ok(sign.focused > 0, "the box takes the focus");
+  assert.equal(p.install.focused, installFocus, "and the install box does not");
+  // a second open (the next agent) is a reset in the same terminal, not a new one
+  p.send({ ...OPEN_CLAUDE, type: "signin-reset", title: "Sign in to Codex", lines: [SIGN_IN_WORDS.waiting.codex] });
+  assert.equal(p.terms.length, 2);
+  assert.equal(p.shown(sign).endsWith("Sign in to Codex\r\n────────────────\r\n\r\nYour browser opens a sign-in page. Sign in with\r\nyour ChatGPT account, then come back here.\r\n\r\n"), true);
+  assert.equal(p.named("signInStart").length, 1, "the app starts the next program itself");
+});
+
+test("the boxes move left and in together on transform alone, to the places that keep the pair centred: 520 each at 1200, 474 at the smallest window", async () => {
+  for (const [width, box] of [[1200, 520], [1092, 520], [1000, 474], [892, 420]] as [number, number][]) {
+    const p = await signPage({ width });
+    const gap = SIGN_IN_LAYOUT.PAIR_GAP_PX;
+    p.send(OPEN_CLAUDE);
+    // while it moves: the install box leaves for its place, the sign-in box starts at the window's right edge
+    const shift = (box + gap) / 2;
+    assert.equal(p.els.pair.vars["--pairw"], box + "px", String(width));
+    assert.equal(p.els.pair.classes.has("sliding"), true);
+    assert.equal(p.transforms.boxwrap.at(-1), `translateX(${-shift}px)`);
+    assert.deepEqual(p.transforms.signwrap.map(t => t), [`translate(${width - (width - box) / 2 - box - gap}px, 0)`, `translateX(${-shift}px)`]);
+    await tick(120);
+    assert.equal(p.els.pair.classes.has("sliding"), false);
+    // measured: the same size, the gap between them is the constant, and both stand equally far from the window's edges
+    const at = (p.win as Fake).setupPlaces ? (p.win as Fake).setupPlaces() : null;
+    assert.ok(at, "the page answers where the boxes stand");
+    assert.equal(at.mode, "two");
+    assert.equal(at.install.width, at.sign.width);
+    assert.equal(at.install.height, at.sign.height);
+    assert.equal(at.sign.left - at.install.right, gap, String(width));
+    assert.equal(at.install.left, width - at.sign.right, `both boxes stand equally far from the window's edges at ${width}`);
+    assert.equal(at.install.width, box);
+    // it came in from the window's right edge: its left edge was there before the move
+    const natural = (width - box) / 2 + box + gap;
+    assert.equal(natural + parseFloat(/translate\(([-\d.]+)px/.exec(p.transforms.signwrap[0])![1]), width);
+    assert.equal(p.els.pair.classes.has("covered"), false);
+  }
+});
+
+test("before the slide the install box is centred on the window, and the sign-in box starts with its left edge at the window's right edge", async () => {
+  const p = await signPage({ width: 1200 });
+  const before = (p.win as Fake).setupPlaces();
+  assert.equal(before.mode, "single");
+  assert.equal(before.sign, null);
+  assert.equal(before.install.left + before.install.width / 2, 600);
+  p.send(OPEN_CLAUDE);
+  // the first position the sign-in box is given is the one at the window's right edge
+  const natural = (1200 - 520) / 2 + 520 + 24;
+  assert.equal(natural + parseFloat(/translate\(([-\d.]+)px/.exec(p.transforms.signwrap[0])![1]), 1200);
+});
+
+test("a window narrower than two boxes and the gap shows one box at a time: the sign-in box comes over the install box, which is hidden once covered", async () => {
+  const min = 2 * SIGN_IN_LAYOUT.PAIR_MIN_BOX_PX + SIGN_IN_LAYOUT.PAIR_GAP_PX;      // 864 of stage, 892 of window
+  for (const [width, mode] of [[891, "narrow"], [892, "two"], [880, "narrow"], [700, "narrow"], [1500, "two"]] as [number, string][]) {
+    const p = await signPage({ width });
+    p.send(OPEN_CLAUDE);
+    await tick(120);
+    const at = (p.win as Fake).setupPlaces();
+    assert.equal(at.mode, mode, String(width));
+    if (mode === "narrow") {
+      assert.equal(p.els.pair.classes.has("narrow"), true);
+      assert.equal(p.els.pair.classes.has("covered"), true, "the install box is hidden once it is covered");
+      assert.equal(p.els.pair.vars["--pairw"], undefined);
+      assert.equal(at.sign.left, at.install.left, "over the install box");
+      assert.deepEqual((p.transforms.boxwrap || []).filter(t => t !== ""), [], "the install box does not move");
+      p.send({ type: "signin-close" });
+      await tick(120);
+      assert.equal(p.els.pair.classes.has("covered"), false, "and shown again when it closes");
+    } else {
+      assert.equal(p.els.pair.classes.has("narrow"), false);
+    }
+  }
+  assert.equal(min, 864);
+});
+
+test("a click on the install box puts the focus back in the sign-in box while it is open, and the close gives it back to the install box", async () => {
+  const p = await signPage();
+  p.send(OPEN_CLAUDE);
+  await tick(120);
+  const signFocus = p.sign().focused, installFocus = p.install.focused;
+  p.els.term.click();
+  assert.equal(p.sign().focused, signFocus + 1);
+  assert.equal(p.install.focused, installFocus);
+  p.els.signterm.click();
+  assert.equal(p.sign().focused, signFocus + 2);
+  p.send({ type: "signin-close" });
+  await tick(120);
+  assert.equal(p.install.focused, installFocus + 1, "the install box takes the focus back when the other has slid out");
+  p.els.term.click();
+  assert.equal(p.install.focused, installFocus + 2, "and a click on it is its own again");
+  assert.equal(p.named("signInClosed").length, 1);
+});
+
+test("closing is the reverse: the box leaves the way it came, the install box returns to the centre, and the page says when it is done", async () => {
+  const p = await signPage();
+  p.send(OPEN_CLAUDE);
+  await tick(120);
+  p.send({ type: "signin-close" });
+  assert.equal(p.els.pair.classes.has("sliding"), true);
+  assert.equal(p.transforms.boxwrap.at(-1), "", "the install box goes back to where it was");
+  assert.equal(p.transforms.signwrap.at(-1), `translate(${1200 - ((1200 - 520) / 2 + 520 + 24)}px, 0)`, "out past the window's right edge");
+  assert.equal(p.named("signInClosed").length, 0);
+  await tick(120);
+  assert.equal(p.named("signInClosed").length, 1);
+  assert.equal(p.els.pair.vars["--pairw"], undefined);
+  assert.equal(p.els.signwrap.classes.has("shown"), false);
+  const at = (p.win as Fake).setupPlaces();
+  assert.equal(at.mode, "single");
+  assert.equal(at.install.left + at.install.width / 2, 600, "the install box is centred again");
+});
+
+test("a window that is resized while the box is open is laid out again with no motion, and the sign-in box stays as tall as the install box", async () => {
+  const p = await signPage({ width: 1200 });
+  p.send(OPEN_CLAUDE);
+  await tick(120);
+  p.win.innerWidth = 1000;
+  for (const f of p.resizes) f();
+  assert.equal(p.els.pair.vars["--pairw"], "474px");
+  assert.equal(p.els.pair.classes.has("sliding"), false);
+  assert.equal(p.els.boxwrap.style.transform, "translateX(-249px)");
+  p.win.innerWidth = 880;
+  for (const f of p.resizes) f();
+  assert.equal((p.win as Fake).setupPlaces().mode, "narrow");
+  assert.equal(p.els.pair.vars["--pairw"], undefined);
+  // the install box's height is the sign-in box's, at every moment
+  const watchers = p.observers.filter(o => o.element === p.els.term);
+  assert.equal(watchers.length, 2, "the install box is watched to refit it and to size the other box");
+  p.els.term.rect = () => ({ left: 0, top: 0, width: 400, height: 300 });
+  for (const watch of watchers) watch.callback();
+  assert.equal(p.els.signterm.style.height, "300px");
+});
+
+test("with Reduce motion nothing travels: the install box is at its place at once and the sign-in box fades in where it stands, and out again", async () => {
+  const p = await signPage({ reduce: true });
+  p.send(OPEN_CLAUDE);
+  assert.equal(p.els.pair.classes.has("fading"), true);
+  assert.equal(p.els.pair.classes.has("sliding"), false);
+  assert.equal(p.transforms.boxwrap.at(-1), `translateX(-272px)`);
+  assert.deepEqual([...new Set(p.transforms.signwrap)], ["translateX(-272px)"], "it was never put at the window's edge");
+  assert.equal(p.els.signwrap.style.opacity, "1");
+  await tick(120);
+  assert.equal(p.named("signInStart").length, 1);
+  p.send({ type: "signin-close" });
+  assert.equal(p.els.signwrap.style.opacity, "0");
+  assert.equal(p.transforms.boxwrap.at(-1), "", "the install box returns at once");
+  assert.ok(p.transforms.signwrap.every(t => t === "translateX(-272px)"), "and the sign-in box never travelled out");
+  await tick(120);
+  assert.equal(p.named("signInClosed").length, 1);
+});
+
+test("the direction the box comes from is the layout's one constant: from below it rises into its place", async () => {
+  const p = await signPage({ layoutOverride: { ENTER_FROM: "below" } });
+  p.send(OPEN_CLAUDE);
+  assert.equal(p.transforms.signwrap[0], `translate(-272px, ${800 - 120}px)`);
+  assert.equal(p.transforms.signwrap[1], "translateX(-272px)");
+});
+
+test("the program's output goes to the box; the done line has its tick in green and no button, a failure has the button, focused, and where offered the one that goes on without", async () => {
+  const p = await signPage();
+  p.send(OPEN_CLAUDE);
+  await tick(120);
+  const sign = p.sign();
+  p.send({ type: "signin-data", text: "Opening browser to sign in…\r\n" });
+  await tick(60);
+  assert.ok(p.shown(sign).includes("Opening browser to sign in…"));
+  // the sign-in box's keys go to the app
+  sign.typed("code\r");
+  assert.deepEqual(p.named("signInWrite")[0].args, ["code\r"]);
+  p.send({ type: "signin-end", ok: true, line: "✓ Signed in to Claude Code." });
+  assert.ok(sign.writes.join("").includes("\x1b[32m✓\x1b[0m Signed in to Claude Code."));
+  assert.equal(p.els.signaction.hidden, true);
+  assert.ok(sign.writes.includes("\x1b[?25l"), "the cursor is hidden once the program has ended");
+  // a failure: the failure line, the button that runs it again, and the other
+  p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
+  assert.equal(p.els.signaction.hidden, false);
+  p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again", skip: "Go on without Claude Code" });
+  await tick(40);
+  assert.ok(p.shown(sign).endsWith("⚠ Claude Code is not signed in yet.\r\n"));
+  assert.equal(p.els.signbutton.textContent, "Try again");
+  assert.equal(p.els.signbutton.disabled, false);
+  assert.ok(p.els.signbutton.focused > 0, "Try again takes the focus, so Enter presses it");
+  assert.equal(p.els.signskip.hidden, false);
+  assert.equal(p.els.signskip.textContent, "Go on without Claude Code");
+  // with no way on without it, only Try again
+  p.send({ type: "signin-end", ok: false, line: "⚠ x", button: "Try again" });
+  assert.equal(p.els.signskip.hidden, true);
+  // pressing them
+  p.els.signbutton.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.named("signInAgain")[0].args)), [{ cols: sign.cols, rows: sign.rows }]);
+  assert.equal(p.els.signbutton.disabled, true);
+  p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
+  assert.equal(p.els.signbutton.disabled, false, "a new run gives the button back");
+  p.send({ type: "signin-end", ok: false, line: "⚠ x", button: "Try again", skip: "Go on without Claude Code" });
+  p.els.signskip.click();
+  assert.equal(p.named("signInSkip").length, 1);
+  assert.equal(p.els.signskip.disabled, true);
+});
+
+test("text addresses a program printed are links, wrapped rows joined, without the full stop that ends the sentence; each is handed to the app", async () => {
+  const p = await signPage();
+  p.send(OPEN_CLAUDE);
+  await tick(120);
+  const sign = p.sign();
+  assert.equal(sign.providers.length, 1);
+  assert.equal(p.install.providers.length, 0, "only the sign-in box finds plain addresses");
+  const url = "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X&state=abc";
+  sign.cols = 40;
+  const text = "Open: " + url + ".";
+  sign.rowsOfText = [{ text: "Starting local login server.", isWrapped: false }, { text: text.slice(0, 40), isWrapped: false },
+                     { text: text.slice(40, 80), isWrapped: true }, { text: text.slice(80), isWrapped: true }, { text: "after", isWrapped: false }];
+  const found = (line: number) => new Promise<Fake[] | undefined>(done => sign.providers[0].provideLinks(line, done));
+  assert.equal(await found(1), undefined, "a line with no address");
+  assert.equal(await found(5), undefined);
+  for (const line of [2, 3, 4]) {
+    const links = (await found(line))!;
+    assert.equal(links.length, 1, String(line));
+    assert.equal(links[0].text, url);
+    assert.deepEqual(JSON.parse(JSON.stringify(links[0].range)), { start: { x: 7, y: 2 }, end: { x: ((6 + url.length - 1) % 40) + 1, y: 2 + Math.floor((6 + url.length - 1) / 40) } });
+  }
+  (await found(3))![0].activate({}, url);
+  assert.deepEqual(p.named("open")[0].args, [url]);
+});
+
+test("the install page's and the sign-in page's own copies of the page keep their parts apart: the page is three files, and the box's shared look is one class", () => {
+  const html = fs.readFileSync(path.join(SRC, "setup", "setup.html"), "utf8");
+  assert.match(html, /<div id="pair">\s*<div id="boxwrap"><div id="term" class="termbox"><\/div>/);
+  assert.match(html, /<div id="signwrap"><div id="signterm" class="termbox"><\/div>\s*<div id="signaction" hidden><button id="signbutton" type="button"><\/button><button id="signskip" type="button" hidden><\/button><\/div>/);
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /\.termbox\{[^}]*border-radius:12px/);
+  assert.match(css, /#signwrap\{[^}]*left:calc\(100% \+ var\(--pair-gap\)\)/);
+  assert.doesNotMatch(css, /#432BFF/i, "no purple");
 });

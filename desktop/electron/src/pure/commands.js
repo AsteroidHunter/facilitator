@@ -28,9 +28,12 @@ const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "s
   "previous-tab", "font-bigger", "font-smaller", "font-reset", "select-1", "select-2", "select-3", "select-4",
   "select-5", "select-6", "select-7", "select-8", "select-9"]);
 // setup drives the first-open box as a person would: state answers its facts (running, the
-// button's words), type sends keys to the installer, lines reads the box back, again presses
-// its button
-const SETUP_OPS = new Set(["state", "type", "lines", "again"]);
+// button's words, where the sign-in stands), type sends keys to the installer, lines reads the
+// box back, again presses its button; and the sign-in box beside it: signin-type sends keys to
+// the sign-in program, signin-lines reads that box back, signin-press presses its button and
+// signin-skip the one that goes on without its agent, and places answers where both boxes are
+const SETUP_OPS = new Set(["state", "type", "lines", "again", "signin-type", "signin-lines", "signin-press", "signin-skip",
+                           "places"]);
 const TYPE_MAX = 4096;
 const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
 
@@ -67,9 +70,9 @@ function parseTerminal(c) {
 function parseSetup(c) {
   if (c.op === undefined) return { verb: "setup", op: "state" };
   if (!SETUP_OPS.has(c.op)) return { error: "setup's op is " + [...SETUP_OPS].join(", ") };
-  if (c.op === "type") {
-    if (typeof c.text !== "string" || !c.text || c.text.length > TYPE_MAX) return { error: "setup type needs text" };
-    return { verb: "setup", op: "type", text: c.text };
+  if (c.op === "type" || c.op === "signin-type") {
+    if (typeof c.text !== "string" || !c.text || c.text.length > TYPE_MAX) return { error: `setup ${c.op} needs text` };
+    return { verb: "setup", op: c.op, text: c.text };
   }
   return { verb: "setup", op: c.op };
 }

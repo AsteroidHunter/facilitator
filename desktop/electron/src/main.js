@@ -442,7 +442,7 @@ function run() {
   // the setup is written down and the board starts
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
-    if (!setup) setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone, reports,
+    if (!setup) setup = new SetupView(win(), { folder: config.folder, version: app.getVersion(), log, onDone: setupDone, reports, agentEnv,
                                                 openOutside: createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log }) });
     setup.show().catch(() => {});
   }
@@ -462,6 +462,12 @@ function run() {
     log({ kind: "setup", event: "done", moved });
     if (moved) homeOnce = true;
     startBoard();
+  }
+
+  // the environment the board's operator is started with, through the guard, and the one the setup's
+  // sign-in runs in: the operator reads the sign-in it makes through this same environment
+  function agentEnv() {
+    return { ...process.env, ...config.env };
   }
 
   function startBoard() {
@@ -484,7 +490,7 @@ function run() {
              "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
              ...guardFlags(process.env, bundle)],
       cwd: config.folder,
-      env: { ...process.env, ...config.env },
+      env: agentEnv(),
       log,
       onEvent: onGuardEvent,
       onFatal: (text, tail) => status.show("error", text, () => guard.retry(), undefined, "",
@@ -1010,20 +1016,34 @@ function run() {
             else if (op === "jobs") return { t, jobs: terminal.shells.runningJobs() };
             return { t, ...(await terminal.facts()) };
           },
-          // the first-open box as a person drives it: its facts, keys typed into the installer,
-          // its lines read back, and its button pressed
+          // the first-open box as a person drives it: its facts, keys typed into the installer, its
+          // lines read back, and its button pressed; and the sign-in box beside it: its facts, keys
+          // typed into the sign-in program, its lines read back, its buttons pressed, and where
+          // both boxes stand (their rectangles, the window's size and which layout it is in)
           setup: async ({ op, text }) => {
             const t = Date.now();
             if (!setup) throw new Error("this run has no setup box");
             const wc = setup.webContents();
+            const page = (script) => {
+              if (!wc) throw new Error("the setup box is not shown");
+              return wc.executeJavaScript(script);
+            };
             if (op === "type") {
               if (setup.running === null || !setup.shells.write(setup.running, text)) throw new Error("the installer is not running");
             } else if (op === "lines") {
-              if (!wc) throw new Error("the setup box is not shown");
-              return { t, lines: await wc.executeJavaScript("window.setupLines ? window.setupLines() : []"), ...setup.facts() };
+              return { t, lines: await page("window.setupLines ? window.setupLines() : []"), ...setup.facts() };
             } else if (op === "again") {
-              if (!wc) throw new Error("the setup box is not shown");
-              await wc.executeJavaScript('document.getElementById("again").click()');
+              await page('document.getElementById("again").click()');
+            } else if (op === "signin-type") {
+              if (!setup.signIn || !setup.signIn.write(text)) throw new Error("no sign-in program is running");
+            } else if (op === "signin-lines") {
+              return { t, lines: await page("window.signInLines ? window.signInLines() : []"), ...setup.facts() };
+            } else if (op === "signin-press") {
+              await page('document.getElementById("signbutton").click()');
+            } else if (op === "signin-skip") {
+              await page('document.getElementById("signskip").click()');
+            } else if (op === "places") {
+              return { t, places: await page("window.setupPlaces ? window.setupPlaces() : null"), ...setup.facts() };
             }
             return { t, ...setup.facts() };
           },

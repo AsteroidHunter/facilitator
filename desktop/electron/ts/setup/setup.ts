@@ -6,11 +6,33 @@
 // keeps them), and the version under the logo too. where the installer stopped with Try
 // again and the app has a report of it, "Report to developer" stands beside that button: a
 // press shows the report as the app will send it, over the box, with REPORT_WAIT seconds
-// to cancel, then the app sends it itself and the page says whether it went, and why not
+// to cancel, then the app sends it itself and the page says whether it went, and why not.
+// where the installer ended with an agent left to sign in to, a second box of the same size
+// comes in beside the install box (or over it, in a window too narrow for two): the install
+// box moves left and the new one slides in from the window's right edge, so the two stay
+// centred together, and when the last sign-in is done it slides out and the install box
+// returns to the centre. the box holds the sign-in program's output and takes its keys; the
+// words at its top, its done and failure lines and its buttons' words all come from the app
+// in the messages. its layout and motion constants come in the query (the app's
+// SIGN_IN_LAYOUT), and are set as CSS variables before anything is drawn. with Reduce motion
+// nothing travels: the second box fades in and out where it stands. the page's text lines
+// for a test run to read back are window.setupLines (the install box) and window.signInLines,
+// and window.setupPlaces says where the boxes stand
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
   const bridge = window.facilitatorSetup;
+  // the sign-in box's constants, as the app has them; set as CSS variables on <html> before
+  // anything is drawn, so setup.css holds no copy of them
+  let layout = {} as SetupLayout;
+  try { layout = JSON.parse(query.get("layout") || "{}"); } catch (e) { /* the sign-in box has none to go by */ }
+  const root = document.documentElement;
+  if (root && root.style) {
+    root.style.setProperty("--pair-gap", layout.PAIR_GAP_PX + "px");
+    root.style.setProperty("--slide-ms", layout.SLIDE_MS + "ms");
+    root.style.setProperty("--slide-ease", layout.SLIDE_EASE);
+    root.style.setProperty("--fade-ms", layout.FADE_MS + "ms");
+  }
   document.getElementById("homeversion")!.textContent = query.get("version") || "";
   (document.getElementById("xtermcss") as HTMLLinkElement).href = vendor + "xterm.css";
   const again = document.getElementById("again") as HTMLButtonElement;
@@ -324,14 +346,15 @@
     });
   }
 
-  async function main() {
-    await load("xterm.js");
+  // one terminal in one of the two boxes: xterm in the box, the word wrapper for what is written
+  // to it, the cells that fill the box counted here (tell.size is told when they change) and
+  // the keys typed in it handed to tell.keys
+  function makeBox(box: HTMLElement, tell: { size: (cols: number, rows: number) => void; keys: (text: string) => void }) {
     const term = new Terminal({
       fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
       scrollback: 2000, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, allowProposedApi: false,
       linkHandler: { activate: (event: MouseEvent, uri: string) => bridge.open(uri) },
     });
-    const box = document.getElementById("term")!;
     term.open(box);
     let sent = { cols: 0, rows: 0 };
     // the cells that fill the box inside its padding (16px above and below, 18px at the sides):
@@ -347,12 +370,12 @@
       if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
       if (term.cols !== sent.cols || term.rows !== sent.rows) {
         sent = { cols: term.cols, rows: term.rows };
-        bridge.resize(term.cols, term.rows);
+        tell.size(term.cols, term.rows);
       }
       return true;
     };
     // the box's lines as text, for a test run to read back
-    (window as unknown as { setupLines: () => string[] }).setupLines = () => {
+    const lines = () => {
       const buffer = term.buffer.active;
       const out: string[] = [];
       for (let i = 0; i < buffer.length; i++) {
@@ -364,24 +387,304 @@
       return out;
     };
     const wrap = wrapper(() => term.cols, text => term.write(text));
-    term.onData(text => bridge.write(text));
-    box.addEventListener("click", () => term.focus());
+    term.onData(tell.keys);
     new ResizeObserver(refit).observe(box);
+    return { term, box, refit, lines, wrap, told: () => { sent = { cols: term.cols, rows: term.rows }; } };
+  }
+
+  // addresses a program printed as plain text, as links: the https:// ones on a line, the rows
+  // xterm wrapped joined, each handed to the app, which opens only the sign-in pages' (Claude
+  // Code writes its address as a link of its own, which linkHandler already hands over)
+  function addressLinks(term: SetupTerminal) {
+    term.registerLinkProvider({
+      provideLinks(line, callback) {
+        const buffer = term.buffer.active;
+        let first = line - 1;
+        while (first > 0 && buffer.getLine(first) && buffer.getLine(first)!.isWrapped) first--;
+        let last = line - 1;
+        while (buffer.getLine(last + 1) && buffer.getLine(last + 1)!.isWrapped) last++;
+        let text = "";
+        for (let row = first; row <= last; row++) text += buffer.getLine(row)!.translateToString(row === last);
+        const found: SetupLink[] = [];
+        for (const match of text.matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+          const address = match[0].replace(/[.,;:!?)\]}]+$/, "");
+          const start = match.index!, end = start + address.length - 1;
+          const range = { start: { x: (start % term.cols) + 1, y: first + Math.floor(start / term.cols) + 1 },
+                          end: { x: (end % term.cols) + 1, y: first + Math.floor(end / term.cols) + 1 } };
+          if (line < range.start.y || line > range.end.y) continue;
+          found.push({ range, text: address, activate: (event, uri) => bridge.open(uri) });
+        }
+        callback(found.length ? found : undefined);
+      },
+    });
+  }
+
+  // the sign-in box and where the two boxes stand. its parts and its terminal are made the first
+  // time the app asks to open it, so a page that never has one never touches them
+  let sign: SignBox | null = null;
+  const standing = { open: false, mode: "single" as "single" | "two" | "narrow", shift: 0 };
+  const STAGE_PADDING = 28;       // the stage's 14px at each side (setup.css)
+  const motionReduced = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const cssNumber = (name: string, fallback: number) => {
+    try { return parseFloat(window.getComputedStyle(root).getPropertyValue(name)) || fallback; } catch (e) { return fallback; }
+  };
+  const around = (n: number) => Math.round(n * 100) / 100;
+
+  // what the window can show now: two boxes (each as wide as the stage allows, up to the box's own
+  // width) or, in a window too narrow for them, one at a time
+  function plan() {
+    const stage = window.innerWidth - STAGE_PADDING;
+    const two = stage >= 2 * layout.PAIR_MIN_BOX_PX + layout.PAIR_GAP_PX;
+    const width = two ? Math.min(cssNumber("--boxw", 520), Math.floor((stage - layout.PAIR_GAP_PX) / 2)) : 0;
+    // both boxes end this far to the left of where the install box stood: the middle of the gap, and so of both
+    // boxes together, on the middle of the window
+    return { two, width, shift: two ? (width + layout.PAIR_GAP_PX) / 2 : 0 };
+  }
+
+  // a wait for a transition to end, with a timer a little longer than it, so a missed event never strands the page
+  function settled(el: HTMLElement, ms: number) {
+    return new Promise<void>(done => {
+      let over = false;
+      const end = () => {
+        if (over) return;
+        over = true;
+        window.clearTimeout(timer);
+        el.removeEventListener("transitionend", onEnd);
+        done();
+      };
+      const onEnd = (event: Event) => { if (event.target === el) end(); };
+      el.addEventListener("transitionend", onEnd);
+      const timer = window.setTimeout(end, ms + 50);
+    });
+  }
+
+  function ensureSign(installBox: ReturnType<typeof makeBox>): SignBox {
+    if (sign) return sign;
+    const pair = document.getElementById("pair")!;
+    const wrap = document.getElementById("signwrap")!;
+    const box = makeBox(document.getElementById("signterm")!, { size: (cols, rows) => bridge.signInResize(cols, rows),
+                                                              keys: text => bridge.signInWrite(text) });
+    addressLinks(box.term);
+    const made: SignBox = { box, pair, install: document.getElementById("boxwrap")!, wrap, action: document.getElementById("signaction")!,
+                            button: document.getElementById("signbutton") as HTMLButtonElement,
+                            skip: document.getElementById("signskip") as HTMLButtonElement };
+    // the box is as tall as the install box at every moment, so the two are the same size
+    new ResizeObserver(() => syncHeight(made)).observe(installBox.box);
+    window.addEventListener("resize", () => relayout(made));
+    box.box.addEventListener("click", () => box.term.focus());
+    made.button.addEventListener("click", () => {
+      made.button.disabled = true;
+      made.skip.disabled = true;
+      bridge.signInAgain({ cols: box.term.cols, rows: box.term.rows });
+    });
+    made.skip.addEventListener("click", () => {
+      made.button.disabled = true;
+      made.skip.disabled = true;
+      bridge.signInSkip();
+    });
+    sign = made;
+    return made;
+  }
+
+  function syncHeight(s: SignBox) {
+    const own = s.box.box, shown = document.getElementById("term")!;
+    if (shown.offsetHeight) own.style.height = shown.offsetHeight + "px";
+  }
+
+  // where both boxes stand once open, with no motion: the window was resized, or the move ended
+  function arrange(s: SignBox) {
+    const p = plan();
+    standing.mode = p.two ? "two" : "narrow";
+    standing.shift = p.shift;
+    s.pair.classList.toggle("two", p.two);
+    s.pair.classList.toggle("narrow", !p.two);
+    s.pair.classList.toggle("covered", !p.two);
+    if (p.two) s.pair.style.setProperty("--pairw", p.width + "px");
+    else s.pair.style.removeProperty("--pairw");
+    s.install.style.transform = p.two ? `translateX(${around(-p.shift)}px)` : "";
+    s.wrap.style.transform = `translateX(${around(-p.shift)}px)`;
+    s.wrap.style.opacity = "";
+  }
+
+  function relayout(s: SignBox) {
+    if (!standing.open || s.pair.classList.contains("sliding") || s.pair.classList.contains("fading")) return;
+    arrange(s);
+    syncHeight(s);
+  }
+
+  // where the sign-in box stands with no transform, in the window's own measures
+  function natural(s: SignBox) {
+    const at = s.pair.getBoundingClientRect();
+    return { left: at.left + (standing.mode === "two" ? s.pair.offsetWidth + layout.PAIR_GAP_PX : 0), top: at.top };
+  }
+
+  // the transform the sign-in box stands at off the window, on the side it comes from
+  function away(s: SignBox) {
+    const at = natural(s);
+    return layout.ENTER_FROM === "below" ? `translate(${around(-standing.shift)}px, ${around(window.innerHeight - at.top)}px)`
+                                         : `translate(${around(window.innerWidth - at.left)}px, 0)`;
+  }
+
+  // the layout the open box will have, with the box still off the window: how many boxes the window
+  // shows, each one's width, and its height, so that its size is known before anything is written to it
+  function lay(s: SignBox) {
+    const p = plan();
+    standing.open = true;
+    standing.mode = p.two ? "two" : "narrow";
+    standing.shift = p.shift;
+    s.pair.classList.remove("sliding", "fading");
+    s.pair.classList.toggle("two", p.two);
+    s.pair.classList.toggle("narrow", !p.two);
+    if (p.two) s.pair.style.setProperty("--pairw", p.width + "px");
+    syncHeight(s);
+    s.wrap.classList.add("shown");
+  }
+
+  // the install box moves left while the sign-in box comes in, together, on transform alone, so xterm is not
+  // refitted on every frame; with Reduce motion nothing travels and the box fades in where it stands
+  async function slideIn(s: SignBox) {
+    const shift = standing.shift;
+    if (motionReduced()) {
+      s.install.style.transform = standing.mode === "two" ? `translateX(${around(-shift)}px)` : "";
+      s.wrap.style.transform = `translateX(${around(-shift)}px)`;
+      s.wrap.style.opacity = "0";
+      void s.pair.offsetWidth;
+      s.pair.classList.add("fading");
+      s.wrap.style.opacity = "1";
+      await settled(s.wrap, layout.FADE_MS);
+    } else {
+      s.wrap.style.transform = away(s);
+      void s.pair.offsetWidth;
+      s.pair.classList.add("sliding");
+      s.install.style.transform = standing.mode === "two" ? `translateX(${around(-shift)}px)` : "";
+      s.wrap.style.transform = `translateX(${around(-shift)}px)`;
+      await settled(s.wrap, layout.SLIDE_MS);
+    }
+    s.pair.classList.remove("sliding", "fading");
+    arrange(s);
+  }
+
+  // the reverse: the sign-in box goes back out the way it came and the install box returns to the centre
+  async function slideOut(s: SignBox) {
+    s.pair.classList.remove("covered");
+    if (motionReduced()) {
+      s.install.style.transform = "";
+      void s.pair.offsetWidth;
+      s.pair.classList.add("fading");
+      s.wrap.style.opacity = "0";
+      await settled(s.wrap, layout.FADE_MS);
+    } else {
+      s.pair.classList.add("sliding");
+      s.install.style.transform = "";
+      s.wrap.style.transform = away(s);
+      await settled(s.wrap, layout.SLIDE_MS);
+    }
+    s.pair.classList.remove("sliding", "fading", "two", "narrow", "covered");
+    s.pair.style.removeProperty("--pairw");
+    s.wrap.classList.remove("shown");
+    s.wrap.style.transform = "";
+    s.wrap.style.opacity = "";
+    s.install.style.transform = "";
+    standing.open = false;
+    standing.mode = "single";
+    standing.shift = 0;
+  }
+
+  // the bold title with a rule under it, in the installer's section style, then the lines under it
+  const intro = (m: SignInBox) => `\x1b[1m${m.title}\x1b[0m\r\n${"─".repeat([...m.title].length)}\r\n\r\n` +
+                                  m.lines.map(line => line + "\r\n\r\n").join("");
+  // a line the app wrote: its tick in the installer's green
+  const marked = (line: string) => (line.startsWith("✓") ? "\x1b[32m✓\x1b[0m" + line.slice(1) : line);
+
+  async function main() {
+    await load("xterm.js");
+    const install = makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text) });
+    const { term, refit, wrap, box } = install;
+    (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
+    (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);
+    // both boxes' rectangles, the window's size and the layout in use, for a test run
+    (window as unknown as { setupPlaces: () => object }).setupPlaces = () => {
+      const rect = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      return { window: { width: window.innerWidth, height: window.innerHeight }, mode: standing.mode, open: standing.open,
+               install: rect(box), sign: sign ? rect(sign.box.box) : null };
+    };
+    // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
+    box.addEventListener("click", () => (standing.open && sign ? sign.box.term : term).focus());
     bridge.on(message => {
       if (message.type === "data") wrap.write(message.text);
       else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
       else if (message.type === "stopped") { term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      else if (message.type === "signin-open") signingIn(message);
+      else if (message.type === "signin-reset") nextSignIn(message);
+      else if (message.type === "signin-data") { if (sign) sign.box.wrap.write(message.text); }
+      else if (message.type === "signin-end") endSignIn(message);
+      else if (message.type === "signin-close") closeSignIn();
     });
+    // the second box opens: the installer is over, so its cursor goes; the title and lines are drawn, the box
+    // slides in, and the app is asked to start the program once it is in place and its size is known
+    async function signingIn(message: SignInBox & { type: "signin-open" }) {
+      const s = ensureSign(install);
+      term.write("\x1b[?25l");
+      // its size is known before its first words are written, which are put on rows by word at that width
+      lay(s);
+      s.box.refit();
+      draw(s, message);
+      await slideIn(s);
+      s.box.refit();
+      s.box.told();
+      s.box.term.focus();
+      await bridge.signInStart({ cols: s.box.term.cols, rows: s.box.term.rows });
+    }
+    // the next agent, or the same one again, in the same box: cleared, titled, its program started by the app
+    function nextSignIn(message: SignInBox & { type: "signin-reset" }) {
+      if (!sign) return;
+      draw(sign, message);
+      sign.box.term.focus();
+    }
+    function draw(s: SignBox, message: SignInBox) {
+      s.box.wrap.reset();
+      s.box.term.reset();
+      s.box.wrap.write(intro(message));
+      s.button.textContent = message.button;
+      s.button.disabled = false;
+      s.skip.hidden = true;
+      s.action.hidden = false;
+    }
+    // the program has ended and the app has read the sign-in: the done line, or the failure line with the button
+    // that runs it again (focused, so Enter presses it) and, where the app offers it, the one that goes on without
+    function endSignIn(message: { ok: boolean; line: string; button?: string; skip?: string }) {
+      if (!sign) return;
+      const s = sign;
+      s.box.wrap.write("\r\n" + marked(message.line) + "\r\n");
+      s.box.term.write("\x1b[?25l");
+      if (message.ok) { s.action.hidden = true; return; }
+      s.button.textContent = message.button || "";
+      s.button.disabled = false;
+      s.skip.hidden = !message.skip;
+      s.skip.textContent = message.skip || "";
+      s.skip.disabled = false;
+      s.action.hidden = false;
+      s.button.focus();
+    }
+    async function closeSignIn() {
+      if (!sign) return;
+      await slideOut(sign);
+      term.focus();
+      bridge.signInClosed();
+    }
     press = () => {
       refit();
       bridge.again({ cols: term.cols, rows: term.rows });
     };
     // the cell's size is known once xterm has drawn its first frame
     for (let tries = 0; tries < 100 && !refit(); tries++) await new Promise(done => setTimeout(done, 30));
-    sent = { cols: term.cols, rows: term.rows };
+    install.told();
     term.focus();
-    await bridge.start(sent);
+    await bridge.start({ cols: term.cols, rows: term.rows });
   }
   // the page could not start (xterm.js did not load, say): the line, and under it the
   // window's own Try again, which loads the page again

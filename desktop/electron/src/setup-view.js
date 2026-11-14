@@ -3,10 +3,16 @@
 // runs in a pseudo terminal, through the person's login shell, so that claude and codex
 // are found as in their Terminal. keys the person presses go to the installer, the y or n
 // of its two agent questions included; when it ends well the view goes and the board
-// starts; when it stops (exit status 3: no to both questions, or a yes whose agent is not
-// signed in; anything else: a failure, a download that did not finish, or Ctrl+C) the box
-// stays and a button with the words for that runs the whole installer again, both
-// questions too. a person who already has a board, in an older cloned Facilitator, gets
+// starts; when it stops (exit status 3: no to both questions; anything else: a failure, a
+// download that did not finish, or Ctrl+C) the box stays and a button with the words for that
+// runs the whole installer again, both questions too. when it ends with status 4, every other
+// step is done and a yes whose agent is not signed in is left: the sign-in runner
+// (setup-sign-in.js) signs the person in, one agent at a time, in a second box the page slides
+// in beside the install box, and when the last one is done and the box has slid out the ready
+// lines are written and the board starts; where the sign-in cannot start, the install box says
+// so, with Try again and the report. the sign-in pages (Claude Code's and Codex's), and only
+// those (SIGN_IN_HOSTS), open in the default browser while a sign-in program runs, from the box
+// they are shown in. a person who already has a board, in an older cloned Facilitator, gets
 // the same box: the installer finds that board and shows the steps that move it into the
 // app in place of its own (install.sh, move_steps), with Try again where a step stops,
 // and the board starts when they end well. a page that could not start shows Try
@@ -22,7 +28,8 @@ const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
 const { pythonCopyOf } = require("./pure/board-folder");
 const { Shells } = require("./shells");
-const { setupOutcome, setupReport, BUTTONS, LINKS } = require("./pure/setup");
+const { setupOutcome, setupReport, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
+const { SignInRunner } = require("./setup-sign-in");
 
 // a packaged app keeps the page and xterm's files beside the archive, where chromium's
 // own file loader reads them (as the status page is kept); the preload is read by
@@ -44,9 +51,10 @@ const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "nod
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
 class SetupView {
-  constructor(win, { folder, version, log, onDone, openOutside, reports = null }) {
-    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports });
+  constructor(win, { folder, version, log, onDone, openOutside, reports = null, agentEnv = () => process.env, runHelper }) {
+    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports, agentEnv, runHelper });
     this.view = null;
+    this.signIn = null;      // the sign-in runner, once the installer has ended with an agent left to sign in to
     this.running = null;     // the installer's shell, while it runs
     this.stopped = null;     // the button's words, while it has stopped
     this.ending = false;
@@ -55,7 +63,8 @@ class SetupView {
     this.shells = new Shells({
       pty, env: process.env, locale: app.getSystemLocale(), version, log,
       onData: (id, text) => {
-        if (id !== this.running) return;
+        // a sign-in program's output goes to its own box and is never kept: it holds the sign-in page's address
+        if (id !== this.running) { if (this.signIn) this.signIn.data(id, text); return; }
         this.output = (this.output + text).slice(-OUTPUT_KEPT);
         this.send({ type: "data", text });
       },
@@ -67,7 +76,7 @@ class SetupView {
       event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-setup-start", async (event, size) => {
       if (!mine(event)) throw new Error("only the setup page starts the installer");
-      if (this.running === null && this.stopped === null) this.run(size);
+      if (this.running === null && this.stopped === null && !this.signing()) this.run(size);
       return true;
     });
     ipcMain.on("facilitator-setup-write", (event, m) => {
@@ -79,8 +88,25 @@ class SetupView {
     ipcMain.on("facilitator-setup-again", (event, size) => { if (mine(event)) this.again(size); });
     ipcMain.on("facilitator-setup-reload", event => { if (mine(event)) this.reload(); });
     ipcMain.on("facilitator-setup-open", (event, url) => {
-      if (mine(event) && typeof url === "string" && LINKS.includes(url)) this.openOutside(url, "setup-link");
+      if (!mine(event) || typeof url !== "string") return;
+      if (LINKS.includes(url)) this.openOutside(url, "setup-link");
+      else if (this.signIn && this.signIn.running() && isSignInAddress(url)) this.openOutside(url, "setup-sign-in");
     });
+    // the sign-in box beside the installer's: its program is started once the page has slid it in
+    // and knows its size, and it takes keys, its new size and the buttons from this page alone
+    ipcMain.handle("facilitator-setup-signin-start", async (event, size) => {
+      if (!mine(event)) throw new Error("only the setup page starts the sign-in");
+      return !!this.signIn && this.signIn.start(size);
+    });
+    ipcMain.on("facilitator-setup-signin-write", (event, m) => {
+      if (mine(event) && m && this.signIn) this.signIn.write(m.text);
+    });
+    ipcMain.on("facilitator-setup-signin-resize", (event, m) => {
+      if (mine(event) && m && this.signIn) this.signIn.resize(m.cols, m.rows);
+    });
+    ipcMain.on("facilitator-setup-signin-again", (event, size) => { if (mine(event) && this.signIn) this.signIn.again(size); });
+    ipcMain.on("facilitator-setup-signin-skip", event => { if (mine(event) && this.signIn) this.signIn.skipThis(); });
+    ipcMain.on("facilitator-setup-signin-closed", event => { if (mine(event) && this.signIn) this.signIn.closed(); });
     // the report the box's button sends, shown first; null when there is none to send now
     ipcMain.handle("facilitator-setup-report-preview", event => {
       if (!mine(event) || !this.report || !this.reports) return null;
@@ -112,7 +138,8 @@ class SetupView {
     this.win.contentView.addChildView(this.view);
     this._fit();
     this.log({ kind: "setup", event: "shown" });
-    return wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "" } }).catch(() => {});
+    // the sign-in box's layout constants go in the query, beside the vendor folder and the version
+    return wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT) } }).catch(() => {});
   }
 
   run(size) {
@@ -145,14 +172,17 @@ class SetupView {
   // the page could not start (its Try again): it is loaded again, and starts the installer
   // once it can. never while the installer runs
   reload() {
-    if (!this.view || this.running !== null) return;
+    if (!this.view || this.running !== null || this.signing()) return;
     this.stopped = null;
     this.log({ kind: "setup", event: "reload" });
     this.view.webContents.reload();
   }
 
   exited(id, code, signal = 0) {
-    if (id !== this.running) return;
+    if (id !== this.running) {
+      if (this.signIn && !this.ending) this.signIn.exited(id, code, signal);
+      return;
+    }
     this.running = null;
     if (this.ending) return;
     const outcome = setupOutcome(code);
@@ -164,9 +194,55 @@ class SetupView {
       }, HOLD_MS);
       return;
     }
+    if (outcome === "sign-in") {
+      this.signInBegins();
+      return;
+    }
     this.stopped = BUTTONS[outcome];
     this.report = setupReport(this.output, code, signal);
     this.send({ type: "stopped", button: this.stopped, report: !!this.report && !!this.reports });
+  }
+
+  // whether a sign-in is under way, which keeps the installer from starting again
+  signing() {
+    return !!this.signIn && this.signIn.active();
+  }
+
+  // the installer ended with an agent left to sign in to: the runner asks the operator what there
+  // is to sign in to and does it, in the environment the board's operator runs with
+  signInBegins() {
+    this.signIn = new SignInRunner({
+      folder: this.folder, env: this.agentEnv(), shells: this.shells, log: this.log, runHelper: this.runHelper,
+      send: message => this.send(message),
+      writeInstall: text => this.send({ type: "data", text }),
+      onFinished: () => this.signedIn(),
+      onBroken: detail => this.signInBroken(detail),
+    });
+    this.signIn.begin();
+  }
+
+  // every agent is signed in (or gone on without) and the sign-in box has slid out: the installer's
+  // own last lines, and the board starts
+  signedIn() {
+    this.log({ kind: "setup", event: "signed-in" });
+    this.send({ type: "data", text: "\r\n" + installLine(SIGN_IN_WORDS.ready) + "\r\n" + installLine(SIGN_IN_WORDS.starting) });
+    setTimeout(() => {
+      if (this.ending) return;
+      this.hide();
+      this.onDone();
+    }, HOLD_MS);
+  }
+
+  // the sign-in command could not run, or a chosen copy is not there: the install box says so, with
+  // the same Try again, which runs the whole installer again (which downloads the copy again), and
+  // the report, with what the command said
+  signInBroken(detail) {
+    this.signIn = null;
+    this.stopped = BUTTONS["try-again"];
+    this.log({ kind: "setup", event: "sign-in-not-started", detail, level: "error" });
+    this.report = { step: "setup: 4. Signing in", reason: SIGN_IN_WORDS.couldNotStart.replace(/^⚠ /, ""), error: detail };
+    this.send({ type: "data", text: "\r\n" + SIGN_IN_WORDS.couldNotStart + "\r\n" });
+    this.send({ type: "stopped", button: this.stopped, report: !!this.reports });
   }
 
   send(message) {
@@ -201,10 +277,11 @@ class SetupView {
     return this.view ? this.view.webContents : null;
   }
 
-  // what a test run reads: whether the installer runs, the button's words and the box's
-  // lines as the page holds them
+  // what a test run reads: whether the installer runs, the button's words, the box's
+  // lines as the page holds them, and where the sign-in stands (its phase, agent and buttons)
   facts() {
-    return { shown: !!this.view, running: this.running !== null, button: this.stopped, report: !!this.report };
+    return { shown: !!this.view, running: this.running !== null, button: this.stopped, report: !!this.report,
+             signIn: this.signIn ? this.signIn.facts() : null };
   }
 }
 

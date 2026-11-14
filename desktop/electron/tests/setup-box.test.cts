@@ -2,8 +2,11 @@
 // set up earlier, the board folder's own install.sh runs in the box, through the person's login
 // shell, and its questions are answered with keys as in Terminal. the states: asking the two agent
 // questions and y / n, asking Tailscale, no to both with Check again, Ctrl+C with Try again, and
-// done, after which the board opens; and a board set up earlier, moved in at the first open in the
-// same box, with the move's steps in place of the setup's. pictures of each go to the folder
+// done, after which the board opens; yes to both with neither agent signed in, which ends with the
+// sign-in box sliding in beside the install box (the boxes measured before, during and after, and
+// each agent signed in with a stand-in that acts as the real login does); and a board set up
+// earlier, moved in at the first open in the same box, with the move's steps in place of the
+// setup's. pictures of each go to the folder
 // SETUP_SHOTS names, when it is set. the build is
 // named here before the helpers read it; build it first with
 // `npm --prefix desktop/electron run build:release`. HOME is the fixture's fake home, and the
@@ -95,6 +98,63 @@ function setupFixture({ holdMs = 0 } = {}) {
   info.env.PATH = `${info.env.FACILITATOR_APP_PATH_PREFIX}:${BASE_PATH}`;
   if (holdMs) info.env.FACILITATOR_APP_SETUP_HOLD_MS = String(holdMs);
   fs.writeFileSync(info.env_file, JSON.stringify(info.env, null, 2) + "\n");
+  return info;
+}
+
+// the same fixture with stand-ins for Facilitator's copy of both agents, each signed out: their
+// `login` waits for a line, writes a "signed in" file beside itself and ends, and their status
+// commands read that file, as the real ones read their own sign-ins. pinned to the bundled
+// lockfiles, so a yes to either finds the copy ready and downloads nothing
+function signInFixture({ holdMs = 4000 } = {}) {
+  const info = setupFixture({ holdMs });
+  const operator = path.join(info.board, "data", "operator", "agents");
+  const pinOf = (agent: string) => {
+    const lock = fs.readFileSync(path.join(PROJECT, "..", "..", "app", "agent_operator", "agents", agent, "package-lock.json"));
+    return crypto.createHash("sha256").update(lock).digest("hex").slice(0, 16);
+  };
+  const claude = path.join(operator, "claude", pinOf("claude"), "node_modules", "@anthropic-ai", `claude-agent-sdk-darwin-${process.arch}`, "claude");
+  fs.writeFileSync(claude, `#!/bin/sh
+here="$(dirname "$0")"
+case "$1 $2" in
+  "auth status")
+    if [ -f "$here/signed-in" ]; then echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi
+    echo '{"loggedIn": false}'; exit 1;;
+  "auth login")
+    echo "Opening browser to sign in…"
+    echo "If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true"
+    printf "Paste code here if prompted > "
+    read line
+    : > "$here/signed-in"
+    echo "Login successful."
+    exit 0;;
+esac
+exit 2
+`, { mode: 0o755 });
+  const triple = process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
+  const codexPin = path.join(operator, "codex", pinOf("codex"));
+  const codexEntry = path.join(codexPin, "node_modules", "@agentclientprotocol", "codex-acp", "dist", "index.js");
+  const codex = path.join(codexPin, "node_modules", "@openai", `codex-darwin-${process.arch}`, "vendor", triple, "bin", "codex");
+  for (const file of [codexEntry, codex]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(codexEntry, "// stand-in\n");
+  fs.writeFileSync(codex, `#!/bin/sh
+here="$(dirname "$0")"
+case "$1 $2" in
+  "login status")
+    if [ -f "$here/signed-in" ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi
+    echo "Not logged in" >&2; exit 1;;
+  "login ")
+    echo "Starting local login server on http://localhost:1455. If your browser did not open, navigate to this URL to authenticate:"
+    echo "https://auth.openai.com/oauth/authorize?response_type=code"
+    read line
+    : > "$here/signed-in"
+    exit 0;;
+esac
+exit 2
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(codexPin, "installed-lock.sha256"), crypto.createHash("sha256")
+    .update(fs.readFileSync(path.join(PROJECT, "..", "..", "app", "agent_operator", "agents", "codex", "package-lock.json"))).digest("hex") + "\n");
+  // where each stand-in keeps its sign-in: nothing is there yet, so both are signed out
+  info.signedInAt = { claude: path.dirname(claude), codex: path.dirname(codex) };
   return info;
 }
 
@@ -265,6 +325,87 @@ test("a board set up earlier is moved in with the move's steps in the setup box,
       assert.ok(fs.existsSync(path.join(old, "data", "state.json")), "the old folder keeps its cards");
     } finally {
       await finish(info, app, "setup-box-moved");
+      removeFixture(info);
+    }
+  });
+
+// yes to both with neither agent signed in: the installer ends at "4. Signing in" and the sign-in box
+// slides in from the window's right edge while the install box moves left, so the two stay centred
+// together on the window; Claude Code is signed in first, then Codex in the same box, then the box
+// slides out, the install box returns to the centre, and the board opens. the boxes are measured with
+// the page's own places (the rectangles of both boxes and the window), within a point
+const PAIR_GAP = 24;
+const SIGN_IN_PLACES = info => send(info, { do: "setup", op: "places" }, 10000).then(r => r.places);
+const near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) <= 1, `${why}: ${a} is not ${b}`);
+test("with an agent left to sign in to, the sign-in box slides in beside the install box, the two centred together; Claude Code, then Codex, are signed in in it; it slides out and the board opens",
+  { timeout: 300000 }, async () => {
+    const info = signInFixture({ holdMs: 4000 });
+    let app;
+    try {
+      app = await launch(info);
+      await until(info, USE_CLAUDE);
+      // before the slide: the install box's centre is the window's centre
+      const before = await SIGN_IN_PLACES(info);
+      assert.equal(before.mode, "single");
+      assert.equal(before.sign, null);
+      near(before.install.left + before.install.width / 2, before.window.width / 2, "the install box is centred before the slide");
+      await shot(info, "sign-in-1-before.png");
+      await type(info, "y");
+      await until(info, USE_CODEX);
+      await type(info, "y");
+      await until(info, PHONE);
+      await type(info, "n");
+      await until(info, "4. Signing in");
+      assert.ok(flat(await lines(info)).includes("Sign in so Facilitator can start your agents."));
+      // the box slides in for Claude Code, and its program starts once it is in place
+      const running = await h.waitFor(() => state(info), f => !!f.signIn && f.signIn.phase === "running", 60000, 250);
+      assert.equal(running.signIn.agent, "claude");
+      assert.equal(running.signIn.button, "Open the page again");
+      const pair = await SIGN_IN_PLACES(info);
+      assert.equal(pair.open, true);
+      assert.equal(pair.mode, "two", "a window of the test's size holds two boxes");
+      near(pair.install.width, pair.sign.width, "the boxes are the same width");
+      near(pair.install.height, pair.sign.height, "and the same height");
+      near(pair.sign.left - pair.install.right, PAIR_GAP, "the gap between them");
+      near(pair.install.left, pair.window.width - pair.sign.right, "the two stand equally far from the window's edges");
+      const signLines = async () => (await send(info, { do: "setup", op: "signin-lines" }, 10000)).lines as string[];
+      const sign = await h.waitFor(signLines, rows => flat(rows).includes("Paste code here if prompted >"), 60000, 250);
+      assert.equal(sign[0], "Sign in to Claude Code");
+      assert.ok(flat(sign).includes("Your browser opens a sign-in page. Sign in with your Claude account, then come back here."), flat(sign));
+      assert.ok(flat(sign).includes("Claude Code needs a paid Claude plan, Pro or higher."));
+      await shot(info, "sign-in-2-pair-claude.png");
+      // Enter is the pasted code the stand-in waits for: signed in, the done line in both boxes
+      await send(info, { do: "setup", op: "signin-type", text: "\r" }, 10000);
+      await h.waitFor(signLines, rows => flat(rows).includes("✓ Signed in to Claude Code."), 60000, 250);
+      await until(info, "✓ Signed in to Claude Code.");
+      // Codex follows, in the same place
+      const codex = await h.waitFor(signLines, rows => rows[0] === "Sign in to Codex", 60000, 250);
+      assert.ok(flat(codex).includes("Sign in with your ChatGPT account, then come back here."));
+      assert.ok(!flat(codex).includes("paid Claude plan"));
+      const second = await SIGN_IN_PLACES(info);
+      near(second.sign.left, pair.sign.left, "the box stays where it was for the next agent");
+      near(second.install.left, pair.install.left, "and so does the install box");
+      await h.waitFor(() => state(info), f => !!f.signIn && f.signIn.phase === "running" && f.signIn.agent === "codex", 60000, 250);
+      await shot(info, "sign-in-3-pair-codex.png");
+      await send(info, { do: "setup", op: "signin-type", text: "\r" }, 10000);
+      await until(info, "✓ Signed in to Codex.");
+      // the box slides out, the install box is centred again, and the ready lines are written
+      const after = await h.waitFor(() => SIGN_IN_PLACES(info), p => p.open === false, 60000, 250);
+      assert.equal(after.mode, "single");
+      near(after.install.left + after.install.width / 2, after.window.width / 2, "the install box returns to the centre");
+      await until(info, "Facilitator is ready!");
+      await until(info, "Starting the board.");
+      await shot(info, "sign-in-4-after.png");
+      const all = flat(await lines(info));
+      assert.ok(all.indexOf("✓ Signed in to Claude Code.") < all.indexOf("✓ Signed in to Codex."));
+      assert.ok(all.indexOf("✓ Signed in to Codex.") < all.indexOf("Facilitator is ready!"));
+      // the board starts, and the setup is written down
+      await h.waitFor(() => fs.existsSync(path.join(info.board, "data", ".facilitator-app-setup.json")), x => x, 30000, 250);
+      await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
+      // the stand-ins wrote their sign-in beside themselves, which is where the operator reads it
+      for (const agent of ["claude", "codex"]) assert.ok(fs.existsSync(path.join(info.signedInAt[agent], "signed-in")), `${agent} was signed in`);
+    } finally {
+      await finish(info, app, "setup-box-sign-in");
       removeFixture(info);
     }
   });

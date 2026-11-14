@@ -9,7 +9,8 @@
 <body>
 <div id="stage"><div id="group">
 <div id="homebrand"><img id="homemark" alt="" src="mark.png"><span id="homebrandcopy"><span id="homebrandname">Facilitator</span><span id="homeversion"></span></span></div>
-<div id="boxwrap"><div id="term"></div>
+<div id="pair">
+<div id="boxwrap"><div id="term" class="termbox"></div>
   <div id="reportsheet" hidden role="dialog" aria-modal="true" aria-labelledby="reporttitle">
     <p id="reporttitle"></p>
     <pre id="reportbody"></pre>
@@ -17,6 +18,10 @@
   </div>
   <div id="action" hidden><button id="again" type="button"></button><button id="report" type="button" hidden>Report to developer</button></div>
   <p id="reportdone" aria-live="polite"></p>
+</div>
+<div id="signwrap"><div id="signterm" class="termbox"></div>
+  <div id="signaction" hidden><button id="signbutton" type="button"></button><button id="signskip" type="button" hidden></button></div>
+</div>
 </div>
 </div></div>
 <script src="setup.js"></script>

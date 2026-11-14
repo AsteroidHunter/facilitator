@@ -166,7 +166,35 @@ type OpenOutside = (url: string, why: string, kind?: string) => void;
 // what the first-open setup view is given (setup-view.js): the board folder the installer
 // runs in, the app's version, the log, what runs once the setup ended well, and how one of
 // the official install pages is opened outside the app
-type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside; reports?: AppReportsApi | null };
+// and the environment the board's agents run with (agentEnv), which the sign-in runs with too; a
+// test may give the sign-in command's runner of its own (runHelper)
+type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside; reports?: AppReportsApi | null;
+                          agentEnv?: () => EnvVars; runHelper?: RunHelper };
+// the sign-in (setup-sign-in.js): the operator's sign-in command, run with the environment the
+// operator is started with and answered with its one line of JSON, or an error that says what
+// the command said; and what it says: the environment to run the sign-in programs in, and for each
+// agent answered yes its name, label, program with the words that sign in, and where its sign-in
+// stands (ok, signed-out, api-key, other-way or unread)
+type RunHelper = (words: string[], env: EnvVars) => Promise<string>;
+interface SignInAgent { name: string; label: string; argv: string[]; state: string }
+interface SignInAnswer { env: Environment; agents: SignInAgent[] }
+// what the sign-in runner is given: the board folder, the operator's environment, the shells the
+// programs run in, how it speaks to the page and writes into the install box, the log, the
+// sign-in command's runner (the real one when none is given), what it does once every agent is
+// dealt with and the box has slid out, and when the command cannot run at all (its error); and
+// how long the done line shows before the next agent or the slide out (the layout's when none)
+interface SignInRunnerOptions {
+  folder: string;
+  env: EnvVars;
+  shells: InstanceType<import("../shells").Api["Shells"]>;
+  send: (message: SetupMessage) => void;
+  writeInstall: (text: string) => void;
+  log?: Logger;
+  runHelper?: RunHelper;
+  onFinished: () => void;
+  onBroken: (detail: string) => void;
+  holdMs?: number;
+}
 // the app's own failure reports as the views use them (failure-report.js): the report shown
 // first, and the send
 interface AppReportsApi {
