@@ -2,20 +2,23 @@
  * Speech to text in a card's reply box, the same on the Mac's board page and
  * the phone page.
  *
- * There is no button for it. On a hardware keyboard a held space bar listens;
- * with a finger or a mouse, a held paperclip in the reply box does. A press
+ * There is no button to start it. On a hardware keyboard a held space bar
+ * listens; on the Mac a held paperclip in the reply box does, and on the phone
+ * a finger held on the reply box itself while the keyboard is down. A press
  * held for HOLD_MS is a hold; anything shorter is a tap and does what it has
  * always done. While the board listens, the words heard so far in the phrase
  * stand faint at the caret (ComposeFormat.listening), and each phrase the
  * provider finishes goes into the box as ordinary text
  * (ComposeFormat.insertWords), so it is undone, kept as a draft and holds the
  * card back from the agents exactly as typed words are. Letting go stops it.
- * Nothing is ever sent by itself.
+ * Nothing is ever sent by itself. While the microphone is open the box's
+ * paperclip is the record button, a red dot, and a tap on it stops the
+ * listening (record).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
- * file is on the page, and the space bar and the paperclip behave exactly as
- * they did before it existed (wire, setOn).
+ * file is on the page, and the space bar, the paperclip and the reply box
+ * behave exactly as they did before it existed (wire, setOn).
  *
  * The microphone opens at each hold and closes at its end. Its audio is turned
  * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
@@ -34,6 +37,12 @@
 
   // a press held this long is a hold; a shorter one is a tap
   const HOLD_MS = 400;
+  // a finger on the reply box that moves farther than this before HOLD_MS is
+  // a scroll, not a hold
+  const MOVE_PX = 10;
+  // after a hold on the reply box ends, the mouse events the phone makes for
+  // the press come this soon after it, and are kept from the box until then
+  const TAIL_MS = 350;
   // a listening ends by itself after five minutes, so a key whose release never
   // arrives cannot keep the provider's meter running
   const CAP_MS = 5 * 60 * 1000;
@@ -89,6 +98,8 @@
     unreachable: "Could not reach Cartesia to check the key. Try again.",
     refusedLater: "Cartesia no longer accepts this key. Add a new one.",
   };
+  // The record button's name, for a screen reader; it is never shown.
+  const RECORD_LABEL = "Stop listening";
 
   // The line for a kind. quiet (a microphone that failed for any reason but a
   // refusal) shows nothing; a kind with no line of its own (ended, for a
@@ -250,24 +261,24 @@
     };
   }
 
-  // The paperclip hold, with a finger or a mouse. A press that stays on the
-  // paperclip for HOLD_MS is a hold, and letting go ends it. Moving off before
-  // then, or letting go sooner, leaves the press a tap, and its click opens the
-  // file picker as it always has. The click that follows a hold is kept from
-  // the paperclip (click answers true for it), so a hold never opens the
-  // picker. onPress and onLetGo bracket a press that has not become a hold.
-  // While a listening goes on after its hold (stops), a press on the
-  // paperclip is the person stopping it (onStop), and its click is kept from
-  // the paperclip too.
-  function clipHold(o: ClipHoldOptions): ClipHold {
+  // A press held on something: the Mac's paperclip, with a mouse, or the
+  // phone's reply box, with a finger. A press that stays for HOLD_MS is a
+  // hold, and letting go ends it. Before then, letting go, or moving off what
+  // was pressed (inside) or farther than slop from where it came down, leaves
+  // the press a tap, which does what it has always done: the paperclip's click
+  // opens the file picker, a tap in the reply box puts the caret there. The
+  // click that follows a hold is kept from what was pressed (click answers
+  // true for it), so a hold never opens the picker. onPress and onLetGo
+  // bracket a press that has not become a hold.
+  function pressHold(o: PressHoldOptions): PressHold {
     let state: HoldState = "idle", timer = 0, target: DictationTarget | null = null;
-    let clip: Element | null = null, pointer = -1, swallow = false;
+    let pressed: Element | null = null, pointer = -1, fromX = 0, fromY = 0, swallow = false;
     const reset = () => {
       if (timer) o.clock.cancel(timer);
       timer = 0;
       state = "idle";
       target = null;
-      clip = null;
+      pressed = null;
       pointer = -1;
     };
     const letGo = () => {
@@ -286,17 +297,14 @@
       down(event, on) {
         swallow = false;   // a new press: a click held back for the last hold is not this press's
         if (state !== "idle" || event.button !== 0 || event.isPrimary === false) return;
-        if (o.stops && o.stops()) {
-          swallow = true;
-          if (o.onStop) o.onStop();
-          return;
-        }
-        const to = o.armed(on);
+        const to = o.armed(on, event);
         if (!to) return;
         state = "armed";
         target = to;
-        clip = on;
+        pressed = on;
         pointer = event.pointerId;
+        fromX = event.clientX;
+        fromY = event.clientY;
         if (o.onPress) o.onPress(to);
         timer = o.clock.wait(HOLD_MS, () => {
           timer = 0;
@@ -307,8 +315,10 @@
         });
       },
       move(event) {
-        if (state !== "armed" || event.pointerId !== pointer || !clip) return;
-        if (!o.inside(clip, event.clientX, event.clientY)) letGo();
+        if (state !== "armed" || event.pointerId !== pointer || !pressed) return;
+        const x = event.clientX, y = event.clientY;
+        if ((o.inside && !o.inside(pressed, x, y)) ||
+            (o.slop != null && Math.hypot(x - fromX, y - fromY) > o.slop)) letGo();
       },
       up(event) {
         if (event.pointerId === pointer) over("release");
@@ -336,10 +346,12 @@
   // the hold there, and answering it means lifting the finger, so a hold that
   // ended while the question was up (the window lost its focus to it, or the
   // browser had said it would ask) listens from the Allow on, until the
-  // person stops it (latched): a press on the paperclip, Space, or any of the
-  // stops a held listening has. A hold that ended while the microphone opened
-  // with no question up listened for nothing and says nothing. Refused, the
-  // line says the microphone is off, however late the answer came. While
+  // person stops it (latched): a tap on the record button, Space, or any of
+  // the stops a held listening has. A hold that ended while the microphone
+  // opened with no question up listened for nothing and says nothing.
+  // Refused, the line says the microphone is off, however late the answer
+  // came. From the moment it listens until the microphone closes, the page is
+  // told so (recording), which shows the record button. While
   // listening, the audio is posted in order, at most IN_FLIGHT at
   // a time. The board numbers the words it hands out (n) in the order it heard
   // them, and two posts on their way may be answered in either order, so the
@@ -373,6 +385,10 @@
     // the microphone closed, and the page's step after it taken, once each
     function closeMic(r: DictationRun) {
       if (r.mic) { r.mic.close(); r.mic = null; }
+      if (r.rec) {
+        r.rec = false;
+        if (o.recording) o.recording(r.target, false);
+      }
       if (r.micDone) return;
       r.micDone = true;
       if (o.afterMic) o.afterMic();
@@ -423,7 +439,7 @@
         asks: false, lost: false, waits: false, latched: false,
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
-        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false,
+        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
       };
       cur = r;
       // whether the browser will ask the person first, read beside the opening
@@ -474,6 +490,8 @@
       clear(r);
       r.state = "listening";
       show(r);
+      r.rec = true;
+      if (o.recording) o.recording(r.target, true);
       heard!.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
@@ -628,9 +646,10 @@
   }
 
   // ---- the microphone ---------------------------------------------------------
-  // The page's audio processing, made at the first press and kept. A press on
-  // the paperclip starts it at once, inside the press, since a phone may refuse
-  // to start audio later on a timer; a tap puts it back to rest.
+  // The page's audio processing, made at the first press and kept. A press that
+  // may become a hold, on the paperclip or the reply box, starts it at once,
+  // inside the press, since a phone may refuse to start audio later on a
+  // timer; a tap puts it back to rest.
   function audioPrime(win: Window & typeof globalThis): DictationAudio {
     let context: AudioContext | null = null, loaded: Promise<void> | null = null;
     const made = () => {
@@ -725,10 +744,12 @@
   // The holds and the listening put on a page, off until the board's reading
   // turns them on (setOn). On, the page's document carries the listeners in its
   // capture pass, ahead of every listener of the page's own: the keys for the
-  // space hold, the presses for a paperclip (.clipbtn) and the click after a
-  // hold, and the window losing the focus, the page hidden or the device losing
-  // its network, which each stop a listening. Off, none of them is on the page
-  // at all.
+  // space hold; the presses for the paperclip hold (.clipbtn) on a page that
+  // has one (clipBox), for the reply box hold on a page that has one
+  // (pressBox) and for the record button; the click after a hold, and the
+  // mouse events and the menu that follow a hold on the reply box; and the
+  // window losing the focus, the page hidden or the device losing its network,
+  // which each stop a listening. Off, none of them is on the page at all.
   function wire(page: DictationPage, env?: DictationEnv): DictationWiring {
     const doc = env ? env.doc : document, win = env ? env.win : window;
     const clock: DictationClock = {
@@ -752,6 +773,7 @@
       shown: to => page.shown(to),
       beforeMic: page.beforeMic,
       afterMic: page.afterMic,
+      recording: (to, rec) => record(to, rec),
     });
     const space = spaceHold({
       clock,
@@ -768,9 +790,10 @@
       },
       onEnd: why => talk.end(why),
     });
-    const clip = clipHold({
+    // the paperclip hold, on the Mac
+    const clip = page.clipBox ? pressHold({
       clock,
-      armed: el => (talk.state() === "idle" ? page.clipBox(el) : null),
+      armed: el => (talk.state() === "idle" && page.clipBox ? page.clipBox(el) : null),
       inside: (el, x, y) => {
         const r = el.getBoundingClientRect();
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -779,20 +802,86 @@
       onLetGo: () => audio.rest(),
       onHold: to => talk.start(to),
       onEnd: why => talk.end(why),
-      stops: () => talk.latched(),
-      onStop: () => talk.end("stop"),
-    });
+    }) : null;
+    // The reply box hold, on the phone: a finger held on a reply box the page
+    // says may listen now (pressBox), one without the caret while the keyboard
+    // is down. Only a finger, since a mouse puts the caret in the box as it
+    // comes down. From the hold until TAIL_MS after its press is over (quiet)
+    // the page is told (holdBox), so it can keep the box from taking the press
+    // as its own, and the mouse events that follow the press are kept from the
+    // page: a mousedown that would put the caret in the box and bring the
+    // keyboard up, its click, and the menu of a long press. A new press ends
+    // the quiet at once.
+    let quiet: DictationTarget | null = null, quietTimer = 0;
+    const hush = (to: DictationTarget) => {
+      unhush();
+      quiet = to;
+      if (page.holdBox) page.holdBox(to, true);
+    };
+    const unhush = () => {
+      if (quietTimer) clock.cancel(quietTimer);
+      quietTimer = 0;
+      const was = quiet;
+      quiet = null;
+      if (was && page.holdBox) page.holdBox(was, false);
+    };
+    const box = page.pressBox ? pressHold({
+      clock,
+      armed: (el, event) =>
+        (talk.state() === "idle" && event.pointerType === "touch" && page.pressBox ? page.pressBox(el) : null),
+      slop: MOVE_PX,
+      onPress: () => audio.prime(),
+      onLetGo: () => audio.rest(),
+      onHold: to => {
+        hush(to);
+        talk.start(to);
+      },
+      onEnd: why => {
+        if (quiet && !quietTimer) quietTimer = clock.wait(TAIL_MS, () => { quietTimer = 0; unhush(); });
+        talk.end(why);
+      },
+    }) : null;
     const stopAll = (why: string) => {
       space.stop(why);
-      clip.stop(why);
+      if (clip) clip.stop(why);
+      if (box) box.stop(why);
       talk.end(why);
     };
 
+    // The record button: while the microphone is open, the paperclip of the
+    // reply box that listens (recordButton) wears .rec, and the page's css
+    // fades the paperclip out and a red dot in at its place. Its label says
+    // what a tap on it does, and the tooltip and hover label that name the
+    // paperclip are taken off it, each put back as it was once the microphone
+    // closes. A press on it stops the listening (pointerdown), and its click
+    // is kept from the paperclip, so it never opens the file picker.
+    let recButton: Element | null = null, recNames: Record<string, string | null> = {};
+    function record(to: DictationTarget, rec: boolean) {
+      if (recButton) {
+        recButton.classList.remove("rec");
+        for (const name of Object.keys(recNames)) {
+          const value = recNames[name];
+          if (value === null) recButton.removeAttribute(name);
+          else recButton.setAttribute(name, value);
+        }
+        recButton = null;
+      }
+      const el = rec && page.recordButton ? page.recordButton(to) : null;
+      if (!el) return;
+      recNames = { "aria-label": el.getAttribute("aria-label"), title: el.getAttribute("title"),
+                   "data-tip": el.getAttribute("data-tip") };
+      el.classList.add("rec");
+      el.setAttribute("aria-label", RECORD_LABEL);
+      el.removeAttribute("title");
+      el.removeAttribute("data-tip");
+      recButton = el;
+    }
+
     const keydown = (event: KeyboardEvent) => {
       if (space.state() === "idle" && talk.state() !== "idle") {
-        // a paperclip hold is on, or a listening that goes on after its hold:
-        // another key typed stops it. Space stops the second too, and is then
-        // the person stopping it, so it types nothing
+        // a hold of the paperclip or the reply box is on, or a listening that
+        // goes on after its hold: another key typed stops it. Space stops the
+        // second too, and is then the person stopping it, so it types nothing
         if (talk.latched() && plainSpace(event) && !event.repeat) event.preventDefault();
         if (!MODIFIERS.has(event.key)) stopAll("key");
         return;
@@ -807,14 +896,42 @@
       const at = event.target as Element | null;
       return at && typeof at.closest === "function" ? at.closest(".clipbtn") : null;
     };
-    const pointerdown = (event: PointerEvent) => {
-      const on = clipOf(event);
-      if (on) clip.down(event, on);
+    const keep = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
     };
-    const pointermove = (event: PointerEvent) => clip.move(event);
-    const pointerup = (event: PointerEvent) => clip.up(event);
-    const pointercancel = (event: PointerEvent) => clip.cancel(event);
-    const click = (event: MouseEvent) => { if (clipOf(event)) clip.click(event); };
+    let stopped = false;   // the press was on the record button: its click is kept
+    const pointerdown = (event: PointerEvent) => {
+      const on = clipOf(event), at = event.target as Element | null;
+      stopped = false;
+      if (on && on === recButton && event.button === 0) {
+        stopped = true;
+        talk.end("stop");
+        return;
+      }
+      if (quiet && (!box || box.state() === "idle")) unhush();
+      if (clip && on) clip.down(event, on);
+      if (box && at) box.down(event, at);
+    };
+    const pointermove = (event: PointerEvent) => {
+      if (clip) clip.move(event);
+      if (box) box.move(event);
+    };
+    const pointerup = (event: PointerEvent) => {
+      if (clip) clip.up(event);
+      if (box) box.up(event);
+    };
+    const pointercancel = (event: PointerEvent) => {
+      if (clip) clip.cancel(event);
+      if (box) box.cancel(event);
+    };
+    const click = (event: MouseEvent) => {
+      if (quiet) { keep(event); return; }
+      if (!clipOf(event)) return;
+      if (stopped) { stopped = false; keep(event); return; }
+      if (clip) clip.click(event);
+    };
+    const follow = (event: Event) => { if (quiet) keep(event); };
     const blur = () => stopAll("blur");
     const hidden = () => { if (doc.hidden) stopAll("hidden"); };
     const pagehide = () => stopAll("hidden");
@@ -834,6 +951,7 @@
       [win, "pagehide", pagehide, false],
       [win, "offline", offline, false],
     ];
+    if (box) for (const type of ["mousedown", "mouseup", "contextmenu"]) hooks.push([doc, type, follow, true]);
     let on = false;
     function setOn(want: boolean) {
       want = !!want;
@@ -844,7 +962,7 @@
         else target.removeEventListener(type, fn, capture);
       }
       // the page's own rules that hold only while it is armed (the phone's
-      // paperclip keeps its long press to itself)
+      // reply box keeps its long press to itself while the keyboard is down)
       if (doc.body) doc.body.classList.toggle("speechon", want);
       if (!want) stopAll("off");
     }
@@ -927,7 +1045,7 @@
   }
 
   return {
-    HOLD_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
-    line, resampler, toPcm16, level, spaceHold, clipHold, session, wire, settings,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
+    RECORD_LABEL, line, resampler, toPcm16, level, spaceHold, pressHold, session, wire, settings,
   };
 });

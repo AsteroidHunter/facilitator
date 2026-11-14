@@ -1,6 +1,7 @@
 // Speech to text in the reply box, without a browser (dictation.js, and the
-// two calls compose-format.js gained for it): the space hold and the
-// paperclip hold and every way a listening stops, the microphone's audio
+// two calls compose-format.js gained for it): the space hold, the Mac's
+// paperclip hold, the phone's reply box hold, the record button and every way
+// a listening stops, the microphone's audio
 // turned into the board's format, the posts and the order their answers land
 // in, how the words land, the line for each kind the board or the microphone
 // answers, the Settings item, and that with no speech flag not one listener
@@ -86,6 +87,24 @@ function key(name: string, extra: any = {}) {
 // a pointer as the page hears it, over the paperclip unless moved
 function point(extra: any = {}) {
   return { pointerId: 1, button: 0, isPrimary: true, clientX: 5, clientY: 5, ...extra };
+}
+// a finger, as the page hears it
+function touch(extra: any = {}) {
+  return point({ pointerType: "touch", ...extra });
+}
+// a button as the page holds it: its place, its classes and its attributes
+function fakeButton(attrs: Record<string, string> = {}) {
+  const classes = new Set<string>(), kept: Record<string, string> = { ...attrs };
+  const el: any = {
+    rect: { left: 0, top: 0, right: 20, bottom: 20 }, getBoundingClientRect() { return el.rect; },
+    closest: (sel: string) => (sel === ".clipbtn" ? el : null),
+    classList: { add: (name: string) => classes.add(name), remove: (name: string) => classes.delete(name),
+                 contains: (name: string) => classes.has(name) },
+    getAttribute: (name: string) => (name in kept ? kept[name] : null),
+    setAttribute: (name: string, value: string) => { kept[name] = String(value); },
+    removeAttribute: (name: string) => { delete kept[name]; },
+  };
+  return el;
 }
 function clickEvent(target: any) {
   return { target, prevented: false, stopped: false,
@@ -204,20 +223,35 @@ function fakePage(over: any = {}) {
     },
   });
   const ta = { selectionStart: 4, selectionEnd: 4, value: "abc " };
-  const clip = { rect: { left: 0, top: 0, right: 20, bottom: 20 }, getBoundingClientRect() { return clip.rect; },
-                 closest: (sel: string) => (sel === ".clipbtn" ? clip : null) };
+  // the reply box's paperclip, and the reply box's field as a finger presses it
+  const clip = fakeButton({ "aria-label": "attach a file", title: "attach a file", "data-tip": "Attach File" });
+  const field = { closest: () => null };
   const elsewhere = { closest: () => null };
   const state = { focused: true, titleEdited: false, shown: "b1", kb: false };
-  const wiring = D.wire(over.page || {
-    platform: over.platform || "mac",
-    focusedBox: () => (state.focused && !state.kb ? { box: "b1", ta: ta as any } : null),
-    clipBox: el => (el === (clip as any) && !state.titleEdited ? { box: "b1", ta: ta as any } : null),
+  // the page's own step while a finger holds the reply box, each call written down
+  const holds: boolean[] = [];
+  const to = { box: "b1", ta: ta as any };
+  // the Mac holds its paperclip, the phone its reply box while its keyboard is down
+  const page: DictationPage = (over.platform || "mac") === "phone" ? {
+    platform: "phone",
+    focusedBox: () => (state.focused && !state.kb ? to : null),
+    pressBox: el => (el === (field as any) && !state.kb && !state.titleEdited ? to : null),
+    holdBox: (target, on) => { holds.push(on); },
+    recordButton: () => clip,
     shown: () => state.shown,
-    note: (to, text) => notes.push(text),
-  }, { doc, win });
+    note: (target, text) => notes.push(text),
+  } : {
+    platform: "mac",
+    focusedBox: () => (state.focused && !state.kb ? to : null),
+    clipBox: el => (el === clip && !state.titleEdited ? to : null),
+    recordButton: () => clip,
+    shown: () => state.shown,
+    note: (target, text) => notes.push(text),
+  };
+  const wiring = D.wire(over.page || page, { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
-  return { clock, board, compose, notes, audio, doc, win, ta, clip, elsewhere, state, wiring, frame, classes,
+  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, wiring, frame, classes,
     keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
     listeners: () => doc.kept.length + win.kept.length };
 }
@@ -327,7 +361,7 @@ test("while held, another key stops listening and still does what it does, a mod
 function clipMachine(armedTo: any = { box: "b1", ta: {} }) {
   const clock = fakeClock(), seen: string[] = [], clip = {};
   const inside = (el: any, x: number, y: number) => x >= 0 && x <= 20 && y >= 0 && y <= 20;
-  const hold = D.clipHold({ clock, armed: () => armedTo, inside, onPress: () => seen.push("press"),
+  const hold = D.pressHold({ clock, armed: () => armedTo, inside, onPress: () => seen.push("press"),
     onLetGo: () => seen.push("let go"), onHold: () => seen.push("hold"), onEnd: why => seen.push("end " + why) });
   return { clock, seen, hold, clip };
 }
@@ -387,6 +421,43 @@ test("a paperclip the page holds back (its title being typed) is left as it is",
   assert.deepEqual(other.seen, []);
 });
 
+// ---- the reply box hold -------------------------------------------------------
+
+function boxMachine() {
+  const clock = fakeClock(), seen: string[] = [], field = {};
+  const hold = D.pressHold({ clock, slop: D.MOVE_PX,
+    armed: (el, event) => (event.pointerType === "touch" ? { box: "b1", ta: {} as any } : null),
+    onPress: () => seen.push("press"), onLetGo: () => seen.push("let go"),
+    onHold: () => seen.push("hold"), onEnd: why => seen.push("end " + why) });
+  return { clock, seen, hold, field };
+}
+
+test("a finger held still on the reply box is a hold, and one that moves past MOVE_PX is a scroll and stays a tap", () => {
+  const still = boxMachine();
+  still.hold.down(touch(), still.field as any);
+  still.hold.move(touch({ clientX: 5 + D.MOVE_PX - 3, clientY: 7 }));
+  still.clock.advance(D.HOLD_MS);
+  assert.deepEqual(still.seen, ["press", "hold"], "a finger that wobbles a little still holds");
+  still.hold.up(touch());
+  assert.deepEqual(still.seen, ["press", "hold", "end release"]);
+  const scroll = boxMachine();
+  scroll.hold.down(touch(), scroll.field as any);
+  scroll.hold.move(touch({ clientY: 5 + D.MOVE_PX + 1 }));
+  scroll.clock.advance(1000);
+  assert.deepEqual(scroll.seen, ["press", "let go"]);
+  // the browser taking the press for its own scroll cancels it
+  const cancelled = boxMachine();
+  cancelled.hold.down(touch(), cancelled.field as any);
+  cancelled.hold.cancel(touch());
+  cancelled.clock.advance(1000);
+  assert.deepEqual(cancelled.seen, ["press", "let go"]);
+  // a mouse is not a finger
+  const mouse = boxMachine();
+  mouse.hold.down(point({ pointerType: "mouse" }), mouse.field as any);
+  mouse.clock.advance(1000);
+  assert.deepEqual(mouse.seen, []);
+});
+
 // ---- with no speech flag -------------------------------------------------------
 
 test("with no speech flag not one listener is on the page, and on and off again takes every one away", () => {
@@ -414,6 +485,17 @@ test("with no speech flag not one listener is on the page, and on and off again 
   page.wiring.setOn(false);
   assert.equal(page.listeners(), 0);
   assert.ok(!page.classes.has("speechon"));
+  // the phone's page adds the mouse events and the menu that follow a hold on the reply box
+  const phone = fakePage({ platform: "phone" });
+  phone.doc.fire("pointerdown", { ...touch(), target: phone.field });
+  phone.clock.advance(1000);
+  phone.doc.fire("pointerup", touch());
+  assert.equal(phone.doc.fire("mousedown", clickEvent(phone.field)).prevented, false);
+  assert.deepEqual(phone.holds, []);
+  phone.wiring.setOn(true);
+  assert.deepEqual(phone.doc.kept.filter((k: any) => k.capture).map((k: any) => k.type).slice(7), ["mousedown", "mouseup", "contextmenu"]);
+  phone.wiring.setOn(false);
+  assert.equal(phone.listeners(), 0);
 });
 
 // ---- a whole listening, through a page --------------------------------------------
@@ -493,6 +575,131 @@ test("the device losing its network stops a listening: the phone says the Mac is
   }
 });
 
+test("on the phone a finger held on the reply box listens, shows the record button, and its press's mouse events never reach the box", async () => {
+  const page = fakePage({ platform: "phone",
+    reply: (url: string) => (url === "/speech/audio?session=s1&seq=0"
+      ? { status: 200, data: { events: [{ kind: "final", text: "So the build." }] } } : undefined) });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  assert.equal(page.audio.contexts[0].state, "running", "the audio is started at the press itself");
+  page.clock.advance(D.HOLD_MS - 1);
+  assert.deepEqual(page.holds, [], "nothing before the hold");
+  page.clock.advance(1);
+  assert.deepEqual(page.holds, [true], "the page keeps the box from the press");
+  assert.ok(!page.clip.classList.contains("rec"), "no record button before the microphone is open");
+  await settle();
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip is the record button");
+  assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
+  assert.equal(page.clip.getAttribute("title"), null, "no tooltip names the paperclip");
+  assert.equal(page.clip.getAttribute("data-tip"), null);
+  // the long press's menu is kept from the page
+  assert.equal(page.doc.fire("contextmenu", clickEvent(page.field)).prevented, true);
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(page.compose.words(), ["So the build."], "the words land in the box");
+  page.doc.fire("pointerup", touch());
+  // the mouse events the phone makes for the press come after it, and are kept from the box
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    const event = page.doc.fire(type, clickEvent(page.field));
+    assert.ok(event.prevented && event.stopped, type + " after the hold is kept from the box");
+  }
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "letting go closes the microphone");
+  assert.ok(!page.clip.classList.contains("rec"), "the record button is the paperclip again");
+  assert.equal(page.clip.getAttribute("aria-label"), "attach a file");
+  assert.equal(page.clip.getAttribute("title"), "attach a file");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  assert.deepEqual(page.holds, [true], "the box is kept still a little past the press");
+  page.clock.advance(D.TAIL_MS);
+  assert.deepEqual(page.holds, [true, false], "and is then the box it was");
+  assert.equal(page.doc.fire("mousedown", clickEvent(page.field)).prevented, false, "a mouse event after that is the page's");
+  // a tap: the audio is put back to rest, and its mousedown and click reach the box
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  for (const type of ["mousedown", "click"])
+    assert.equal(page.doc.fire(type, clickEvent(page.field)).prevented, false, "the " + type + " of a tap");
+  assert.equal(page.audio.contexts[0].state, "suspended");
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1, "a tap never listens");
+  assert.deepEqual(page.holds, [true, false]);
+  // a new press ends the box's quiet at once
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.doc.fire("pointerup", touch());
+  page.clock.advance(50);
+  page.doc.fire("pointerdown", { ...touch(), target: page.elsewhere });
+  assert.deepEqual(page.holds, [true, false, true, false]);
+  assert.equal(page.doc.fire("click", clickEvent(page.elsewhere)).prevented, false);
+  assert.deepEqual(page.notes, []);
+});
+
+test("on the phone the paperclip only attaches files, and a scroll, a mouse or the keyboard up leave the reply box as it is", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  // the paperclip held: a press like any other, and its click opens the picker
+  page.doc.fire("pointerdown", { ...touch(), target: page.clip });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.equal(click.stopped || click.prevented, false, "the paperclip's click opens the picker");
+  // a finger that scrolls
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.doc.fire("pointermove", touch({ clientY: 5 + D.MOVE_PX + 1 }));
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  // a finger the browser took for its own scroll
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.doc.fire("pointercancel", touch());
+  page.clock.advance(1000);
+  // a mouse held on the box
+  page.doc.fire("pointerdown", { ...point({ pointerType: "mouse" }), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", point({ pointerType: "mouse" }));
+  // the keyboard up, and the card's name being typed
+  page.state.kb = true;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  page.state.kb = false;
+  page.state.titleEdited = true;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(1000);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(page.board.asked, []);
+  assert.deepEqual(page.holds, []);
+  assert.deepEqual(page.compose.calls, []);
+});
+
+test("on the Mac the paperclip is the record button while a held space listens, and a click on it stops the listening and opens no picker", async () => {
+  const page = await listeningPage();
+  assert.ok(page.clip.classList.contains("rec"));
+  assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
+  assert.equal(page.clip.getAttribute("data-tip"), null, "no hover label names the paperclip");
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the press closes the microphone");
+  assert.ok(!page.clip.classList.contains("rec"), "and the record button is the paperclip again");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  page.doc.fire("pointerup", point());
+  const click = page.doc.fire("click", clickEvent(page.clip));
+  assert.ok(click.stopped && click.prevented, "its click opens no picker");
+  await settle();
+  // the space still held types nothing, and letting it go ends nothing more
+  assert.equal(page.keydown(key(" ", { repeat: true })).prevented, true);
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1);
+  assert.deepEqual(page.notes, []);
+  // the next click is the paperclip's
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(80);
+  page.doc.fire("pointerup", point());
+  assert.equal(page.doc.fire("click", clickEvent(page.clip)).stopped, false);
+});
+
 test("a paperclip hold listens through the page, and its click is held back from the picker", async () => {
   const page = fakePage();
   page.wiring.setOn(true);
@@ -502,11 +709,13 @@ test("a paperclip hold listens through the page, and its click is held back from
   page.clock.advance(D.HOLD_MS);
   await settle();
   assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip under the pointer is the record button");
   page.doc.fire("pointerup", point());
   const click = page.doc.fire("click", clickEvent(page.clip));
   assert.equal(click.stopped, true);
   await settle();
   assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")));
+  assert.ok(!page.clip.classList.contains("rec"), "and the paperclip again once it ends");
   // a tap: the audio is put back to rest and the click goes through
   page.doc.fire("pointerdown", { ...point(), target: page.clip });
   page.clock.advance(100);
@@ -589,7 +798,11 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
   assert.deepEqual(seen(page.focusedBox()), ["b1", large.ta]);
   focused = null;
   assert.equal(page.focusedBox(), null);
-  assert.deepEqual(seen(page.clipBox(large.clip as any)), ["b1", large.ta], "the large card's paperclip, in either layout");
+  assert.deepEqual(seen(page.clipBox!(large.clip as any)), ["b1", large.ta], "the large card's paperclip, in either layout");
+  // the large card's paperclip is its record button; the small card has none
+  assert.equal(page.recordButton!({ box: "b1", ta: large.ta as any }), large.clip);
+  assert.equal(page.recordButton!({ box: "f1", ta: small.ta as any }), null);
+  assert.equal(page.pressBox, undefined, "the Mac's reply box is not held");
   // the card on show is the small card's own for its reply box, the board's for the large one
   assert.equal(page.shown({ box: "f1", ta: small.ta as any }), "f1");
   assert.equal(page.shown({ box: "f1", ta: twin.ta as any }), "b1");
@@ -616,7 +829,7 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
   assert.ok(run.board.urls().some((u: string) => u.startsWith("/speech/end")), "another small card shown ends it");
 });
 
-test("a paperclip hold on the phone lays nothing over the card above the reply row: the words go into the reply box alone", () => {
+test("a hold on the phone lays nothing over the card above the reply row: the words go into the reply box alone", () => {
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   const from = phone.indexOf("const phoneDictation");
   const wiring = phone.slice(from, phone.indexOf("function speechWatch(", from));
@@ -626,33 +839,70 @@ test("a paperclip hold on the phone lays nothing over the card above the reply r
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "dictation.js"), "utf8"), /clipWords|\.heard\b/);
 });
 
-test("on the phone every card's reply box and paperclip arm the holds, and none while the on-screen keyboard is up", () => {
+test("on the phone every card's reply box arms the holds, the paperclip none, and none while the on-screen keyboard is up", () => {
   const vm: typeof import("node:vm") = require("node:vm");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  const from = phone.indexOf("const phoneDictation");
+  const from = phone.indexOf("let stillBox");
   const code = phone.slice(from, phone.indexOf("function speechWatch(", from));
   assert.ok(from > 0 && code.includes("Dictation.wire("));
-  const card = () => ({ ta: { selectionStart: 0, selectionEnd: 0 }, clip: {}, titleEl: { isContentEditable: false } });
+  class TextArea { readOnly = false; selectionStart = 0; selectionEnd = 0; blur() { context.document.activeElement = null; } }
+  // a card: its plain field, the field a finger presses, the send square and the paperclip in its bar
+  const card = () => {
+    const ta = new TextArea(), field: any = { closest: () => field }, send = { closest: () => null }, clip = { closest: () => null };
+    const bottombar = { contains: (el: any) => el === field || el === send || el === clip };
+    return { ta, field, send, clip, bottombar, titleEl: { isContentEditable: false } };
+  };
   const first = card(), second = card();
   let focused: any = null, kb = false;
   const toasts: string[] = [];
+  // the second card wears the editor: its caret goes in the editor's content
+  const content: any = { attrs: { contenteditable: "true" }, getAttribute: (n: string) => content.attrs[n] ?? null,
+    setAttribute: (n: string, v: string) => { content.attrs[n] = v; }, removeAttribute: (n: string) => { delete content.attrs[n]; },
+    blur() { context.document.activeElement = null; } };
   const context: any = vm.createContext({
-    els: { a1: first, a2: second }, pickPhase: "",
-    document: { body: { classList: { contains: (name: string) => name === "kb" && kb } } },
-    ComposeFormat: { focused: (ta: any) => ta === focused },
+    els: { a1: first, a2: second }, pickPhase: "", HTMLTextAreaElement: TextArea,
+    document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
+    ComposeFormat: { focused: (ta: any) => ta === focused,
+                     fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
     toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
   const page: DictationPage = context.page;
   const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
+  assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
   for (const [id, el] of [["a1", first], ["a2", second]] as const) {
     focused = el.ta;
-    assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box");
-    assert.deepEqual(seen(page.clipBox(el.clip as any)), [id, el.ta], id + "'s paperclip");
+    assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
+    assert.equal(page.pressBox!(el.field as any), null, id + ": a finger in a box with the caret is the phone's");
+    focused = null;
+    assert.deepEqual(seen(page.pressBox!(el.field as any)), [id, el.ta], id + "'s reply box, for a finger");
+    assert.equal(page.pressBox!(el.send as any), null, id + ": the send square is not the box");
+    assert.equal(page.pressBox!(el.clip as any), null, id + ": nor is the paperclip");
+    assert.equal(page.recordButton!({ box: id, ta: el.ta as any }), el.clip, id + "'s paperclip is its record button");
   }
+  first.titleEl.isContentEditable = true;
+  assert.equal(page.pressBox!(first.field as any), null, "the card's name being typed");
+  first.titleEl.isContentEditable = false;
   kb = true;
   assert.equal(page.focusedBox(), null);
+  assert.equal(page.pressBox!(first.field as any), null, "the keyboard up");
+  kb = false;
+  // held, the plain field cannot be typed in, and is as it was once the press is over
+  const one = { box: "a1", ta: first.ta as any };
+  page.holdBox!(one, true);
+  assert.equal(first.ta.readOnly, true);
+  context.document.activeElement = first.ta;
+  page.holdBox!(one, false);
+  assert.equal(first.ta.readOnly, false);
+  assert.equal(context.document.activeElement, null, "a caret the phone put in it all the same is taken out");
+  // and the editor's content the same way
+  const two = { box: "a2", ta: second.ta as any };
+  page.holdBox!(two, true);
+  assert.equal(content.attrs.contenteditable, "false");
+  assert.equal(second.ta.readOnly, false, "the editor's hidden field is left alone");
+  page.holdBox!(two, false);
+  assert.equal(content.attrs.contenteditable, "true");
   page.note({ box: "a1", ta: first.ta as any }, DRAFTS.busy);
   assert.deepEqual(toasts, [DRAFTS.busy]);
 });
@@ -1030,12 +1280,15 @@ test("a listening the board or the provider ends says why", async () => {
 function askingPage(over: any = {}) {
   const question = deferred();
   const page = fakePage({ permission: "prompt", getUserMedia: () => question.promise, ...over });
+  // a hold by the space bar, the Mac's paperclip or a finger on the phone's reply box
   const hold = (by: string) => {
     if (by === "space") page.keydown(key(" "));
+    else if (by === "box") page.doc.fire("pointerdown", { ...touch(), target: page.field });
     else page.doc.fire("pointerdown", { ...point(), target: page.clip });
   };
   const letGo = (by: string) => {
     if (by === "space") page.keyup(key(" "));
+    else if (by === "box") { page.doc.fire("pointerup", touch()); page.doc.fire("click", clickEvent(page.field)); }
     else { page.doc.fire("pointerup", point()); page.doc.fire("click", clickEvent(page.clip)); }
   };
   const allow = () => {
@@ -1048,9 +1301,9 @@ function askingPage(over: any = {}) {
   return Object.assign(page, { hold, letGo, allow, refuse });
 }
 
-test("the microphone allowed while the space or the paperclip is still held listens on that hold", async () => {
-  for (const by of ["space", "paperclip"]) {
-    const page = askingPage({ platform: "phone" });
+test("the microphone allowed while the space, the paperclip or the reply box is still held listens on that hold", async () => {
+  for (const [platform, by] of [["phone", "space"], ["phone", "box"], ["mac", "space"], ["mac", "paperclip"]]) {
+    const page = askingPage({ platform });
     page.wiring.setOn(true);
     page.hold(by);
     page.clock.advance(D.HOLD_MS);
@@ -1074,31 +1327,34 @@ test("the microphone allowed while the space or the paperclip is still held list
 });
 
 // the phone's question about the microphone takes the window's focus as it comes up,
-// which ends the hold there, and the finger comes off the paperclip to answer it
+// which ends the hold there, and the finger comes off the reply box to answer it
 function questionEndsTheHold(page: any, by: string) {
   page.hold(by);
   page.clock.advance(D.HOLD_MS);
-  if (by === "paperclip") {
+  if (by === "box") {
     page.win.fire("blur", {});
-    page.doc.fire("pointercancel", point());
+    page.doc.fire("pointercancel", touch());
   } else page.letGo(by);
 }
 
-test("the microphone allowed after the question ended the hold listens at once, and on until the paperclip is pressed again, whose click opens no picker", async () => {
+test("the microphone allowed after the question ended the hold listens at once, and on until the record button is tapped, whose click opens no picker", async () => {
   for (const wait of [1000, D.OPEN_MS + 5000]) {
     const name = "allowed " + wait + " ms after the hold ended";
     const page = askingPage({ platform: "phone",
       reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : undefined) });
     page.wiring.setOn(true);
-    questionEndsTheHold(page, "paperclip");
+    questionEndsTheHold(page, "box");
     await settle();
     page.clock.advance(wait);
     await settle();
     assert.deepEqual(page.notes, [], name + ": nothing while the question is up");
     assert.equal(page.compose.faint().length, 0, name + ": nothing listened for before the answer");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": no record button while the question is up");
+    assert.deepEqual(page.holds, [true, false], name + ": the box is as it was once the question ended the hold");
     page.allow();
     await settle();
     assert.equal(page.compose.faint().at(-1), "", name + ": listening from the Allow");
+    assert.ok(page.clip.classList.contains("rec"), name + ": the paperclip is the record button from the Allow");
     page.frame();
     page.clock.advance(D.PIECE_MS);
     await settle();
@@ -1109,10 +1365,10 @@ test("the microphone allowed after the question ended the hold listens at once, 
     await settle();
     assert.ok(page.audio.tracks.every((t: any) => !t.stopped), name + ": still listening");
     assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, name);
-    // a tap on the paperclip stops it, and its click never reaches the picker
-    page.doc.fire("pointerdown", { ...point(), target: page.clip });
+    // a tap on the record button stops it, and its click never reaches the picker
+    page.doc.fire("pointerdown", { ...touch(), target: page.clip });
     page.clock.advance(80);
-    page.doc.fire("pointerup", point());
+    page.doc.fire("pointerup", touch());
     const click = page.doc.fire("click", clickEvent(page.clip));
     assert.equal(click.stopped, true, name + ": the tap's click is kept from the picker");
     assert.equal(click.prevented, true, name);
@@ -1120,11 +1376,12 @@ test("the microphone allowed after the question ended the hold listens at once, 
     assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the tap closes the microphone");
     assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
     assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": the record button is the paperclip again");
     assert.deepEqual(page.notes, [], name);
-    // and the next tap is a tap again, which opens the picker
-    page.doc.fire("pointerdown", { ...point(), target: page.clip });
+    // and the next tap is a tap on the paperclip again, which opens the picker
+    page.doc.fire("pointerdown", { ...touch(), target: page.clip });
     page.clock.advance(80);
-    page.doc.fire("pointerup", point());
+    page.doc.fire("pointerup", touch());
     assert.equal(page.doc.fire("click", clickEvent(page.clip)).stopped, false, name + ": the next tap opens the picker");
   }
 });
@@ -1166,7 +1423,7 @@ test("a listening allowed after its hold still stops for a hidden page, another 
   for (const [name, stop] of stops) {
     const page = askingPage({ platform: "phone" });
     page.wiring.setOn(true);
-    questionEndsTheHold(page, "paperclip");
+    questionEndsTheHold(page, "box");
     await settle();
     page.allow();
     await settle();
@@ -1181,7 +1438,7 @@ test("a listening allowed after its hold still stops for a hidden page, another 
 });
 
 test("a hold that ended while the microphone opened with no question up listened for nothing and says nothing", async () => {
-  for (const by of ["space", "paperclip"]) {
+  for (const by of ["space", "box"]) {
     // the browser said it would not ask, and the window kept its focus
     const page = askingPage({ platform: "phone", permission: "granted" });
     page.wiring.setOn(true);
@@ -1202,7 +1459,7 @@ test("a hold that ended while the microphone opened with no question up listened
   // a question that was up, given up on for a hidden page before it was answered
   const hidden = askingPage({ platform: "phone" });
   hidden.wiring.setOn(true);
-  questionEndsTheHold(hidden, "paperclip");
+  questionEndsTheHold(hidden, "box");
   await settle();
   hidden.doc.hidden = true;
   hidden.doc.fire("visibilitychange", {});
@@ -1428,12 +1685,17 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   assert.match(mac, /dictation\.setOn\(!!state\.speech\)/);
   assert.match(phone, /phoneDictation\.setOn\(!!data\.speech\)/);
+  // the help under the item's name: the phone's names its own hold
+  const help = new Map([
+    [mac, "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia."],
+    [phone, "Hold a reply box while the keyboard is down, or hold the space bar, to talk into it. Your voice goes through your Mac to Cartesia."],
+  ]);
   for (const page of [mac, phone]) {
     assert.equal((page.match(/\.setOn\(/g) || []).length, 1, "nothing else turns them on");
     assert.match(page, /<script src="\/compose-format\.js"><\/script>\n<script src="\/dictation\.js"><\/script>/);
     const item = page.slice(page.indexOf('<div class="setrow setspeech">'), page.indexOf('id="setspeechremove"'));
     assert.match(item, /<span>Speech to text<\/span>/);
-    assert.match(item, /Hold the space bar, or hold the paperclip, to talk into a reply box\. Your voice goes through your Mac to Cartesia\./);
+    assert.ok(item.includes('<small class="sethelp">' + help.get(page) + "</small>"));
     assert.match(item, /placeholder="Cartesia API key"/);
     // the key is hidden as it is typed, and kept from the password managers
     assert.match(item, /<input type="password" id="setspeechkey" [^>]*autocomplete="off"[^>]*data-1p-ignore/);
@@ -1445,4 +1707,38 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   }
   // the phone view the Mac frames may use the microphone, as the phone does
   assert.match(fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8"), /"clipboard-read; clipboard-write; microphone"/);
+});
+
+test("the record button is the paperclip faded out and a red dot faded in at its place, on both pages, and nothing else moves", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  for (const [name, page, at] of [["mac", mac, "body.focus .box.sel .clipbtn"], ["phone", phone, ".clipbtn"]] as const) {
+    const rules = (sel: string) => {
+      const found: string[] = [];
+      for (let i = page.indexOf(sel); i >= 0; i = page.indexOf(sel, i + 1)) {
+        const open = page.indexOf("{", i), close = page.indexOf("}", open);
+        if (page.slice(i + sel.length, open).trim() === "") found.push(page.slice(open + 1, close));
+      }
+      return found.join(";");
+    };
+    const dot = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    assert.match(dot, /background:#ff3b30/, name + ": a red dot");
+    assert.match(dot, /border-radius:50%/, name);
+    assert.match(dot, /opacity:0/, name + ": out of sight until it records");
+    assert.match(dot, /pointer-events:none/, name + ": the press is the button's");
+    assert.match(dot, /transition:opacity \.18s/, name + ": a short fade");
+    assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
+    assert.equal(on, "opacity:1", name);
+    assert.equal(clipOn, "opacity:0", name);
+    // with reduced motion the two swap at once
+    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
+  }
+  // the phone's paperclip is no longer held: its long press rule is gone. the box keeps its menu
+  // to itself only while the caret is not in it, and nothing in it can be picked only while a
+  // finger holds it (holdBox), so a tap still puts the caret under the finger
+  assert.doesNotMatch(phone, /body\.speechon \.clipbtn/);
+  assert.ok(phone.includes("body.speechon .compose > textarea:not(.twin):not(:focus),\n" +
+    "  body.speechon .compose > .cffield:not(:focus-within){-webkit-touch-callout:none}\n"));
+  assert.ok(phone.includes("body.speechon .compose > textarea[readonly]:not(.twin),\n" +
+    "  body.speechon .compose .cm-content[contenteditable=\"false\"]{-webkit-user-select:none; user-select:none}\n"));
 });
