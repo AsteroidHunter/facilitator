@@ -320,7 +320,9 @@ interface PhoneLive {
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
-// the board's fields come only when it changed
+// the board's fields come only when it changed. epoch, the board's run, and page,
+// the mark of the phone page's own files, come on every reading from a board that
+// knows them
 interface PhoneState {
   rev: number;
   changed: boolean;
@@ -333,6 +335,7 @@ interface PhoneState {
   pwds?: Record<string, string>;
   projects?: BoardProject[];
   epoch?: string;
+  page?: string;
   delta?: number;
   count?: number;
   gone?: string[];

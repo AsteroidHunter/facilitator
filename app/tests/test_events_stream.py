@@ -95,7 +95,7 @@ DESK_CARD = {
 }
 PHONE_READING = {
     "saved": {"rev", "title", "tabs", "pwds", "projects", "boxes", "ops"},
-    "marked": {"version", "live", "speech"},
+    "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
@@ -459,11 +459,12 @@ class Fields(Board):
 
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
-        self.assertEqual(set(quiet), DESK["marked"] | {"version"})
+        self.assertEqual(set(quiet), DESK["marked"] | {"version", "page"})
         for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
                       "agentTyping", "speech"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["version"], quiet["version"])
+        self.assertEqual(phone["page"], quiet["page"])
         self.assertEqual(phone["speech"], quiet["speech"])
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
@@ -481,6 +482,7 @@ class Fields(Board):
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
+            "page": lambda: mock.patch.object(S, "_phone_code_mark", lambda: "000000000000"),
             "agentTyping": lambda: mock.patch.object(S, "_agent_typing_reading", lambda: {"facilitator": "m1"}),
             "speech": lambda: mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}),
         }
