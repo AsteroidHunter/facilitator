@@ -87,6 +87,9 @@ interface AnsweredPanel extends HTMLDivElement {
   // the refs its messages were drawn with, and the titles they named then (syncAnswered)
   answRefs?: string;
   answSpan?: { from: number; to: number; band: number | null } | null;
+  // a cut back is on its way or landing (openAnswered), which the band coming down
+  // with a sent bubble reads (sentKeepScroll)
+  answCut?: boolean;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
   sentMsgs?: PanelMessage[];

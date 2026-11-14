@@ -301,6 +301,96 @@ test("a band coming down under the bubbles never pulls the answer's scroll: its 
   }
 });
 
+// a sent bubble opened, the answer scrolled to its very end under it, and the bubble
+// cut back again (the owner's recording, 14 November): the cut is run by openAnswered
+// itself, frame by frame as the sheet's transition would draw it, and the band is
+// written on each frame as the page's watch writes it. the scroller is pulled back to
+// its end on each write, as the browser pulls a scroll its content no longer reaches.
+// read on every frame: the white between the answer's last line and the bubble's top
+// edge, past the white that stands there at rest (gap), and the scroll
+const CUT_OPEN = 240, CUT_SHUT = 58, CUT_BASE = 60, CUT_ANSWER = 1810;
+function cutBack({ top, still = false }: { top: "end" | number; still?: boolean }) {
+  const frames: SentBubbleFixesFrame[] = [];
+  const flush = () => { while (frames.length) for (const fn of frames.splice(0)) fn(); };
+  const heard: Record<string, (e: { target: unknown; propertyName: string }) => void> = {};
+  const c = load({
+    requestAnimationFrame: (fn: SentBubbleFixesFrame) => frames.push(fn),
+    setTimeout: () => 0, clearTimeout: () => {},
+    getComputedStyle: () => ({ opacity: "0", lineHeight: "20px" }),
+    matchMedia: () => ({ matches: still }),
+  });
+  const view = scroller({ answer: CUT_ANSWER });
+  const classes = new Set(["answered", "sent", "more", "open"]);
+  const props: Record<string, string> = {};
+  const clip = {
+    frame: CUT_OPEN, scrollTop: 0, clientHeight: 0, offsetWidth: 0,
+    // a height written on it is the run's own, drawn at the frame's value; none, and
+    // it stands at the height the sheet gives it open or cut
+    getBoundingClientRect() { return { height: props.height ? this.frame : classes.has("open") ? CUT_OPEN : CUT_SHUT }; },
+    style: {
+      get height() { return props.height || ""; }, set height(v: string) { props.height = v; },
+      setProperty: (k: string, v: string) => { props[k] = v; }, removeProperty: (k: string) => { delete props[k]; },
+      getPropertyValue: (k: string) => props[k] || "",
+    },
+    addEventListener: (type: string, fn: (e: { target: unknown; propertyName: string }) => void) => { heard[type] = fn; },
+    removeEventListener: (type: string) => { delete heard[type]; },
+  };
+  const stack = { style: { transform: "" } };
+  const el = { replyview: view, sentwrap: { children: [] as unknown[] } };
+  const write = (band: number) => {
+    view.band = c.sentBand(el, band);
+    view.scrollTop = Math.max(0, Math.min(view.scrollTop, view.scrollHeight - view.clientHeight));
+  };
+  const panel = {
+    classList: {
+      contains: (k: string) => classes.has(k),
+      toggle: (k: string, on: boolean) => { if (on) classes.add(k); else classes.delete(k); return on; },
+      add: (...k: string[]) => { for (const one of k) classes.add(one); },
+      remove: (...k: string[]) => { for (const one of k) classes.delete(one); },
+    },
+    querySelector: (sel: string) => sel === ".answclip" ? clip : stack,
+    parentNode: { scrollTop: 0 },
+    style: { transform: "" },
+    // what the page's room does: the band written again at the panel's height
+    answRoom: () => write(CUT_BASE + clip.getBoundingClientRect().height),
+  };
+  el.sentwrap.children.push(panel);
+  write(CUT_BASE + CUT_OPEN);
+  view.scrollTop = top === "end" ? view.scrollHeight - view.clientHeight : top;
+  const seen: { gap: number; top: number }[] = [];
+  const read = () => seen.push({ gap: (view.clientHeight - view.band) - (CUT_ANSWER - view.scrollTop), top: view.scrollTop });
+  c.openAnswered(panel, false);
+  flush(); read();
+  if (!still) {
+    // the run's frames, the last one a step short of the cut, which the landing takes
+    for (const h of [CUT_OPEN, 205, 150, 100, 72, 61]) {
+      clip.frame = h;
+      write(CUT_BASE + h);
+      flush(); read();
+    }
+    heard.transitionend({ target: clip, propertyName: "height" });
+    flush(); read();
+  }
+  return { seen, view, held: c.heldSlack(view) };
+}
+
+test("a bubble cut back with the answer scrolled to its end leaves no blank space: the answer comes down with the bubble", () => {
+  for (const still of [false, true]) {
+    const how = still ? "with motion turned off" : "on the run";
+    const { seen, view, held } = cutBack({ top: "end", still });
+    for (const [i, frame] of seen.entries())
+      assert.ok(Math.abs(frame.gap) <= 0.5, `${frame.gap}px of blank space between the answer and the bubble on frame ${i} (${how})`);
+    assert.equal(held, 0, `room was left held under the answer once the bubble was cut back (${how})`);
+    assert.equal(view.scrollTop, CUT_ANSWER + CUT_BASE + CUT_SHUT - view.clientHeight, `the answer does not end at the cut bubble (${how})`);
+  }
+});
+
+test("a bubble cut back with the reader higher up the answer moves nothing the reader sees", () => {
+  const { seen, held } = cutBack({ top: 600 });
+  assert.deepEqual([...new Set(seen.map(frame => frame.top))], [600], "the answer moved while the bubble was cut back");
+  assert.equal(held, 0, "room was left held under the answer");
+});
+
 test("a send never glides the answer, whatever moved it", () => {
   const s = page();
   const moved: string[] = [];

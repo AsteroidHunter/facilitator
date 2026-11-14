@@ -3973,6 +3973,9 @@ const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing 
 function openAnswered(panel: AnsweredPanel, open: boolean, change?: () => void){
   const clip = panel.querySelector<HTMLElement>(".answclip")!;
   const mine = panel.answRun = (panel.answRun || 0) + 1;
+  // a cut back, from its start until its landing has told the room: the band
+  // coming down with a sent bubble takes the answer down with it (sentKeepScroll)
+  panel.answCut = !open;
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
@@ -4017,6 +4020,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean, change?: () => void){
     if (view) view.scrollTop = at - Math.max(0, Math.min(hidden, from - to));
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
+    panel.answCut = false;
     return;
   }
   const shadeTo = panel.classList.contains("more") && !open ? "1" : "0";
@@ -4049,6 +4053,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean, change?: () => void){
     if (!open) fitAnswered(panel);
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
+    panel.answCut = false;
   };
   clip.addEventListener("transitionend", done);
   const timer = setTimeout(done, FOLD_TIMER_MS);
@@ -4453,6 +4458,7 @@ function fillAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
   stackAnswered(panel, batch);
   panel.answRun = (panel.answRun || 0) + 1;
   settleAnswered(panel);
+  panel.answCut = false;
   panel.classList.remove("open", "more", "gap");
   const clip = panel.querySelector(".answclip")!;
   clip.style.removeProperty("--answ-stop");
@@ -7528,11 +7534,21 @@ function sentBand(el: Partial<CardParts>, band: number){
 // reader standing at the very end of the answer was pulled down with it in
 // one frame. the room the band gives up is held under the answer instead, and
 // let go of a frame later, once the new band stands, as far as the reader is
-// not standing on it (holdSlack, trimSlack)
+// not standing on it (holdSlack, trimSlack).
+// a bubble the reader cuts back is the one exception. held, its room stood
+// under a reader at the end of the answer for good: a tall blank gap between
+// the answer's last line and the bubble, until the reader scrolled up off it
+// (the owner's recording, 14 November). so while a sent bubble is cut back
+// (answCut, openAnswered) nothing is held: the band follows the bubble's top
+// edge on every frame, the browser pulls the scroll back to the shortened end
+// as it goes, and the answer comes down with the bubble, its last line resting
+// where it rests with the bubble cut. a reader higher up the answer is not
+// pulled, and sees nothing move
 function sentKeepScroll(el: Partial<CardParts>, band: number){
   const view = el.replyview, was = el.sentBandWas;
   el.sentBandWas = band;
   if (!view || was == null || !(band < was)) return;
+  if (sentPanels(el).some(panel => panel.answCut)) return;
   holdSlack(view, heldSlack(view) + was - band);
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => trimSlack(view));
 }
