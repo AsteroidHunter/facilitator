@@ -466,21 +466,28 @@
                                                               keys: text => bridge.signInWrite(text) });
     addressLinks(box.term);
     const made: SignBox = { box, pair, install: document.getElementById("boxwrap")!, wrap, action: document.getElementById("signaction")!,
-                            button: document.getElementById("signbutton") as HTMLButtonElement,
-                            skip: document.getElementById("signskip") as HTMLButtonElement };
+                            button: document.getElementById("signbutton") as HTMLButtonElement, ask: document.getElementById("signask")!,
+                            question: document.getElementById("signquestion")!, yes: document.getElementById("signyes") as HTMLButtonElement,
+                            no: document.getElementById("signno") as HTMLButtonElement };
     // the box is as tall as the install box at every moment, so the two are the same size
     new ResizeObserver(() => syncHeight(made)).observe(installBox.box);
     window.addEventListener("resize", () => relayout(made));
     box.box.addEventListener("click", () => box.term.focus());
     made.button.addEventListener("click", () => {
       made.button.disabled = true;
-      made.skip.disabled = true;
       bridge.signInAgain({ cols: box.term.cols, rows: box.term.rows });
     });
-    made.skip.addEventListener("click", () => {
-      made.button.disabled = true;
-      made.skip.disabled = true;
+    // the question asked after a failure: Yes goes on without that agent, No leaves the box as it is, with Try again
+    made.yes.addEventListener("click", () => {
+      made.yes.disabled = true;
+      made.no.disabled = true;
       bridge.signInSkip();
+    });
+    made.no.addEventListener("click", () => {
+      made.ask.hidden = true;
+      made.action.hidden = false;
+      made.button.disabled = false;
+      made.button.focus();
     });
     sign = made;
     return made;
@@ -651,22 +658,32 @@
       s.box.wrap.write(intro(message));
       s.button.textContent = message.button;
       s.button.disabled = false;
-      s.skip.hidden = true;
+      s.ask.hidden = true;
       s.action.hidden = false;
     }
     // the program has ended and the app has read the sign-in: the done line, or the failure line with the button
-    // that runs it again (focused, so Enter presses it) and, where the app offers it, the one that goes on without
-    function endSignIn(message: { ok: boolean; line: string; button?: string; skip?: string }) {
+    // that runs it again (focused, so Enter presses it), or, where the app asks it, the question whether to continue
+    // without that agent in the button's place, with No focused, so Enter never goes on without it
+    function endSignIn(message: { ok: boolean; line: string; button?: string; ask?: SignInAsk }) {
       if (!sign) return;
       const s = sign;
       s.box.wrap.write("\r\n" + marked(message.line) + "\r\n");
       s.box.term.write("\x1b[?25l");
-      if (message.ok) { s.action.hidden = true; return; }
+      if (message.ok) { s.action.hidden = true; s.ask.hidden = true; return; }
       s.button.textContent = message.button || "";
       s.button.disabled = false;
-      s.skip.hidden = !message.skip;
-      s.skip.textContent = message.skip || "";
-      s.skip.disabled = false;
+      if (message.ask) {
+        s.question.textContent = message.ask.question;
+        s.yes.textContent = message.ask.yes;
+        s.no.textContent = message.ask.no;
+        s.yes.disabled = false;
+        s.no.disabled = false;
+        s.action.hidden = true;
+        s.ask.hidden = false;
+        s.no.focus();
+        return;
+      }
+      s.ask.hidden = true;
       s.action.hidden = false;
       s.button.focus();
     }

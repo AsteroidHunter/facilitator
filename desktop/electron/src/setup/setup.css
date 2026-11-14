@@ -56,14 +56,18 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #again:active, #signbutton:active{opacity:.85}
 #again:disabled, #signbutton:disabled{opacity:.5}
 
-/* under the sign-in box, as under the install box: the button that runs the sign-in again, and, where the
-   app offers it, the one that goes on without that agent */
+/* under the sign-in box, as under the install box: the button that runs the sign-in again; and in its place
+   after a failure where another chosen agent remains, the question whether to continue without this one, with
+   Yes and No, as tall as the button's row so nothing under the box moves */
 #signaction{flex:none; display:flex; justify-content:center; margin-top:12px}
 #signaction[hidden]{display:none}
-#signskip{margin-left:8px; font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+#signask{flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:12px}
+#signask[hidden]{display:none}
+#signquestion{margin:0 4px 0 0; font:13px/1.4 var(--inter); color:var(--ink)}
+#signyes, #signno{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
   border-radius:9px; padding:8px 16px; cursor:pointer}
-#signskip[hidden]{display:none}
-#signskip:disabled{opacity:.5}
+#signyes:active, #signno:active{opacity:.85}
+#signyes:disabled, #signno:disabled{opacity:.5}
 
 /* "Report to developer", beside the button where the installer stopped with Try again; the
    report as the app will send it is laid over the box, with its seconds to cancel, and the

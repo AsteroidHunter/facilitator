@@ -240,7 +240,7 @@ test("a program that ends with exit 1 and no sign-in gives the not-signed-in-yet
   // the operator's own read decides, the exit chose nothing: signed out is the not-signed-in line
   assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again" });
   assert.equal(h.runner.facts().button, "Try again");
-  assert.equal(h.runner.facts().skip, null, "with no other agent chosen there is no going on without it");
+  assert.equal(h.runner.facts().question, null, "with no other agent chosen there is no question whether to continue without it");
   assert.equal(h.runner.write("x"), false);
   assert.equal(h.install.length, 0);
   // Try again: the box is cleared and the same command runs again
@@ -361,16 +361,17 @@ test("its folder is the home folder of that environment, and the box's output ne
   assert.deepEqual(Object.keys(mine[0]).sort(), ["agent", "event", "kind"]);
 });
 
-test("Go on without: where another agent is chosen the failure offers it, the operator records the no, and the box goes on or slides out; never the only agent", { timeout: 90000 }, async () => {
+test("continue without: where another agent is chosen the failure asks whether to, Yes has the operator record the no, and the box goes on or slides out; never for the only agent", { timeout: 90000 }, async () => {
   fresh();
   const h = harness();
   await h.begun();
   await until(() => h.text().includes("Paste code here"));
   h.runner.write("bad\r");
   await until(() => h.types().includes("signin-end"));
-  // Claude Code fails on a free plan, Codex is also chosen: the box offers to go on without Claude Code
-  assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again", skip: "Go on without Claude Code" });
-  assert.equal(h.runner.facts().skip, "Go on without Claude Code");
+  // Claude Code fails on a free plan, Codex is also chosen: the box asks whether to continue without Claude Code
+  assert.deepEqual(JSON.parse(JSON.stringify(h.last("signin-end"))), { type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again",
+                                                                       ask: { question: "Would you like to continue without Claude Code?", yes: "Yes", no: "No" } });
+  assert.equal(h.runner.facts().question, "Would you like to continue without Claude Code?");
   await h.runner.skipThis();
   assert.deepEqual(h.asked.filter(w => w.length), [["--without", "claude"]]);
   assert.deepEqual(h.left, ["codex"]);
@@ -383,7 +384,7 @@ test("Go on without: where another agent is chosen the failure offers it, the op
   h.runner.write("\x03");
   await until(() => h.types().filter(t => t === "signin-end").length === 2);
   assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ Sign-in stopped.", button: "Try again" });
-  assert.equal(h.runner.facts().skip, null, "with no other agent chosen, no going on without Codex");
+  assert.equal(h.runner.facts().question, null, "with no other agent chosen, no question whether to continue without Codex");
   await h.runner.skipThis();
   assert.equal(h.asked.filter(w => w.length).length, 1, "nothing was asked of the operator");
   h.runner.again({ cols: 44, rows: 20 });
@@ -402,7 +403,7 @@ test("Go on without: where another agent is chosen the failure offers it, the op
   await until(() => g.text().includes("Paste code here"));
   g.runner.write("bad\r");
   await until(() => g.types().includes("signin-end"));
-  assert.equal(g.runner.facts().skip, "Go on without Claude Code");
+  assert.equal(g.runner.facts().question, "Would you like to continue without Claude Code?");
   await g.runner.skipThis();
   assert.equal(g.types().at(-1), "signin-close");
   assert.equal(g.runner.closed(), true);

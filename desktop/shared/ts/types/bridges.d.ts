@@ -32,11 +32,13 @@ interface FacilitatorStatus {
 // app says to open it (the words at its top and the button's) and the page slides it in and
 // asks to start the program once it is in place and sized (signInStart); the program's output
 // comes as signin-data, its end as signin-end (the done line, or the failure line with the
-// buttons that run it again and go on without that agent); signin-reset empties the box for
+// button that runs it again, and, where another chosen agent remains, the question whether to
+// continue without this one, with its two answers); signin-reset empties the box for
 // the next agent or for another run; signin-close slides it out, and the page says when it has
-// (signInClosed). keys, the new size, and the two buttons go back through signInWrite,
-// signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip
+// (signInClosed). keys, the new size, the button and the question's Yes go back through
+// signInWrite, signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip
 type SignInBox = { title: string; lines: string[]; button: string };
+type SignInAsk = { question: string; yes: string; no: string };
 type SetupMessage =
   | { type: "data"; text: string }
   | { type: "clear" }
@@ -44,7 +46,7 @@ type SetupMessage =
   | ({ type: "signin-open" } & SignInBox)
   | ({ type: "signin-reset" } & SignInBox)
   | { type: "signin-data"; text: string }
-  | { type: "signin-end"; ok: boolean; line: string; button?: string; skip?: string }
+  | { type: "signin-end"; ok: boolean; line: string; button?: string; ask?: SignInAsk }
   | { type: "signin-close" };
 interface FacilitatorSetup {
   start: (size: { cols: number; rows: number }) => Promise<boolean>;

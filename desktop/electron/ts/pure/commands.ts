@@ -30,10 +30,11 @@ const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "s
 // setup drives the first-open box as a person would: state answers its facts (running, the
 // button's words, where the sign-in stands), type sends keys to the installer, lines reads the
 // box back, again presses its button; and the sign-in box beside it: signin-type sends keys to
-// the sign-in program, signin-lines reads that box back, signin-press presses its button and
-// signin-skip the one that goes on without its agent, and places answers where both boxes are
-const SETUP_OPS = new Set(["state", "type", "lines", "again", "signin-type", "signin-lines", "signin-press", "signin-skip",
-                           "places"]);
+// the sign-in program, signin-lines reads that box back, signin-press presses its button,
+// signin-yes and signin-no answer the question whether to continue without its agent, and
+// places answers where both boxes are
+const SETUP_OPS = new Set(["state", "type", "lines", "again", "signin-type", "signin-lines", "signin-press", "signin-yes",
+                           "signin-no", "places"]);
 const TYPE_MAX = 4096;
 const whole = (n: number, least: number, most: number) => Number.isInteger(n) && n >= least && n <= most;
 

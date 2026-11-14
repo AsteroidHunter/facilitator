@@ -1089,8 +1089,9 @@ function run() {
           },
           // the first-open box as a person drives it: its facts, keys typed into the installer, its
           // lines read back, and its button pressed; and the sign-in box beside it: its facts, keys
-          // typed into the sign-in program, its lines read back, its buttons pressed, and where
-          // both boxes stand (their rectangles, the window's size and which layout it is in)
+          // typed into the sign-in program, its lines read back, its button pressed, Yes or No
+          // pressed for the question asked after a failure, and where both boxes stand (their
+          // rectangles, the window's size and which layout it is in)
           setup: async ({ op, text }) => {
             const t = Date.now();
             if (!setup) throw new Error("this run has no setup box");
@@ -1111,8 +1112,10 @@ function run() {
               return { t, lines: await page("window.signInLines ? window.signInLines() : []"), ...setup.facts() };
             } else if (op === "signin-press") {
               await page('document.getElementById("signbutton").click()');
-            } else if (op === "signin-skip") {
-              await page('document.getElementById("signskip").click()');
+            } else if (op === "signin-yes") {
+              await page('document.getElementById("signyes").click()');
+            } else if (op === "signin-no") {
+              await page('document.getElementById("signno").click()');
             } else if (op === "places") {
               return { t, places: await page("window.setupPlaces ? window.setupPlaces() : null"), ...setup.facts() };
             }

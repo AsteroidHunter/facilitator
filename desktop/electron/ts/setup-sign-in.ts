@@ -8,9 +8,9 @@
 // in, the program runs in a pseudo terminal in it (through the setup view's own shells), and
 // when it ends, whatever its exit, the operator is asked again and its read of that agent's
 // sign-in decides; the program's own output is never read. a failure leaves the box on screen
-// with the button that runs the command again, and, where another chosen agent can still be
-// signed in, the button that goes on without this one (recorded as a no for it by the
-// operator). once every agent is dealt with the box is told to slide out, and the page says
+// with the button that runs the command again, or, where another chosen agent can still be
+// signed in, the question whether to continue without this one, whose yes is recorded as a no
+// for it by the operator. once every agent is dealt with the box is told to slide out, and the page says
 // when it has, which is when this says it is finished. nothing the box shows is logged or
 // reported: its output holds the sign-in page's one-time address
 const path: typeof import("node:path") = require("node:path");
@@ -78,9 +78,10 @@ class SignInRunner {
   declare restart: boolean;
   // each run of a program, so a late answer for an earlier one is dropped
   declare generation: number;
-  // the box's buttons' words as last sent, for a test run to read
+  // the box's button's words and the question asked under it after a failure, as last sent, for a
+  // test run to read
   declare button: string | null;
-  declare skip: string | null;
+  declare question: string | null;
   // whether a line of this has gone into the install box yet
   declare wrote: boolean;
   declare timer: NodeJS.Timeout | null;
@@ -97,7 +98,7 @@ class SignInRunner {
     this.restart = false;
     this.generation = 0;
     this.button = null;
-    this.skip = null;
+    this.question = null;
     this.wrote = false;
     this.timer = null;
   }
@@ -138,7 +139,7 @@ class SignInRunner {
   open() {
     this.phase = "opening";
     this.button = SIGN_IN_WORDS.openAgain;
-    this.skip = null;
+    this.question = null;
     this.send({ type: "signin-open", ...this.box(this.queue[0]) });
   }
 
@@ -158,7 +159,7 @@ class SignInRunner {
   next() {
     this.send({ type: "signin-reset", ...this.box(this.queue[0]) });
     this.button = SIGN_IN_WORDS.openAgain;
-    this.skip = null;
+    this.question = null;
     this.launch();
   }
 
@@ -222,7 +223,7 @@ class SignInRunner {
   signedIn(agent: SignInAgent) {
     this.phase = "holding";
     this.button = null;
-    this.skip = null;
+    this.question = null;
     const line = SIGN_IN_WORDS.signedIn(agent.label);
     this.send({ type: "signin-end", ok: true, line });
     this.inInstall(installLine(line));
@@ -231,13 +232,15 @@ class SignInRunner {
   }
 
   // a failure line under the program's output, with the button that runs it again and, when
-  // another chosen agent can still be signed in, the one that goes on without this one
+  // another chosen agent can still be signed in, the question whether to continue without this
+  // one, which the page asks first (its No gives the button back)
   fail(why: string) {
     const agent = this.queue[0];
     this.phase = "failed";
     this.button = SIGN_IN_WORDS.tryAgain;
-    this.skip = this.chosen.some(name => name !== agent.name) ? SIGN_IN_WORDS.goOn(agent.label) : null;
-    this.send({ type: "signin-end", ok: false, line: WARNING + why, button: this.button, ...(this.skip ? { skip: this.skip } : {}) });
+    this.question = this.chosen.some(name => name !== agent.name) ? SIGN_IN_WORDS.continueWithout(agent.label) : null;
+    this.send({ type: "signin-end", ok: false, line: WARNING + why, button: this.button,
+                ...(this.question ? { ask: { question: this.question, yes: SIGN_IN_WORDS.yes, no: SIGN_IN_WORDS.no } } : {}) });
   }
 
   // the next agent in the same box, cleared, or, with none left, the box slides out
@@ -267,10 +270,10 @@ class SignInRunner {
     }
   }
 
-  // "Go on without ...": the operator records a no for this agent, only while another chosen
-  // agent remains, and the box goes on with the next one or slides out
+  // Yes to "Would you like to continue without ...?": the operator records a no for this agent,
+  // only while another chosen agent remains, and the box goes on with the next one or slides out
   async skipThis() {
-    if (this.phase !== "failed" || !this.skip) return;
+    if (this.phase !== "failed" || !this.question) return;
     const agent = this.queue[0];
     this.phase = "starting";
     try {
@@ -306,7 +309,7 @@ class SignInRunner {
     if (this.phase !== "closing") return false;
     this.phase = "ended";
     this.button = null;
-    this.skip = null;
+    this.question = null;
     this.onFinished();
     return true;
   }
@@ -328,7 +331,7 @@ class SignInRunner {
 
   // what a test run reads
   facts() {
-    return { phase: this.phase, agent: this.queue.length ? this.queue[0].name : null, button: this.button, skip: this.skip,
+    return { phase: this.phase, agent: this.queue.length ? this.queue[0].name : null, button: this.button, question: this.question,
              running: this.id !== null };
   }
 }

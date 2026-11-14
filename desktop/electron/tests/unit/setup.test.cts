@@ -47,7 +47,12 @@ test("the sign-in box's constants are in one object and its words in one table",
   assert.equal(SIGN_IN_WORDS.failure.notStarted, "The sign-in could not start.");
   assert.equal(SIGN_IN_WORDS.openAgain, "Open the page again");
   assert.equal(SIGN_IN_WORDS.tryAgain, BUTTONS["try-again"]);
-  assert.equal(SIGN_IN_WORDS.goOn("Claude Code"), "Go on without Claude Code");
+  // after a failure where another chosen agent remains: the question and its two answers
+  assert.equal(SIGN_IN_WORDS.continueWithout("Claude Code"), "Would you like to continue without Claude Code?");
+  assert.equal(SIGN_IN_WORDS.continueWithout("Codex"), "Would you like to continue without Codex?");
+  assert.equal(SIGN_IN_WORDS.yes, "Yes");
+  assert.equal(SIGN_IN_WORDS.no, "No");
+  assert.equal("goOn" in SIGN_IN_WORDS, false, "the question replaces the go-on-without button");
 });
 
 test("which failure line the box shows follows the operator's read, and the exit only says the person stopped it", () => {
@@ -96,12 +101,13 @@ test("only a release build, outside a test run and outside Applications, moves i
   for (const layout of ["checkout", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
 });
 
-test("the test channel's setup verb takes state, type, lines and again, and for the sign-in box type, lines, press, skip and places", () => {
+test("the test channel's setup verb takes state, type, lines and again, and for the sign-in box type, lines, press, yes, no and places", () => {
   assert.deepEqual(parseCommand('{"do":"setup"}'), { verb: "setup", op: "state" });
   assert.deepEqual(parseCommand('{"do":"setup","op":"type","text":"y"}'), { verb: "setup", op: "type", text: "y" });
   assert.deepEqual(parseCommand('{"do":"setup","op":"lines"}'), { verb: "setup", op: "lines" });
   assert.deepEqual(parseCommand('{"do":"setup","op":"signin-type","text":"\\r"}'), { verb: "setup", op: "signin-type", text: "\r" });
-  for (const op of ["signin-lines", "signin-press", "signin-skip", "places", "again"]) assert.deepEqual(parseCommand(`{"do":"setup","op":"${op}"}`), { verb: "setup", op }, op);
+  for (const op of ["signin-lines", "signin-press", "signin-yes", "signin-no", "places", "again"]) assert.deepEqual(parseCommand(`{"do":"setup","op":"${op}"}`), { verb: "setup", op }, op);
+  assert.ok(parseCommand('{"do":"setup","op":"signin-skip"}').error, "the go-on-without button is gone");
   assert.ok(parseCommand('{"do":"setup","op":"signin-type"}').error);
   assert.ok(parseCommand('{"do":"setup","op":"type"}').error);
   assert.ok(parseCommand('{"do":"setup","op":"boom"}').error);
@@ -706,7 +712,8 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
     els[id] = e;
     return e;
   }
-  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "pair", "boxwrap", "signwrap", "signterm", "signaction", "signbutton", "signskip"]) element(id);
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "pair", "boxwrap", "signwrap", "signterm", "signaction", "signbutton",
+                    "signask", "signquestion", "signyes", "signno"]) element(id);
   // where setup.css puts things
   const boxMax = 520;
   const pairWidth = () => (els.pair.vars["--pairw"] ? parseFloat(els.pair.vars["--pairw"]) : Math.min(win.innerWidth - 28, boxMax));
@@ -793,7 +800,7 @@ test("the app's second box is made at its first signin-open, takes the focus, an
   assert.ok(sign.writes.join("").includes("\x1b[1mSign in to Claude Code\x1b[0m"), "the title is bold");
   assert.equal(p.els.signbutton.textContent, "Open the page again");
   assert.equal(p.els.signaction.hidden, false);
-  assert.equal(p.els.signskip.hidden, true);
+  assert.equal(p.els.signask.hidden, true);
   assert.equal(p.els.signwrap.classes.has("shown"), true);
   assert.equal(p.named("signInStart").length, 0, "nothing starts while the box is still moving");
   await tick(120);
@@ -955,7 +962,7 @@ test("the direction the box comes from is the layout's one constant: from below 
   assert.equal(p.transforms.signwrap[1], "translateX(-272px)");
 });
 
-test("the program's output goes to the box; the done line has its tick in green and no button, a failure has the button, focused, and where offered the one that goes on without", async () => {
+test("the program's output goes to the box; the done line has its tick in green and no button, a failure has the button, focused, or where asked the question whether to continue without, with Yes and No", async () => {
   const p = await signPage();
   p.send(OPEN_CLAUDE);
   await tick(120);
@@ -970,30 +977,58 @@ test("the program's output goes to the box; the done line has its tick in green 
   assert.ok(sign.writes.join("").includes("\x1b[32m✓\x1b[0m Signed in to Claude Code."));
   assert.equal(p.els.signaction.hidden, true);
   assert.ok(sign.writes.includes("\x1b[?25l"), "the cursor is hidden once the program has ended");
-  // a failure: the failure line, the button that runs it again, and the other
+  // a failure with no other agent chosen: the failure line and the button that runs it again, focused
   p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
   assert.equal(p.els.signaction.hidden, false);
-  p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again", skip: "Go on without Claude Code" });
+  assert.equal(p.els.signask.hidden, true);
+  p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again" });
   await tick(40);
   assert.ok(p.shown(sign).endsWith("⚠ Claude Code is not signed in yet.\r\n"));
   assert.equal(p.els.signbutton.textContent, "Try again");
   assert.equal(p.els.signbutton.disabled, false);
+  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.els.signask.hidden, true, "with no way on without it, only Try again");
   assert.ok(p.els.signbutton.focused > 0, "Try again takes the focus, so Enter presses it");
-  assert.equal(p.els.signskip.hidden, false);
-  assert.equal(p.els.signskip.textContent, "Go on without Claude Code");
-  // with no way on without it, only Try again
-  p.send({ type: "signin-end", ok: false, line: "⚠ x", button: "Try again" });
-  assert.equal(p.els.signskip.hidden, true);
-  // pressing them
   p.els.signbutton.click();
   assert.deepEqual(JSON.parse(JSON.stringify(p.named("signInAgain")[0].args)), [{ cols: sign.cols, rows: sign.rows }]);
   assert.equal(p.els.signbutton.disabled, true);
   p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
   assert.equal(p.els.signbutton.disabled, false, "a new run gives the button back");
-  p.send({ type: "signin-end", ok: false, line: "⚠ x", button: "Try again", skip: "Go on without Claude Code" });
-  p.els.signskip.click();
+  // a failure where another agent is chosen: the question in the button's place, with Yes and No, No focused so Enter
+  // never goes on without it
+  const ask = { question: "Would you like to continue without Claude Code?", yes: "Yes", no: "No" };
+  p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again", ask });
+  assert.equal(p.els.signask.hidden, false);
+  assert.equal(p.els.signaction.hidden, true, "the question stands in Try again's place");
+  assert.equal(p.els.signquestion.textContent, "Would you like to continue without Claude Code?");
+  assert.equal(p.els.signyes.textContent, "Yes");
+  assert.equal(p.els.signno.textContent, "No");
+  assert.ok(p.els.signno.focused > 0);
+  assert.equal(p.els.signyes.focused, 0);
+  // No: nothing is asked of the app, and the box stays as it is with Try again, focused
+  const tries = p.els.signbutton.focused;
+  p.els.signno.click();
+  assert.equal(p.named("signInSkip").length, 0);
+  assert.equal(p.named("signInAgain").length, 1, "No runs nothing again");
+  assert.equal(p.els.signask.hidden, true);
+  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.els.signbutton.textContent, "Try again");
+  assert.equal(p.els.signbutton.disabled, false);
+  assert.ok(p.els.signbutton.focused > tries, "Try again takes the focus after No");
+  // a later failure asks again; Yes goes on without it, once
+  p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
+  assert.equal(p.els.signask.hidden, true, "a new run takes the question away");
+  p.send({ type: "signin-end", ok: false, line: "⚠ x", button: "Try again", ask });
+  assert.equal(p.els.signask.hidden, false);
+  assert.equal(p.els.signyes.disabled, false);
+  p.els.signyes.click();
   assert.equal(p.named("signInSkip").length, 1);
-  assert.equal(p.els.signskip.disabled, true);
+  assert.equal(p.els.signyes.disabled, true);
+  assert.equal(p.els.signno.disabled, true);
+  // the done line takes the question away
+  p.send({ type: "signin-end", ok: true, line: "✓ Signed in to Codex." });
+  assert.equal(p.els.signask.hidden, true);
+  assert.equal(p.els.signaction.hidden, true);
 });
 
 test("text addresses a program printed are links, wrapped rows joined, without the full stop that ends the sentence; each is handed to the app", async () => {
@@ -1024,7 +1059,8 @@ test("text addresses a program printed are links, wrapped rows joined, without t
 test("the install page's and the sign-in page's own copies of the page keep their parts apart: the page is three files, and the box's shared look is one class", () => {
   const html = fs.readFileSync(path.join(SRC, "setup", "setup.html"), "utf8");
   assert.match(html, /<div id="pair">\s*<div id="boxwrap"><div id="term" class="termbox"><\/div>/);
-  assert.match(html, /<div id="signwrap"><div id="signterm" class="termbox"><\/div>\s*<div id="signaction" hidden><button id="signbutton" type="button"><\/button><button id="signskip" type="button" hidden><\/button><\/div>/);
+  assert.match(html, /<div id="signwrap"><div id="signterm" class="termbox"><\/div>\s*<div id="signaction" hidden><button id="signbutton" type="button"><\/button><\/div>\s*<div id="signask" hidden><p id="signquestion"><\/p><button id="signyes" type="button"><\/button><button id="signno" type="button"><\/button><\/div>/);
+  assert.doesNotMatch(html, /signskip/);
   const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
   assert.match(css, /\.termbox\{[^}]*border-radius:12px/);
   assert.match(css, /#signwrap\{[^}]*left:calc\(100% \+ var\(--pair-gap\)\)/);

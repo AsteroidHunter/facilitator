@@ -35,14 +35,14 @@ const SIGN_IN_LAYOUT = {
   DONE_HOLD_MS: 1200,                      // how long the done line shows before the next agent or the slide out
 };
 
-// every word the sign-in shows that the app writes, drafts all, in one table so that a change
-// is one edit. the installer's own are in install.sh ("4. Signing in" and the line under it).
-// the programs' own lines (Claude Code's "Paste code here if prompted >", Codex's line about
-// --device-auth) are theirs and show as they are
+// every word the sign-in shows that the app writes, in one table so that a change is one edit;
+// all approved but wentOn, which is still a draft. the installer's own are in install.sh
+// ("4. Signing in" and the line under it). the programs' own lines (Claude Code's "Paste code
+// here if prompted >", Codex's line about --device-auth) are theirs and show as they are
 const SIGN_IN_WORDS = {
   // in the install box, written by the app
   signedIn: (label: string) => `✓ Signed in to ${label}.`,
-  wentOn: (label: string) => `⊘ Going on without ${label}.`,
+  wentOn: (label: string) => `⊘ Going on without ${label}.`,   // a draft
   ready: "✦ Facilitator is ready!",
   starting: "Starting the board.",
   couldNotStart: "⚠ Facilitator could not start the sign-in.",
@@ -66,7 +66,11 @@ const SIGN_IN_WORDS = {
   // under the sign-in box
   openAgain: "Open the page again",
   tryAgain: BUTTONS["try-again"],
-  goOn: (label: string) => `Go on without ${label}`,
+  // under it after a failure, where another chosen agent remains: the question in place of Try
+  // again, and its two answers (No gives Try again back)
+  continueWithout: (label: string) => `Would you like to continue without ${label}?`,
+  yes: "Yes",
+  no: "No",
 };
 
 // the failure line the sign-in box shows once the program has ended and the operator's own

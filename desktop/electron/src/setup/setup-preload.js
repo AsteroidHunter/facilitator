@@ -2,7 +2,8 @@
 // box's size, run it again, load the page again when it could not start, open one of the
 // official install pages in the browser, see the report "Report to developer" sends and send
 // it; for the sign-in box beside it, start the program once the box is in place, send it keys
-// and its size, run it again, go on without its agent, and say the box has slid out; and the one
+// and its size, run it again, continue without its agent (Yes to the question asked after a
+// failure), and say the box has slid out; and the one
 // stream of messages it hears back. the main process answers these only from
 // the setup view's own page
 const { contextBridge, ipcRenderer } = require("electron");

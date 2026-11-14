@@ -50,7 +50,8 @@ interface SetupBox {
   told: () => void;
 }
 // the sign-in box's parts: its terminal, the pair that holds both boxes, the install box's wrapper, its own
-// wrapper (which slides), the row of buttons under it, and the two buttons
+// wrapper (which slides), the row under it with its button, and the row asked in its place after a failure:
+// the question whether to continue without that agent, with Yes and No
 interface SignBox {
   box: SetupBox;
   pair: HTMLElement;
@@ -58,5 +59,8 @@ interface SignBox {
   wrap: HTMLElement;
   action: HTMLElement;
   button: HTMLButtonElement;
-  skip: HTMLButtonElement;
+  ask: HTMLElement;
+  question: HTMLElement;
+  yes: HTMLButtonElement;
+  no: HTMLButtonElement;
 }
