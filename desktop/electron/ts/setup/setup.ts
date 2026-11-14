@@ -347,9 +347,10 @@
   }
 
   // one terminal in one of the two boxes: xterm in the box, the word wrapper for what is written
-  // to it, the cells that fill the box counted here (tell.size is told when they change) and
-  // the keys typed in it handed to tell.keys
-  function makeBox(box: HTMLElement, tell: { size: (cols: number, rows: number) => void; keys: (text: string) => void }) {
+  // to it, the cells that fill the box counted here (tell.size is told when they change, and
+  // tell.redraw, where given, when the cells across do once the box has been fitted) and the
+  // keys typed in it handed to tell.keys
+  function makeBox(box: HTMLElement, tell: { size: (cols: number, rows: number) => void; keys: (text: string) => void; redraw?: () => void }) {
     const term = new Terminal({
       fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
       scrollback: 2000, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, allowProposedApi: false,
@@ -357,6 +358,7 @@
     });
     term.open(box);
     let sent = { cols: 0, rows: 0 };
+    let fitted = false;
     // the cells that fill the box inside its padding (16px above and below, 18px at the sides):
     // counted here, not by xterm's fit add-on, which also takes a scrollbar's width off the
     // line, so that a line of the installer's words has the room it has on the mock
@@ -367,11 +369,14 @@
       // the text block stands in the middle of the box: the same room on both sides, at least 18px, as on the mock
       (box.firstElementChild as HTMLElement).style.padding = `16px ${Math.floor((box.clientWidth - cols * cell.width) / 2)}px`;
       const rows = Math.max(4, Math.floor((box.clientHeight - 32) / cell.height));
+      const across = term.cols;
       if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
       if (term.cols !== sent.cols || term.rows !== sent.rows) {
         sent = { cols: term.cols, rows: term.rows };
         tell.size(term.cols, term.rows);
       }
+      if (term.cols !== across && fitted && tell.redraw) tell.redraw();
+      fitted = true;
       return true;
     };
     // the box's lines as text, for a test run to read back
@@ -603,9 +608,33 @@
   // a line the app wrote: its tick in the installer's green
   const marked = (line: string) => (line.startsWith("✓") ? "\x1b[32m✓\x1b[0m" + line.slice(1) : line);
 
+  // what the install box has been given since it was last cleared, kept so that once the installer has ended the
+  // box can be drawn again at a new width (below): its last KEPT characters, from the start of a line
+  const KEPT = 262144;
+  let written = "";
+  let ended = false;
+  const keep = (text: string) => {
+    written += text;
+    if (written.length > KEPT) {
+      const cut = written.length - KEPT;
+      const line = written.indexOf("\n", cut);
+      written = line < 0 ? written.slice(cut) : written.slice(line + 1);
+    }
+  };
+
   async function main() {
     await load("xterm.js");
-    const install = makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text) });
+    // the installer has ended and the install box is made narrower or wider (the sign-in box beside it takes half
+    // the window, and gives it back): its text is drawn again through the word wrapper at the new width, so that no
+    // word is broken where xterm would carry the rest of a row over. never while the installer runs
+    const redraw = () => {
+      if (!ended) return;
+      wrap.reset();
+      term.reset();
+      wrap.write(written);
+      term.write("\x1b[?25l");
+    };
+    const install = makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text), redraw });
     const { term, refit, wrap, box } = install;
     (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
     (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);
@@ -621,11 +650,11 @@
     // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
     box.addEventListener("click", () => (standing.open && sign ? sign.box.term : term).focus());
     bridge.on(message => {
-      if (message.type === "data") wrap.write(message.text);
-      else if (message.type === "clear") { wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
+      if (message.type === "data") { keep(message.text); wrap.write(message.text); }
+      else if (message.type === "clear") { written = ""; ended = false; wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
-      else if (message.type === "signin-open") signingIn(message);
+      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
       else if (message.type === "signin-data") { if (sign) sign.box.wrap.write(message.text); }
       else if (message.type === "signin-end") endSignIn(message);

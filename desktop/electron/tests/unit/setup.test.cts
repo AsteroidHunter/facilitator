@@ -493,8 +493,8 @@ test("a run that stopped with Try again offers its report, built from its own ou
 
 test("once the installer has stopped, the box hides its cursor; the next run's clear shows it again", () => {
   const page = fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8");
-  assert.match(page, /message\.type === "stopped"\) \{ term\.write\("\\x1b\[\?25l"\);/);
-  assert.match(page, /message\.type === "clear"\) \{ wrap\.reset\(\); term\.reset\(\);/);
+  assert.match(page, /message\.type === "stopped"\) \{[^}]*term\.write\("\\x1b\[\?25l"\);/);
+  assert.match(page, /message\.type === "clear"\) \{[^}]*wrap\.reset\(\); term\.reset\(\);/);
 });
 
 // setup.js on a page whose xterm.js loads, with a stand-in for xterm that keeps what the
@@ -935,6 +935,40 @@ test("a window that is resized while the box is open is laid out again with no m
   p.els.term.rect = () => ({ left: 0, top: 0, width: 400, height: 300 });
   for (const watch of watchers) watch.callback();
   assert.equal(p.els.signterm.style.height, "300px");
+});
+
+test("an install box made narrower for the sign-in box (a window under 1092 wide) is drawn again at its new width once the installer has ended, its words whole, and again when it widens", async () => {
+  const p = await signPage({ width: 1000 });
+  const fit = () => { for (const watch of p.observers.filter(o => o.element === p.els.term)) watch.callback(); };
+  // since the last reset, what the box was given, its colour sequences taken out
+  const drawn = () => { const w = p.install.writes; return w.slice(w.lastIndexOf("<reset>") + 1).join("").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""); };
+  const line = "\x1b[32m✓\x1b[0m facilitator command and agent skill installed\r\n";
+  p.send({ type: "data", text: line });
+  await tick(40);
+  assert.equal(p.install.cols, 48);
+  // while the installer runs, a new width is xterm's alone: nothing is drawn again under it
+  p.win.innerWidth = 540;
+  fit();
+  assert.equal(p.install.cols, 47);
+  assert.equal(p.install.writes.includes("<reset>"), false, "never while the installer runs");
+  p.win.innerWidth = 1000;
+  fit();
+  // the installer ended with 4 and the sign-in box opens: both boxes are 474 wide, so 43 cells across
+  p.send({ type: "data", text: "Sign in so Facilitator can start your agents.\r\n" });
+  await tick(40);
+  p.send(OPEN_CLAUDE);
+  fit();
+  assert.equal(p.install.cols, 43);
+  assert.equal(drawn(), "✓ facilitator command and agent skill\r\ninstalled\r\nSign in so Facilitator can start your\r\nagents.\r\n");
+  assert.equal(p.install.writes.at(-1), "\x1b[?25l", "its cursor stays hidden");
+  // a line the app writes into it later is part of what is drawn again
+  p.send({ type: "data", text: "\r\n\x1b[32m✓\x1b[0m Signed in to Claude Code.\r\n" });
+  await tick(120);
+  p.send({ type: "signin-close" });
+  await tick(120);
+  fit();
+  assert.equal(p.install.cols, 48);
+  assert.equal(drawn(), "✓ facilitator command and agent skill installed\r\nSign in so Facilitator can start your agents.\r\n\r\n✓ Signed in to Claude Code.\r\n");
 });
 
 test("with Reduce motion nothing travels: the install box is at its place at once and the sign-in box fades in where it stands, and out again", async () => {
