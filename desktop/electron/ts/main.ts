@@ -105,6 +105,7 @@ function run() {
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
   const SHOW_AFTER_MS = 1000;
   const STATE_ASK_MS = 1500;        // the agents question's read of /state; a board that is slower asks nothing
+  const KEY_TOLD_MS = 1000;         // a key pressed in the terminal is told to the board's page at most this often
   const RESTART_WAIT_MS = 10000;    // how long the updater has to restart the app after Restart now's quit is done
   // the activate macOS may send as it opens the app at login is not a person's
   // click, so the window it would show stays closed this long after launch
@@ -150,6 +151,7 @@ function run() {
   let share: InstanceType<typeof Share> | null = null;
   let terminal: InstanceType<typeof TerminalPanel> | null = null;
   let terminalShown = false;
+  let keyToldAt = 0;                // when the board's page was last told of a key pressed in the terminal
   let lastFullScreen = false;
   let quitConfirmed = false;        // the terminal's question before quit was answered Terminate
   let agentsConfirmed = false;      // the agents question was answered Quit, or had nothing to ask
@@ -973,6 +975,14 @@ function run() {
       onChange: shown => {
         terminalShown = shown;
         setMenu(lastFullScreen);
+      },
+      // the board's page sees only the keys pressed in itself, and the "Update ready" pop-up comes up
+      // only when the person has pressed none for a few seconds, so a key pressed in the terminal is told to it
+      onKey: () => {
+        const now = Date.now();
+        if (now - keyToldAt < KEY_TOLD_MS || !boardWindow || !boardWindow.alive() || w.webContents.isDestroyed()) return;
+        keyToldAt = now;
+        w.webContents.send("facilitator-terminal-key");
       },
       // a test run may stand in for the Mac's Reduce motion, which it cannot set
       still: testRun && process.env.FACILITATOR_APP_REDUCE_MOTION === "1",

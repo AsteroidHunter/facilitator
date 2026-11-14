@@ -10561,6 +10561,8 @@ function setEditMode(on: boolean){
 // reply box listens and from the moment it lets go
 let handsAt = 0;
 document.addEventListener("keydown", () => { handsAt = Date.now(); }, true);
+// a key pressed in the app's terminal, which the page cannot see, is told to it by the app (board-preload.js)
+document.addEventListener("facilitator-terminal-key", () => { handsAt = Date.now(); });
 function handsNote(on: boolean){
   if (!on) handsAt = Date.now();
 }

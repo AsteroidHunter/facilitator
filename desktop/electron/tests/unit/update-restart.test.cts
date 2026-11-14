@@ -8,6 +8,8 @@
 // Nothing here restarts the app by itself.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
+const fs: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
 const { restartPlan }: import("../../ts/pure/app-update").Api = require("../../src/pure/app-update");
 const { UpdateRestart }: import("../../ts/update-restart").Api = require("../../src/update-restart");
 
@@ -110,4 +112,23 @@ test("an updater that cannot restart leaves the quit to finish as any quit, and 
   assert.equal(restart.finish(), false, "the caller must quit by itself");
   assert.equal(lines.find(l => l.event === "restart-failed")!.level, "error");
   void answer;
+});
+
+// the "Update ready" pop-up comes up only when the person has pressed no key for 5 seconds. the board's
+// page sees only its own keys, so a key pressed in the terminal's page is carried to it: the panel says
+// it (onKey), the app tells the board's page at most once a second, the preload turns that into an event
+// on the page's document, and the page counts the event as a key. each link is checked where it is made
+test("a key pressed in the terminal is carried to the page's hands: the panel, the app, the preload and the page", () => {
+  const PROJECT = path.resolve(__dirname, "..", "..");
+  const read = (...p: string[]) => fs.readFileSync(path.join(PROJECT, ...p), "utf8");
+  const flat: (s: string) => string = s => s.replace(/\s+/g, " ");
+  const panel = flat(read("src", "terminal-panel.js")), main = flat(read("src", "main.js")), preload = flat(read("src", "board", "board-preload.js"));
+  const page = flat(fs.readFileSync(path.join(PROJECT, "..", "..", "app", "index.html"), "utf8"));
+  assert.ok(panel.includes('if (input.type !== "keyDown") return; this.onKey();'), "a key pressed in the panel's page is not said");
+  assert.ok(main.includes("onKey: () => {") && main.includes('w.webContents.send("facilitator-terminal-key")'), "the app does not tell the board's page");
+  assert.ok(main.includes("now - keyToldAt < KEY_TOLD_MS"), "the app tells the page at every key");
+  assert.ok(/KEY_TOLD_MS = 1000;/.test(main));
+  assert.ok(preload.includes('ipcRenderer.on("facilitator-terminal-key", () => { document.dispatchEvent(new Event("facilitator-terminal-key")); });'),
+    "the preload does not turn it into an event");
+  assert.ok(page.includes('document.addEventListener("facilitator-terminal-key", () => { handsAt = Date.now(); });'), "the page does not count it as a key");
 });

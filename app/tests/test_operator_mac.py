@@ -227,7 +227,7 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "29")
+        self.assertEqual(self.this_mac()["operator"]["version"], "30")
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))

@@ -10,7 +10,7 @@
 // (below), and gives the page the one call of the downloaded update's "Update ready"
 // pop-up: facilitatorApp.restartForUpdate(), Restart now, which the app answers only
 // for the board's own page (update-restart.js) and which tells the page that the app
-// is the Facilitator app
+// is the Facilitator app. keys pressed in the terminal's page are said to this one as an event
 const { contextBridge, ipcRenderer } = require("electron");
 
 // the terminal's glass (terminal-panel.js). the terminal is a page of its own on a
@@ -58,6 +58,11 @@ function terminalGlass(at) {
 }
 contextBridge.exposeInMainWorld("facilitatorApp", {
   restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
+});
+// a key pressed in the terminal's page, which this page cannot see: said to the page as an event, for the
+// "Update ready" pop-up to wait for the person's hands to be still (the page, 5-board.js)
+ipcRenderer.on("facilitator-terminal-key", () => {
+  document.dispatchEvent(new Event("facilitator-terminal-key"));
 });
 ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
   if (document.documentElement) terminalGlass(at);

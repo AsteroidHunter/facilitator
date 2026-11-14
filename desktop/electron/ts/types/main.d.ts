@@ -255,6 +255,8 @@ interface TerminalPanelOptions {
   present?: () => void;
   contextMenu?: (wc: Electron.WebContents) => void;
   onChange?: (shown: boolean) => void;
+  // a key pressed in the terminal's page (the board's page sees only its own keys)
+  onKey?: () => void;
   still?: boolean;
 }
 // a move of the terminal panel (terminal-panel.js): its kind, whether it sizes the

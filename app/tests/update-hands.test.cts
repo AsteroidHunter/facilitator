@@ -28,12 +28,16 @@ interface Captured { hands(): number; covered(): boolean; restart?: () => Promis
 // cover a fake that says whether it is up and whether a reply box listens
 function page({ app = true, covers = false, listening = false, veils = 0, asked = "kept" } = {}){
   const keys: ((e: object) => void)[] = [];
+  const terminalKeys: ((e: object) => void)[] = [];
   let now = 1_000_000;
   const invoked: string[] = [];
   const state = { covers, listening, veils, mode: "shut" };
   const document = {
     body: {},
-    addEventListener(type: string, fn: (e: object) => void, capture?: boolean){ if (type === "keydown" && capture === true) keys.push(fn); },
+    addEventListener(type: string, fn: (e: object) => void, capture?: boolean){
+      if (type === "keydown" && capture === true) keys.push(fn);
+      if (type === "facilitator-terminal-key") terminalKeys.push(fn);
+    },
     querySelector(selector: string){ return state.veils && selector.includes(".qn-veil.open:not(.up-veil)") ? {} : null; },
   };
   let opts: Captured | null = null;
@@ -50,7 +54,8 @@ function page({ app = true, covers = false, listening = false, veils = 0, asked 
   });
   vm.runInContext(HANDS + "\nfunction updateWatch(){}", ctx, { filename: "index.html" });
   return { opts: opts as unknown as Captured, state, invoked, ctx,
-           key: () => { for (const fn of keys) fn({}); }, advance: (ms: number) => { now += ms; } };
+           key: () => { for (const fn of keys) fn({}); },
+           terminalKey: () => { for (const fn of terminalKeys) fn({}); }, advance: (ms: number) => { now += ms; } };
 }
 
 test("the box waits 5 seconds after the last key, and while speech to text listens, and for 5 seconds after", () => {
@@ -72,6 +77,15 @@ test("the box waits 5 seconds after the last key, and while speech to text liste
   p.state.listening = false;
   p.ctx.handsNote(false);
   assert.equal(p.opts.hands(), 0);
+  p.advance(5000);
+  assert.equal(p.opts.hands(), 5000);
+});
+
+test("a key pressed in the app's terminal, which the page cannot see, counts as a key pressed: the app tells the page", () => {
+  const p = page();
+  assert.ok(p.opts.hands() >= 5000);
+  p.terminalKey();
+  assert.equal(p.opts.hands(), 0, "typing in the terminal did not keep the box away");
   p.advance(5000);
   assert.equal(p.opts.hands(), 5000);
 });
