@@ -536,8 +536,8 @@ type DictationPlatform = "phone" | "mac";
 // a key event as the space hold reads it (spaceHold)
 type HoldKey = Pick<KeyboardEvent, "key" | "repeat" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey" |
   "isComposing" | "keyCode" | "preventDefault">;
-// a pointer event as the paperclip hold reads it (clipHold)
-type HoldPointer = Pick<PointerEvent, "pointerId" | "button" | "isPrimary" | "clientX" | "clientY">;
+// a pointer event as a press hold reads it (pressHold)
+type HoldPointer = Pick<PointerEvent, "pointerId" | "button" | "isPrimary" | "clientX" | "clientY" | "pointerType">;
 // the reply box a hold listens into: its card and its field
 interface DictationTarget {
   box: string;
@@ -565,24 +565,24 @@ interface SpaceHold {
   keyup(event: HoldKey): void;
   stop(why: string): void;
 }
-// the paperclip hold (clipHold): the clock, the reply box a press may listen into now,
-// whether a point is still on the paperclip, the press itself and a press that ended
-// before it was a hold, what a hold starts and ends, and whether a press now stops a
-// listening that goes on after its hold, and that stop
-interface ClipHoldOptions {
+// a press held on the Mac's paperclip or the phone's reply box (pressHold): the clock,
+// the reply box a press on an element may listen into now, whether a point is still
+// on what was pressed, how far in px the press may move from where it came down, the
+// press itself and a press that ended before it was a hold, and what a hold starts
+// and ends
+interface PressHoldOptions {
   clock: DictationClock;
-  armed(clip: Element): DictationTarget | null;
-  inside(clip: Element, x: number, y: number): boolean;
+  armed(pressed: Element, event: HoldPointer): DictationTarget | null;
+  inside?(pressed: Element, x: number, y: number): boolean;
+  slop?: number;
   onPress?(target: DictationTarget): void;
   onLetGo?(target: DictationTarget): void;
   onHold(target: DictationTarget): void;
   onEnd(why: string): void;
-  stops?(): boolean;
-  onStop?(): void;
 }
-interface ClipHold {
+interface PressHold {
   state(): HoldState;
-  down(event: HoldPointer, clip: Element): void;
+  down(event: HoldPointer, pressed: Element): void;
   move(event: HoldPointer): void;
   up(event: HoldPointer): void;
   cancel(event: HoldPointer): void;
@@ -622,8 +622,10 @@ interface SpeechReply {
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
-// around the microphone, and whether the browser will ask the person before it opens
-// the microphone ("prompt", "granted", "denied", or null where it cannot say)
+// around the microphone, whether the browser will ask the person before it opens
+// the microphone ("prompt", "granted", "denied", or null where it cannot say), and
+// the step that shows the record button from the moment it listens until the
+// microphone closes
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
   clock: DictationClock;
@@ -635,6 +637,7 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  recording?(target: DictationTarget, on: boolean): void;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -656,8 +659,8 @@ interface DictationSession {
 // and not yet posted, the posts numbered and on their way, the number of the next
 // words to apply, the words come ahead of one still on its way, how the board said the
 // listening is over (null until it has), the words heard so far, the level, its
-// timers, whether the end has been posted, and whether the page's step after the
-// microphone has run
+// timers, whether the end has been posted, whether the page's step after the
+// microphone has run, and whether the page has been told it is recording
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -684,6 +687,7 @@ interface DictationRun {
   tail: number;
   endSent: boolean;
   micDone: boolean;
+  rec: boolean;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -696,12 +700,19 @@ interface DictationAudio {
 }
 // what a page hands Dictation.wire: where it runs, the card whose reply box has the
 // caret when a held space may listen into it now, the card a paperclip belongs to when
-// a press on it may listen now, the card on screen where a reply box is, where a line
-// for a reply box goes, and the page's own steps around the microphone
+// a press on it may listen now (the Mac's), the card whose reply box a finger pressed
+// when a hold on it may listen now (the phone's), the page's own step while a finger
+// holds a reply box (on as the hold starts, off once its press is over), the button
+// that is the record button while a reply box listens, the card on screen where a
+// reply box is, where a line for a reply box goes, and the page's own steps around the
+// microphone
 interface DictationPage {
   platform: DictationPlatform;
   focusedBox(): DictationTarget | null;
-  clipBox(clip: Element): DictationTarget | null;
+  clipBox?(clip: Element): DictationTarget | null;
+  pressBox?(at: Element): DictationTarget | null;
+  holdBox?(target: DictationTarget, on: boolean): void;
+  recordButton?(target: DictationTarget): Element | null;
   shown(target: DictationTarget): string | null;
   note(target: DictationTarget, text: string): void;
   beforeMic?(): void;
@@ -739,6 +750,8 @@ interface SpeechSettingsOptions {
 }
 interface DictationApi {
   HOLD_MS: number;
+  MOVE_PX: number;
+  TAIL_MS: number;
   CAP_MS: number;
   END_MS: number;
   OPEN_MS: number;
@@ -748,12 +761,13 @@ interface DictationApi {
   RATE: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
+  RECORD_LABEL: string;
   line(kind: string, platform: DictationPlatform): string | null;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
-  clipHold(options: ClipHoldOptions): ClipHold;
+  pressHold(options: PressHoldOptions): PressHold;
   session(options: DictationSessionOptions): DictationSession;
   wire(page: DictationPage, env?: DictationEnv): DictationWiring;
   settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions): { read(): Promise<void> };

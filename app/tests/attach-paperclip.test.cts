@@ -53,9 +53,10 @@ test("Feather is credited with its MIT licence line", () => {
 });
 
 // ---- speech to text and the paperclip -------------------------------------------
-// A held paperclip talks into the reply box (dictation.js), but only while the board's
-// reading says a speech to text key is kept. With no key, a tap and a held press both
-// reach the paperclip's own click, which opens the file picker as it always has.
+// On the Mac a held paperclip talks into the reply box (dictation.js), but only while
+// the board's reading says a speech to text key is kept. With no key, a tap and a held
+// press both reach the paperclip's own click, which opens the file picker as it always
+// has. The phone's paperclip is never held (dictation-unit.test.cts).
 
 test("both pages keep the paperclip's own press and click, and arm the hold from the reading alone", () => {
   assert.match(MAC, /clip\.addEventListener\("pointerdown", e => \{ if \(ComposeFormat\.focused\(ta\)\) e\.preventDefault\(\); \}\);\n\s*clip\.addEventListener\("click", \(\) => clipfile\.click\(\)\);/);
@@ -85,7 +86,7 @@ function paperclipPage(on: boolean) {
     setTimeout: (fn: () => void, ms: number) => timers.push({ at: now + ms, fn }), clearTimeout() {},
     fetch: async () => ({ ok: false, status: 409, json: async () => ({ kind: "no-key" }) }),
     navigator: {}, ComposeFormat: { listening() {}, insertWords() {}, unType() {} } };
-  const wiring = Dictation.wire({ platform: "phone", focusedBox: () => null, clipBox: () => ({ box: "b1", ta: {} as any }),
+  const wiring = Dictation.wire({ platform: "mac", focusedBox: () => null, clipBox: () => ({ box: "b1", ta: {} as any }),
     shown: () => "b1", note() {} }, { doc, win });
   if (on) wiring.setOn(true);
   const fire = (type: string, extra: any = {}) => {
