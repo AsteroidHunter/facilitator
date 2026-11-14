@@ -157,6 +157,10 @@
       "output": "desktop/electron/src/pure/agent-key.js"
     },
     {
+      "source": "desktop/electron/ts/pure/app-input.ts",
+      "output": "desktop/electron/src/pure/app-input.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/board-folder.ts",
       "output": "desktop/electron/src/pure/board-folder.js"
     },

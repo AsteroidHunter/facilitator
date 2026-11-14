@@ -29,6 +29,7 @@ const { Shells }: import("./shells").Api = require("./shells");
 const { panelBounds, belowBounds, panelHeight, dragged, between, bezier, turnShare, parsePanelState, BIG_MS, BIG_EASE,
         FADE_MS, ROUND, BELOW }: import("./pure/panel").Api = require("./pure/panel");
 const { describeJobs }: import("./pure/jobs").Api = require("./pure/jobs");
+const { inputForwarder }: import("./pure/app-input").Api = require("./pure/app-input");
 const { readLanes, projectFor }: import("./pure/projects").Api = require("./pure/projects");
 
 // beside the archive in a packaged app, as the status page is (status-view.js); the
@@ -184,6 +185,10 @@ class TerminalPanel {
     const wc = this.view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
+    // a key or a press in the panel never reaches the board page, so the page is told, with an event
+    // that carries nothing, at most every ten seconds, for its active minutes (pure/app-input.js)
+    const heard = inputForwarder(() => { if (!this.win.isDestroyed()) this.win.webContents.send("facilitator-app-input"); });
+    wc.on("input-event", (event, input) => { heard(input); });
     wc.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown") return;
       const name = commandFor(input);
