@@ -38,8 +38,11 @@ after(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
+// the daily counts' sender runs in these boards: anything it would send goes to an
+// address on this Mac where nothing listens, never to PostHog
 async function board() {
-  const b = await startBoard({ extra: ["tokens.py", "usage_counts.py", "agent_names.py"], env: { HOME: home, TZ: "UTC" } });
+  const b = await startBoard({ extra: ["tokens.py", "usage_counts.py", "agent_names.py"],
+    env: { HOME: home, TZ: "UTC", FACILITATOR_POSTHOG_ENDPOINT: "http://127.0.0.1:9/" } });
   boards.push(b);
   return b;
 }

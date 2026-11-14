@@ -32,7 +32,10 @@ const METHODS = ["typed", "dictation", "voice"];
 
 let board: BoardFixture & { phoneCookie?: string };
 before(async () => {
-  board = await startBoard({ seed: SEED, env: { FACILITATOR_LOG_LEVEL: "debug" }, extra: ["usage_counts.py", "agent_names.py"],
+  // the daily counts' sender runs here: anything it would send goes to an address on this Mac where nothing
+  // listens, never to PostHog
+  board = await startBoard({ seed: SEED, env: { FACILITATOR_LOG_LEVEL: "debug", FACILITATOR_POSTHOG_ENDPOINT: "http://127.0.0.1:9/" },
+    extra: ["usage_counts.py", "agent_names.py"],
     prepare: async ({ app }) => {
       execFileSync(PYTHON, ["-c", `import bridge_auth; bridge_auth.set_password(${JSON.stringify(PASS)})`], { cwd: app });
       // these cases are about where a message came from, not the typing hold

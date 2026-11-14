@@ -915,6 +915,18 @@ class NoLeaks(Board):
             for value in fields.values():
                 self.assertRegex(str(value), r"^[A-Za-z0-9 :-]{0,40}$")
 
+    def test_every_page_test_that_runs_the_sender_points_it_at_this_mac(self):
+        # a test board copied with usage_counts.py runs the real sender, whose
+        # first look comes five minutes after the start: a board left up that
+        # long would send to PostHog itself, so each such test names an
+        # address on this Mac in FACILITATOR_POSTHOG_ENDPOINT
+        loose = []
+        for test in sorted((ROOT / "tests").glob("*.test.*ts")):
+            text = test.read_text()
+            if '"usage_counts.py"' in text and "startBoard(" in text and uc.ENDPOINT_ENV not in text:
+                loose.append(test.name)
+        self.assertEqual(loose, [], "a test runs the sender with PostHog's own address")
+
 
 class OncePerDay(Board):
     def test_a_board_that_never_sent_starts_counting_on_its_first_day(self):
