@@ -6413,6 +6413,7 @@ function typingWordSign(answer){
   sign.appendChild(sym);
   sign.appendChild(document.createTextNode(" " + typingWordFor(answer) + " …"));
   typingTurning.set(sym, performance.now());
+  typingWatcher()?.observe(sym);
   return sign;
 }
 // the words, Facilitator's own. an answer's word is worked out from the answer's name
@@ -6444,22 +6445,66 @@ function typingFrame(ms){
   const m = (1 - Math.cos(2 * Math.PI * ms / TYPING_ROUND_MS)) / 2;
   return TYPING_FRAMES[Math.round(m * (TYPING_FRAMES.length - 1))] + "\uFE0E";
 }
-// the symbols on the page, each with the time its sign came, turned on every frame
-// while any stands, and written only when the frame changes; a symbol whose sign
-// has gone is let go
+// the times in a round at which the symbol changes, from its start: where the eased
+// turn crosses halfway between two frames on its way out, and again on its way back.
+// ten a round, from 131 to 410 ms apart, so about five a second
+const TYPING_STEPS = (() => {
+  const out = [];
+  for (let k = 1; k < TYPING_FRAMES.length; k++)
+    out.push(Math.acos(1 - 2 * (k - 0.5) / (TYPING_FRAMES.length - 1)) / (2 * Math.PI) * TYPING_ROUND_MS);
+  return [...out, ...out.map(t => TYPING_ROUND_MS - t).reverse()];
+})();
+// how long from ms, the time since the sign came, until its symbol next changes
+function typingWait(ms){
+  const at = (ms % TYPING_ROUND_MS + TYPING_ROUND_MS) % TYPING_ROUND_MS;
+  return (TYPING_STEPS.find(t => t > at) ?? TYPING_ROUND_MS + TYPING_STEPS[0]) - at;
+}
+// the symbols on the page, each with the time its sign came. a timer turns them, set
+// for the moment the next of them changes, so the page wakes for the symbol's own
+// steps and draws nothing in between. it runs only while one of them is in view:
+// none while the page is hidden, nor while every card holding one is out of view
+// (not the card on show, or scrolled away), and a symbol coming back into view is
+// given the frame of its turn at that moment, as if it had turned all along. a
+// symbol whose sign has gone is let go
 const typingTurning = new Map();
+const typingInView = new Set();
 let typingAsked = 0;
-function typingTurn(){
-  if (typingAsked || !typingTurning.size) return;
-  typingAsked = requestAnimationFrame(now => {
-    typingAsked = 0;
-    for (const [sym, from] of typingTurning){
-      if (!sym.isConnected){ typingTurning.delete(sym); continue; }
-      const glyph = typingFrame(now - from);
-      if (sym.textContent !== glyph) sym.textContent = glyph;
+let typingSeen;
+// what tells the symbols they came into view or went out of it, made with the first
+// sign, along with the page's shown and hidden. a page with no such watcher counts
+// every symbol as in view
+function typingWatcher(){
+  if (typingSeen !== undefined) return typingSeen;
+  typingSeen = typeof IntersectionObserver === "function" ? new IntersectionObserver(seen => {
+    for (const one of seen){
+      const sym = one.target;
+      if (one.isIntersecting) typingInView.add(sym);
+      else typingInView.delete(sym);
     }
     typingTurn();
-  });
+  }) : null;
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", () => typingTurn());
+  if (typeof addEventListener === "function") addEventListener("pageshow", () => typingTurn());
+  return typingSeen;
+}
+function typingTurn(){
+  clearTimeout(typingAsked);
+  typingAsked = 0;
+  if (document.hidden) return;
+  const now = performance.now();
+  let wait = Infinity;
+  for (const [sym, from] of typingTurning){
+    if (!sym.isConnected){ typingTurning.delete(sym); typingInView.delete(sym); typingSeen?.unobserve(sym); continue; }
+    if (typingSeen && !typingInView.has(sym)) continue;
+    wait = Math.min(wait, typingWait(now - from));
+    // laid out on screen but hidden under a page drawn over the card: the timer goes
+    // on, so the symbol turns again the moment that page goes, and nothing is written
+    if (sym.checkVisibility?.({ visibilityProperty: true }) === false) continue;
+    const glyph = typingFrame(now - from);
+    if (sym.textContent !== glyph) sym.textContent = glyph;
+  }
+  // a timer may run a hair early: the extra millisecond keeps it past the change
+  if (wait < Infinity) typingAsked = setTimeout(typingTurn, Math.ceil(wait) + 1);
 }
 
 // ---- the merge ---------------------------------------------------------------------------
