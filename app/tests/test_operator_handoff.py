@@ -60,22 +60,31 @@ with FAKE_ACP_USAGE):
   alone     while a handoff cannot go ahead (HANDOFF_GOES_AHEAD off for this test),
             a due lane at its safe moment takes and answers its next card, no
             listen call is cut for it, no handoff turn is sent and no doc is
-            written, though its project has an internal folder and the skill
+            written, though its agent has its handoffs folder and the skill
   setting   the threshold is a board setting only the board's pages and the
             signed-in phone save, and it reaches the operator in its poll's
             answer, this Mac's and a paired server's
 
 The handoff turn and the doc (HANDOFF_GOES_AHEAD on, as shipped; the
-stand-in answers the turn as FAKE_ACP_HANDOFF says; the skill's file and the
-internal folders are in the scratch folder, never the person's):
+stand-in answers the turn as FAKE_ACP_HANDOFF says; the skill's file, the
+operator's folder and the internal folders are in the scratch folder, never
+the person's):
 
+  folder    each start, new or picked up again, gives the agent its lane's own
+            handoffs folder in the operator's folder and no other (the
+            stand-in logs the session's additionalDirectories), made 0700 with
+            its handover.md (0600, the person's frontmatter, status perpetual);
+            an agent that offers no added folders is given none, and no
+            handoff starts for it
   written   at the safe moment, after the card that made it due was answered,
             one turn of the operator's own asks the agent to run the handoff
-            skill and write exactly the file it names in the project's internal
-            folder (beside the project's folder, as this project's own is); the
-            file is kept as the skill wrote it, the record says written with
-            its path and no text, a step auto mode blocked in the turn is only
-            counted in the log, and nothing is posted on any card
+            skill and write exactly the file it names in the lane's handoffs
+            folder, with the person's frontmatter linking [[handover]]; the
+            file is kept as the skill wrote it, made 0600 and listed once in
+            handover.md, the record says written with its path and no text, a
+            step auto mode blocked in the turn is only counted in the log,
+            nothing is posted on any card, and the project's internal folder
+            beside it is left exactly as it was
   back      an empty doc, and a turn cut short, roll the handoff back: due again
             with the try counted, the file left where it is, nothing posted, and
             the conversation takes its next card
@@ -84,17 +93,21 @@ internal folders are in the scratch folder, never the person's):
             is due anew when the conversation fills again
   asked     a request for the person's OK in the handoff turn is asked on no card
             (no Omni ticket, nothing posted) and stops the turn, which rolls back
-  none      in a project with no internal folder no handoff turn is sent, the log
-            says so once, and the conversation goes on taking cards
+  none      a project with no internal folder gets its handoff in its handoffs
+            folder all the same
   failed    a program that ends in the handoff turn, and a turn that does not
             end once stopped, fail the agent as any failure does, with the try
             counted, and the lane's next card picks the same conversation up
-  parts     with a scripted client: the internal folder inside a project's
-            folder or beside it, never hidden or outside the home folder; the
+  parts     with a scripted client: the handoffs folder, one per lane in the
+            operator's folder, made 0700 with its handover.md, never through a
+            link or for a name that is not a lane's; each kept doc listed once
+            in handover.md, its updated date set, a link there never followed,
+            and a doc outside the lane's folder listed nowhere; the
             doc's name and the next one when it is taken; the doc's checks; the
             plan limit's mark, for Claude Code alone; each reason a handoff does
-            not start said once; a project with no internal folder or no skill
-            listening as any does; a left handoff cleared under the threshold
+            not start said once; a project whose agent has no handoffs folder,
+            or with no skill, listening as any does; a left handoff cleared
+            under the threshold
 
 The new conversation from the doc (HANDOFF_GOES_AHEAD on, as above):
 
@@ -128,7 +141,10 @@ stand-in host):
             operator that was killed goes back to due with the try counted, and
             the handoff goes ahead at the next safe moment; a doc kept before the
             operator ended (written) starts the new conversation at the next
-            card; at fresh due the next card starts it from the doc's file
+            card, and is listed in handover.md then; at fresh due the next card
+            starts it from the doc's file; a doc an earlier operator kept in
+            the project's internal folder is read where it is, and nothing in
+            that folder changes
   lost doc  a kept doc that is gone, or emptied, sends the handoff back to due
             with its tries, the mark cleared, and the old conversation answers
   gap       a restart while the new conversation's first turn waits on a worker
@@ -344,11 +360,11 @@ class Handoff(unittest.TestCase):
         return (lanes.INTRO.format(project=folder.name, lane=lane) + "\n\n" + lanes.PREVIOUS_LINE + "\n\n"
                 + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
 
-    def doc_of(self, internal, lane, word="haiku", at=LATER):
+    def doc_of(self, handoffs, lane, word="haiku", at=LATER):
         """The handoff doc's path the operator names at the epoch seconds at,
         for a conversation on a model of class word (started() starts haiku)."""
         stamp = time.localtime(at)
-        return internal / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", stamp), lane, word,
+        return handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", stamp), lane, word,
                                                            time.strftime("%H%M", stamp)))
 
     def ended_for_doc(self, lane):
@@ -399,22 +415,43 @@ class Handoff(unittest.TestCase):
         mine.hand_off = hand_off
         return calls
 
-    def internal(self, folder, inside=False):
-        """The project's internal folder, made beside its folder (as this
-        project's own is) or inside it."""
-        place = (folder if inside else folder.parent) / (folder.name + "-internal")
-        place.mkdir(exist_ok=True)
-        return place.resolve()
+    def handoffs_of(self, lane):
+        """The lane's own handoffs folder, in the operator's folder."""
+        return (self.folder / "handoffs" / lane).resolve()
 
-    def writes(self, name, how="write", internal=True, **env):
+    def internal(self, folder):
+        """The project's internal folder, made beside its folder, as this
+        project's own is, holding a note of the person's: (the folder, what is
+        in it now), to show nothing in it is touched."""
+        place = folder.parent / (folder.name + "-internal")
+        place.mkdir(exist_ok=True)
+        (place / "notes-of-the-person.md").write_text("---\nstatus: complete\n---\n\nThe person's own note.\n")
+        return place, self.snapshot(place)
+
+    @staticmethod
+    def snapshot(place):
+        """Each file and folder in place, with its mode, size, time and bytes."""
+        seen = {}
+        for path in sorted(Path(place).rglob("*")):
+            st = os.lstat(path)
+            seen[str(path)] = (st.st_mode, st.st_size, st.st_mtime_ns,
+                               path.read_bytes() if stat.S_ISREG(st.st_mode) else None)
+        return seen
+
+    def moc(self, lane):
+        """The lines of handover.md in the lane's handoffs folder that list a doc."""
+        text = (self.handoffs_of(lane) / "handover.md").read_text()
+        return [line for line in text.splitlines() if line.startswith("- [[")]
+
+    def writes(self, name, how="write", **env):
         """A running agent whose handoff can go ahead, answering its handoff
-        turn as how says (FAKE_ACP_HANDOFF), with the handoff skill and, unless
-        internal is False, the project's internal folder in place."""
+        turn as how says (FAKE_ACP_HANDOFF), with the handoff skill in place:
+        and the lane's handoffs folder, where its doc goes."""
         self.goes_ahead()
         self.use(1000)
         mine, lane, folder = self.started(name, wait=2, FAKE_ACP_HANDOFF=how, FAKE_ACP_HANDOFF_TEXT=DOC, **env)
         mine.handoff_skill = str(self.skill)
-        return mine, lane, folder, (self.internal(folder) if internal else None)
+        return mine, lane, folder, self.handoffs_of(lane)
 
     def due_now(self, lane, words="words that make it due"):
         """A card whose turn's usage report makes the conversation due, answered."""
@@ -931,7 +968,6 @@ class Handoff(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.use(150000)
-        internal = self.internal(self.allowed / "alone")        # a project a handoff could go ahead in
         # short listen calls, so the top of the listen loop, where the safe moment is taken, comes often
         mine, lane, _ = self.started("alone", wait=1, FAKE_ACP_HANDOFF="write")
         mine.handoff_skill = str(self.skill)
@@ -953,31 +989,43 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
         self.assertEqual(mine.running(), [lane])
         self.assertEqual(self.handoff_prompts(), [])
-        self.assertEqual(list(internal.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in self.handoffs_of(lane).iterdir()), ["handover.md"])
         self.assertEqual(self.said(mine, "handoff doc"), 0)
 
     # -- written
     def test_at_the_safe_moment_the_handoff_skill_writes_the_doc_into_the_file_the_turn_names(self):
-        mine, lane, folder, internal = self.writes("written", "blocked")
+        internal, before_internal = self.internal(self.allowed / "written")
+        mine, lane, folder, handoffs = self.writes("written", "blocked")
+        self.assertEqual(handoffs, (self.folder / "handoffs" / lane).resolve())
         word = mine._running[lane].word
         before = self.posts()
         with mock.patch.object(lanes, "now", lambda: LATER):
             card = self.due_now(lane)
             self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
         at = time.localtime(LATER)
-        doc = internal / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", at), lane, word,
+        doc = handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", at), lane, word,
                                                            time.strftime("%H%M", at)))
         # the doc was kept (written), and the conversation then ended for it (fresh due, the next tests)
         self.assertEqual(self.entry(lane)["handoff"], {"stage": "fresh due", "since": LATER, "doc": str(doc),
                                                        "tries": 1})
-        # the doc is the skill's, kept as it wrote it; the record holds its path and none of its text
+        # the doc is the skill's, kept as it wrote it and made for this account alone; the record holds its
+        # path and none of its text
         self.assertEqual(doc.read_text(), DOC)
-        self.assertEqual(stat.S_IMODE(doc.stat().st_mode), 0o644)
-        self.assertEqual(sorted(internal.iterdir()), [doc])
+        self.assertEqual(stat.S_IMODE(doc.stat().st_mode), 0o600)
+        self.assertEqual(sorted(handoffs.iterdir()), sorted([doc, handoffs / "handover.md"]))
         self.assertNotIn("release notes wait", (self.folder / "agents.json").read_text())
-        # one turn of the operator's own, after the card's: the skill named, and exactly that file
+        # the doc is listed in the folder's handover.md, once, which is dated the day it was listed
+        self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
+        self.assertIn("updated: %s\n" % time.strftime("%Y%m%d", at), (handoffs / "handover.md").read_text())
+        self.assertEqual(stat.S_IMODE((handoffs / "handover.md").stat().st_mode), 0o600)
+        # nothing in the project's internal folder is touched, and nothing is written there
+        self.assertEqual(self.snapshot(internal), before_internal)
+        # one turn of the operator's own, after the card's: the skill named, and exactly that file, with the
+        # person's frontmatter linking the folder's list of docs
         asked = self.handoff_prompts()
-        self.assertEqual(asked, [lanes.cards.handoff_text(75, 67, str(self.skill), str(doc))])
+        self.assertEqual(asked, [lanes.cards.handoff_text(75, 67, str(self.skill), str(doc),
+                                                          time.strftime("%Y%m%d", at))])
+        self.assertIn('links:\n  - "[[handover]]"\ncreated: %s\n' % time.strftime("%Y%m%d", at), asked[0])
         self.assertEqual(self.prompts_seen()[-1], asked[0])
         self.assertTrue(self.prompts_seen()[-2].startswith("Card %s:" % card))
         # nothing of it is posted on any card, the blocked step included
@@ -992,14 +1040,15 @@ class Handoff(unittest.TestCase):
 
     # -- back
     def rolls_back(self, name, how, why):
-        mine, lane, folder, internal = self.writes(name, how)
+        mine, lane, folder, handoffs = self.writes(name, how)
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (%s); the conversation "
                                                       "goes on" % (lane, why)), 20), mine.notes)
         marks = self.entry(lane)["handoff"]
         self.assertEqual((marks["stage"], marks["doc"], marks["tries"]), ("due", None, 1))
-        self.assertEqual(len(list(internal.iterdir())), 1)        # the file the turn left stays
+        self.assertEqual(len(list(handoffs.iterdir())), 2)        # the file the turn left stays, by handover.md
+        self.assertEqual(self.moc(lane), [])
         self.assertEqual(self.posts(), {**before, card: 1})
         card = self.say(lane, "Next", "words after the handoff")
         self.assertEqual(self.reply_of(card), "ECHO: words after the handoff")
@@ -1014,7 +1063,7 @@ class Handoff(unittest.TestCase):
 
     # -- left
     def test_after_three_tries_the_handoff_is_left_until_the_conversation_is_due_anew(self):
-        mine, lane, folder, internal = self.writes("left", "none")
+        mine, lane, folder, handoffs = self.writes("left", "none")
         self.due_now(lane)
         for count in (1, 2, 3):
             self.assertTrue(until(lambda: self.tries(lane) == count and self.stage(lane) in ("due", "left"), 20),
@@ -1038,7 +1087,7 @@ class Handoff(unittest.TestCase):
 
     # -- asked
     def test_a_request_for_an_ok_in_the_handoff_turn_is_asked_on_no_card_and_stops_it(self):
-        mine, lane, folder, internal = self.writes("asked", "ask")
+        mine, lane, folder, handoffs = self.writes("asked", "ask")
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: self.said(mine, "did not go ahead (its agent asked for the person's OK"), 20),
@@ -1047,29 +1096,72 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), {**before, card: 1})       # no Omni ticket, nothing posted
         self.assertIsNone(self.entry(lane).get("asking"))
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 1))
-        self.assertEqual(list(internal.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in handoffs.iterdir()), ["handover.md"])
         card = self.say(lane, "Next", "words after the request")
         self.assertEqual(self.reply_of(card), "ECHO: words after the request")
 
     # -- none
-    def test_in_a_project_with_no_internal_folder_no_handoff_starts_and_the_conversation_goes_on(self):
-        mine, lane, folder, _ = self.writes("no-internal", internal=False)
+    def test_a_project_with_no_internal_folder_gets_its_handoff_in_its_own_handoffs_folder(self):
+        mine, lane, folder, handoffs = self.writes("no-internal")
+        self.assertFalse((folder.parent / (folder.name + "-internal")).exists())
+        self.assertFalse((folder / (folder.name + "-internal")).exists())
+        self.ended_for_doc(lane)
+        doc = self.doc_of(handoffs, lane)
+        self.assertEqual(self.entry(lane)["handoff"]["doc"], str(doc))
+        self.assertEqual(doc.read_text(), DOC)
+        self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
+        self.assertEqual(self.said(mine, "did not start"), 0)
+        self.assertFalse((folder.parent / (folder.name + "-internal")).exists())
+
+    def test_the_agent_is_given_its_own_handoffs_folder_and_no_other_at_each_start(self):
+        mine, lane, folder = self.started("given")
+        other, beside = self.lane("given-other")
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            mine.start(other, "fake", "", "haiku", str(beside), "given-other")
+        handoffs = self.handoffs_of(lane)
+        self.assertEqual(self.logged("directories"), [{"how": "new", "folders": [str(handoffs)]},
+                                                      {"how": "new", "folders": [str(self.handoffs_of(other))]}])
+        # each level for this account alone, and the folder's list of docs made with it
+        for level in (self.folder / "handoffs", handoffs, self.handoffs_of(other)):
+            self.assertEqual(stat.S_IMODE(os.lstat(level).st_mode), 0o700, level)
+        moc = handoffs / "handover.md"
+        self.assertEqual(stat.S_IMODE(os.lstat(moc).st_mode), 0o600)
+        day = time.strftime("%Y%m%d", time.localtime(FIXED))
+        self.assertEqual(moc.read_text(), (
+            "---\ntags:\nlinks:\ncreated: %s\nupdated: %s\nstatus: perpetual\nimportance: medium\n"
+            "description: \"The list of the handoff docs written for the project given, one link per doc, oldest "
+            "first. Facilitator's operator adds each doc once it is written.\"\n---\n\n# Handoffs of given\n\n")
+            % (day, day))
+        # picked up again after a restart, it is given the same folder, and handover.md is left as it is
+        moc.write_text(moc.read_text() + "- [[a-doc-of-the-person]]\n")
+        kept = moc.read_text()
+        mine.close_all()
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        card = self.next_card(again, lane, folder, "words after the restart")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the restart")
+        self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])
+        self.assertEqual(self.logged("directories")[2:], [{"how": "resume", "folders": [str(handoffs)]}])
+        self.assertEqual(moc.read_text(), kept)
+
+    def test_an_agent_that_offers_no_added_folders_is_given_none_and_starts_no_handoff(self):
+        mine, lane, folder, handoffs = self.writes("no-folders", FAKE_ACP_DIRECTORIES="none")
+        self.assertEqual((self.logged("new_session"), self.logged("directories")), (["fake-session-1"], []))
+        self.assertFalse(handoffs.exists())
         self.due_now(lane)
-        self.assertTrue(until(lambda: self.said(mine, "a handoff of lane %s did not start: the project has no internal "
-                                                      "folder; its conversation goes on" % lane), 15), mine.notes)
-        for words in ("words after the moment", "and more words"):
-            card = self.say(lane, "Next", words)
-            self.assertEqual(self.reply_of(card), "ECHO: " + words)
-            self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        time.sleep(2.5)
-        self.assertEqual(self.said(mine, "did not start: the project has no internal folder"), 1)
+        why = "its agent offers no added folders for a session, so it was not given the project's handoffs folder"
+        self.assertTrue(until(lambda: self.said(mine, "a handoff of lane %s did not start: %s; its conversation goes on"
+                                                % (lane, why)), 15), mine.notes)
+        card = self.say(lane, "Next", "words after the moment")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the moment")
         self.assertEqual(self.handoff_prompts(), [])
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
-        self.assertFalse((folder.parent / (folder.name + "-internal")).exists())
+        self.assertFalse(handoffs.exists())
 
     # -- failed
     def picks_up_after(self, name, how, state_why):
-        mine, lane, folder, internal = self.writes(name, how)
+        mine, lane, folder, handoffs = self.writes(name, how)
         self.due_now(lane)
         self.assertTrue(until(lambda: self.entry(lane)["state"] == "failed", 30), mine.notes)
         self.assertIn(state_why, self.entry(lane)["reason"])
@@ -1094,12 +1186,12 @@ class Handoff(unittest.TestCase):
 
     # -- ended
     def test_a_kept_doc_ends_the_conversation_and_the_next_card_starts_the_new_one_from_it(self):
-        mine, lane, folder, internal = self.writes("ended")
+        mine, lane, folder, handoffs = self.writes("ended")
         before = self.entry(lane)
         pgid = mine._running[lane].client.pgid
         posts = self.posts()
         card = self.ended_for_doc(lane)
-        doc = self.doc_of(internal, lane)
+        doc = self.doc_of(handoffs, lane)
         self.assertEqual(doc.read_text(), DOC)
         # the old conversation is closed and its program's whole group ended, at the same safe moment
         self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
@@ -1145,7 +1237,7 @@ class Handoff(unittest.TestCase):
 
     # -- during
     def test_a_card_that_comes_during_the_handoff_turn_goes_to_the_new_conversation(self):
-        mine, lane, folder, internal = self.writes("during", FAKE_ACP_HANDOFF_SECONDS="3")
+        mine, lane, folder, handoffs = self.writes("during", FAKE_ACP_HANDOFF_SECONDS="3")
         with mock.patch.object(lanes, "now", lambda: LATER):
             self.due_now(lane)
             self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
@@ -1166,7 +1258,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(sum("words that came during the handoff" in p for p in self.prompts_seen()), 1)
 
     def test_a_card_that_comes_during_a_handoff_turn_that_rolls_back_goes_to_the_old_conversation_once(self):
-        mine, lane, folder, internal = self.writes("during-back", "empty", FAKE_ACP_HANDOFF_SECONDS="3")
+        mine, lane, folder, handoffs = self.writes("during-back", "empty", FAKE_ACP_HANDOFF_SECONDS="3")
         self.due_now(lane)
         self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
         waiting = self.say(lane, "Meanwhile", "words that came during the handoff")
@@ -1186,15 +1278,15 @@ class Handoff(unittest.TestCase):
 
     # -- decides
     def test_where_a_skill_says_to_ask_the_person_the_handoff_turn_has_the_agent_decide(self):
-        mine, lane, folder, internal = self.writes("decides", "importance")
+        mine, lane, folder, handoffs = self.writes("decides", "importance")
         self.ended_for_doc(lane)
         self.assertIn("make the choice yourself and write it into the doc; never ask", self.handoff_prompts()[0])
         self.assertEqual(self.logged("permission"), [])
-        self.assertEqual(self.doc_of(internal, lane).read_text(), DOC)
+        self.assertEqual(self.doc_of(handoffs, lane).read_text(), DOC)
         # without that line the stand-in asks, as the frontmatter skill says, which stops every try
         note = "\n".join(line for line in lanes.cards.HANDOFF_NOTE.split("\n") if "make the choice" not in line)
         with mock.patch.object(lanes.cards, "HANDOFF_NOTE", note):
-            other, lane, folder, internal = self.writes("would-ask", "importance")
+            other, lane, folder, handoffs = self.writes("would-ask", "importance")
             self.due_now(lane)
             self.assertTrue(until(lambda: self.said(other, "did not go ahead (its agent asked for the person's OK"),
                                   20), other.notes)
@@ -1206,15 +1298,16 @@ class Handoff(unittest.TestCase):
         patch = mock.patch.object(lanes, "HANDOFF_TURN_SECONDS", 1)
         patch.start()
         self.addCleanup(patch.stop)
-        mine, lane, folder, internal = self.writes("late", "late")
+        mine, lane, folder, handoffs = self.writes("late", "late")
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (its turn did not end "
                                                       "within 1 second, so it was stopped)" % lane), 20), mine.notes)
         marks = self.entry(lane)["handoff"]
         self.assertEqual((marks["stage"], marks["doc"], marks["tries"]), ("due", None, 1))
-        # the doc it wrote after the stop is not kept, and stays where it is
-        self.assertEqual(len(list(internal.iterdir())), 1)
+        # the doc it wrote after the stop is not kept, and stays where it is, listed nowhere
+        self.assertEqual(len(list(handoffs.iterdir())), 2)
+        self.assertEqual(self.moc(lane), [])
         self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))
         self.assertEqual(self.logged("closed"), [])
         self.use(1000)      # under the threshold: no further try
@@ -1243,9 +1336,10 @@ class Handoff(unittest.TestCase):
         return mine
 
     def test_a_due_handoff_stays_due_across_a_restart(self):
-        mine, lane, folder, _ = self.writes("due-restart", internal=False)
+        mine, lane, folder, _ = self.writes("due-restart")
+        mine.handoff_skill = str(self.root / "no-skill.md")
         self.due_now(lane)
-        self.assertTrue(until(lambda: self.said(mine, "did not start: the project has no internal folder"), 15))
+        self.assertTrue(until(lambda: self.said(mine, "did not start: the handoff skill is not installed"), 15))
         mine.close_all()
         again = self.again(FAKE_ACP_HANDOFF="write")
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
@@ -1255,10 +1349,10 @@ class Handoff(unittest.TestCase):
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
 
     def test_a_handoff_left_writing_by_an_operator_that_was_killed_is_due_again_with_the_try_counted(self):
-        mine, lane, folder, internal = self.writes("killed")
+        mine, lane, folder, handoffs = self.writes("killed")
         mine.close_all()
         # as an operator killed in the handoff turn leaves the record: writing, the turn's end never seen
-        lost = str(internal / "handoff-lost.md")
+        lost = str(handoffs / "handoff-lost.md")
         self.rewrite(lane, state="running", usage={"used": 150000, "size": 200000},
                      handoff={"stage": "writing", "since": FIXED, "doc": lost, "tries": 1})
         again = self.again(FAKE_ACP_HANDOFF="write")
@@ -1277,9 +1371,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])
 
     def test_a_doc_kept_before_the_operator_ended_starts_the_new_conversation_at_the_next_card(self):
-        mine, lane, folder, internal = self.writes("written-restart")
+        mine, lane, folder, handoffs = self.writes("written-restart")
         mine.close_all()
-        doc = self.doc_of(internal, lane)
+        doc = self.doc_of(handoffs, lane)
         doc.write_text(DOC)
         # as an operator that ended between the doc and the end leaves the record
         self.rewrite(lane, state="running", handoff={"stage": "written", "since": FIXED, "doc": str(doc), "tries": 1})
@@ -1292,11 +1386,31 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         self.assertEqual((self.entry(lane)["past_sessions"], self.entry(lane)["handoff"]), (["fake-session-1"], None))
         self.assertTrue(any("was kept before its conversation ended" in n for n in again.notes), again.notes)
+        # the restart cut its listing off: it is listed once it is read again
+        self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
+
+    def test_a_doc_an_earlier_operator_kept_in_the_internal_folder_is_read_where_it_is_and_nothing_there_changes(self):
+        internal, _ = self.internal(self.allowed / "earlier-doc")
+        mine, lane, folder, handoffs = self.writes("earlier-doc")
+        mine.close_all()
+        doc = internal / "handoff-20261106-earlier-doc-haiku-auto-2213.md"
+        doc.write_text(DOC)
+        before = self.snapshot(internal)
+        # as an operator from before the handoffs folder leaves the record: written, its doc in the internal folder
+        self.rewrite(lane, state="running", handoff={"stage": "written", "since": FIXED, "doc": str(doc), "tries": 1})
+        again = self.again(FAKE_ACP_HANDOFF="write")
+        self.use(20000)
+        card = self.next_card(again, lane, folder, "words after the update")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the update")
+        self.assertTrue(self.prompts_seen()[-1].startswith(self.first_prompt(lane, folder, card, text=DOC)))
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        self.assertEqual(self.snapshot(internal), before)
+        self.assertEqual(self.moc(lane), [])
 
     def test_a_kept_doc_that_is_gone_sends_the_handoff_back_to_due_and_the_conversation_goes_on(self):
-        mine, lane, folder, internal = self.writes("written-gone")
+        mine, lane, folder, handoffs = self.writes("written-gone")
         mine.close_all()
-        gone = internal / "handoff-gone.md"
+        gone = handoffs / "handoff-gone.md"
         self.rewrite(lane, state="off", handoff={"stage": "written", "since": FIXED, "doc": str(gone), "tries": 1})
         again = self.again(FAKE_ACP_HANDOFF="write")
         self.use(1000)
@@ -1311,7 +1425,7 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["handoff"] is None, 10))
 
     def test_after_a_restart_at_fresh_due_the_next_card_starts_the_new_conversation_from_the_docs_file(self):
-        mine, lane, folder, internal = self.writes("fresh-restart")
+        mine, lane, folder, handoffs = self.writes("fresh-restart")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         mine.close_all()
@@ -1325,11 +1439,11 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
 
     def test_an_emptied_doc_at_fresh_due_sends_the_handoff_back_to_due_and_the_old_conversation_answers(self):
-        mine, lane, folder, internal = self.writes("fresh-emptied")
+        mine, lane, folder, handoffs = self.writes("fresh-emptied")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         mine.close_all()
-        self.doc_of(internal, lane).write_text("  \n")
+        self.doc_of(handoffs, lane).write_text("  \n")
         again = self.again(FAKE_ACP_HANDOFF="write")
         self.use(1000)
         card = self.next_card(again, lane, folder, "words after the restart")
@@ -1383,7 +1497,7 @@ class Handoff(unittest.TestCase):
 
     # -- the new conversation does not start, or fails before it answers
     def test_a_new_conversation_that_cannot_start_counts_a_try_and_the_old_one_ends_again_until_left(self):
-        mine, lane, folder, internal = self.writes("fresh-fails")
+        mine, lane, folder, handoffs = self.writes("fresh-fails")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         mine.table["fake"]["env"]["FAKE_ACP_NEW_SESSION"] = "fail"
@@ -1404,11 +1518,11 @@ class Handoff(unittest.TestCase):
         self.assertEqual(len(self.logged("closed")), 2)
         self.assertEqual(len(self.handoff_prompts()), 1)
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
-        self.assertTrue(self.doc_of(internal, lane).exists())       # nothing is deleted
+        self.assertTrue(self.doc_of(handoffs, lane).exists())       # nothing is deleted
         self.assertEqual((self.posts()[second], self.posts()[third]), (1, 1))
 
     def test_when_neither_conversation_starts_the_card_is_answered_by_the_start_failure_reply(self):
-        mine, lane, folder, internal = self.writes("both-fail")
+        mine, lane, folder, handoffs = self.writes("both-fail")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         trouble = self.root / "trouble-both-fail.json"
@@ -1422,11 +1536,11 @@ class Handoff(unittest.TestCase):
         self.assertEqual((kept["session"], kept.get("past_sessions")), ("fake-session-1", None))
         self.assertEqual((kept["handoff"]["stage"], kept["handoff"]["tries"]), ("fresh due", 2))
         self.assertIsInstance(kept["fresh"], dict)
-        self.assertTrue(self.doc_of(internal, lane).exists())
+        self.assertTrue(self.doc_of(handoffs, lane).exists())
         self.assertEqual(self.posts()[card], 1)
 
     def test_a_new_conversation_that_fails_on_its_first_card_counts_a_try_and_at_the_last_the_mark_goes(self):
-        mine, lane, folder, internal = self.writes("first-fails", FAKE_ACP_CRASH="1")
+        mine, lane, folder, handoffs = self.writes("first-fails", FAKE_ACP_CRASH="1")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         mine.record.update(lane, handoff={**self.entry(lane)["handoff"], "tries": 2})     # its last try
@@ -1455,10 +1569,10 @@ class Handoff(unittest.TestCase):
         mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
         self.addCleanup(mine.close_all)
         mine.start(lane, "claude", "", "haiku", str(folder), name)
-        return mine, lane, folder, self.internal(folder), limits
+        return mine, lane, folder, self.handoffs_of(lane), limits
 
     def test_a_handoff_turn_the_plans_limit_refuses_rolls_back_and_no_turn_starts_while_it_lasts(self):
-        mine, lane, folder, internal, limits = self.claude("limit", FAKE_ACP_HANDOFF="limit")
+        mine, lane, folder, handoffs, limits = self.claude("limit", FAKE_ACP_HANDOFF="limit")
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (its agent refused the "
@@ -1476,7 +1590,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), {**before, card: 1, nxt: 1})
 
     def test_a_handoff_turn_under_way_is_stopped_when_the_plan_reaches_99_percent_with_no_try_counted(self):
-        mine, lane, folder, internal, limits = self.claude("limit-stop", FAKE_ACP_HANDOFF="late")
+        mine, lane, folder, handoffs, limits = self.claude("limit-stop", FAKE_ACP_HANDOFF="late")
         self.due_now(lane)
         self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
         limits.write_text(json.dumps({"seven_day": {"used_percentage": 99, "resets_at": time.time() + 3600}}))
@@ -1491,9 +1605,9 @@ class Handoff(unittest.TestCase):
 
     # -- the setting
     def test_with_a_doc_kept_a_pick_of_the_other_agent_starts_it_from_the_doc(self):
-        mine, lane, folder, internal = self.writes("other-agent")
+        mine, lane, folder, handoffs = self.writes("other-agent")
         mine.close_all()
-        doc = self.doc_of(internal, lane)
+        doc = self.doc_of(handoffs, lane)
         doc.write_text(DOC)
         # the setting ended the conversation (moved_off) after its doc was kept and before it ended for it
         self.rewrite(lane, state="off", handoff={"stage": "written", "since": FIXED, "doc": str(doc), "tries": 1})
@@ -1534,10 +1648,10 @@ class Handoff(unittest.TestCase):
         card = self.say(lane, "First", "words of the first card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        return mine, lane, folder, self.internal(folder), host, given
+        return mine, lane, folder, self.handoffs_of(lane), host, given
 
     def test_the_hosts_going_in_the_handoff_turn_counts_no_try_and_the_handoff_goes_on_once_it_answers(self):
-        mine, lane, folder, internal, host, given = self.hosted("host-writing", FAKE_ACP_HANDOFF="stall")
+        mine, lane, folder, handoffs, host, given = self.hosted("host-writing", FAKE_ACP_HANDOFF="stall")
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
@@ -1559,7 +1673,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), {**before, card: 1, second: 1})
 
     def test_the_hosts_going_in_the_new_conversations_first_turn_brings_that_conversation_back(self):
-        mine, lane, folder, internal, host, given = self.hosted("host-first", FAKE_ACP_HANDOFF="write")
+        mine, lane, folder, handoffs, host, given = self.hosted("host-first", FAKE_ACP_HANDOFF="write")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         given["FAKE_ACP_STALL"] = "1"
@@ -1585,7 +1699,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts()[card], 1)
 
     def test_while_the_host_is_away_at_fresh_due_the_card_waits_and_the_new_conversation_starts_after(self):
-        mine, lane, folder, internal, host, given = self.hosted("host-away", FAKE_ACP_HANDOFF="write")
+        mine, lane, folder, handoffs, host, given = self.hosted("host-away", FAKE_ACP_HANDOFF="write")
         self.ended_for_doc(lane)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         host.stop_listening()       # the app is closed
@@ -1611,7 +1725,7 @@ class Handoff(unittest.TestCase):
         for name in ("pair-a", "pair-b"):
             lane, folder = self.lane(name)
             mine.start(lane, "fake", "", "haiku", str(folder), name)
-            pair.append((lane, folder, self.internal(folder)))
+            pair.append((lane, folder, self.handoffs_of(lane)))
         self.use(150000)
         with mock.patch.object(lanes, "now", lambda: LATER):
             cards = [self.say(lane, "Due", "words that make it due") for lane, _, _ in pair]
@@ -1620,11 +1734,11 @@ class Handoff(unittest.TestCase):
             self.assertTrue(until(lambda: all(self.stage(lane) == "fresh due" for lane, _, _ in pair), 30), mine.notes)
         self.assertTrue(until(lambda: mine.running() == [], 15))
         self.assertEqual(len(self.handoff_prompts()), 2)
-        for lane, folder, internal in pair:
-            self.assertEqual(self.entry(lane)["handoff"]["doc"], str(self.doc_of(internal, lane)))
-            self.assertEqual(self.doc_of(internal, lane).read_text(), DOC)
+        for lane, folder, handoffs in pair:
+            self.assertEqual(self.entry(lane)["handoff"]["doc"], str(self.doc_of(handoffs, lane)))
+            self.assertEqual(self.doc_of(handoffs, lane).read_text(), DOC)
         self.use(20000)
-        for lane, folder, internal in pair:
+        for lane, folder, handoffs in pair:
             card = self.next_card(mine, lane, folder, "words after the handoff")
             self.assertEqual(self.reply_of(card), "ECHO: words after the handoff")
             self.assertTrue(self.prompts_seen()[-1].startswith(self.first_prompt(lane, folder, card, text=DOC)))
@@ -1634,12 +1748,12 @@ class Handoff(unittest.TestCase):
 
     # -- ran
     def test_a_conversation_that_ran_again_after_its_doc_ends_for_that_doc_at_its_next_safe_moment(self):
-        mine, lane, folder, internal = self.writes("ran-again", "open", FAKE_ACP_BACKGROUND="1")
+        mine, lane, folder, handoffs = self.writes("ran-again", "open", FAKE_ACP_BACKGROUND="1")
         with mock.patch.object(lanes, "now", lambda: LATER):
             self.due_now(lane)
             self.assertTrue(until(lambda: self.said(mine, "the conversation of lane %s did not end for its handoff "
                                                           "doc" % lane), 20), mine.notes)
-        doc = self.doc_of(internal, lane)
+        doc = self.doc_of(handoffs, lane)
         self.assertEqual(self.entry(lane)["handoff"], {"stage": "written", "since": LATER, "doc": str(doc), "tries": 1})
         self.assertEqual(mine.running(), [lane])
         self.assertEqual(self.logged("closed"), [])
@@ -1684,6 +1798,8 @@ class Owner:
     def __init__(self, folder):
         self.base, self.key_file, self.seal_file = "http://127.0.0.1:9", Path(folder) / "agent.key", None
         self.record = lanes.Record(folder)
+        self.folder = Path(folder) / "operator"     # the operator's folder, where the handoffs folders are
+        self.folder.mkdir(mode=0o700, exist_ok=True)
         self.notes = []
         self.handoff_percent = None
         self.calls = []
@@ -1709,13 +1825,15 @@ class Moment(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.owner = Owner(self.root)
-        # a project a handoff can go ahead in: its internal folder inside it, and the handoff skill
+        # a project a handoff can go ahead in: its session given the lane's handoffs folder, as a start gives
+        # it (Orchestrator._directories), and the handoff skill
         self.project = self.root / "demo"
-        (self.project / "demo-internal").mkdir(parents=True)
+        self.project.mkdir(parents=True)
         self.owner.handoff_skill = self.root / "SKILL.md"
         self.owner.handoff_skill.write_text("A stand-in for the handoff skill.\n")
         self.mine = lanes.Orchestrator(self.owner, "demo", "fake", "demo-opus-20261110_000000Z", "",
                                        str(self.project), "demo")
+        self.mine.handoffs, _ = lanes.handoff_folder(self.owner.folder, "demo", "demo", LATER)
         self.mine.client, self.mine.table, self.mine._listening = Client(), {"fake": {"group_check": True}}, True
         self.owner.record.put({"lane": "demo", "name": self.mine.name, "agent": "fake", "state": "running",
                                "usage": None})
@@ -1849,33 +1967,101 @@ class Moment(unittest.TestCase):
         self.assertEqual(self.owner.calls, [True])
 
     # -- parts of the handoff turn and the doc
-    def test_the_internal_folder_is_inside_the_project_folder_or_beside_it(self):
-        top = str(self.root)
-        inside = str((self.project / "demo-internal").resolve())
-        self.assertEqual(lanes.internal_folder(str(self.project), top), inside)
-        beside = self.root / "work" / "site"
-        beside.mkdir(parents=True)
-        (self.root / "work" / "site-internal").mkdir()
-        self.assertEqual(lanes.internal_folder(str(beside), top), str((self.root / "work" / "site-internal").resolve()))
-        (beside / "site-internal").mkdir()      # both: the one inside the project's folder
-        self.assertEqual(lanes.internal_folder(str(beside), top), str((beside / "site-internal").resolve()))
-        lone = self.root / "lone"
-        lone.mkdir()
-        self.assertIsNone(lanes.internal_folder(str(lone), top))
-        (self.root / "lone-internal").write_text("a file, not a folder")
-        self.assertIsNone(lanes.internal_folder(str(lone), top))
-        hidden = self.root / ".hidden" / "proj"
-        (hidden / "proj-internal").mkdir(parents=True)
-        self.assertIsNone(lanes.internal_folder(str(hidden), top))
+    def test_the_handoffs_folder_is_the_lanes_own_in_the_operators_folder_for_this_account_alone(self):
+        folder = self.owner.folder
+        place = folder / "handoffs" / "site"
+        self.assertEqual(lanes.handoff_folder(folder, "site", "My site: notes", LATER), (str(place.resolve()), None))
+        for level in (folder / "handoffs", place):
+            self.assertEqual(stat.S_IMODE(os.lstat(level).st_mode), 0o700, level)
+        moc = place / "handover.md"
+        self.assertEqual(stat.S_IMODE(os.lstat(moc).st_mode), 0o600)
+        text = moc.read_text()
+        day = time.strftime("%Y%m%d", time.localtime(LATER))
+        self.assertTrue(text.startswith("---\ntags:\nlinks:\ncreated: %s\nupdated: %s\nstatus: perpetual\n"
+                                        "importance: medium\n" % (day, day)), text)
+        self.assertIn('description: "The list of the handoff docs written for the project My site: notes, one link',
+                      text)
+        self.assertTrue(text.endswith("---\n\n# Handoffs of My site: notes\n\n"), text)
+        # made again, a folder others could open is for this account alone again, and its list is left as it is
+        os.chmod(place, 0o755)
+        moc.write_text(text + "- [[kept]]\n")
+        self.assertEqual(lanes.handoff_folder(folder, "site", "site", LATER + 86400), (str(place.resolve()), None))
+        self.assertEqual(stat.S_IMODE(os.lstat(place).st_mode), 0o700)
+        self.assertEqual(moc.read_text(), text + "- [[kept]]\n")
+        # one folder per lane: another lane's is beside it
+        self.assertEqual(lanes.handoff_folder(folder, "other", "other", LATER)[0],
+                         str((folder / "handoffs" / "other").resolve()))
+        # a link, or a file, in its place is refused and left as it is, and nothing is written where a link leads
         outside = Path(tempfile.mkdtemp(prefix="operator-handoff-outside-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, outside, True)
-        away = self.root / "away"
-        away.mkdir()
-        (away / "away-internal").symlink_to(outside)        # a link out of the home folder
-        self.assertIsNone(lanes.internal_folder(str(away), top))
+        (folder / "handoffs" / "linked").symlink_to(outside)
+        path, why = lanes.handoff_folder(folder, "linked", "linked", LATER)
+        self.assertEqual((path, why), (None, "something other than a folder is in the place of %s"
+                                       % (folder / "handoffs" / "linked")))
+        self.assertEqual(list(outside.iterdir()), [])
+        (folder / "handoffs" / "plain").write_text("a file")
+        self.assertIsNone(lanes.handoff_folder(folder, "plain", "plain", LATER)[0])
+        self.assertEqual((folder / "handoffs" / "plain").read_text(), "a file")
+        # a name that is not a lane's names no folder
+        for lane in ("../escape", "Upper", "", "a/b", None):
+            self.assertEqual(lanes.handoff_folder(folder, lane, "x", LATER),
+                             (None, "the lane's name cannot name its handoffs folder"), lane)
+        self.assertFalse((folder / "escape").exists())
+
+    def test_each_kept_doc_is_listed_once_in_handover_md_which_says_when_it_was_updated(self):
+        place = Path(self.mine.handoffs)
+        moc = place / "handover.md"
+        first = place / "handoff-20261107-demo-opus-auto-0013.md"
+        second = place / "handoff-20261108-demo-opus-auto-0913.md"
+        later = LATER + 2 * 86400
+
+        def day(at):
+            return time.strftime("%Y%m%d", time.localtime(at))
+
+        def listed():
+            return [line for line in moc.read_text().splitlines() if line.startswith("- ")]
+
+        self.assertIsNone(lanes.list_doc(str(first), "demo", LATER))
+        self.assertIsNone(lanes.list_doc(str(first), "demo", later))      # once
+        self.assertIsNone(lanes.list_doc(str(second), "demo", later))
+        self.assertEqual(listed(), ["- [[%s]]" % first.stem, "- [[%s]]" % second.stem])
+        text = moc.read_text()
+        self.assertIn("\ncreated: %s\nupdated: %s\n" % (day(LATER), day(later)), text)
+        self.assertEqual(stat.S_IMODE(os.lstat(moc).st_mode), 0o600)
+        self.assertEqual(sorted(p.name for p in place.iterdir()), ["handover.md"])      # no temporary file left
+        # a list the person changed keeps its words; one that is gone is made again with the line
+        moc.write_text(text.replace("# Handoffs of demo", "# Handoffs of demo, with a note of the person's"))
+        third = place / "handoff-20261109-demo-opus-auto-1013.md"
+        self.assertIsNone(lanes.list_doc(str(third), "demo", later))
+        self.assertIn("# Handoffs of demo, with a note of the person's", moc.read_text())
+        self.assertEqual(len(listed()), 3)
+        moc.unlink()
+        self.assertIsNone(lanes.list_doc(str(second), "demo", later))
+        self.assertTrue(moc.read_text().startswith("---\ntags:\nlinks:\ncreated: %s\n" % day(later)))
+        self.assertEqual(listed(), ["- [[%s]]" % second.stem])
+        # the operator lists only a doc in the lane's own handoffs folder: one an earlier operator kept in the
+        # project's internal folder is listed nowhere, and nothing is written beside it
+        owner = lanes.Lanes(str(self.owner.folder), "http://127.0.0.1:9", self.root / "agent.key")
+        internal = self.project / "demo-internal"
+        internal.mkdir()
+        old = internal / "handoff-20261101-demo-opus-auto-1200.md"
+        old.write_text(DOC)
+        owner.list_doc("demo", str(old))
+        self.assertEqual(sorted(p.name for p in internal.iterdir()), [old.name])
+        self.assertNotIn(old.stem, moc.read_text())
+        owner.list_doc("demo", str(first))
+        self.assertIn("- [[%s]]" % first.stem, listed())
+        # a link at handover.md is never followed: the file it names is left as it is
+        target = self.root / "elsewhere.md"
+        target.write_text("someone else's file\n")
+        moc.unlink()
+        moc.symlink_to(target)
+        self.assertEqual(lanes.list_doc(str(first), "demo", later), "a link, not a file, is at handover.md")
+        self.assertEqual(target.read_text(), "someone else's file\n")
+        self.assertTrue(moc.is_symlink())
 
     def test_the_doc_is_named_for_the_day_the_lane_the_class_and_the_time_and_never_taken(self):
-        folder = str(self.project / "demo-internal")
+        folder = self.mine.handoffs
         at = time.localtime(LATER)
         first = os.path.join(folder, "handoff-%s-demo-opus-auto-%s.md" % (time.strftime("%Y%m%d", at),
                                                                          time.strftime("%H%M", at)))
@@ -1888,7 +2074,7 @@ class Moment(unittest.TestCase):
                                                                               % time.strftime("%H%M", at)))
 
     def test_a_doc_is_kept_only_as_a_readable_text_file_of_at_most_200_kb(self):
-        folder = self.project / "demo-internal"
+        folder = Path(self.mine.handoffs)
         good = folder / "good.md"
         good.write_text(DOC)
         self.assertEqual(lanes._handoff_doc(str(good)), (DOC, None))
@@ -1941,6 +2127,7 @@ class Moment(unittest.TestCase):
         claude = lanes.Orchestrator(self.owner, "demo", "claude", "demo-opus-20261110_000000Z", "",
                                     str(self.project), "demo")
         claude.client = Client()        # it has no start_prompt: no turn may be sent
+        claude.handoffs = self.mine.handoffs
         with mock.patch.object(lanes, "now", lambda: LATER):
             claude._usage({"sessionUpdate": "usage_update", "used": 150000, "size": 200000})
             for _ in range(2):
@@ -1950,13 +2137,19 @@ class Moment(unittest.TestCase):
             for _ in range(2):
                 self.assertIsNone(claude.write_handoff())
             self.owner.handoff_skill = skill
-            shutil.rmtree(str(self.project / "demo-internal"))
+            shutil.rmtree(str(claude.handoffs))
+            Path(claude.handoffs).write_text("a file, not a folder")
+            for _ in range(2):
+                self.assertIsNone(claude.write_handoff())
+            claude.handoffs, claude._handoffs_why = None, "its agent offers no added folders for a session, so " \
+                                                          "it was not given the project's handoffs folder"
             for _ in range(2):
                 self.assertIsNone(claude.write_handoff())
         said = [n for n in self.owner.notes if "did not start" in n]
         self.assertEqual(said, ["a handoff of lane demo did not start: %s; its conversation goes on" % why for why in (
             "the Claude plan's weekly limit is at 99%, at or above 98%", "the handoff skill is not installed",
-            "the project has no internal folder")])
+            "something other than a folder is in the place of %s" % (self.owner.folder / "handoffs" / "demo"),
+            "its agent offers no added folders for a session, so it was not given the project's handoffs folder")])
         self.assertEqual(self.owner.record.get("demo")["handoff"]["stage"], "due")
         self.assertEqual(self.owner.record.get("demo")["handoff"]["tries"], 0)
 
@@ -1965,9 +2158,16 @@ class Moment(unittest.TestCase):
         with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
             self.mine.client.turns = 1
             self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
-            shutil.rmtree(str(self.project / "demo-internal"))
+            handoffs = Path(self.mine.handoffs)
+            shutil.rmtree(str(handoffs))
+            handoffs.write_text("a file, not a folder")
             self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
-            (self.project / "demo-internal").mkdir()
+            handoffs.unlink()       # a folder that went is made again in the same place, with its list
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.assertTrue((handoffs / "handover.md").is_file())
+            given, self.mine.handoffs = self.mine.handoffs, None        # a session opened without it
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.mine.handoffs = given
             self.owner.handoff_skill = self.root / "no-skill.md"
             self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
 

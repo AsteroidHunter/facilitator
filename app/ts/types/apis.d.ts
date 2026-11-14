@@ -279,7 +279,9 @@ interface PhoneViewHost {
   current(): PhoneViewState | null;
   active(): boolean;
   refresh(): void;
-  lost(source: Window): void;
+  // the phone page is going: closed, navigated away, or reloading itself onto new code
+  // (reloading), when the view stays on screen and the new page is handed the words back
+  lost(source: Window, reloading?: boolean): void;
   // the board's live line for the phone page inside the narrow view: a client that hears
   // the board page's own line (BoardLine's relay), or null for a page that is not the one
   // the view holds, or a board with no line

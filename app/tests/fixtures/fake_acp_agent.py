@@ -139,6 +139,12 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            and session/load answer any id there. Updates and requests name the
                            session in use
   FAKE_ACP_NEW_SESSION     "fail": session/new is answered with JSON-RPC's Internal error (-32603)
+  FAKE_ACP_DIRECTORIES     "none": it does not offer added folders for a session; else it offers
+                           them (sessionCapabilities.additionalDirectories), as the Claude agent
+                           and Codex's adapter do. Each session/new, session/resume and
+                           session/load given added folders writes {"directories": {"how":
+                           "new", "resume" or "load", "folders": its additionalDirectories}}
+                           to the log
   FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
                            zero, each session/resume or session/load takes one off and is
                            answered with JSON-RPC's Internal error (-32603), or never answered
@@ -256,8 +262,12 @@ def models():
     return listed
 
 
-def opened(params):
-    """The session's custom model option, from what it was opened with."""
+def opened(params, how):
+    """The session's custom model option, from what it was opened with
+    (how: new, resume or load), and the folders it was given beside its own,
+    when there are any, logged."""
+    if "additionalDirectories" in params:
+        log({"directories": {"how": how, "folders": params["additionalDirectories"]}})
     meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
     options = (meta.get("claudeCode") or {}).get("options") or {}
     value = (options.get("env") or {}).get(CUSTOM_ENV)
@@ -305,6 +315,8 @@ def way_back():
         caps["sessionCapabilities"] = {"resume": {}}
     if os.environ.get("FAKE_ACP_CLOSE") == "1":
         caps.setdefault("sessionCapabilities", {})["close"] = {}
+    if os.environ.get("FAKE_ACP_DIRECTORIES") != "none":
+        caps.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
     return caps
 
 
@@ -639,7 +651,7 @@ def main():
             CURRENT[0] = params["sessionId"]
             log({"picked_up": {"how": method.split("/")[1], "sessionId": params.get("sessionId"),
                                "cwd": params.get("cwd"), "meta": params.get("_meta")}})
-            opened(params)
+            opened(params, method.split("/")[1])
             if method == "session/load":
                 update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "HISTORY user words"}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
@@ -653,7 +665,7 @@ def main():
             if os.environ.get("FAKE_ACP_NEW_SESSION") == "fail":
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
-            opened(params)
+            opened(params, "new")
             CURRENT[0] = open_session()
             reply(ident, session_answer(session, sessionId=CURRENT[0]))
         elif method == "session/set_config_option":

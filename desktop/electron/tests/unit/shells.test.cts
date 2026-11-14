@@ -121,3 +121,43 @@ test("ending every shell at once, as quit does, within its deadline", { timeout:
   assert.equal(alive(a.pid) || alive(b.pid), false);
   assert.deepEqual(await shells.endAll(), { ended: 0, left: 0 });
 });
+
+test("the setup runs the folder's install.sh through an interactive login shell, in app mode, in that folder",
+  { timeout: 30000 }, async () => {
+    // a home whose .zshrc puts a claude on PATH, as a person's does: found only when the
+    // shell is a login shell and an interactive one, and the app's own variables are gone
+    const setupHome = path.join(scratch, "setup home");
+    const board = path.join(scratch, "board folder");
+    fs.mkdirSync(path.join(setupHome, "bin"), { recursive: true });
+    fs.mkdirSync(board, { recursive: true });
+    fs.writeFileSync(path.join(setupHome, ".zshrc"), 'export PATH="$HOME/bin:$PATH"\n');
+    fs.writeFileSync(path.join(setupHome, ".bashrc"), 'export PATH="$HOME/bin:$PATH"\n');
+    fs.writeFileSync(path.join(setupHome, "bin", "claude"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(board, "install.sh"),
+      '#!/usr/bin/env bash\nprintf "[mode=%s][claude=%s][cwd=%s][profile=%s][py=%s]\\n" "$FACILITATOR_INSTALL_FROM_APP" ' +
+      '"$(command -v claude)" "$PWD" "$FACILITATOR_APP_PROFILE" "$FACILITATOR_APP_PYTHON"\nread -rsn1 key\nprintf "[key=%s]\\n" "$key"\nexit 3\n');
+    const got = new Map<number, string>();
+    const ended = new Map<number, number>();
+    const setup = new Shells({
+      pty,
+      env: { HOME: setupHome, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", FACILITATOR_APP_PROFILE: "/nowhere" },
+      onData: (id, data) => got.set(id, (got.get(id) || "") + data),
+      onExit: (id, code) => ended.set(id, code),
+    });
+    const s = setup.startSetup({ folder: board, cols: 90, rows: 30, appPython: "/app/python/bin/python3" });
+    assert.equal(s.lane, "setup");
+    assert.equal(s.folder, board);
+    await until(() => (got.get(s.id) || "").includes("[mode="));
+    setup.write(s.id, "y");
+    await until(() => ended.has(s.id));
+    const text = got.get(s.id)!;
+    assert.ok(text.includes(`[mode=1][claude=${setupHome}/bin/claude][cwd=${board}][profile=][py=/app/python/bin/python3]`), text);
+    assert.ok(text.includes("[key=y]"), "a key reaches the installer");
+    assert.equal(ended.get(s.id), 3, "the installer's own exit status is the shell's");
+  });
+
+test("a command needs an absolute program and a folder that is there", () => {
+  assert.throws(() => shells.startCommand({ argv: ["sh"], cwd: scratch, env: {} }), /absolute/);
+  assert.throws(() => shells.startCommand({ argv: [], cwd: scratch, env: {} }), /absolute/);
+  assert.throws(() => shells.startCommand({ argv: ["/bin/sh"], cwd: path.join(scratch, "nowhere"), env: {} }));
+});

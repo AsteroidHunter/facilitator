@@ -20,6 +20,7 @@ class StatusView {
     this.view = null;
     this.state = "none";
     this.text = null;
+    this.code = "";
     this.onRetry = null;
     this.fit = () => this._fit();
     win.on("resize", this.fit);
@@ -39,11 +40,13 @@ class StatusView {
   }
 
   // state is starting or error; button is the error's button words (Try again, or
-  // Start the board for a board someone stopped); the promise settles once the page
-  // has loaded
-  show(state, text, onRetry = null, button = "Try again") {
+  // Start the board for a board someone stopped); code is a raw line shown under the
+  // words in a code block, for a step that failed without saying why; the promise
+  // settles once the page has loaded
+  show(state, text, onRetry = null, button = "Try again", code = "") {
     this.state = state;
     this.text = text;
+    this.code = code;
     this.onRetry = state === "error" ? onRetry : null;
     if (!this.view) {
       this.view = new WebContentsView({
@@ -57,12 +60,13 @@ class StatusView {
       this.win.contentView.addChildView(this.view);
       this._fit();
     }
-    return this.view.webContents.loadFile(PAGE, { query: { state, text, button } }).catch(() => {});
+    return this.view.webContents.loadFile(PAGE, { query: { state, text, button, code } }).catch(() => {});
   }
 
   hide() {
     this.state = "none";
     this.text = null;
+    this.code = "";
     this.onRetry = null;
     const view = this.view;
     if (!view) return;
