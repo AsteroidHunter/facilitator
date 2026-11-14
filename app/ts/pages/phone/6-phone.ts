@@ -4236,15 +4236,22 @@ function versionSeen(version: string){
 }
 // THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING.
 //
-// While the board is away, a white cover over the card (#restarting) says
+// While the board is away, a white screen over the whole page (#restarting) says
 // "Your board is restarting…", so a page that has stopped working is seen to be
 // waiting and not broken. It comes up after AWAY_READS readings in a row have
 // not been answered, never on one alone, and when an answered reading names
 // another run of the board (epoch) than the last one did: a restart quicker
 // than those readings. It goes when a reading is answered, and once up it
 // stays at least COVER_MIN_MS, so it is never a flicker. A refusal (401, 403)
-// is the board answering. The cover takes every touch on the card while it is
-// up and no focus, so a reply box that has the caret keeps it.
+// is the board answering. The cover takes every touch while it is up and no
+// focus, so a reply box that has the caret keeps it. It fades in and out over
+// COVER_FADE_MS, the sheet's length for it. Its words are written a sentence
+// to a line, with the card's working spinner (makeCardSpinner, card-logic.js)
+// beside the last line, turned on the spinner's own frames and step
+// (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded.
+// The spinner stands on no card, so the cards' own ticker does not turn it. In
+// the Mac's narrow view (macHost) the cover is as it was there: over the card
+// only, its words on one line, with no spinner.
 //
 // Every reading also names the files this page is made of by a mark (page,
 // server.py _phone_code_mark), which moves when a merge changes them with no
@@ -4259,20 +4266,43 @@ function versionSeen(version: string){
 // still comes up on the old files cannot reload over and over
 const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
+const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
 const PAGE_RELOAD_MARK = "facilitator-page-reload";
 const RESTART_WORDS = "Your board is restarting…";
 const UPDATED_WORDS = "Facilitator was updated. Reloading…";
 let awayReads = 0, boardRun: string | null = null;
 let coverWords = "", coverAt = 0, coverTimer: number | null = null;
+let coverSpin: HTMLElement | null = null, coverTurn: number | null = null, coverFaded: number | null = null;
 let pageMark: string | null = null, pageWanted: string | null = null, pageReloading = false, pageComposing = false;
+// the words, a sentence to a line, the spinner beside the last
+function coverWrite(cover: HTMLElement, words: string){
+  const say = cover.firstElementChild!;
+  if (macHost){ say.replaceChildren(h("p", null, words)); return; }
+  say.replaceChildren(...words.replace(/\. /g, ".\n").split("\n").map(line => h("p", null, line)));
+  if (!coverSpin) coverSpin = makeCardSpinner();
+  say.lastElementChild!.prepend(coverSpin);
+}
+// the spinner turns from when the cover comes up until it has faded
+function coverTurning(on: boolean){
+  const spin = coverSpin;
+  if (!spin || (on && coverTurn !== null)) return;
+  clearInterval(coverTurn); coverTurn = null;
+  spin.classList.toggle("on", on);
+  if (!on) return;
+  const step = () => { spin.dataset.f = SPIN_FRAMES[Math.floor(Date.now() / SPIN_STEP_MS) % SPIN_FRAMES.length]; };
+  step();
+  coverTurn = setInterval(step, SPIN_STEP_MS);
+}
 function coverShow(words: string){
   const cover = document.getElementById("restarting");
   if (!cover) return;
   clearTimeout(coverTimer); coverTimer = null;
+  clearTimeout(coverFaded); coverFaded = null;
   if (!coverWords) coverAt = Date.now();
+  if (words !== coverWords) coverWrite(cover, words);
   coverWords = words;
-  cover.firstElementChild!.textContent = words;
+  coverTurning(true);
   cover.classList.add("on");
 }
 function coverHide(){
@@ -4282,6 +4312,7 @@ function coverHide(){
   if (left > 0){ coverTimer = setTimeout(coverHide, left); return; }
   coverWords = "";
   document.getElementById("restarting")?.classList.remove("on");
+  coverFaded = setTimeout(() => { coverFaded = null; coverTurning(false); }, COVER_FADE_MS);
 }
 // a reading that was not answered: the response, when one came
 function boardAway(response: Response | null){
@@ -6525,9 +6556,12 @@ if (macHost) {
 // (THE BOARD RESTARTING, with the reading.) the cover takes the touches that land
 // on it, so nothing under it is pressed, swiped or pulled, and it moves the focus
 // nowhere, so a box that has the caret keeps it. a reload waiting for the typing to
-// end tries again whenever a box lets the caret go or an input method is done
+// end tries again whenever a box lets the caret go or an input method is done. in
+// the Mac's narrow view it stands in the card, as it did there before it took the
+// whole page on the phone
 {
   const cover = document.getElementById("restarting")!;
+  if (macHost) document.getElementById("pane")!.insertBefore(cover, document.getElementById("home"));
   const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
   for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
   cover.addEventListener("pointerdown", e => e.stopPropagation());
