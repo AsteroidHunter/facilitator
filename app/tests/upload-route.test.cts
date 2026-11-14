@@ -133,7 +133,7 @@ test("startup clears a part file older than an upload may take and keeps a young
   assert.ok(left.includes(".2-young.part"), "a part that could still be arriving was removed");
 });
 
-test("a steady upload that takes longer than the old body clock is stored whole and owner-only", async () => {
+test("a steady upload that takes longer than the old body clock is stored whole and readable only by this account", async () => {
   const piece = Buffer.alloc(32 * 1024, 5);
   const pieces: [number, Buffer][] = [[0, fileOf("mp4")]];
   for (let i = 0; i < 5; i++) pieces.push([400, piece]);   // about 2 s: four times BODY_READ_TIMEOUT

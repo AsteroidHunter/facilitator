@@ -152,7 +152,7 @@ test("a startup that loses the port cannot migrate under the running legacy serv
 
     const late = "Late compact\n---\nLate full";
     const reply = await fetch(origin + "/reply?box=m1", { method: "POST", body: late });
-    assert.equal(reply.status, 200, "legacy owner could not write after the rejected startup");
+    assert.equal(reply.status, 200, "the legacy run could not write after the rejected startup");
     await stop(legacyRun);
 
     // the update's move, as facilitator update runs it, then the new server

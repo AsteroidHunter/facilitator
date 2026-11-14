@@ -34,7 +34,7 @@ test("the send's lengths are shared by both pages: the flight, its compress, the
   const { run } = load();
   assert.equal(run("SENT_FLIGHT_MS"), 650);
   // the compress is the reference app's own send (FLIGHT_MS 400,
-  // FLIGHT_EASE_POINTS [0.22, 1, 0.36, 1]), as the owner's reference recording shows it
+  // FLIGHT_EASE_POINTS [0.22, 1, 0.36, 1]), as the person's reference recording shows it
   assert.equal(run("SENT_COMPRESS_MS"), 400);
   assert.deepEqual([...run("SENT_COMPRESS")], [.22, 1, .36, 1]);
   assert.equal(run("SENT_GLIDE_MS"), 340);
@@ -85,7 +85,7 @@ test("the track runs in time from the typing box to the exact landing, and its s
     before = at;
   }
   // the size on the reference recording's curve: the box's measured share of
-  // its way in the owner's video, frame by frame from f0164 to f0180
+  // its way in the person's video, frame by frame from f0164 to f0180
   for (const [ms, share] of [[56, .525], [72.7, .634], [89.3, .723], [106, .787], [122.7, .842], [139.3, .881], [156, .912],
     [172.7, .936], [189.3, .951], [206, .966], [222.7, .976], [237.7, .985], [254.3, .988], [271, .994], [287.7, .997], [321, 1]])
     assert.ok(Math.abs(context.sentTrack(ms).size - share) <= .01, `the size at ${ms}ms is ${context.sentTrack(ms).size}, the recording's ${share}`);

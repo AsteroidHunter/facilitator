@@ -1,4 +1,4 @@
-// Open at Login (C1), as rules: only the person's own copy (the owner profile)
+// Open at Login (C1), as rules: only the person's own copy (the personal profile)
 // ever registers with macOS's Login Items, and it turns the item on once, at its
 // first launch, then leaves it to the person; a launch macOS made at login starts
 // with no window. test and scratch runs register nothing, and stand in for a login

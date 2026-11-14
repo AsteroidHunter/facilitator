@@ -336,7 +336,7 @@ interface OnboardingSkillFolders {
   project: string;
   second: string;
 }
-// one lane of the run.config.json onboarding-skill.test's fixture writes: its owner and
+// one lane of the run.config.json onboarding-skill.test's fixture writes: its `owner` and
 // its folder
 interface OnboardingSkillLane {
   owner: string;

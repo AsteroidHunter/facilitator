@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""This server's operator: its connection to the owner's Facilitator board.
+"""This server's operator: its connection to the person's Facilitator board.
 
-A process of the owner's own account on this server, started by the setup
+A process of the person's own account on this server, started by the setup
 program (pair.py) and by the agent's helper whenever it is not running. It
 connects out to the board's agent door over the tailnet and holds a short poll
 there (board.py); on a poll the board hands it the

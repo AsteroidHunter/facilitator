@@ -7,7 +7,7 @@ const settingsStore: SettingsStore = globalThis.boardSettings || localStorage;
 const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
                   ["now", "Now"], ["done", "Done"], ["later", "Later"]];
 // the two meta sections: the tool's own lane on top, the active project lane
-// below. the project section's owner is whichever tab is open, so no project id
+// below. the project section's lane is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
 function metaOwnerOf(key: string){
@@ -20,13 +20,13 @@ const secEls: Record<string, PageSection> = {}, tocGroups: Record<string, HTMLEl
 let lastState: PageState | null = null;
 
 // focus mode: one discussion fills the page. Cards form a grid: each project
-// (owner) is a row, its conversations the columns; arrows walk it, the left
+// (lane) is a row, its conversations the columns; arrows walk it, the left
 // bar jumps anywhere directly.
 const FOCUS = document.body.classList.contains("focus");
 let selectedId = localStorage.getItem("selbox") || null;
-const lastSel: Record<string, string> = {};   // owner -> the card you were on when you left its row
+const lastSel: Record<string, string> = {};   // lane -> the card you were on when you left its row
 
-// project tabs: one owner shown at a time; ?project=owner locks a pulled-out
+// project tabs: one lane shown at a time; ?project=LANE locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
 let activeOwner: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
@@ -359,7 +359,7 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
     // the server names the folder and writes its path, so nothing here takes
     // a path apart, whatever system the board runs on
     const path = r.path, name = r.name || "project";
-    // r.machine is this Mac or one of the owner's servers, which the folder
+    // r.machine is this Mac or one of the person's servers, which the folder
     // is kept with: the same path on another machine is another folder
     const server = r.machine && r.machine !== "this" ? r.machine : "";
     const serverOf: (ow: string) => string = ow => ((lastState!.projects || []).find(p => p && p.id === ow) || {} as Partial<BoardProject>).server || "";
@@ -396,7 +396,7 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
   }
 });
 
-// which replies the owner has laid eyes on: box id -> time of the viewing;
+// which replies the person has laid eyes on: box id -> time of the viewing;
 // selecting a card counts as reading the reply it shows
 const seenReplies: Record<string, number> = JSON.parse(localStorage.getItem("seenReplies") || "{}");
 function markSeen(id: string){
@@ -1050,7 +1050,7 @@ function apply(state: PageState){
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat.innerHTML !== ws) el.wstat.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone on the
-    // owner's order; the element still carries transient send-failure notes
+    // person's order; the element still carries transient send-failure notes
     if (el.metaNote.textContent && el.metaNote.textContent.indexOf("send failed") !== 0) el.metaNote.textContent = "";
     if (el.toc){
       // quirk kept: pending queues the entry even when the ball sits with you;

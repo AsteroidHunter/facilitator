@@ -1,9 +1,9 @@
-"""The owner's own servers: the agent door they connect out to, the keys that
+"""The person's own servers: the agent door they connect out to, the keys that
 let an agent on one reach its own lane, and the board's side of each
 server's operator.
 
 Nothing here logs in to a server, and nothing here runs anything on one. A
-server is paired from the server itself: the owner, logged in there by hand,
+server is paired from the server itself: the person, logged in there by hand,
 runs the line `facilitator remote pair` prints on the Mac. It fetches the
 setup program from the door (GET /remote/setup) and runs it only when its
 SHA-256 is the one the line carries. The program asks for the pairing code at
@@ -15,7 +15,7 @@ pinned package files among them), kept only when their SHA-256 is the one writte
 in the program (setup_program), and the agents the person chose at setup on this
 Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
-owner's account there) connects out to the door and holds a short poll (POST
+person's account there) connects out to the door and holds a short poll (POST
 /remote/link, which proves itself and sends no key; one of a server paired
 before the operator's key carries the server's key): the board hands it the folder picker's questions about that
 server on one poll and takes the answers on the next, and each poll says which
@@ -46,7 +46,7 @@ here) where on this Mac it reads the board's whole state, and lets a claim go
 with POST /release.
 
 The door is a listener bound only to this Mac's own Tailscale addresses
-(tailnet_addresses, listen_door), so only machines on the owner's tailnet can
+(tailnet_addresses, listen_door), so only machines on the person's tailnet can
 reach it, never the open internet, and the tailnet's own access rules can
 narrow that to the servers. BoardProtocol marks every connection on it with
 SERVER_MARK, an address no request on the board's own ports can carry, so a
@@ -145,7 +145,7 @@ SETUP_BY = re.compile(r"[0-9a-f]{8,32}")   # the mark of the operator a run is o
 OPS = frozenset({"dirs", "mkdir", "describe"})
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
-MAC_KEY_FILE = "operator.key"  # in data/operator, for the owner alone
+MAC_KEY_FILE = "operator.key"  # in data/operator, for this account alone
 MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
@@ -297,7 +297,7 @@ def short(text: str) -> str:
 
 
 def new_code() -> str:
-    """A pairing code as the owner reads it, in groups of four."""
+    """A pairing code as the person reads it, in groups of four."""
     raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     return "-".join(raw[i:i + 4] for i in range(0, CODE_LENGTH, 4))
 
@@ -430,7 +430,7 @@ class Door:
 # ---- files on this Mac --------------------------------------------------------------
 
 def _write_private(path: Path, text: str) -> None:
-    """Written whole or not at all, for the owner alone."""
+    """Written whole or not at all, for this account alone."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.stat().st_mode & 0o077:
         os.chmod(path.parent, 0o700)
@@ -455,7 +455,7 @@ class Store:
     server lane has, by its SHA-256; and forgotten.json, {servers: {id:
     operator_key}}, the operator key of each server forgotten since it was
     last paired, with which the board seals the answer that tells its operator
-    so. All for the owner alone."""
+    so. All for this account alone."""
 
     def __init__(self, data: Path):
         self.dir = Path(data) / "remote"
@@ -530,7 +530,7 @@ class Store:
 # This Mac's operator polls the board's own port on 127.0.0.1, which a program of
 # another account on this Mac can take while the board is down. So neither side
 # sends a secret there. The two share one, data/operator/operator.key, for the
-# owner alone, made by the operator at its first start in that folder, which is
+# this account alone, made by the operator at its first start in that folder, which is
 # its own; the board only reads it. The operator proves it holds it with each poll:
 # an HMAC over a challenge the board handed it, good once and only on the board
 # process that made it, and over the poll's body. The board seals each answer to
@@ -1097,7 +1097,7 @@ class Remote:
     # -- pairing
     def new_code(self, name: str) -> str:
         """A pairing code for one server, good once for CODE_LIFE seconds,
-        named for the server it will pair. The name is the owner's, given on
+        named for the server it will pair. The name is the person's, given on
         the Mac, and never the server's own: a server could otherwise take
         the name of one already paired and with it that server's record.
         ValueError when there is no name."""
@@ -1943,7 +1943,7 @@ class RemoteGate:
         lane = matches[0]
         self.board.log("remotejoin", server=short(rec["id"]), status="ready", operator=True)
         answer = {"status": "ready", "owner": lane, "server": rec["name"], "key": remote.mint(lane, rec["id"])}
-        # the first word of the name in the owner's profile, the one thing of
+        # the first word of the name in the person's profile, the one thing of
         # it an agent here is given, and none for no name
         name = await self._in_thread(self.board.first_name)
         if name:

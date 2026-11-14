@@ -61,7 +61,7 @@ async function settle(ms = 250) {
 async function answeredCard(title: string) {
   const id = await create(title);
   for (let round = 1; round <= 2; round++) {
-    assert.equal((await api(`/send?box=${id}`, `Owner message ${round}.`)).status, 200);
+    assert.equal((await api(`/send?box=${id}`, `Person message ${round}.`)).status, 200);
     assert.equal((await api(`/reply?box=${id}`, `Reply ${round}.\n\n- one point\n- another point`)).status, 200);
   }
   return id;

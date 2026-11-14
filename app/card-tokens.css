@@ -238,10 +238,10 @@
 }
 #tikhead .tik-page:not([aria-disabled="true"]):focus-visible::after{background-color:var(--ink)}
 
-/* ---- the owner's grey ---------------------------------------------------- */
-/* --bubble-fill is the grey the owner's own words stand on: the panel of the
+/* ---- the grey of the person's own messages ---------------------------------------------------- */
+/* --bubble-fill is the grey the person's own words stand on: the panel of the
    messages an answer was given, over the answer, and the panel of the messages
-   still waiting for one, at the card's foot, so the owner's words wear one grey
+   still waiting for one, at the card's foot, so the person's words wear one grey
    wherever they stand. it is the one value meant to be changed later, so it is
    written here and nowhere else. */
 :root{
@@ -452,11 +452,11 @@
 .reply[contenteditable]::selection, .reply[contenteditable] *::selection{background:var(--read-select); color:var(--ink)}
 
 /* ---- the messages the answer was given ---------------------------------- */
-/* One plain panel over the answer, holding the owner's messages that answer
+/* One plain panel over the answer, holding the person's messages that answer
    was given, drawn alike on every surface that shows it: the desktop card, the
    phone card and the small card. It is a single block of the bubble's grey with
    rounded corners and nothing else, no frame, no shade, no bubble inside it, no
-   time and no label, which is the owner's drawing of it. Each surface types its
+   time and no label, which is how it is drawn. Each surface types its
    own measures on the card it draws, the way the spacing tokens are each
    page's own, and these rules read those and nothing more:
    --answ-font and --answ-line are its type and one line of it. the drawing
@@ -467,7 +467,7 @@
    How much of a long batch shows before it is opened is not a measure a
    surface types: it is counted in the surface's own --answ-line and is one
    rule for every surface and every panel (the cut, below).
-   It hugs the right end of the column it stands in, the side the owner's own
+   It hugs the right end of the column it stands in, the side the person's own
    words stand on everywhere on the card, and is as wide as its longest line up
    to a little under the whole column, which is where the drawing stops it.
    --answ-move is the one length it opens and cuts back in, the same on every
@@ -924,8 +924,8 @@
 .attachment-status:empty{display:none}
 
 /* ---- the quick note ------------------------------------------------------ */
-/* the note the owner jots down, opened as one plain card in the middle of the
-   window over a veil that covers the board: the owner chose that over a panel
+/* the note the person jots down, opened as one plain card in the middle of the
+   window over a veil that covers the board: that was chosen over a panel
    at the side as the plainer of the two and the one the phone can show as it
    is. the card carries nothing but the words and the caret. the desktop opens
    it from its bottom right corner; the phone has no way in yet, and the rules
@@ -964,7 +964,7 @@
    a quarter of what is behind comes through, which is the glass, and the rest
    is white enough that the words stay dark on light over anything (see the
    text boost on .qn-card below for the numbers).
-   every value the owner may want to tune is a custom property here, so the
+   every value the person may want to tune is a custom property here, so the
    mock's sliders move exactly these: --qn-blur, --qn-sat, --qn-tint and
    --qn-edge, the last scaling every white highlight in the lighting at once */
 /* .qn-glass resolves its material locally, so pressed glass still recomputes

@@ -12,7 +12,7 @@
 //     be answered out of a cache and mistaken for a live one.
 //
 // The board is invented and lives in a temp directory. Nothing here touches the
-// real board, the owner's browser or port 8877.
+// real board, the person's browser or port 8877.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -237,7 +237,7 @@ test("the worker keeps static assets but no page or reading of the board", async
       assert.ok(paths.includes(want), "the worker did not keep " + want + ": " + paths);
     }
     // THE PAGE'S CODE IS NEVER KEPT. No copy of it exists to be served in place
-    // of the server's latest, so the owner cannot be shown outdated code.
+    // of the server's latest, so the person cannot be shown outdated code.
     for (const code of ["/card-logic.js", "/card-markdown.js", "/card-tokens.css", "/compose-format.js"]) {
       assert.equal(paths.includes(code), false, "the worker kept the page's code, " + code + ": " + paths);
     }

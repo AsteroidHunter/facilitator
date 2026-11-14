@@ -1,6 +1,6 @@
 // The commit boundary under a disk that fails, on every side of it. A failed
 // save puts the board's memory back to its file; this is about everything
-// that must go back with it or wait for it: the runtime owner registries a
+// that must go back with it or wait for it: the runtime lane registries a
 // new lane touches, the transcript rows and log lines every mutation writes,
 // the push a turn sends, and the readers and listeners that must not be
 // blacked out by a disk the commands are already refusing. Fault injection is
@@ -188,7 +188,7 @@ after(async () => {
   if (outer) await rm(outer, { recursive: true, force: true });
 });
 
-test("a failed project save leaves the owner registries as they were: reads and waits keep answering, and the retry makes the lane under its own name", async () => {
+test("a failed project save leaves the lane registries as they were: reads and waits keep answering, and the retry makes the lane under its own name", async () => {
   // the lane has listened once, so a wait under the failing disk needs no
   // save of its own and can only be refused by the defect this test is for
   assert.deepEqual((await api("/wait?owner=facilitator&timeout=0.2")).body, { idle: true });

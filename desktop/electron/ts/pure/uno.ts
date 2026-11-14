@@ -18,7 +18,7 @@ const STEP_ASIDE = "Facilitator Uno is set up on this Mac account, so this copy 
 // W2: Uno opened before its board is set up
 const NOT_SET_UP = "Facilitator Uno isn't set up yet. Set it up from your cloned folder, as desktop/electron/README.md says.";
 
-// the steps of each kind of build at start. the test build (no layout) and the owner build
+// the steps of each kind of build at start. the test build (no layout) and the personal build
 // (a cloned folder baked in) run the board from that folder as it is. a release build
 // copies its program out of the bundle into its own board folder, with the Python copy and
 // data/.venv beside it, shows the setup screen while its setup has not run (the screen also

@@ -1659,7 +1659,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     // history to step through. Progress notes were removed, so the notes a
     // stale agent tries on the way are refused and add nothing. Notes a board
     // saved before then are walked in desktop-history-arrival.test.cjs.
-    assert.equal((await api(`/send?box=${id}`, "Initial owner message.")).status, 200);
+    assert.equal((await api(`/send?box=${id}`, "Initial person message.")).status, 200);
     assert.equal((await api(`/note?box=${id}`, "First progress note.")).status, 400);
     assert.equal((await api(`/note?box=${id}`, "Second progress note.")).status, 400);
     assert.equal((await api(`/reply?box=${id}`, "First desktop reply.")).status, 200);
@@ -1707,7 +1707,7 @@ test("desktop history controls appear for a prior reply and share keyboard histo
     };
     page.on("request", interceptHistory);
     await page.setRequestInterception(true);
-    assert.equal((await api(`/send?box=${id}`, "Owner follow-up.")).status, 200);
+    assert.equal((await api(`/send?box=${id}`, "Person follow-up.")).status, 200);
     assert.equal((await api(`/reply?box=${id}`, "Second desktop reply.")).status, 200);
     await page.evaluate(() => poll());
     await page.waitForFunction(cardId =>
@@ -2086,7 +2086,7 @@ test("desktop capture and component barriers retain keyboard priority", async ()
     await page.evaluate(() => showOwnerRefusal("fixture refusal"));
     await chord(page, "t", "Meta");
     await settle(120);
-    assert.equal(creates.length, 0, "owner refusal did not stop the board shortcut listener");
+    assert.equal(creates.length, 0, "the refusal did not stop the board shortcut listener");
     await page.evaluate(() => { ownerRefused = false; document.getElementById("owner-refused")?.remove(); });
 
     await page.focus(`#box-${current} textarea`);

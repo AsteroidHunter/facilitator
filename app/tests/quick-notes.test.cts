@@ -1,7 +1,7 @@
 // quick notes against a real board, with no browser. a temporary copy of the
 // server on free ports answers the note routes (made, listed, saved, attached,
 // detached, deleted, and all still there after a restart); the session in
-// card-logic.js saves as the owner types against it; and index.html's own
+// card-logic.js saves as the person types against it; and index.html's own
 // quick note wiring (the corner, the overlay, the card chip and the board's
 // keys) is lifted out of the page and driven through a small DOM. last, the
 // log and the transcript are read back to prove no note's words reached either.
@@ -833,7 +833,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     return text => resolve(text).replace(/calc\(([\d.]+) \* 1\)/g, (_, n) => n);
   };
 
-  test("the note's glass ships at the values the owner tuned in the mock", () => {
+  test("the note's glass ships at the values the person tuned in the mock", () => {
     const glass = glassSheet();
     assert.equal(cssValue(glass, "--qn-blur"), "15px");
     assert.equal(cssValue(glass, "--qn-sat"), "180%");
@@ -856,7 +856,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
       "the note's surface layers are not the player's");
     assert.equal(cssValue(glass, "border-radius"), cssValue(player, "border-radius"));
     // the blur the player carried before its face went opaque, as its own note
-    // records it and the board's chat glass still wears, as the owner tuned it
+    // records it and the board's chat glass still wears, as the person tuned it
     assert.ok(HTML.includes("blur(16px) saturate(180%) brightness(.98)"), "the player's record of its blur is gone");
     assert.match(HTML, /--c3-glass:rgba\(120,120,128,\.03\)/);
     assert.equal(resolve(cssValue(glass, "backdrop-filter")), "blur(15px) saturate(180%)");

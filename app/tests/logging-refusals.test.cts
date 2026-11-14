@@ -100,7 +100,7 @@ after(async () => {
 
 test("one refusal from each family writes one line naming route, card, code and reason", async () => {
   const cases = [
-    { name: "an owner this board does not have",
+    { name: "a lane this board does not have",
       call: () => fetch(origin + "/wait?owner=nobody&timeout=1"),
       route: "/wait", box: "", code: 400, reason: "unknown owner" },
     { name: "a card this board does not have",

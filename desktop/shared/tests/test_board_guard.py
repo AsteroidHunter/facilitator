@@ -931,7 +931,7 @@ class BoardGuardCases(Case):
 
     def test_g24_log_folder_and_mode(self):
         # with no FACILITATOR_LOG_DIR the app log goes to the board's own data/logs,
-        # owner-only, and nothing is made beside the checkout
+        # readable only by this account, and nothing is made beside the checkout
         info = self.fixture()
         env = json.loads(Path(info["env_file"]).read_text())
         del env["FACILITATOR_LOG_DIR"]
@@ -1192,7 +1192,7 @@ class BoardGuardCases(Case):
         self.expect_graceful_stop(info, run, pid)
 
     def test_g36_record(self):
-        # data/desktop-app.json: owner-only, the app's and the guard's pids with their
+        # data/desktop-app.json: readable only by this account, the app's and the guard's pids with their
         # start times while it runs, none after bye, and the dead ones still named
         # after the guard is killed, which the CLI must read back before believing
         info = self.fixture()

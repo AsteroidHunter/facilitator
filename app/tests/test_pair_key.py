@@ -267,7 +267,7 @@ class ServerKey(unittest.TestCase):
         shutil.rmtree(self.work, ignore_errors=True)
 
     def pair(self, door=None, home=None):
-        """The setup program as the door hands it out and the owner runs it,
+        """The setup program as the door hands it out and the person runs it,
         the code on standard input since there is no terminal: a session of
         its own has none."""
         program = self.work / "pair.py"

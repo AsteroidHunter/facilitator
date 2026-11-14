@@ -39,12 +39,12 @@ function appFolder(prefix: string) {
 // fetches the folder picker and its sheet, on every page. The board and the
 // /page view hear the board's live line through board-line.js and its worker.
 // A board with no profile lays the onboarding over everything until it is
-// done, so a copied board is given one that has been through it, as an owner's
+// done, so a copied board is given one that has been through it, as a person's
 // board has; a test of the onboarding itself removes it (noProfile) before the
 // server starts. A profile already in place is left as it is. The server
 // refuses to start without data_folder.py, which says where its files are.
 // dir is the copy's code folder; the profile goes into data/ beside it.
-const PROFILE = { name: 'Fixture Owner', email: null, email_yes: false, work: null, time_zone: null };
+const PROFILE = { name: 'Fixture Person', email: null, email_yes: false, work: null, time_zone: null };
 function copyBridgeFiles(dir: string) {
   for (const name of ['bridge_auth.py', 'bridge_gate.py', 'm-gate.html', 'm-splash.js',
                       'home-widgets.css', 'home-widgets.js', 'board-settings.js', 'mac-phone-view.js',

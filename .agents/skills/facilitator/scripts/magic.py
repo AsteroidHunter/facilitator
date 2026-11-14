@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`facilitator magic` for an agent on one of the owner's servers.
+"""`facilitator magic` for an agent on one of the person's servers.
 
 The facilitator command is the Mac's, and the board is there; on a server,
 where the setup program (app/agent_operator/pair.py) put this skill in

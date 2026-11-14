@@ -1,7 +1,7 @@
 // the kinds of build, one row each: the product name (the bundle's name and
 // CFBundleName), the app ID (the helpers' IDs follow it, <id>.helper and
 // <id>.helper.renderer and so on, as the packager names them), how the bundle is
-// signed, the node inspect fuse, and what facilitator-app.json holds. test, owner and
+// signed, the node inspect fuse, and what facilitator-app.json holds. test, `owner` and
 // uno are signed as they always were: one signature over the whole bundle, ad hoc or by
 // the identity FACILITATOR_SIGN_IDENTITY names, with no hardened runtime. release is
 // signed inside out with the hardened runtime and scripts/entitlements.plist
@@ -45,7 +45,7 @@ export function bakedMatches(kind, baked) {
 
 // the folders a build of a kind carries beside the archive, copied in after packaging:
 // a release carries the board's Python and the board's program, uno the Python alone,
-// test and owner neither
+// test and `owner` neither
 export function carried(kind) {
   if (kind.baked === "layout") return ["python", "board"];
   if (kind.baked === "uno") return ["python"];
@@ -57,7 +57,7 @@ export function carried(kind) {
 export const installedIn = (folder, kind) => path.join(folder, `${kind.name}.app`);
 export const stagedIn = (folder, kind) => path.join(folder, `.${kind.name}.app.new`);
 
-// the kind the standalone stage and switch install: the owner's, unless --kind uno
+// the kind the standalone stage and switch install: the personal build's, unless --kind uno
 export function installKindFrom(argv) {
   const at = argv.indexOf("--kind");
   if (at < 0) return KINDS.owner;

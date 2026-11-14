@@ -2,7 +2,7 @@
 
   file      profile.json is read field by field, and one that is missing,
             broken or without a name is a board the onboarding has not been
-            through; it is written whole, owner-only, beside state.json
+            through; it is written whole, readable only by this account, beside state.json
   routes    GET /profile answers every field; POST /profile sets the fields it
             names and keeps the rest, checks every field before keeping any,
             needs a name, refuses a yes with no email and lets a cleared email

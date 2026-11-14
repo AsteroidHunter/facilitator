@@ -5,7 +5,7 @@
 // no other node is looked for or carried, and the RunAsNode fuse stays off.
 //
 // it listens on a socket made fresh at each launch with mode 600, in a folder of this
-// account's alone (mode 700, checked for its owner and mode before use) under macOS's
+// account's alone (mode 700, checked for its ownership and mode before use) under macOS's
 // per-user temporary folder, named after the board's operator folder (socketFor; the
 // facilitator command works the same path out, agent_host_socket), so the path stays
 // short enough for a socket and is the same for every copy of the app: an operator left

@@ -242,7 +242,7 @@ test('ambiguous paths ask for a project', async () => {
 test('inspect gives the first word of the profile name, and no name for none', async () => {
   const f = await fixture();
   const profile = path.join(dataOf(f.app), 'profile.json');
-  const others = { email: 'owner@example.invalid', email_yes: true, work: 'garden notes', time_zone: 'Europe/Madrid' };
+  const others = { email: 'person@example.invalid', email_yes: true, work: 'garden notes', time_zone: 'Europe/Madrid' };
   const inspect: (fields: Record<string, unknown>) => Promise<any> = async fields => {
     await fs.writeFile(profile, JSON.stringify({ ...others, ...fields }));
     return f.run(f.project, 'inspect');
@@ -267,7 +267,7 @@ test('inspect gives the first word of the profile name, and no name for none', a
     assert.deepEqual(Object.keys(await f.run(f.project, 'inspect')), READY_KEYS);
     const named = await inspect({ name: 'Ada Lovelace' });
     assert.equal(named.name, 'Ada');
-    assert.doesNotMatch(JSON.stringify(named), /Lovelace|owner@example|garden notes|Madrid/);
+    assert.doesNotMatch(JSON.stringify(named), /Lovelace|person@example|garden notes|Madrid/);
   } finally { await f.close(); }
 });
 

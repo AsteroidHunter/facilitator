@@ -80,7 +80,7 @@ test("the Mac board's feedback sheet and Settings stay open on an input method's
   const fs: typeof import("node:fs") = require("node:fs"), path: typeof import("node:path") = require("node:path");
   const file = path.join(fx.board.data, "profile.json");
   const profile = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...profile, email: "owner@example.invalid", email_yes: false }));
+  fs.writeFileSync(file, JSON.stringify({ ...profile, email: "person@example.invalid", email_yes: false }));
   const id = await fx.card("IME escape sheets");
   const { page, problems } = await fx.open("/", F.DESKTOP);
   try {

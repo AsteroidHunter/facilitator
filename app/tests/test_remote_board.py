@@ -262,7 +262,7 @@ class ServerEndToEnd(unittest.TestCase):
                               env=self.env, capture_output=True, text=True, timeout=90)
 
     def on_server(self, argv, stdin="", **extra):
-        """A program run as the owner's account on the server: its own home,
+        """A program run as the person's account on the server: its own home,
         no terminal, and the board only through the relay."""
         env = {**self.env, "HOME": str(self.home)}
         for name in ("FACILITATOR_TEST_PORT", "FACILITATOR_TEST_AGENT_PORT", "FACILITATOR_LOG_DIR",
@@ -273,7 +273,7 @@ class ServerEndToEnd(unittest.TestCase):
                               timeout=120, start_new_session=True)
 
     def in_terminal(self, line, answer, seconds=120):
-        """A line run in a terminal on the server, as the owner types it
+        """A line run in a terminal on the server, as the person types it
         there, with answer typed at the prompt that asks for it: (exit
         status, all that showed)."""
         env = {**self.env, "HOME": str(self.home)}
@@ -386,7 +386,7 @@ class ServerEndToEnd(unittest.TestCase):
         files = re.search(rb'\nFILES_SHA256 = "([0-9a-f]{64})"\n', setup)
         self.assertEqual(setup.replace(files.group(0), b'\nFILES_SHA256 = ""\n'),
                          (CLONE / "app/agent_operator/pair.py").read_bytes())
-        # the owner's one line, in a terminal on the server, the code typed
+        # the person's one line, in a terminal on the server, the code typed
         # at its prompt: the program comes in on standard input, so the code
         # has to come from the terminal
         printed = line.group(0).replace(line.group(1), door)

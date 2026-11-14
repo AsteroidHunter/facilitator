@@ -908,7 +908,7 @@ test("the only signals the CLI can send are one SIGTERM, one liveness probe and,
     }
   });
 
-test("only the listening socket's owner is ever looked at, never a connection", async () => {
+test("only the process listening on the socket is ever looked at, never a connection", async () => {
   const { stdout } = await probe([
     "asked = []",
     "def fake_run(argv, **kw):",
@@ -1197,8 +1197,8 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       assert.equal(read.argv[1], path.join(board, "server.py"));
       assert.ok(Array.isArray(read.started) && read.started[0] > 1500000000);
       assert.equal(read.ours, true, "the running server did not read back as this folder's server");
-      assert.equal(read.owner[0], first.pid, "the owner of the port is not the process that was started");
-      assert.deepEqual(read.owner[1][2], read.argv, "the owner identity does not carry the vector");
+      assert.equal(read.owner[0], first.pid, "the process holding the port is not the process that was started");
+      assert.deepEqual(read.owner[1][2], read.argv, "the holder identity does not carry the vector");
       assert.equal(read.board_state, true, "the running board's state did not pass the readiness check");
 
       // the restart itself: only the app's opening is stood in for. Whatever

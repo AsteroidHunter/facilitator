@@ -2861,7 +2861,7 @@ def _percent_of(use):
 
 
 def _threshold(owner):
-    """The auto-handoff threshold the owner (the Lanes) follows, in percent:
+    """The auto-handoff threshold the Lanes follows, in percent:
     the one the board sent last, else agent_names.HANDOFF_DEFAULT."""
     percent = getattr(owner, "handoff_percent", None)
     return percent if _whole(percent) else agent_names.HANDOFF_DEFAULT
@@ -2995,8 +2995,8 @@ def _owner_only(path):
 
 
 def _skill_file(owner):
-    """The file of the person's handoff skill: the owner's handoff_skill when
-    set (a test's), else HANDOFF_SKILL in the home folder the owner's agents
+    """The file of the person's handoff skill: the Lanes' own handoff_skill when
+    set (a test's), else HANDOFF_SKILL in the home folder the Lanes' agents
     get (environ's HOME)."""
     given = getattr(owner, "handoff_skill", None)
     if given:
@@ -4439,7 +4439,7 @@ def _control(text):
 
 
 def board_of(owner, lane):
-    """The board as the calls for a lane's agent reach it, owner being the
+    """The board as the calls for a lane's agent reach it, `owner` being the
     Lanes that holds the agent: on the Mac its own port, with the board's agent
     key and the seal; on a paired server (owner.door) the agent door, with the
     lane's own key (door.py)."""

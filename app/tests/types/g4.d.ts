@@ -108,7 +108,7 @@ interface MagicBoxKeyBoxEl {
   contains: (n: unknown) => boolean;
   classList: { contains: (c: string) => boolean; toggle: (c: string, yes: boolean) => unknown };
 }
-// where the owner was on the card as the box took the keys (MB.came, the page's
+// where the person was on the card as the box took the keys (MB.came, the page's
 // keysCame): the card, its typing box and that box's selection (magic-box-key.test.cts)
 interface MagicBoxKeyCame {
   id: string;
@@ -118,7 +118,7 @@ interface MagicBoxKeyCame {
   dir: string;
 }
 // the page's box as the key's functions read it (MB): its element, its card's id, and
-// where the owner came from, which the page writes (magic-box-key.test.cts)
+// where the person came from, which the page writes (magic-box-key.test.cts)
 interface MagicBoxKeyMB {
   el: MagicBoxKeyBoxEl;
   id: string;

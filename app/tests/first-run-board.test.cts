@@ -1,5 +1,5 @@
 // The board a stranger meets on a first-ever start, and the board a saved state
-// puts back. Server side only: the owner set is built from data (run.config.json
+// puts back. Server side only: the lane set is built from data (run.config.json
 // lanes, saved cards, stored projects), no lane or standing card is named in
 // code, and a fresh start seeds only what seed.json says.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -101,7 +101,7 @@ after(async () => {
 
 const OWNER_MAPS = ["pwds", "busy", "workspaces", "pages", "listening", "listenerGap", "agents"] as const;
 
-test("saved cards keep lane owners that no config or project names", async () => {
+test("saved cards keep lanes that no config or project names", async () => {
   const invented = ["orchard", "almanac", "beacon"];
   const state = {
     title: "saved board",
@@ -126,15 +126,15 @@ test("saved cards keep lane owners that no config or project names", async () =>
     assert.equal(st.status, 200);
     for (const ow of invented)
       for (const field of OWNER_MAPS)
-        assert.ok(Object.hasOwn(st.body[field], ow), `${field} lacks the saved owner ${ow}`);
+        assert.ok(Object.hasOwn(st.body[field], ow), `${field} lacks the saved lane ${ow}`);
 
     for (const ow of invented) {
       assert.equal((await api(server.origin, `/worktrees?owner=${ow}`)).status, 200,
-        `/worktrees refused the saved owner ${ow}`);
+        `/worktrees refused the saved lane ${ow}`);
       assert.equal((await api(server.origin, `/unread?owner=${ow}`)).status, 200,
-        `/unread refused the saved owner ${ow}`);
+        `/unread refused the saved lane ${ow}`);
       const created = await api(server.origin, `/create?owner=${ow}`, { method: "POST", body: "New card" });
-      assert.equal(created.status, 200, `/create refused the saved owner ${ow}`);
+      assert.equal(created.status, 200, `/create refused the saved lane ${ow}`);
     }
 
     const delivery = await api(server.origin, "/wait?owner=almanac&timeout=1&agent=test");
@@ -142,7 +142,7 @@ test("saved cards keep lane owners that no config or project names", async () =>
     assert.equal(delivery.body.box, "m11", "the queued card did not route on its own lane");
 
     const owners = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.owner));
-    for (const ow of invented) assert.ok(owners.has(ow), `a saved card lost its owner ${ow}`);
+    for (const ow of invented) assert.ok(owners.has(ow), `a saved card lost its lane ${ow}`);
   } finally {
     await server.stop();
   }
@@ -224,7 +224,7 @@ test("a fresh start shows only facilitator and any config lane", async () => {
       assert.ok(Object.hasOwn(st.body[field], "example"), `${field} lacks the config lane example`);
     assert.equal(
       (await api(server.origin, "/create?owner=example", { method: "POST", body: "Card" })).status,
-      200, "the config lane example is not an accepted owner");
+      200, "the config lane example is not an accepted lane");
     assert.deepEqual(st.body.boxes.map(b => b.id).sort(), ["0"],
       "a fresh board carries a card the seed did not name");
     assert.ok(st.body.boxes.every(b => b.owner === "facilitator"),

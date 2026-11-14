@@ -696,7 +696,7 @@ test("the house, the pill and the right-hand circles keep their places: no plus,
   assert.doesNotMatch(css, /--accent|#432BFF/i);
 });
 
-// ---- round 2 (20261010): the owner's five notes ------------------------------
+// ---- round 2 (20261010): the five notes ------------------------------
 const sheet = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const tokens = readFileSync(path.join(root, "card-tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 // the last rule written for exactly this selector (the settings sheet says .sp-veil.open twice; the later one dims)

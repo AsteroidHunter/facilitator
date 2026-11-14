@@ -267,7 +267,7 @@ test("toggle from off enables persistently, preserves unrelated config, and prin
   assert.equal((await bridgeLogs()).length, 1, "repeated on logged another transition");
 });
 
-test("the file that records the share going up is readable by its owner alone", async () => {
+test("the file that records the share going up is readable by this account alone", async () => {
   const previous = process.umask(0o022);
   try {
     const result = await bridge(["on"]);

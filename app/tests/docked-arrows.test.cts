@@ -326,7 +326,7 @@ test('the arrow is a native-free square of --bar-sq with a mark-sized triangle t
   assert.match(html, /svg\{width:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\); height:calc\(var\(--bar-mark\) \* var\(--chip-scale\)\)\}/);
   assert.match(between(html, '<div id="page">', '<div id="tikhead">'), /<div id="tikwin"><aside id="tickets"/);
   assert.equal(mark * (1 - Number(/--sink:([\d.]+)/.exec(html)![1])), 9.85);
-  assert.doesNotMatch(between(css, '#tiknames{', '/* ---- the owner'), /--accent|432BFF/);
+  assert.doesNotMatch(between(css, '#tiknames{', '/* ---- the grey'), /--accent|432BFF/);
 });
 
 function drawer() {

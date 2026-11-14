@@ -394,7 +394,7 @@ class Guard:
         pids, each with the start time the kernel gives it (the CLI's
         process_started), and the board's port, and once the board is ready its pid:
         what facilitator run, restart, stop and status read to find the app, and read
-        back by pid and start time before anything is signalled. Owner-only, replaced
+        back by pid and start time before anything is signalled. Readable only by this account, replaced
         whole. Only with --own-board."""
         if not self.own_board or self.cli is None:
             return

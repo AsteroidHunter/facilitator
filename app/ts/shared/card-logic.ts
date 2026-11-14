@@ -1040,7 +1040,7 @@ const CARD_SHORTCUT_DEFINITIONS: CardShortcutDefinition[] = [
       (e.key === "ArrowUp" || e.key === "ArrowDown")
       ? (e.key === "ArrowUp" ? -1 : 1) : null,
   },
-  // control+option+right puts the owner into the card's magic box, as a click
+  // control+option+right puts the person into the card's magic box, as a click
   // in it does, and control+option+left puts them back where they were on the
   // card: left is -1, right 1. the same chord pair as the one above, so the
   // same reasoning: no text, editor or browser here gives it a meaning, and
@@ -3024,7 +3024,7 @@ function projectRefusal(pr: ProjectAnswer | null, st: HostState | null, name: st
   return msg;
 }
 
-// which replies the owner has laid eyes on: box id -> how many replies the
+// which replies the person has laid eyes on: box id -> how many replies the
 // card carried when it was last opened; selecting a card counts as reading the
 // reply it shows. the board keeps this, one record per card, so a card opened
 // on the phone counts as read on the desktop too. the map below is this page's
@@ -4594,13 +4594,13 @@ function syncAnswered(el: Partial<CardParts>, meta: AnsweredMeta | null, room = 
 // which bubbles become one, and how, is further down (sentCoalesce)
 const SENT_ARRIVE_MS = 400;   // the sheet's --answ-come
 
-// The field becomes the bubble in the owner's two beats:
+// The field becomes the bubble in two beats:
 // the box moves sideways, then up, and compresses on its
 // way from the typing box into the bubble the way a reference app's send does in
-// the owner's reference recording. The copy of the
+// the reference recording. The copy of the
 // iPhone's send that stood here before shrank the box to 77%
 // and grew it back past whole, and rose past its landing and came back; the
-// owner found that zoom in and out bouncy, and the stretch and close at the
+// person found that zoom in and out bouncy, and the stretch and close at the
 // end that replaced it no better. Nothing widens past the bubble, shrinks and
 // grows back, or goes past its landing.
 // - Sideways: the box sets off on the first frame and its sideways move is in
@@ -4638,7 +4638,7 @@ const SENT_ARRIVE_MS = 400;   // the sheet's --answ-come
 // the page was busy in the air (the board's answer, the bubbles redrawn, the
 // next reading) and then jumped on, while the glide of the bubbles standing,
 // already the browser's, went on smoothly: six of the seven sends in the
-// owner's Mac recording. The
+// person's Mac recording. The
 // page now only watches the seat, and hands the rest of the flight over again
 // if the seat moves.
 const SENT_FLIGHT_MS = 650;
@@ -6036,7 +6036,7 @@ function sentBadgePress(el: Partial<CardParts>, e: Targeted<Event, MaybeElement>
 // bubble of its own under the others, the one the flight above lands on. two
 // bubbles side by side become one only when they stand in the same place, read
 // off the newest message in each: both not delivered yet, both Delivered, or
-// both Read (the owner's rule). while
+// both Read (the person's rule). while
 // they differ they stay two, each under its own word. once they match, the word
 // under the earlier bubble fades out, and the moment it is gone the earlier
 // bubble falls into the later one while the word comes in under it (sentMove,
@@ -6599,7 +6599,7 @@ function typingTurn(){
 }
 
 // ---- the merge ---------------------------------------------------------------------------
-// the order is the owner's: the later bubble has landed and stands where the
+// the order is the person's: the later bubble has landed and stands where the
 // earlier one stands; the word under the earlier one fades out (MERGE_OUT_MS,
 // gentler than a word giving way to the next), and the moment it is gone the
 // earlier bubble starts to fall, gently, into the later one (MERGE_MS), while
@@ -7400,7 +7400,7 @@ function sentColumnShape({ falls, L0, L1, r, pull }: ColumnPlan, ms: number){
 // the joint settles into one rounded bubble. ey is the fall, ew across: the
 // narrower bubble flowing out to the wider's width, and its words, a shorter
 // message's moving left to the joined bubble's edge, which go at the gentler
-// pace the owner asked for:
+// pace the person asked for:
 // over the whole of the travel from a tenth in, 700ms, rather than 450ms from
 // a fifth in, the fastest frame a little under two thirds as fast as it was
 const MERGE_ACROSS_FROM = .1;
@@ -7579,7 +7579,7 @@ function sentBand(el: Partial<CardParts>, band: number){
 }
 // the answer stands still under the bubbles, whatever they do: it is a thing
 // of its own, and nothing the bubbles do is a reason for it to move (the
-// owner's word). the band is also the
+// person's word). the band is also the
 // depth of the run-out at the foot of the answer's scroll, so a band coming
 // down, as two bubbles join or one is cut back, shortened the scroll, and a
 // reader standing at the very end of the answer was pulled down with it in
@@ -8834,7 +8834,7 @@ function watchTitle(el: CardParts){
 //     out at 1440 by 900 and scales it to the window, so this room is the same in
 //     every window: the title's 459.8px less its two 15.36px side insets
 //   phone: the card on a 375 point wide phone, the narrowest phone the app runs on
-//     (every iPhone that runs iOS 26 is 375 or wider) and the owner's own: WebKit
+//     (every iPhone that runs iOS 26 is 375 or wider) and the person's own: WebKit
 //     lays the title out 356.25px wide there, less its two 11.82px side insets. a
 //     wider phone has more room
 // both cards set the title in the same face and weight, and wrap a word too long for
@@ -9542,13 +9542,13 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean){
 }
 
 // ---- quick notes ------------------------------------------------------------------
-// a quick note is plain text the owner jots down without leaving what they are
+// a quick note is plain text the person jots down without leaving what they are
 // doing. it stands alone unless its words name a card: "card 12", "card12" or
 // "c12" attaches it to the card the board numbers 12, the way a date typed into
 // a task is picked out of its words. kept here, where both pages can reach it,
 // is everything that is not the desktop's pointer corner or its card chip:
 // reading a reference out of the text, finding the card it names, what an edit
-// does to the attachment, the session that saves as the owner types, and the
+// does to the attachment, the session that saves as the person types, and the
 // overlay itself, so the phone can open the same element once it has a way in.
 // hidden in this version: no page builds the overlay or starts a session, and
 // the server answers 404 on every quick note route (QUICK_NOTES_ON, server.py).
@@ -9623,7 +9623,7 @@ function quickNotesByCard(notes: QuickNote[] | null | undefined){
 
 const QUICK_NOTE_KEY = "quicknote.current";   // the note being written, per browser
 const QUICK_NOTE_SAVE_MS = 600;               // a pause in the typing this long saves it
-// the note being written, saved as the owner types. one request is out at a
+// the note being written, saved as the person types. one request is out at a
 // time and each save sends the words as they are by then, so a slow answer can
 // never put older words over newer ones. the first save is the one that makes
 // the note, so a note nobody typed in is never stored, and a note emptied and
@@ -11298,7 +11298,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     for (const node of [...view.body.childNodes]) if (!stay.has(node)) node.remove();
   };
   // a page made ahead, before its card is shown, and kept as a page shown
-  // and left is: the board makes the ones its owner is likely to go to
+  // and left is: the board makes the ones the person is likely to go to
   // (wanted, a set of card:revision). at hooks.keep, the oldest kept page
   // that is not wanted makes room, and with none nothing is made
   view.prepare = (box, wanted) => {
@@ -11339,7 +11339,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       bands();
     } else if (box.kind === "image"){
       // the board's own copy, served sandboxed, so the picture's site never
-      // sees the owner's browser
+      // sees the person's browser
       const img = h("img", "mbimg");
       img.alt = box.title || "";
       img.addEventListener("load", placed);
@@ -11816,8 +11816,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   return view as MagicViewMade;
 }
 
-// ---- projects on the owner's servers -------------------------------------------------
-// a project whose folder is on one of the owner's servers names that server
+// ---- projects on the person's servers -------------------------------------------------
+// a project whose folder is on one of the person's servers names that server
 // (state.projects[i].server), and the board says for each server whether its
 // link, which the server keeps connected out to the board, is up and whether
 // it has gone unheard long enough that its projects fade (remote.servers[id]
