@@ -1528,6 +1528,21 @@ Endpoints:
                                Nothing is saved. 409
                                (held false) when the lane holds no claim on the
                                card, or not that one. Agents only. {"ok": true}
+  POST /crash?box=ID        -> body = {"restartable", "why", "agent", "error",
+                               "lines"}: the lane's operator confirmed its
+                               agent's program stopped on its own while it
+                               worked on the card (it exited, or its pipe
+                               closed). The readings carry the notice
+                               (crashes) for CRASH_SHOWN, which the Mac board
+                               and the phone show as a pop-up with OK and
+                               "Report to developer": Facilitator is
+                               restarting the agent, or why it could not be
+                               restarted and the one step that fixes it
+                               (CRASH_WHY). Kept in memory, nothing saved.
+                               Agents only. {"ok": true, "id": N}
+  POST /crash/seen?id=N     -> OK on a crash's pop-up, on the Mac board or the
+                               phone: no page shows it again. Asked as POST
+                               /feedback is. {"ok": true}
   POST /note                -> removed (2026-10-19): always a 400 saying
                                notes were removed and to send progress as a
                                normal /reply under /working. Nothing on the
@@ -3191,7 +3206,7 @@ LANE_ROUTES = {
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
-    "/work-done": "box",
+    "/work-done": "box", "/crash": "box",
 }
 
 
@@ -6947,6 +6962,8 @@ def _live_section() -> dict:
         "remote": _remote_reading(),
         # and the card each lane's agent is writing words on, which moves without it too
         "agentTyping": _agent_typing_reading(),
+        # and the agents that stopped unexpectedly, whose pop-ups are still to show
+        "crashes": _crash_reading(),
     }
 
 
@@ -7268,6 +7285,9 @@ def _ui_state() -> dict:
         # pages draw a turning symbol and a word under the person's last message
         # there
         "agentTyping": _agent_typing_reading(),
+        # the agents that stopped unexpectedly while working on a card, whose
+        # pop-ups are still to show (_crash_reading)
+        "crashes": _crash_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7597,6 +7617,7 @@ def _quiet_fields() -> dict:
         "agents": _agents_reading(),
         "remote": _remote_reading(),
         "agentTyping": _agent_typing_reading(),
+        "crashes": _crash_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "onboarding": _profile_needed(),
@@ -13057,6 +13078,128 @@ def _post_release(q: Query, text: str):
         return 200, {"ok": True}
 
 
+# ---- an agent that stopped unexpectedly ------------------------------------------------
+# The lane's operator tells the board the moment it has confirmed that its agent's
+# program stopped on its own while working on a card (its program exited, or its
+# connection closed; a slow turn or a long silence never counts): POST /crash, by the
+# card. The board keeps the newest notices for CRASH_SHOWN, and the Mac board and the
+# phone each show the newest one they have not shown as a pop-up with OK and "Report
+# to developer" (crashes on every reading). OK on either takes it off both (POST
+# /crash/seen). Kept in memory only: a board restart drops them, and with it what
+# it was about. The words are the board's: restartable says Facilitator is
+# restarting the agent; otherwise the reason the operator names (why) and the one
+# step that fixes it, by the agent (CRASH_WHY). The log line names the card and the
+# kind, never a word of the notice.
+CRASH_SHOWN = 900            # seconds a notice waits to be shown
+CRASH_KEPT = 20              # notices kept at most, the newest
+CRASH_BODY_MAX = 16384
+_crashes: list = []          # newest last: {id, at, box, owner, restartable, text, report}
+_crash_count = 0
+# the approved words of the two pop-ups
+CRASH_RESTARTING = ("Your agent for {project} stopped unexpectedly while working on \"{title}\". Facilitator is "
+                    "restarting it, and it will pick up where it left off. You don't need to do anything.")
+CRASH_STOPPED = "Your agent for {project} stopped and couldn't be restarted: {why}. {fix}"
+CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex"}
+# why an agent could not be restarted, and the one step that fixes it, by the operator's
+# kind and the agent. "sign-in" for Claude Code is the approved example
+CRASH_WHY = {
+    ("sign-in", "claude"): ("Claude Code isn't signed in", "Sign in to Claude Code, and Facilitator will start it again."),
+    # DRAFT-WORDS: every other reason and fix below
+    ("sign-in", "codex"): ("Codex isn't signed in with ChatGPT",
+                           "Sign in to Codex with ChatGPT, and Facilitator will start it again."),
+    ("program", ""): ("{agent}'s program won't start",
+                      "Send a new message on the card, and Facilitator will try to start it again."),
+    ("download", ""): ("Facilitator couldn't download {agent}",
+                       "Check your internet connection, then send a new message on the card."),
+    ("limit", "claude"): ("your Claude plan's usage limit is reached",
+                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
+    ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
+                         "Send a new message on the card once the limit resets, and Facilitator will start it again."),
+    ("again", ""): ("it stopped a second time while working on \"{title}\"",
+                    "Send a new message on the card, and Facilitator will start it again."),
+    ("other", ""): ("{agent} couldn't be started again",
+                    "Send a new message on the card, and Facilitator will try to start it again."),
+}
+
+
+def _lane_name(ow: str) -> str:
+    """The project's name as the board shows it, or the lane's own. Callers hold _lock."""
+    for p in _state.get("projects", []):
+        if isinstance(p, dict) and p.get("id") == ow and isinstance(p.get("name"), str) and p["name"].strip():
+            return p["name"].strip()
+    return ow
+
+
+def _crash_words(restartable: bool, why: str, agent: str, project: str, title: str) -> str:
+    """The pop-up's words for a crash: the approved two, filled in."""
+    if restartable:
+        return CRASH_RESTARTING.format(project=project, title=title)
+    found = CRASH_WHY.get((why, agent)) or CRASH_WHY.get((why, "")) or CRASH_WHY[("other", "")]
+    name = CRASH_AGENTS.get(agent, "the agent")
+    reason, fix = (part.format(agent=name, title=title) for part in found)
+    return CRASH_STOPPED.format(project=project, why=reason, fix=fix)
+
+
+def _post_crash(q: Query, text: str):
+    """{"restartable": bool, "why": kind, "agent": "claude"|"codex", "error":
+    the raw reason, "lines": the program's last lines}, by the card the agent
+    was working on, from the lane's operator alone. Answers {ok, id}."""
+    global _crash_count
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    try:
+        rec = json.loads(text) if text else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or not isinstance(rec.get("restartable"), bool) \
+            or any(not isinstance(rec.get(k, ""), str) for k in ("why", "agent", "error")) \
+            or not isinstance(rec.get("lines", ""), (str, list)):
+        return 400, {"error": "bad request"}
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        ow = box.get("owner", "facilitator")
+        title = (box.get("title") or "").strip() or "…"
+        words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
+        _crash_count += 1
+        step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
+        _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "owner": ow,
+                         "restartable": rec["restartable"], "text": words,
+                         "report": {"step": f"{step}: {rec.get('agent') or 'agent'}", "reason": words,
+                                    "error": rec.get("error", "")[:2000], "lines": rec.get("lines", "")}})
+        del _crashes[:-CRASH_KEPT]
+        _ring_quiet()
+        crash_id = _crash_count
+    _info("crash", bid, restartable=rec["restartable"], why=(rec.get("why") or "")[:20])
+    return 200, {"ok": True, "id": crash_id}
+
+
+def _post_crash_seen(q: Query, text: str):
+    """A page's OK on a crash's pop-up: it is shown on no page again."""
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    try:
+        crash = int(q.one("id"))
+    except ValueError:
+        return 400, {"error": "bad id"}
+    with _lock:
+        _crashes[:] = [c for c in _crashes if c["id"] != crash]
+        _ring_quiet()
+    return 200, {"ok": True}
+
+
+def _crash_reading() -> list:
+    """The crash notices still to show, oldest first: id, the card, the project,
+    whether the agent is being restarted, the pop-up's words and the report
+    "Report to developer" sends. Callers hold _lock."""
+    now = time.time()
+    _crashes[:] = [c for c in _crashes if now - c["at"] < CRASH_SHOWN]
+    return [{"id": c["id"], "box": c["box"], "owner": c["owner"], "restartable": c["restartable"],
+             "text": c["text"], "report": dict(c["report"])} for c in _crashes]
+
+
 def _post_agent_typing(q: Query, text: str):
     """The lane's agent is writing words on the card it holds: the operator
     says so while the words of the agent's message come in, at most once a
@@ -17346,6 +17489,8 @@ ROUTES = [
     Route("/usage/email", _endpoint(_post_usage_email, "text", USAGE_EMAIL_BODY_MAX), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
     Route("/report", _endpoint(_post_report, "text", REPORT_BODY_MAX), methods=["POST"]),
+    Route("/crash", _endpoint(_post_crash, "text", CRASH_BODY_MAX), methods=["POST"]),
+    Route("/crash/seen", _endpoint(_post_crash_seen), methods=["POST"]),
     # speech to text: the key, kept in settings.json and never answered, and
     # the listening sessions, on the board's loop where their provider
     # connections live

@@ -140,6 +140,14 @@ WORKER_ENDED = ("The operator restarted, so any worker you started for card %s w
                 "Nothing you write in answer to this message is posted for you, so post what the person needs "
                 "on that card yourself, with the two calls the runbook gives for a reply.")
 
+# what the agent is told with a card handed straight back to it after its program stopped while it
+# worked on it (lanes.py, a crash), and the subagents that stopped with it, by name
+CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
+              "already did, such as files, branches and posts, before redoing anything, then carry on.")
+CRASH_LOST = ("These subagents were running when it stopped, and stopped with it. Start again any the card "
+              "still needs:\n%s")
+CRASH_LOST_ITEM = "- %s"
+
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
 
@@ -429,6 +437,18 @@ def again_text(claim):
     ended: the card as prompt_text gives it, with any words typed in its widget,
     and a last line saying so."""
     return prompt_text(claim) + "\n\n" + AGAIN_NOTE
+
+
+def crash_text(claim, reason, subagents=()):
+    """The prompt for a card handed straight back after the agent's program
+    stopped while it worked on it: the card as prompt_text gives it, then
+    CRASH_NOTE with why it stopped, and the subagents that stopped with it,
+    each on a line of its own, when there were any."""
+    text = prompt_text(claim) + "\n\n" + CRASH_NOTE % reason
+    lost = [str(name) for name in subagents or () if str(name).strip()]
+    if lost:
+        text += "\n\n" + CRASH_LOST % "\n".join(CRASH_LOST_ITEM % name for name in lost)
+    return text
 
 
 def worker_ended_text(card):
