@@ -3379,6 +3379,9 @@ async function doSend(id: string, opts: DeskSendOpts){
     trayTake(el);       // the files that went leave the tray with the words
     draftClear(id);     // and the kept draft with them
     el.tick!();
+    // the caret stood among the words, the grey ones after it, often lines up a tall
+    // box; the row emptied with no input event, so the block caret is laid again
+    queueFatCaret();
     dictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
     return;
   }
@@ -8245,6 +8248,7 @@ function renderMiniCards(state: BoardReading){
           const held = wordsHeldTake(ta, typed => typed);
           ta.value = ""; miniEls[b.id].tick();
           composeTurn(b.id, miniEls[b.id]);   // and so does a send from the small card
+          queueFatCaret();   // and its block caret is laid again, as on the large card
           return new Promise<boolean | null>(resolve => {
             dictation.wait(to, words => { resolve(fire({ held, words })); });
           });

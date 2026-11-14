@@ -2848,6 +2848,7 @@ function deskSender(box: any, page: any, compose: any) {
     els, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake: () => log.push("tray taken"), composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
+    queueFatCaret: () => log.push("caret laid"),
     boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
     armSentMotion: () => ({ play: () => log.push("motion") }),
     sentLaunch: (el: any, text: string, route: string, dictated: boolean) => { const item: any = { text, route, dictated }; sent.push(item); return item; },
@@ -3082,6 +3083,7 @@ function miniSender(miniBox: any, page: any, compose: any) {
     els, miniEls, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
+    queueFatCaret: () => log.push("caret laid"),
     boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
     armSentMotion: () => ({ play: () => log.push("motion") }),
     sentLaunch: (el: any, text: string, route: string, dictated: boolean) => {
@@ -3157,4 +3159,33 @@ test("a card made by hand is not taken away as empty while its send waits for th
       assert.ok(compose, name);
     });
   }
+});
+
+test("on the Mac, the board's block caret is laid again when a waiting send empties the row", async () => {
+  // the caret stood among the words, with the grey words after it, often lines up in a
+  // tall box; the row is emptied with no input event, so the block is laid again at once
+  // and does not hang where the words were
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    const emptied = desk.log.indexOf("tick");
+    assert.ok(emptied >= 0 && desk.log.indexOf("caret laid", emptied) > emptied, "the large card's caret is laid again after the row empties");
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+  });
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    const emptied = mini.log.indexOf("mini tick");
+    assert.ok(emptied >= 0 && mini.log.indexOf("caret laid", emptied) > emptied, "the small card's caret is laid again after the row empties");
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+    await going;
+  });
 });
