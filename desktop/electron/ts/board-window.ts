@@ -101,6 +101,12 @@ class BoardWindow {
       clearTimeout(this.floorTimer);
       this.floorTimer = setTimeout(() => this.applyFloor("moved"), 200);
     });
+    // the page counts a minute only while it is in front, and in this window the terminal panel, a view of
+    // its own, can hold the keys while the window is the one in front: the page is told the window's focus
+    // as it changes and again after each load (preload: board-preload.js)
+    win.on("focus", () => this.tellFocus(true));
+    win.on("blur", () => this.tellFocus(false));
+    win.webContents.on("did-finish-load", () => this.tellFocus(win.isFocused()));
     win.on("enter-full-screen", () => this.fullScreenChanged(true));
     win.on("leave-full-screen", () => this.fullScreenChanged(false));
     win.on("unresponsive", () => this.log({ kind: "window", event: "unresponsive", level: "error" }));
@@ -116,6 +122,12 @@ class BoardWindow {
     screen.on("display-removed", displaysChanged);
     screen.on("display-metrics-changed", displaysChanged);
     return win;
+  }
+
+  // the board page's word on whether this window is the one in front, sent as the window gains or loses
+  // focus: nothing but true or false
+  tellFocus(on: boolean) {
+    if (this.alive()) this.win.webContents.send("facilitator-window-focus", on);
   }
 
   alive(): this is { win: Electron.BrowserWindow } {

@@ -8,7 +8,17 @@
             a missing or broken file makes a new one; an id that cannot be
             saved sends nothing
   counts    what each field is worked out from: transcript rows by kind, the
-            reply's agent_kind, the phone's openings, the rough minutes
+            reply's agent_kind, each message's device, method and words,
+            the active minutes by device
+  recorded  the new fields (messages and words by device and method, active
+            minutes) go only on the days that start after the active file's
+            since, and never from anything but the fixed lists; a day whose
+            message would hold another name or kind of value is not sent
+            (the checked allow-list), with no value in its log line
+  active    usage-active.json: a minute belongs to one device, the later
+            input wins, only today's minutes are kept minute by minute,
+            earlier days are two totals, owner only; begin makes since and
+            takes away the phone file of an earlier version
   once      a day goes once: marked before it is sent, never again after a
             restart, and a board that never sent starts counting on its first day
   email     a yes and an address are saved and told to PostHog once, as the one
@@ -81,10 +91,13 @@ def fixture_rows():
     """A day of the board as transcript.jsonl keeps it, words and paths and
     all, in the order the board writes it."""
     return [
-        {"ts": at(BEFORE, 22, 10), "kind": "user", "box": "3", "text": "SECRET late note"},
-        {"ts": at(DAY, 10, 0, 30), "kind": "user", "box": "7", "text": "SECRET message about Falcon in /Users/alex/falcon"},
+        {"ts": at(BEFORE, 22, 10), "kind": "user", "box": "3", "text": "SECRET late note",
+         "device": "phone", "method": "typed", "words": 3},
+        {"ts": at(DAY, 10, 0, 30), "kind": "user", "box": "7", "text": "SECRET message about Falcon in /Users/alex/falcon",
+         "device": "mac", "method": "typed", "words": 6},
         {"ts": at(DAY, 10, 1), "kind": "create", "box": "7", "text": "Untitled plan for Falcon"},
-        {"ts": at(DAY, 10, 2), "kind": "user", "box": "7", "text": "hello agent"},
+        {"ts": at(DAY, 10, 2), "kind": "user", "box": "7", "text": "hello agent",
+         "device": "mac-small", "method": "dictation", "words": 2},
         {"ts": at(DAY, 10, 2, 30), "kind": "ack", "box": "7", "text": "facilitator confirmed delivery"},
         {"ts": at(DAY, 10, 3), "kind": "agent", "box": "7", "text": "a reply", "agent_kind": "claude"},
         {"ts": at(DAY, 10, 6), "kind": "project", "box": "falcon", "text": "Falcon -> /Users/alex/falcon"},
@@ -93,7 +106,8 @@ def fixture_rows():
         {"ts": at(DAY, 10, 21), "kind": "agent", "box": "7", "text": "a reply", "agent_kind": "claude"},
         {"ts": at(DAY, 10, 22), "kind": "agent", "box": "8", "text": "a reply", "agent_kind": "codex"},
         {"ts": at(DAY, 10, 23), "kind": "agent", "box": "8", "text": "an older row with no agent_kind"},
-        {"ts": at(DAY, 10, 31), "kind": "user", "box": "8", "text": "SECRET again"},
+        {"ts": at(DAY, 10, 31), "kind": "user", "box": "8", "text": "SECRET again",
+         "device": "phone", "method": "typed", "words": 2},
         {"ts": at(DAY, 10, 41), "kind": "create", "box": "8", "text": ""},
         {"ts": at(DAY, 11, 1), "kind": "done", "box": "7", "text": ""},
         {"ts": at(DAY, 11, 2), "kind": "undone", "box": "7", "text": ""},
@@ -101,16 +115,15 @@ def fixture_rows():
     ]
 
 
-def phone_record():
-    """usage-phone.json as the server keeps it: the phone app opened at 20:01,
-    kept as the start of its five-minute stretch, and once the day before
-    the first transcript day, which no day asked for here counts."""
-    return {"opened": [int(at(DAY, 20, 1) // 300 * 300), int(at(BEFORE - dt.timedelta(days=1), 9, 0))]}
+def active_record():
+    """usage-active.json as the server keeps it: first made three days before
+    DAY, so DAY and the day before it are fully recorded, and DAY's active
+    minutes as two totals (3 on the phone, 5 on the Mac)."""
+    return {"since": int(at(DAY - dt.timedelta(days=3), 12, 0)), "minutes": {},
+            "days": {DAY.isoformat(): {"phone": 3, "mac": 5}}}
 
 
 EXPECTED = {
-    # 10:00, 10:05 (project), 10:30, 10:40, 11:00 and the phone at 20:00
-    "minutes_used": 30,
     "cards_created": 2,
     "cards_closed": 1,
     "projects_created": 1,
@@ -118,8 +131,16 @@ EXPECTED = {
     "replies_claude": 2,
     "replies_codex": 1,
     "replies_other": 1,
-    "phone_used": True,
 }
+# DAY's three messages by device and method, their words, and its active minutes
+EXPECTED_NEW = {
+    **uc.NOT_USED_RECORDED,
+    "messages_mac_typed": 1, "words_mac_typed": 6,
+    "messages_mac_small_dictation": 1, "words_mac_small_dictation": 2,
+    "messages_phone_typed": 1, "words_phone_typed": 2,
+    "active_minutes_phone": 3, "active_minutes_mac": 5,
+}
+NO_MINUTES = {"active_minutes_phone": 0, "active_minutes_mac": 0}
 
 
 class Answer:
@@ -217,7 +238,7 @@ EXPECTED_TOKENS = {
 
 
 class Board(unittest.TestCase):
-    """A folder with a transcript, a phone record, an index.html and nothing sent."""
+    """A folder with a transcript, an active minutes record, an index.html and nothing sent."""
 
     def setUp(self):
         self.guards = [mock.patch("urllib.request.urlopen", no_network),
@@ -233,8 +254,8 @@ class Board(unittest.TestCase):
         self.index = self.dir / "index.html"
         self.index.write_text('<span id="npversion">v0.2.259</span>')
         self.write_rows(fixture_rows())
-        self.phone = self.dir / "usage-phone.json"
-        self.phone.write_text(json.dumps(phone_record()))
+        self.active = self.dir / "usage-active.json"
+        self.active.write_text(json.dumps(active_record()))
         self.today = DAY
         self.on = True
         self.lines = []
@@ -259,7 +280,7 @@ class Board(unittest.TestCase):
         raise AssertionError("a second id was made")
 
     def sender(self, **over):
-        args = dict(transcript=self.transcript, phone_file=self.phone, marker=self.marker, index_html=self.index,
+        args = dict(transcript=self.transcript, active_file=self.active, marker=self.marker, index_html=self.index,
                     sharing=lambda: self.on, log=lambda kind, **fields: self.lines.append((kind, fields)),
                     opener=self.net, today=lambda: self.today, new_id=self.new_id, install_file=self.install)
         args.update(over)
@@ -267,6 +288,10 @@ class Board(unittest.TestCase):
 
     def through(self):
         return json.loads(self.marker.read_text())["through"]
+
+    def counts(self, days=(DAY,), today=AFTER):
+        """The counts of these days, as the sender works them out."""
+        return uc.day_counts(list(days), self.transcript, uc.ActiveMinutes(self.active).read(today))
 
     def saved(self):
         return json.loads(self.install.read_text())
@@ -295,7 +320,7 @@ class Board(unittest.TestCase):
 
 class Payload(Board):
     def test_the_message_is_exactly_these_fields_and_flags(self):
-        counts = uc.day_counts([DAY], self.transcript, self.phone)[DAY]
+        counts = self.counts()[DAY]
         body = uc.payload(DAY, counts, "v0.2.259", {"os": "macOS", "os_version": "26"}, INSTALL)
         self.assertEqual(body, {
             "api_key": "phc_pmdWA3oMUgUWGLyLkXvDFSzYQgvTotFQyA93BWXTdJ9K",
@@ -306,6 +331,7 @@ class Payload(Board):
                 "$process_person_profile": False,
                 "$geoip_disable": True,
                 **EXPECTED,
+                **EXPECTED_NEW,
                 "facilitator_version": "v0.2.259",
                 "os": "macOS",
                 "os_version": "26",
@@ -313,7 +339,7 @@ class Payload(Board):
         })
 
     def test_after_a_yes_the_message_is_the_same_without_the_no_profile_flag(self):
-        counts = uc.day_counts([DAY], self.transcript, self.phone)[DAY]
+        counts = self.counts()[DAY]
         system = {"os": "macOS", "os_version": "26"}
         plain = uc.payload(DAY, counts, "v0.2.259", system, INSTALL)
         identified = uc.payload(DAY, counts, "v0.2.259", system, INSTALL, identified=True)
@@ -347,7 +373,7 @@ class Payload(Board):
         self.assertNotIn("Cookie", sent["headers"])
 
     def test_making_a_payload_keeps_nothing(self):
-        counts = uc.day_counts([DAY], self.transcript, self.phone)[DAY]
+        counts = self.counts()[DAY]
         uc.payload(DAY, counts, "v0.2.259", uc.os_fields(), INSTALL)
         uc.identify_payload(INSTALL, EMAIL)
         self.assertFalse(self.marker.exists() or self.install.exists(), "a payload kept an id or anything else")
@@ -381,10 +407,11 @@ class Payload(Board):
 
 class Counts(Board):
     def test_each_count_comes_from_the_rows_of_its_own_kind(self):
-        counts = uc.day_counts([BEFORE, DAY, AFTER], self.transcript, self.phone)
-        self.assertEqual(counts[DAY], EXPECTED)
-        self.assertEqual(counts[BEFORE], {**{k: 0 for k in EXPECTED}, "minutes_used": 5, "messages_sent": 1,
-                                          "phone_used": False})
+        counts = self.counts([BEFORE, DAY, AFTER])
+        self.assertEqual(counts[DAY], {**EXPECTED, **EXPECTED_NEW})
+        # the day before: one message, from the phone, 3 words, and no active minute kept for it
+        self.assertEqual(counts[BEFORE], {**{k: 0 for k in EXPECTED}, **uc.NOT_USED_RECORDED, "messages_sent": 1,
+                                          "messages_phone_typed": 1, "words_phone_typed": 3})
         self.assertNotIn(AFTER, counts, "a day nobody used counted as used")
 
     def test_a_message_an_agent_sent_is_not_his_message_or_his_time(self):
@@ -392,31 +419,37 @@ class Counts(Board):
                   "by": "agent", "agent": "voice", "via": "voice"} for minute in range(0, 50, 10)]
         mine = [{"ts": at(DAY, 10, 0), "kind": "user", "box": "7", "text": "mine"},
                 {"ts": at(DAY, 10, 1), "kind": "user", "box": "7", "text": "mine too", "via": "mini"}]
-        only_agents = [{"ts": at(AFTER, 9, 0), "kind": "user", "box": "7", "text": "alone", "by": "agent"}]
+        only_agents = [{"ts": at(AFTER, 9, 0), "kind": "user", "box": "7", "text": "alone", "by": "agent",
+                        "device": "phone", "method": "typed", "words": 1}]
         self.write_rows(voice + mine + only_agents)
-        counts = uc.day_counts([DAY, AFTER], self.transcript, self.phone)
-        # his two messages (one 5-minute stretch) and the phone's stretch; the five agent
-        # messages add neither a message nor the 14:00 to 14:40 stretches
-        self.assertEqual(counts[DAY], {**{k: 0 for k in EXPECTED}, "minutes_used": 10, "messages_sent": 2,
-                                       "phone_used": True})
+        counts = self.counts([DAY, AFTER])
+        # the person's two messages (no device on these rows, so in no cell) and the day's active minutes; the five
+        # agent messages add neither a message nor a word
+        self.assertEqual(counts[DAY], {**{k: 0 for k in EXPECTED}, **uc.NOT_USED_RECORDED, "messages_sent": 2,
+                                       "active_minutes_phone": 3, "active_minutes_mac": 5})
         self.assertNotIn(AFTER, counts, "a day only an agent wrote on counted as used")
 
-    def test_a_message_typed_in_a_widget_counts_as_the_persons_message_and_time(self):
-        rows = [{"ts": at(AFTER, 20, 0), "kind": "widget", "box": "7", "widget": "missed", "text": "go"},
-                {"ts": at(AFTER, 20, 1), "kind": "widget", "box": "7", "widget": "missed", "text": "again"},
-                {"ts": at(AFTER, 20, 2), "kind": "widget_answer", "box": "7", "widget": "missed", "text": "ok"},
+    def test_a_message_typed_in_a_widget_counts_as_the_persons_message(self):
+        rows = [{"ts": at(AFTER, 20, 0), "kind": "widget", "box": "7", "widget": "missed", "text": "go",
+                 "device": "mac", "method": "typed", "words": 1},
+                {"ts": at(AFTER, 20, 1), "kind": "widget", "box": "7", "widget": "missed", "text": "again now",
+                 "device": "phone", "method": "typed", "words": 2},
+                {"ts": at(AFTER, 20, 2), "kind": "widget_answer", "box": "7", "widget": "missed", "text": "ok",
+                 "device": "phone", "method": "typed", "words": 1},
                 {"ts": at(AFTER, 21, 0), "kind": "widget_answer", "box": "7", "widget": "missed", "text": "ok"}]
         self.write_rows(rows)
-        counts = uc.day_counts([AFTER], self.transcript, self.phone)
-        # two typed messages in one stretch; the agent's answers add neither a message nor a stretch
-        self.assertEqual(counts[AFTER], {**{k: 0 for k in EXPECTED}, "minutes_used": 5, "messages_sent": 2})
+        counts = self.counts([AFTER], AFTER + dt.timedelta(days=1))
+        # two typed messages; the agent's answers add neither a message nor a word, even when a row says it was one
+        self.assertEqual(counts[AFTER], {**{k: 0 for k in EXPECTED}, **uc.NOT_USED_RECORDED, "messages_sent": 2,
+                                         "messages_mac_typed": 1, "words_mac_typed": 1,
+                                         "messages_phone_typed": 1, "words_phone_typed": 2})
 
     def test_a_damaged_or_half_written_line_is_passed_over(self):
         with open(self.transcript, "a") as f:
             f.write("not json at all\n")
             f.write('{"ts": "a string", "kind": "user"}\n')
             f.write('{"ts": ' + str(at(DAY, 23, 1)) + ', "kind": "user", "box": "9", "te')
-        counts = uc.day_counts([DAY], self.transcript, self.phone)
+        counts = self.counts()
         self.assertEqual(counts[DAY]["messages_sent"], 3)
 
     def test_a_long_history_is_read_from_its_end(self):
@@ -426,8 +459,8 @@ class Counts(Board):
             seen = []
             real = uc._row
             with mock.patch.object(uc, "_row", lambda line: seen.append(1) or real(line)):
-                counts = uc.day_counts([DAY], self.transcript, self.phone)
-        self.assertEqual(counts[DAY], EXPECTED)
+                counts = self.counts()
+        self.assertEqual(counts[DAY], {**EXPECTED, **EXPECTED_NEW})
         self.assertLess(len(seen), 100, "the whole history was read for one day")
 
     def test_agent_names_become_one_of_three_words(self):
@@ -449,42 +482,450 @@ class Counts(Board):
         self.assertEqual(uc.agent_kind("codex on opus"), "claude")
         self.assertEqual(uc.agent_kind("claude gpt"), "claude")
 
-    def test_a_phone_opening_alone_is_a_used_day(self):
+    def test_a_row_written_twice_under_one_operation_id_is_counted_once(self):
+        twice = [{"ts": at(AFTER, 9, 0), "kind": "user", "box": "7", "text": "once", "op": "op-1",
+                  "device": "mac", "method": "typed", "words": 4}] * 2
+        other = [{"ts": at(AFTER, 9, 1), "kind": "user", "box": "7", "text": "another", "op": "op-2",
+                  "device": "mac", "method": "typed", "words": 1},
+                 {"ts": at(AFTER, 9, 2), "kind": "widget", "box": "7", "text": "op-1 is a user op", "op": "op-1",
+                  "device": "mac", "method": "typed", "words": 3},
+                 {"ts": at(AFTER, 9, 3), "kind": "user", "box": "7", "text": "no op", "device": "mac", "method": "typed",
+                  "words": 1},
+                 {"ts": at(AFTER, 9, 4), "kind": "user", "box": "7", "text": "no op", "device": "mac", "method": "typed",
+                  "words": 1}]
+        self.write_rows(twice + other)
+        got = self.counts([AFTER], AFTER + dt.timedelta(days=1))[AFTER]
+        self.assertEqual((got["messages_sent"], got["messages_mac_typed"], got["words_mac_typed"]), (5, 5, 10),
+                         "a row written twice was counted twice, or a row with no op id was folded into another")
+
+    def test_the_new_fields_hold_the_nine_message_cells_and_never_one_from_a_row(self):
+        self.assertEqual(len(uc.MESSAGE_FIELDS), 9)
+        self.assertEqual(len(uc.WORD_FIELDS), 9)
+        self.assertEqual(uc.MESSAGE_FIELDS[-1], "messages_voice")
+        self.assertEqual(uc.WORD_FIELDS[-1], "words_voice")
+        self.assertEqual(uc.MINUTE_FIELDS, ("active_minutes_phone", "active_minutes_mac"))
+        self.assertIn("messages_mac_small_dictation", uc.MESSAGE_FIELDS)
+        self.assertEqual(set(uc.RECORDED_FIELDS), set(uc.NOT_USED_RECORDED))
+        self.assertLessEqual(set(uc.RECORDED_FIELDS), uc.DAILY_FIELDS)
+
+    def test_every_cell_counts_where_its_name_says_and_the_nine_add_up_to_the_messages_sent(self):
+        rows = []
+        for n, (device, method) in enumerate(uc.CELLS):
+            rows.append({"ts": at(AFTER, 9, n), "kind": "user", "box": "7", "text": "w", "device": device,
+                         "method": method, "words": n + 1})
+        self.write_rows(rows)
+        got = self.counts([AFTER], AFTER + dt.timedelta(days=1))[AFTER]
+        self.assertEqual(got["messages_sent"], 9)
+        for n, field in enumerate(uc.MESSAGE_FIELDS):
+            self.assertEqual(got[field], 1, field)
+            self.assertEqual(got[uc.WORD_FIELDS[n]], n + 1, uc.WORD_FIELDS[n])
+        self.assertEqual(sum(got[f] for f in uc.MESSAGE_FIELDS), got["messages_sent"])
+
+    def test_a_row_with_another_device_method_or_words_counts_toward_no_field(self):
+        bad = [("Secret card title", "typed", 2), ("mac", "SECRET method", 2), ("phone", "voice", 2),
+               ("unknown", "typed", 2), (["phone"], "typed", 1), ("phone", {"x": 1}, 1), (None, None, 1),
+               ("mac\u00e9", "typed", 1), ("x" * 300, "typed", 1)]
+        rows = [{"ts": at(AFTER, 9, n), "kind": "user", "box": "7", "text": "t", "device": d, "method": m, "words": w}
+                for n, (d, m, w) in enumerate(bad)]
+        rows.append({"ts": at(AFTER, 10, 0), "kind": "user", "box": "7", "text": "t", "device": "mac",
+                     "method": "typed", "words": "SECRET"})
+        rows.append({"ts": at(AFTER, 10, 1), "kind": "user", "box": "7", "text": "t", "device": "mac",
+                     "method": "typed", "words": -5})
+        rows.append({"ts": at(AFTER, 10, 2), "kind": "user", "box": "7", "text": "t", "device": "mac",
+                     "method": "typed", "words": True})
+        rows.append({"ts": at(AFTER, 10, 3), "kind": "user", "box": "7", "text": "t", "device": "mac",
+                     "method": "typed", "words": 10 ** 40})
+        self.write_rows(rows)
+        got = self.counts([AFTER], AFTER + dt.timedelta(days=1))[AFTER]
+        self.assertEqual(got["messages_sent"], len(rows))
+        self.assertEqual({k: v for k, v in got.items() if k.startswith(("messages_", "words_")) and v},
+                         {"messages_sent": len(rows), "messages_mac_typed": 4, "words_mac_typed": uc.WORDS_MAX},
+                         "a row's own value made a field, or an odd words value was counted")
+        self.assertTrue(set(got) <= uc.DAILY_FIELDS | set(uc.NOT_USED))
+
+    def test_only_the_days_after_since_carry_the_new_fields(self):
+        self.write_rows(fixture_rows() + [{"ts": at(AFTER, 9, 0), "kind": "user", "box": "7", "text": "next",
+                                           "device": "mac", "method": "typed", "words": 1}])
+        since = at(DAY, 12, 0)   # first made at noon on DAY: DAY itself was only partly recorded
+        self.active.write_text(json.dumps({"since": int(since), "minutes": {}, "days": {}}))
+        counts = self.counts([BEFORE, DAY, AFTER], AFTER + dt.timedelta(days=1))
+        for early in (BEFORE, DAY):
+            self.assertEqual(set(counts[early]) & set(uc.RECORDED_FIELDS), set(), f"{early} was sent as a low day")
+        self.assertEqual(set(counts[AFTER]) & set(uc.RECORDED_FIELDS), set(uc.RECORDED_FIELDS))
+        self.assertEqual(counts[AFTER]["messages_mac_typed"], 1)
+        self.active.write_text(json.dumps({"since": int(at(AFTER, 0, 0)), "minutes": {}, "days": {}}))
+        self.assertIn("messages_mac_typed", self.counts([AFTER], AFTER + dt.timedelta(days=1))[AFTER],
+                      "a day that starts exactly at since is fully recorded")
+        for body in ("", "not json", "[]", '{"since": "x"}', '{"since": true}', '{"since": -3}'):
+            self.active.write_text(body)
+            got = self.counts([DAY], AFTER)
+            self.assertEqual(set(got[DAY]) & set(uc.RECORDED_FIELDS), set(), f"a file reading {body!r} sent new fields")
+        self.active.unlink()
+        self.assertEqual(set(self.counts([DAY], AFTER)[DAY]) & set(uc.RECORDED_FIELDS), set())
+
+    def test_an_active_minute_alone_is_a_used_day(self):
         self.write_rows([])
-        counts = uc.day_counts([DAY], self.transcript, self.phone)
-        self.assertEqual(counts[DAY], {**{k: 0 for k in EXPECTED}, "minutes_used": 5, "phone_used": True})
+        counts = self.counts()
+        self.assertEqual(counts[DAY], {**{k: 0 for k in EXPECTED}, **uc.NOT_USED_RECORDED,
+                                       "active_minutes_phone": 3, "active_minutes_mac": 5})
+        self.active.write_text(json.dumps({**active_record(), "days": {}}))
+        self.assertEqual(self.counts(), {}, "a day with nothing in it counted as used")
 
-    def test_the_phone_record_holds_each_stretch_once_owner_only_and_only_a_week_or_so(self):
-        self.phone.unlink()
+    def test_the_old_minutes_and_the_phone_opening_are_gone_from_every_day(self):
+        for name in ("minutes_used", "phone_used"):
+            self.assertNotIn(name, uc.NOT_USED)
+            self.assertNotIn(name, uc.DAILY_FIELDS)
+            self.assertNotIn(name, self.counts()[DAY])
+        self.assertFalse(hasattr(uc, "PhoneUse"))
+        self.assertFalse(hasattr(uc.Sender, "phone_opened"))
+
+
+class Active(Board):
+    """usage-active.json: which device a minute belongs to, how much is kept,
+    and who may read it."""
+
+    def minute(self, hour, minute, second=0, day=DAY):
+        return at(day, hour, minute, second)
+
+    def boards(self, now):
+        """A sender whose clock stands at now."""
+        self.now = now
+        return self.sender(clock=lambda: self.now)
+
+    def kept(self):
+        return json.loads(self.active.read_text())
+
+    def test_a_minute_is_kept_for_the_device_that_reported_it_with_its_last_input(self):
+        self.active.unlink()
+        board = self.boards(self.minute(10, 0, 40))
+        board.active("mac", 15)
+        [(key, held)] = self.kept()["minutes"].items()
+        self.assertEqual((int(key), held), (int(self.minute(10, 0, 0)) // 60, ["mac", int(self.minute(10, 0, 25))]))
+
+    def test_each_minute_belongs_to_one_device_the_later_input_wins_and_a_tie_stays(self):
+        self.active.unlink()
+        base = self.minute(10, 0, 0)
+        board = self.boards(base + 10)
+        board.active("mac", 5)                 # the Mac's last input at :05
+        board.active("phone", 20)              # the phone's was earlier: the Mac keeps the minute
+        self.now = base + 20
+        board.active("phone", 15)              # a tie at :05 stays with the Mac
+        self.assertEqual({tuple(v) for v in self.kept()["minutes"].values()}, {("mac", int(base) + 5)})
+        self.now = base + 30
+        board.active("phone", 2)               # the phone's input at :28 is later: it takes the minute
+        self.assertEqual({tuple(v) for v in self.kept()["minutes"].values()}, {("phone", int(base) + 28)})
+        self.now = base + 40
+        board.active("phone", 1)               # the same device only raises its last input
+        self.assertEqual({tuple(v) for v in self.kept()["minutes"].values()}, {("phone", int(base) + 39)})
+        self.now = base + 50
+        board.active("mac", 30)                # an older input from the Mac changes nothing
+        self.assertEqual({tuple(v) for v in self.kept()["minutes"].values()}, {("phone", int(base) + 39)})
+        self.assertEqual(len(self.kept()["minutes"]), 1, "one minute was counted twice")
+
+    def test_the_two_devices_always_add_up_to_the_minutes_used(self):
+        self.active.unlink()
+        board = self.boards(self.minute(10, 0, 0))
+        for step in range(40):
+            self.now = self.minute(10, 0, 0) + step * 30
+            board.active("mac" if step % 3 else "phone", 5 if step % 2 else 0)
+            if step % 4 == 0:
+                board.active("phone" if step % 3 else "mac", 1)
+        minutes = self.kept()["minutes"]
+        state = uc.ActiveMinutes(self.active).read(DAY)
+        both = uc.minutes_of(state, DAY)
+        self.assertEqual(both["phone"] + both["mac"], len(minutes))
+
+    def test_only_the_current_day_is_kept_minute_by_minute_and_earlier_days_are_two_totals(self):
+        self.active.unlink()
+        board = self.boards(self.minute(23, 58, 0, DAY))
+        board.active("mac", 0)
+        self.now = self.minute(23, 59, 0, DAY)
+        board.active("phone", 0)
+        self.now = self.minute(0, 1, 0, AFTER)
+        board.active("mac", 0)
+        kept = self.kept()
+        self.assertEqual(len(kept["minutes"]), 1, "a minute of an earlier day was kept")
+        self.assertEqual(kept["days"], {DAY.isoformat(): {"phone": 1, "mac": 1}})
+        self.assertEqual(set(kept), {"since", "minutes", "days"})
+        # a read folds them too, without a write: what a look at midnight sees
+        again = uc.ActiveMinutes(self.active).read(AFTER + dt.timedelta(days=1))
+        self.assertEqual(again["minutes"], {})
+        self.assertEqual(again["days"][AFTER.isoformat()], {"phone": 0, "mac": 1})
+
+    def test_the_file_is_written_whole_owner_only_and_never_leaves_a_half_written_copy(self):
+        self.active.unlink()
+        board = self.boards(self.minute(10, 0, 0))
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        board.active("mac", 0)
+        self.assertEqual(self.active.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(self.active.with_name("usage-active.json.tmp").exists())
+        before = self.active.read_text()
+        self.now += 60
+        with mock.patch("os.replace", self.refuse_writing(self.active)):
+            board.active("phone", 0)
+        self.assertEqual(self.active.read_text(), before, "a write that failed changed the file")
+        self.assertEqual(self.lines, [("usage", {"what": "active", "outcome": "unsaved", "reason": "Permission denied"})])
+        self.assertFalse(self.active.with_name("usage-active.json.tmp").exists())
+
+    def test_a_device_or_an_age_outside_the_fixed_lists_keeps_nothing(self):
+        self.active.unlink()
+        board = self.boards(self.minute(10, 0, 0))
+        for device, age in (("tablet", 0), ("mac-small", 0), ("SECRET", 0), (None, 0), ("mac", -1), ("mac", 121),
+                            ("mac", 1.5), ("mac", "5"), ("mac", True), ("mac", None), (["mac"], 0)):
+            board.active(device, age)
+        self.assertFalse(self.active.exists(), "something outside the fixed lists was kept")
+        board.active("mac", 120)
+        self.assertEqual(len(self.kept()["minutes"]), 1)
+
+    def test_a_broken_or_missing_file_reads_as_no_minutes_and_gets_a_new_since(self):
+        for body in ("not json", "[]", '{"minutes": "x", "days": 4}', '{"minutes": {"x": ["mac", 1]}}',
+                     '{"minutes": {"5": ["tablet", 1]}, "days": {"2026-13-40": {"phone": 1, "mac": 1}}}',
+                     '{"days": {"2026-10-04": {"phone": "9", "mac": true}}}',
+                     '{"days": {"2026-10-04": {"phone": -1, "mac": 1}}}'):
+            self.active.write_text(body)
+            state = uc.ActiveMinutes(self.active).read(DAY)
+            self.assertEqual((state["minutes"], state["days"]), ({}, {}), body)
+            self.assertIsNone(state["since"])
+        self.active.write_text("not json")
+        board = self.boards(self.minute(10, 0, 0))
+        board.begin()
+        self.assertEqual(self.kept(), {"since": int(self.minute(10, 0, 0)), "minutes": {}, "days": {}})
+        self.active.unlink()
+        board.begin()
+        self.assertEqual(self.kept()["since"], int(self.minute(10, 0, 0)))
+
+    def test_since_is_made_once_and_never_moved(self):
+        board = self.boards(self.minute(10, 0, 0))
+        before = self.kept()
+        board.begin()
+        self.assertEqual(self.kept(), before, "a file with a since was written again")
+        self.active.unlink()
+        board.begin()
+        first = self.kept()["since"]
+        self.now += 5000
+        board.begin()
+        board.active("mac", 0)
+        self.assertEqual(self.kept()["since"], first)
+
+    def test_a_note_before_begin_makes_a_since_too(self):
+        self.active.unlink()
+        board = self.boards(self.minute(10, 0, 0))
+        board.active("phone", 3)
+        self.assertEqual(self.kept()["since"], int(self.minute(10, 0, 0)))
+
+    def test_begin_takes_away_the_old_phone_file_once_with_one_line(self):
+        old = self.dir / "usage-phone.json"
+        half = self.dir / "usage-phone.json.tmp"
+        old.write_text(json.dumps({"opened": [1, 2, 3]}))
+        half.write_text("{")
+        board = self.boards(self.minute(10, 0, 0))
+        board.begin()
+        self.assertFalse(old.exists() or half.exists(), "the old phone file was left")
+        self.assertEqual(self.lines, [("usage", {"what": "phone", "outcome": "removed"})])
+        self.lines.clear()
+        board.begin()
+        self.assertEqual(self.lines, [], "a second start said it again")
+        self.assertNotIn("1", json.dumps(self.lines))
+
+    def test_a_phone_file_that_cannot_be_removed_is_said_and_the_start_goes_on(self):
+        old = self.dir / "usage-phone.json"
+        old.write_text("{}")
+        board = self.boards(self.minute(10, 0, 0))
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")):
+            board.begin()
+        self.assertEqual(self.lines, [("usage", {"what": "phone", "outcome": "unremoved", "reason": "Permission denied"})])
+        self.assertTrue(old.exists())
+
+    def test_the_active_minutes_are_kept_with_the_switch_off_and_send_nothing(self):
+        self.on = False
+        board = self.boards(self.minute(10, 0, 0))
+        board.active("mac", 0)
+        self.assertEqual(len(self.kept()["minutes"]), 1)
+        self.assertEqual(self.net.requests, [])
+
+    def test_no_log_line_of_the_active_minutes_holds_anything_but_its_fixed_words(self):
+        self.on = False
+        board = self.boards(self.minute(10, 0, 0))
+        with mock.patch("os.replace", self.refuse_writing(self.active)):
+            board.active("mac", 0)
+        board.begin()
+        for kind, fields in self.lines:
+            self.assertEqual(kind, "usage")
+            self.assertLessEqual(set(fields), {"what", "outcome", "reason"})
+
+
+class NoLeaks(Board):
+    """Every way a count could carry data out, and the guard that stops it."""
+
+    def secret_rows(self, words="SECRET Falcon /Users/alex"):
+        """Rows of one fully recorded day whose every field that could hold
+        words holds a secret: the text, the box, a title, the refs, the op
+        and the device and method themselves."""
+        rows = []
+        for n in range(6):
+            rows.append({"ts": at(AFTER, 9, n), "kind": "user", "box": f"Falcon-{n}", "text": f"{words} {n}",
+                         "title": "Untitled plan", "refs": {"Falcon": "SECRET"}, "op": f"alex-{n}",
+                         "device": "mac" if n % 2 else "Secret card title", "method": "typed" if n % 3 else "SECRET method",
+                         "words": 3 if n % 2 else "SECRET"})
+        rows.append({"ts": at(AFTER, 10, 0), "kind": "widget", "box": "Falcon", "text": words, "widget": "SECRET",
+                     "device": "phone", "method": "typed", "words": 2})
+        rows.append({"ts": at(AFTER, 10, 1), "kind": "agent", "box": "Falcon", "text": words, "agent_kind": "SECRET"})
+        return rows
+
+    def one_day(self, rows=None):
+        """The day after DAY is used, fully recorded, and due now; what one look sends."""
+        self.write_rows(rows if rows is not None else self.secret_rows())
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        self.today = AFTER + dt.timedelta(days=1)
+        self.assertTrue(self.sender().look())
+        [sent] = self.net.requests
+        return sent["body"]
+
+    def test_the_sent_message_holds_no_secret_and_only_fixed_names_with_whole_numbers(self):
+        body = self.one_day()
+        text = json.dumps(body)
+        for word in SECRETS + ("alex-", "Secret card title", "Untitled", "Falcon"):
+            self.assertNotIn(word, text)
+        names = set(body["properties"])
+        self.assertLessEqual(names - {"$process_person_profile", "$geoip_disable", "facilitator_version", "os", "os_version"},
+                             uc.DAILY_FIELDS)
+        for name, value in body["properties"].items():
+            if name in uc.DAILY_FIELDS:
+                self.assertIs(type(value), int, name)
+        self.assertTrue(uc.checked(body["properties"]))
+        # the odd device and method counted toward no cell, and the odd words as nothing
+        props = body["properties"]
+        self.assertEqual(props["messages_sent"], 7)
+        self.assertEqual({k: v for k, v in props.items() if k.startswith(("messages_", "words_")) and v},
+                         {"messages_sent": 7, "messages_mac_typed": 2, "words_mac_typed": 6,
+                          "messages_phone_typed": 1, "words_phone_typed": 2},
+                         "a secret value made or fed a field")
+
+    def test_replacing_every_rows_text_with_other_words_gives_a_byte_identical_message(self):
+        first = self.one_day(self.secret_rows())
+        self.net.requests.clear()
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        other = self.secret_rows("completely different words, many more of them than before, and a /private/path")
+        again = self.one_day(other)
+        self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(again, sort_keys=True))
+
+    def test_the_message_holds_no_list_and_no_minute_by_minute_timing(self):
+        self.active.write_text(json.dumps({**active_record(), "minutes": {}, "days": {AFTER.isoformat(): {"phone": 7, "mac": 9}}}))
+        body = self.one_day()
+        for name, value in body["properties"].items():
+            self.assertNotIsInstance(value, (list, dict, tuple, str) if name in uc.DAILY_FIELDS else (list, dict, tuple), name)
+        minutes = {k: v for k, v in body["properties"].items() if k.startswith("active_minutes")}
+        self.assertEqual(minutes, {"active_minutes_phone": 7, "active_minutes_mac": 9})
+        self.assertEqual(body["timestamp"], AFTER.isoformat() + "T12:00:00Z", "the time of day left with the message")
+
+    def test_a_property_with_another_name_or_kind_of_value_fails_the_check(self):
+        good = {"messages_sent": 3, "messages_voice": 0, "$geoip_disable": True, "$process_person_profile": False,
+                "facilitator_version": "v0.4.118", "os": "macOS", "os_version": "26"}
+        self.assertTrue(uc.checked(good))
+        self.assertTrue(uc.checked({**good, "os": "Linux", "os_version": ""}))
+        for bad in ({"messages_sent": "3"}, {"messages_sent": True}, {"messages_sent": 1.0}, {"messages_sent": -1},
+                    {"messages_sent": None}, {"messages_sent": [1]}, {"messages_leak": 1}, {"title": "x"},
+                    {"words_mac_typed": "SECRET"}, {"$set": {"email": "a@b.c"}}, {"$geoip_disable": 1},
+                    {"facilitator_version": "/Users/alex/falcon"}, {"os": 4}, {"os_version": "x" * 40},
+                    {"messages_sent": 3, "SECRET": 0}):
+            self.assertFalse(uc.checked({**good, **bad}), bad)
+        self.assertFalse(uc.checked(None))
+        self.assertFalse(uc.checked([("messages_sent", 1)]))
+
+    def test_a_hand_made_field_with_a_string_value_is_not_sent_and_its_log_line_holds_no_value(self):
+        self.write_rows(self.secret_rows())
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        self.today = AFTER + dt.timedelta(days=1)
+        real = uc.day_counts
+        for extra in ({"messages_leak": "SECRET Falcon /Users/alex"}, {"messages_sent": "SECRET Falcon"},
+                      {"SECRET Falcon": 3}, {"words_mac_typed": ["SECRET"]}):
+            with self.subTest(extra=extra):
+                self.net.requests.clear()
+                self.lines.clear()
+                self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+                with mock.patch.object(uc, "day_counts", lambda *a, **k: {d: {**c, **extra} for d, c in real(*a, **k).items()}):
+                    self.assertTrue(self.sender().look())
+                self.assertEqual(self.net.requests, [], "a message with a name or a value outside the list was sent")
+                self.assertIn(("usage", {"outcome": "unchecked", "day": AFTER.isoformat()}), self.lines)
+                self.assertNotIn("SECRET", json.dumps(self.lines))
+                self.assertNotIn("Falcon", json.dumps(self.lines))
+                self.assertEqual(self.through(), (AFTER + dt.timedelta(days=0)).isoformat(),
+                                 "an unchecked day was not marked as dealt with")
+
+    def test_an_unchecked_day_does_not_hold_back_the_next_one(self):
+        self.write_rows(self.secret_rows() + [{"ts": at(AFTER + dt.timedelta(days=1), 9, 0), "kind": "user", "box": "7",
+                                               "text": "later", "device": "mac", "method": "typed", "words": 1}])
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        self.today = AFTER + dt.timedelta(days=2)
+        real = uc.day_counts
+
+        def spoiled(*a, **k):
+            got = real(*a, **k)
+            got[AFTER] = {**got[AFTER], "messages_leak": "SECRET"}
+            return got
+        with mock.patch.object(uc, "day_counts", spoiled):
+            self.assertTrue(self.sender().look())
+        self.assertEqual(self.net.days, [(AFTER + dt.timedelta(days=1)).isoformat()])
+
+    def test_with_the_switch_off_the_new_counts_are_kept_and_nothing_is_sent_ever(self):
+        self.on = False
+        self.write_rows(self.secret_rows())
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        for step in range(4):
+            self.today = AFTER + dt.timedelta(days=1 + step)
+            board = self.sender(clock=lambda: at(AFTER, 12, 0) + step)
+            board.active("mac", 3)
+            self.assertTrue(board.look())
+        self.assertEqual(self.net.requests, [], "something left with the switch off")
+        self.assertTrue(json.loads(self.active.read_text())["minutes"], "the minutes were not kept locally")
+        # turned back on, the days that ended while it was off never go
+        self.on = True
         board = self.sender()
-        board.phone_opened(at(DAY, 20, 1))
-        board.phone_opened(at(DAY, 20, 4))                             # the same stretch
-        board.phone_opened(at(DAY, 20, 6))
-        self.assertEqual(json.loads(self.phone.read_text()),
-                         {"opened": [int(at(DAY, 20, 0)), int(at(DAY, 20, 5))]})
-        self.assertEqual(self.phone.stat().st_mode & 0o777, 0o600)
-        board.phone_opened(at(DAY + dt.timedelta(days=uc.BACKLOG_DAYS + 3), 9, 0))
-        self.assertEqual(json.loads(self.phone.read_text()),
-                         {"opened": [int(at(DAY + dt.timedelta(days=uc.BACKLOG_DAYS + 3), 9, 0))]},
-                         "openings older than any day a look can send were kept")
-        counts = uc.day_counts([DAY], self.transcript, self.phone)
-        self.assertFalse(counts[DAY]["phone_used"])
+        board.switched_on()
+        self.assertTrue(board.look())
+        self.assertEqual(self.net.requests, [])
 
-    def test_a_broken_or_missing_phone_record_is_no_openings(self):
-        self.write_rows([])
-        for body in ("not json", '{"opened": "x"}', '{"opened": ["9", true, 1.5]}', "[]"):
-            self.phone.write_text(body)
-            self.assertEqual(uc.day_counts([DAY], self.transcript, self.phone), {}, body)
-        self.phone.unlink()
-        self.assertEqual(uc.day_counts([DAY], self.transcript, self.phone), {})
+    def test_a_day_of_the_new_fields_goes_with_the_same_message_and_the_same_switch_read(self):
+        reads = []
+        self.write_rows(self.secret_rows())
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        self.today = AFTER + dt.timedelta(days=1)
 
-    def test_a_phone_record_that_cannot_be_written_is_said_and_the_opening_goes_uncounted(self):
-        board = self.sender()
-        with mock.patch("os.replace", self.refuse_writing(self.phone)):
-            board.phone_opened(at(DAY, 23, 1))
-        self.assertEqual(json.loads(self.phone.read_text()), phone_record())
-        self.assertEqual(self.lines, [("usage", {"what": "phone", "outcome": "unsaved", "reason": "Permission denied"})])
-        self.assertFalse(self.phone.with_name("usage-phone.json.tmp").exists())
+        def sharing():
+            reads.append(1)
+            return len(reads) < 2   # on for the first look, off before the send
+        self.assertTrue(self.sender(sharing=sharing).look())
+        self.assertEqual(self.net.requests, [], "the switch was not read again before the send")
+
+    def test_the_new_log_lines_hold_only_their_fixed_words(self):
+        self.write_rows(self.secret_rows())
+        self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
+        self.today = AFTER + dt.timedelta(days=1)
+        real = uc.day_counts
+        with mock.patch.object(uc, "day_counts", lambda *a, **k: {d: {**c, "x": "SECRET Falcon"} for d, c in real(*a, **k).items()}):
+            self.sender().look()
+        board = self.sender(clock=lambda: at(AFTER, 12, 0))
+        with mock.patch("os.replace", self.refuse_writing(self.active)):
+            board.active("mac", 1)
+        board.begin()
+        for kind, fields in self.lines:
+            self.assertEqual(kind, "usage")
+            self.assertLessEqual(set(fields), {"what", "outcome", "reason", "day"})
+            for value in fields.values():
+                self.assertRegex(str(value), r"^[A-Za-z0-9 :-]{0,40}$")
+
+    def test_every_page_test_that_runs_the_sender_points_it_at_this_mac(self):
+        # a test board copied with usage_counts.py runs the real sender, whose
+        # first look comes five minutes after the start: a board left up that
+        # long would send to PostHog itself, so each such test names an
+        # address on this Mac in FACILITATOR_POSTHOG_ENDPOINT
+        loose = []
+        for test in sorted((ROOT / "tests").glob("*.test.*ts")):
+            text = test.read_text()
+            if '"usage_counts.py"' in text and "startBoard(" in text and uc.ENDPOINT_ENV not in text:
+                loose.append(test.name)
+        self.assertEqual(loose, [], "a test runs the sender with PostHog's own address")
 
 
 class OncePerDay(Board):
@@ -669,7 +1110,7 @@ class InstallId(Board):
         board = uc.Sender(transcript=self.transcript, marker=self.marker,
                           index_html=self.index, sharing=lambda: True)
         self.assertEqual(board.install.path, self.marker.with_name("usage-install.json"))
-        self.assertEqual(board.phone.path, self.marker.with_name("usage-phone.json"))
+        self.assertEqual(board.active_minutes.path, self.marker.with_name("usage-active.json"))
 
     def test_a_good_file_is_used_as_it_is(self):
         old = "22222222-2222-4222-8222-222222222222"
@@ -1220,6 +1661,7 @@ class Tokens(TokenBoard):
             "$process_person_profile": False,
             "$geoip_disable": True,
             **EXPECTED,
+            **EXPECTED_NEW,
             **EXPECTED_TOKENS,
             "days_since_install": 10,
             "facilitator_version": "v0.2.259",
@@ -1232,15 +1674,29 @@ class Tokens(TokenBoard):
         self.assertEqual(spent["tokens_board"] + spent["tokens_off_board"] + spent["tokens_board_unknown"],
                          spent["tokens_claude"] + spent["tokens_codex"], "the shares do not split the same tokens")
 
+    def test_a_day_before_the_boards_first_day_still_goes_with_its_days_since_install_below_zero(self):
+        # the first day is the transcript's first stamped row, which can come
+        # after a day the agents spent tokens on: that day goes as it always
+        # did, and the check before each send does not hold it back
+        self.first_day = AFTER.isoformat()
+        self.after_day()
+        self.assertTrue(self.sender().look())
+        [day] = self.sent("daily_usage")
+        self.assertEqual(day["properties"]["days_since_install"], -1)
+        self.assertNotIn(("usage", {"outcome": "unchecked", "day": DAY.isoformat()}), self.lines)
+
     def test_a_day_of_tokens_alone_is_sent_with_zeros_for_the_board_and_a_day_of_neither_is_not(self):
         self.assertEqual(set(uc.NOT_USED), set(EXPECTED))
         self.log(self.projects / "solo.jsonl", [claude_line("m4", AFTER, [3, 0, 60, 7])])
+        self.active.write_text(json.dumps({**active_record(), "days": {}}))   # AFTER is a fully recorded day
         self.marker.write_text(json.dumps({"through": DAY.isoformat()}))
         self.today = AFTER + dt.timedelta(days=2)
         self.assertTrue(self.sender().look())
         self.assertEqual(self.net.days, [AFTER.isoformat()], "a day nobody and no agent used was sent")
         props = self.sent("daily_usage")[0]["properties"]
         self.assertEqual({k: props[k] for k in EXPECTED}, uc.NOT_USED)
+        self.assertEqual({k: props[k] for k in uc.RECORDED_FIELDS}, uc.NOT_USED_RECORDED,
+                         "a day of tokens alone on a recorded day does not say zeros for the board's own new counts")
         self.assertEqual((props["tokens_claude_input"], props["tokens_claude_cache_read"], props["tokens_claude_output"],
                           props["tokens_off_board_new"], props["tokens_codex_input"], props["days_since_install"]),
                          (3, 60, 7, 10, 0, 11))
@@ -1298,6 +1754,7 @@ class Tokens(TokenBoard):
         props = self.sent("daily_usage")[0]["properties"]
         self.assertEqual({k: v for k, v in props.items() if k in EXPECTED or k.startswith(("tokens_", "days_"))},
                          {**EXPECTED, "days_since_install": 10})
+        self.assertEqual({k: props[k] for k in uc.RECORDED_FIELDS}, EXPECTED_NEW)
         self.assertIn(("usage", {"what": "tokens", "outcome": "unread", "reason": "RuntimeError"}), self.lines)
         self.assertNotIn("SECRET", json.dumps(self.lines))
         self.assertFalse(self.baseline.exists(), "a baseline was marked without the counter")
@@ -1542,8 +1999,10 @@ class Server(unittest.TestCase):
             def start(self):
                 started[-1]["started"] = True
 
-        with mock.patch.object(s.threading, "Thread", Thread):
+        # begin would make the checkout's own data/usage-active.json: it is tested in Active
+        with mock.patch.object(s.threading, "Thread", Thread), mock.patch.object(uc.Sender, "begin") as begin:
             s._start_usage_counts()
+        begin.assert_called_once_with()
         [thread] = started
         self.assertTrue(thread["started"] and thread["daemon"])
         self.assertEqual(thread["args"], (s._STOPPING,))
@@ -1551,7 +2010,9 @@ class Server(unittest.TestCase):
         self.assertEqual(sender.marker, s.DATA / "usage-counts.json")
         self.assertEqual(s.DATA, ROOT.parent / "data")
         self.assertEqual(sender.transcript, s.TRANSCRIPT_PATH)
-        self.assertEqual(sender.phone.path, s.DATA / "usage-phone.json")
+        self.assertEqual(sender.active_minutes.path, s.DATA / "usage-active.json")
+        self.assertEqual(sender.old_phone, s.DATA / "usage-phone.json")
+        self.assertFalse(hasattr(s, "USAGE_PHONE"), "the phone file's name is still the board's")
         self.assertIs(sender.sharing, s._usage_sharing)
         self.assertIsNone(sender.opener, "the board's own sender is not on the standard urlopen")
         self.assertIn("_start_usage_counts()", Path(ROOT / "server.py").read_text().split("def main()")[1])
@@ -1560,9 +2021,13 @@ class Server(unittest.TestCase):
         self.assertIn("/usage-counts.json", (ROOT.parent / ".gitignore").read_text().split("\n"))
         self.assertEqual(sender.install.path, s.DATA / "usage-install.json")
         self.assertIs(s._usage_sender, sender, "the route would not reach the board's own sender")
-        for name in ("usage-install.json", "usage-install.json.tmp", "usage-phone.json", "usage-phone.json.tmp"):
+        for name in ("usage-install.json", "usage-install.json.tmp"):
             self.assertIn(name, s.PRIVATE_FILES)
             self.assertIn("/" + name, (ROOT.parent / ".gitignore").read_text().split("\n"))
+        # the active minutes are new, so they have only ever lived in data/; the phone file is gone
+        for name in ("usage-active.json", "usage-active.json.tmp"):
+            self.assertIn(name, s.PRIVATE_FILES)
+        self.assertNotIn("usage-phone.json", s.PRIVATE_FILES)
         # the baseline's mark is new, so it has only ever lived in data/
         self.assertEqual(sender.baseline, s.DATA / "usage-baseline.json")
         for name in ("usage-baseline.json", "usage-baseline.json.tmp"):
@@ -1573,11 +2038,25 @@ class Server(unittest.TestCase):
             ledger.return_value.tally.return_value = {"claude": {"2026-10-04": [1, 2, 3, 4]}}
             self.assertEqual(sender.tokens(), {"claude": {"2026-10-04": [1, 2, 3, 4]}})
 
-    def phone_reports(self, reports, client="phone"):
-        """One batch to POST /clientlog the way m.html sends it (card-report.js
-        reportNotice): the phone page, its kind of window, and the reports."""
-        batch = {"page": "phone", "client": client, "window": "0123456789abcdef", "reports": reports}
-        return self.server._post_clientlog(self.server._query({"query_string": b""}), json.dumps(batch).encode())
+    def active_report(self, age="0", door="page", query=None):
+        """One POST /active, as a page makes it (door page), the phone through
+        its door (phone), or as these callers make it: an agent (no browser
+        headers), through the agent door (remote), the operator, or a page of
+        another site (foreign)."""
+        s = self.server
+        host = f"127.0.0.1:{s.PORT}".encode()
+        headers = [(b"host", host), (b"origin", b"http://" + host)]
+        scope = {"query_string": (query if query is not None else f"age={age}").encode(), "path": "/active",
+                 "server": ("127.0.0.1", s.PORT + 1 if door == "phone" else s.PORT), "headers": headers}
+        if door == "agent":
+            scope["headers"] = [(b"host", host)]
+        elif door == "remote":
+            scope["facilitator.remote"] = {"lane": "orchard"}
+        elif door == "operator":
+            scope["facilitator.remote"] = {"lane": "orchard", "operator": True}
+        elif door == "foreign":
+            scope["headers"] = [(b"host", host), (b"origin", b"http://evil.example")]
+        return s._post_active(s._query(scope), "")
 
     def board_of_its_own(self, level):
         """The board's own sender, made the way the board makes it at boot, with
@@ -1588,7 +2067,7 @@ class Server(unittest.TestCase):
         for name, path in (("TRANSCRIPT_PATH", folder / "transcript.jsonl"),
                            ("USAGE_MARKER", folder / "usage-counts.json"),
                            ("USAGE_INSTALL", folder / "usage-install.json"),
-                           ("USAGE_PHONE", folder / "usage-phone.json"),
+                           ("USAGE_ACTIVE", folder / "usage-active.json"),
                            ("USAGE_BASELINE", folder / "usage-baseline.json"),
                            ("_ledger", lambda: counter), ("LOG_LEVEL", level)):
             patch = mock.patch.object(s, name, path, create=True)
@@ -1598,16 +2077,17 @@ class Server(unittest.TestCase):
             s._start_usage_counts()
         return folder, s._usage_sender
 
-    def test_a_phone_opening_is_counted_at_every_log_level(self):
+    def test_an_active_minute_is_counted_at_every_log_level_and_a_day_used_only_so_is_sent(self):
         # a new install logs errors only (run.config.example.json), and there the
-        # client file never gets a notifycheck line; the phone opening must be
-        # counted all the same, and a day used only on the phone sent
+        # client file never gets a line; the active minute must be counted all
+        # the same, and a day used only by reading on the phone sent
         for level in ("error", "info"):
             with self.subTest(level=level):
                 folder, sender = self.board_of_its_own(level)
                 day = dt.date.today()
-                status, _ = self.phone_reports([{"kind": "notifycheck", "source": "start", "perm": "granted",
-                                                 "reg": True, "sub": "yes"}])
+                kept = {"since": int(at(day - dt.timedelta(days=3), 12, 0)), "minutes": {}, "days": {}}
+                (folder / "usage-active.json").write_text(json.dumps(kept))
+                status, _ = self.active_report(door="phone")
                 self.assertEqual(status, 200)
                 (folder / "usage-counts.json").write_text(json.dumps({"through": (day - dt.timedelta(days=1)).isoformat()}))
                 net = FakeNet()
@@ -1615,23 +2095,35 @@ class Server(unittest.TestCase):
                 self.assertTrue(sender.look())
                 self.assertEqual(net.days, [day.isoformat()], "a day used only on the phone was not sent")
                 props = net.requests[0]["body"]["properties"]
-                self.assertEqual({k: props[k] for k in EXPECTED},
-                                 {**{k: 0 for k in EXPECTED}, "minutes_used": 5, "phone_used": True})
+                self.assertEqual({k: props[k] for k in EXPECTED}, {k: 0 for k in EXPECTED})
+                self.assertEqual({k: props[k] for k in uc.RECORDED_FIELDS},
+                                 {**uc.NOT_USED_RECORDED, "active_minutes_phone": 1})
 
-    def test_only_a_phone_opening_is_noted_and_nothing_but_its_time(self):
+    def test_an_active_report_from_an_agent_the_agent_door_the_operator_or_another_site_is_refused(self):
         folder, _ = self.board_of_its_own("error")
-        record = folder / "usage-phone.json"
-        check = {"kind": "notifycheck", "source": "start", "perm": "default", "reg": True, "sub": "no"}
-        self.assertEqual(self.phone_reports([check], client="chrome")[0], 200)   # /m opened in a desktop browser
-        self.assertEqual(self.phone_reports([{"kind": "notifylost", "source": "return", "reg": True}])[0], 200)
-        self.assertEqual(self.phone_reports([{**check, "perm": "nope"}])[0], 400)  # a batch refused
-        self.assertFalse(record.exists(), "something other than the phone app opening was noted")
-        self.assertEqual(self.phone_reports([check])[0], 200)
+        record = folder / "usage-active.json"
+        before = record.read_text()
+        for door in ("agent", "remote", "operator", "foreign"):
+            status, body = self.active_report(door=door)
+            self.assertEqual(status, 403, door)
+            self.assertEqual(body, {"error": self.server.ACTIVE_REFUSED})
+        self.assertEqual(record.read_text(), before, "a refused report changed the file")
+        self.server._usage_sender = None   # a board without the counter answers and keeps nothing
+        self.assertEqual(self.active_report()[0], 200)
+        self.assertEqual(record.read_text(), before)
+
+    def test_an_active_report_notes_one_minute_for_the_door_it_came_through_and_nothing_else(self):
+        folder, _ = self.board_of_its_own("error")
+        record = folder / "usage-active.json"
+        before = record.read_text()
+        for query in ("", "age=", "age=x", "age=-1", "age=121", "age=1.5", "age=0&age=1x", "age=%2B5", "other=3"):
+            self.assertEqual(self.active_report(query=query)[0], 400, query)
+        self.assertEqual(record.read_text(), before, "a refused report changed the file")
+        self.assertEqual(self.active_report(age="30")[0], 200)
+        self.assertEqual(self.active_report(age="5", door="phone")[0], 200)
         kept = json.loads(record.read_text())
-        self.assertEqual(list(kept), ["opened"])
-        [when] = kept["opened"]
-        self.assertIs(type(when), int)
-        self.assertEqual(when % 300, 0)
+        self.assertEqual(set(kept), {"since", "minutes", "days"})
+        self.assertLessEqual({device for device, _ in kept["minutes"].values()}, {"phone", "mac"})
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
 
     def test_a_send_that_went_wrong_is_written_down_at_log_level_error(self):

@@ -6,6 +6,7 @@
 // the window closes it
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
+const { inputForwarder } = require("./pure/app-input");
 
 // beside the archive in a packaged app, as the status page is (status-view.js)
 const PAGE = app.isPackaged ? path.join(process.resourcesPath, "find.html")
@@ -69,6 +70,10 @@ class FindBar {
       const wc = this.view.webContents;
       wc.setWindowOpenHandler(() => ({ action: "deny" }));
       wc.on("will-navigate", event => event.preventDefault());
+      // typing in the field never reaches the board page: the page is told, with an event that carries
+      // nothing, at most every ten seconds, for its active minutes (pure/app-input.js)
+      const heard = inputForwarder(() => { if (!this.win.isDestroyed()) this.win.webContents.send("facilitator-app-input"); });
+      wc.on("input-event", (event, input) => { heard(input); });
       this.win.contentView.addChildView(this.view);
       this._fit();
       this.loaded = wc.loadFile(PAGE).catch(() => {});

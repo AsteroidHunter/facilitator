@@ -198,6 +198,17 @@ interface TrayHold {
   advance?: boolean;
   wait: Set<string>;
 }
+// what a send takes from a card's reply box at the press, when speech to text still has
+// words for it (wordsHeldTake): the words the box held and where its caret stood in
+// them, whether any of the words in it were dictated, and the message's files put
+// with whatever words come (the page's own way of putting them, taken before the tray
+// emptied)
+interface WordsHeld {
+  row: string;
+  at: number;
+  dictated: boolean;
+  build(typed: string): string;
+}
 
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)
 interface AnsweredMeta {
@@ -417,6 +428,8 @@ interface MagicHooks {
   atBox?: () => boolean;
   // the kind of each key typed in a box page and the modifier keys held, for the phone's input trail
   trail?: (kind: string, mods: string) => void;
+  // the person touched, pressed a key or scrolled in the box's page (MagicBox.inputWord), for the active minutes
+  input?: () => void;
 }
 // a magic box's view (magicView): its parts, what it shows, and its moves
 interface MagicView {

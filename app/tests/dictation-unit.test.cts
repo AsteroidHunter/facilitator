@@ -178,7 +178,7 @@ function oneSession(over: any = {}) {
 // them, a card with its reply box and paperclip, the browser's audio stand-ins,
 // and the board
 function fakePage(over: any = {}) {
-  const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
+  const clock = fakeClock(), board = fakeBoard(over.reply), compose = over.compose || fakeCompose();
   const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0 };
   const target = () => {
     const kept: any[] = [];
@@ -239,7 +239,7 @@ function fakePage(over: any = {}) {
       }) },
     },
   });
-  const ta = { selectionStart: 4, selectionEnd: 4, value: "abc " };
+  const ta = over.ta || { selectionStart: 4, selectionEnd: 4, value: "abc " };
   // the reply box's paperclip, and the reply box's field as a finger presses it
   const clip = fakeButton({ "aria-label": "attach a file", title: "attach a file", "data-tip": "Attach File" });
   const field = { closest: () => null };
@@ -1588,7 +1588,7 @@ test("a message typed by hand after a dictated send is not marked, on the phone 
   for (const [page, source, options] of pages) {
     // the page empties the box at a send with no input event, which is why its
     // record of the dictated words can only be brought up to date by what comes after
-    const at = source.indexOf("const dictated = ComposeFormat.dictated(", source.indexOf("function doSend("));
+    const at = source.indexOf("const dictated = said ? said.dictated : ComposeFormat.dictated(", source.indexOf("function doSend("));
     const emptied = source.indexOf('el.ta.value = "";', at);
     assert.ok(at > 0 && emptied > at, `${page} does not empty the box after asking it`);
     assert.doesNotMatch(source.slice(at, emptied), /dispatchEvent|\.input\b/, `${page} tells the box it was emptied`);
@@ -1677,19 +1677,24 @@ test("in the editor the words speech to text put in are carried through each cha
 test("both pages ask the box at the press and tell the board, the small card keeping its own mark", () => {
   const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  // each asks before the words leave the row, and sends what it found
+  // each asks before the words leave the row, and sends what it found. a send that waits
+  // for the last spoken words asks at its own press too, in the words it takes
+  // (wordsHeldTake), before it empties the row, and sends what that found with the words
   const before = (text: string, start: string, ask: string, empty: string, send: string) => {
-    const at = text.indexOf(start), asked = text.indexOf(ask, at), emptied = text.indexOf(empty, at), sent = text.indexOf(send, at);
+    const at = text.indexOf(start), asked = text.indexOf(ask, at), emptied = text.indexOf(empty, asked), sent = text.indexOf(send, at);
     assert.ok(at >= 0 && asked > at && emptied > asked && sent > asked, `${start} does not ask the box before its words leave it`);
+    const took = text.indexOf("wordsHeldTake(", at), tookEmptied = text.indexOf(empty, took);
+    assert.ok(took > at && tookEmptied > took, `${start} does not take the box's words before emptying it for a send that waits`);
+    assert.ok(text.indexOf("said.dictated", at) > at, `${start} does not send what the waiting send found`);
   };
   // the large card
-  before(desk, "async function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+  before(desk, "async function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
     '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated)');
   // the small card, which keeps its own mark
-  before(desk, "const fire = async () => {", "const dictated = ComposeFormat.dictated(ta);", 'ta.value = "";',
+  before(desk, "const fire = async (", "const dictated = said ? said.dictated : ComposeFormat.dictated(ta);", 'ta.value = "";',
     '"&via=" + (dictated ? "mini-dictation" : "mini"), dictated)');
   // the phone, on the operation every try sends
-  before(phone, "function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+  before(phone, "function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
     '...(dictated ? { via: "dictation" } : {})');
   assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")'),
     "a try of the phone's send does not tell the board it was dictated");
@@ -2472,4 +2477,773 @@ test("the record button is the paperclip faded out and the microphone faded in a
     "  body.speechon .compose > .cffield:not(:focus-within){-webkit-touch-callout:none}\n"));
   assert.ok(phone.includes("body.speechon .compose > textarea[readonly]:not(.twin),\n" +
     "  body.speechon .compose .cm-content[contenteditable=\"false\"]{-webkit-user-select:none; user-select:none}\n"));
+});
+
+// ---- a send waits for the last spoken words ----------------------------------------
+// The order that went wrong: the reader let go of the hold with the last sentences still
+// faint, and sent a second later. The send took only the black words and emptied the
+// box; the last sentences then landed in the empty box and went as a second message.
+// Now the box empties at the press, and the message waits for the last words and goes
+// as one. The pages' own doSend runs here from the built pages, with the stand-ins of
+// everything around it, on the real wiring of dictation.js and the real compose-format.js.
+
+const PHONE_PAGE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+const MAC_PAGE = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
+function between(source: string, start: string, end: string) {
+  const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a, start);
+  return source.slice(a, b);
+}
+// a top level function of a page, whole
+const wholeFunction = (source: string, start: string) => between(source, start, "\n}\n") + "\n}\n";
+
+// a reply box as a browser keeps it: the plain field, with the caret and the value
+// the compose-format.js calls read, and what a reader's typing does to it
+async function plainBox(run: (box: any) => Promise<void>) {
+  const saved = { document: (globalThis as any).document, Element: (globalThis as any).Element,
+    boardSettings: (globalThis as any).boardSettings };
+  class FakeElement {
+    listeners: Record<string, ((event: Event) => void)[]> = {};
+    addEventListener(type: string, fn: (event: Event) => void) { (this.listeners[type] ||= []).push(fn); }
+    removeEventListener() {}
+    dispatchEvent(event: Event) { for (const fn of this.listeners[event.type] || []) fn(event); return true; }
+  }
+  (globalThis as any).document = { activeElement: null };
+  (globalThis as any).Element = FakeElement;
+  (globalThis as any).boardSettings = { getItem: () => "0" };
+  try {
+    const el: any = Object.assign(new FakeElement(), { value: "", selectionStart: 0, selectionEnd: 0, spellcheck: false,
+      getAttribute: () => null,
+      setRangeText(text: string, from: number, to: number) {
+        el.value = el.value.slice(0, from) + text + el.value.slice(to);
+        el.selectionStart = el.selectionEnd = from + text.length;
+      },
+      // the reader types at the end of the words, the caret after what was typed
+      type(text: string) { el.value += text; el.selectionStart = el.selectionEnd = el.value.length; } });
+    await run(el);
+  } finally {
+    Object.assign(globalThis as any, saved);
+  }
+}
+
+// the page's compose-format.js: the real one, except that the faint words are
+// written down instead of drawn, and every phrase that lands in the box is too
+function realCompose() {
+  const fake = fakeCompose();
+  return { ...fake, outgoing: CF.outgoing, dictated: CF.dictated, caretOf: CF.caretOf, withWords: CF.withWords,
+    insertWords: (ta: any, text: string) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text); } };
+}
+
+// a reply box listening on a page of the real wiring: the board answers the audio with
+// the faint words `faint`, and the end only when the test lets it. After the hold the
+// board holds the last words back, as it does for up to 3 seconds
+async function fadingPage(box: any, faint: string, platform = "phone") {
+  const end = deferred();
+  const compose = realCompose();
+  const page = fakePage({ platform, compose, ta: box, reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: faint, n: 1 }] } };
+    if (url.startsWith("/speech/end")) return end.promise;
+    return undefined;
+  } });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(compose.faint().at(-1), faint, "the words stand faint");
+  return { page, compose, end, let: async () => { page.keyup(key(" ")); await settle(); } };
+}
+
+// the phone's doSend, cut out of m.html, around stand-ins for the card, the operation
+// store and the drawing; what it does to them is written down
+function phoneSender(box: any, page: any, compose: any, over: any = {}) {
+  const ops: any[] = [], log: string[] = [];
+  const els: any = { b1: { ta: box, meta: { textContent: "" }, trayItems: over.files || [],
+    tick: () => log.push("tick") }, b2: { ta: {}, meta: { textContent: "" }, trayItems: [], tick() {} } };
+  const ctx: any = vm.createContext({
+    els, ComposeFormat: compose, phoneDictation: page.wiring,
+    tracePhone: () => null, endPhoneTrace() {},
+    ensureCard: (id: string) => els[id] || null,
+    traySendable: (el: any) => el.trayItems.some((it: any) => it.state === "done"),
+    trayBusy: (el: any) => el.trayItems.some((it: any) => it.state === "up"),
+    trayHoldSend: (id: string) => log.push("tray held " + id),
+    trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
+    composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
+    boxDone: () => false, sentCurseFree: () => null, sentRefsFor: () => null,
+    mintOp: (kind: string, fields: any) => {
+      if (over.full) return null;
+      const op = { kind, id: "op" + (ops.length + 1), ...fields };
+      ops.push(op);
+      return op;
+    },
+    captureSentView: () => () => false, holdListOrder() {},
+    armSentMotion: () => ({ play: () => log.push("motion") }),
+    drawSent: () => log.push("drawn"), hist: null, histExit() {},
+    runOps: (lane: string) => log.push("run " + lane), laneOf: (op: any) => "send:" + op.box,
+  });
+  vm.runInContext(wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(PHONE_PAGE, "function speechHeard(") +
+    wholeFunction(PHONE_PAGE, "function doSend("), ctx);
+  return { ops, log, els, ctx, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
+}
+
+test("letting go and sending a second later, with the last words still faint, goes as one message and leaves the box empty", async () => {
+  await plainBox(async box => {
+    box.type("here are my pictures and the first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and then the rest of what I said");
+    const files = [{ state: "done", kind: "image", url: "/uploads/one.jpg" }];
+    const phone = phoneSender(box, page, compose, { files });
+    await letGo();
+    // a second later, with the last sentences still faint, the send is pressed
+    page.clock.advance(1000);
+    assert.equal(phone.doSend("b1", { advance: false }), undefined, "nothing goes at the press: the message waits");
+    assert.equal(box.value, "", "the box clears at once");
+    assert.equal(phone.ops.length, 0, "nothing is sent while the last words are awaited");
+    assert.equal(compose.faint().at(-1), null, "the faint words leave the box at the press");
+    assert.deepEqual(phone.log.slice(0, 4), ["next line", "tray taken", "draft cleared", "tick"], "the box is left as any send leaves it");
+    assert.equal(phone.els.b1.trayItems.length, 0, "and the pictures leave the tray with the words");
+    // the speech service finishes
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And then the rest of what I said.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.ops.length, 1, "one message goes");
+    assert.deepEqual(phone.ops.map(o => [o.box, o.text, o.via]), [[
+      "b1", "/uploads/one.jpg\n\nhere are my pictures and the first part And then the rest of what I said.", "dictation"]],
+      "with the pictures, the black words, the last words in place of the faint ones, and the dictation mark");
+    assert.equal(box.value, "", "the last words never land in the box");
+    assert.deepEqual(compose.words(), [], "nothing was put in the box at all");
+    assert.ok(phone.log.includes("run send:b1"), "and it goes through the phone's own sending loop, which retries it");
+    assert.equal(page.wiring.waits({ box: "b1", ta: box }), false, "nothing is waited for afterwards");
+  });
+});
+
+test("a send with no speech pending goes at the press, exactly as it did", async () => {
+  await plainBox(async box => {
+    box.type("an ordinary typed message");
+    const compose = realCompose();
+    const page = fakePage({ platform: "phone", compose, ta: box });
+    page.wiring.setOn(true);
+    const files = [{ state: "done", kind: "image", url: "/uploads/two.jpg" }];
+    const phone = phoneSender(box, page, compose, { files });
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(op && op.text, "/uploads/two.jpg\n\nan ordinary typed message", "the message went inside the press");
+    assert.equal(op && op.via, undefined, "typed words carry no mark");
+    assert.equal(box.value, "");
+    assert.deepEqual(phone.log, ["next line", "tray taken", "draft cleared", "tick", "drawn", "motion", "run send:b1"],
+      "the steps a send always ran: the row's next line, the tray, the draft, the row, the bubble, the words' flight, the sending loop");
+  });
+});
+
+test("a send at a listening with nothing heard yet, or of another card, takes nothing", async () => {
+  await plainBox(async box => {
+    const compose = realCompose();
+    const page = fakePage({ platform: "phone", compose, ta: box, reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [] } } : undefined) });
+    page.wiring.setOn(true);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    const to = { box: "b1", ta: box };
+    assert.equal(page.wiring.pending(to), false, "listening, nothing heard");
+    assert.equal(page.wiring.waits(to), false);
+    assert.equal(page.wiring.wait(to, () => { throw new Error("went"); }), false);
+    assert.equal(page.wiring.pending({ box: "b2", ta: {} as any }), false, "another reply box");
+    box.type("typed");
+    const phone = phoneSender(box, page, compose);
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(op && op.text, "typed", "the typed words go at once, as before, and the listening goes on");
+    assert.equal(page.wiring.on(), true);
+  });
+});
+
+test("when the last words have not come by the end of the wait, the message goes with the words as they stand", async () => {
+  // the board's own wait is 3 seconds and it then answers with nothing more
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    page.clock.advance(3000);
+    assert.equal(phone.ops.length, 0, "still waiting at 3 seconds, while the answer travels");
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => o.text), ["first part the rest"], "the faint words stand in the message, nothing dropped");
+    assert.equal(box.value, "");
+  });
+  // the board's answer never comes: the page's own limit ends the wait
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    page.clock.advance(D.END_MS - 1);
+    assert.equal(phone.ops.length, 0);
+    page.clock.advance(1);
+    assert.deepEqual(phone.ops.map(o => o.text), ["first part the rest"]);
+    // and the phrase it finishes after that is neither sent again nor dropped into the box
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest of it.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.ops.length, 1, "nothing is sent twice");
+    assert.equal(box.value, "", "and nothing lands in the box afterwards");
+    assert.deepEqual(compose.words(), []);
+  });
+});
+
+test("the last words land in place of the faint ones, at the caret, spaced as typed words are", async () => {
+  await plainBox(async box => {
+    box.type("Dear team, ship it on Friday.");
+    box.selectionStart = box.selectionEnd = "Dear team,".length;
+    const { page, compose, end, let: letGo } = await fadingPage(box, "I think");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "I think so.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => o.text), ["Dear team, I think so. ship it on Friday."]);
+  });
+  // only the faint words, with no black words at all, still go
+  await plainBox(async box => {
+    const { page, compose, end, let: letGo } = await fadingPage(box, "just this");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    assert.equal(phone.doSend("b1", { advance: false }), undefined);
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Just this.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.text, o.via]), [["Just this.", "dictation"]]);
+  });
+  // a listening with nothing in the end, and nothing else in the message, sends nothing
+  await plainBox(async box => {
+    const compose = realCompose();
+    const end = deferred();
+    const page = fakePage({ platform: "phone", compose, ta: box, reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+    page.wiring.setOn(true);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.keyup(key(" "));
+    await settle();
+    const phone = phoneSender(box, page, compose);
+    phone.doSend("b1", { advance: false });
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+    assert.equal(phone.ops.length, 0, "a silent listening is no message");
+  });
+});
+
+test("typing in the cleared box during the wait is a new message that goes after the held one, never mixed into it", async () => {
+  await plainBox(async box => {
+    box.type("the first message ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and its last words");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    // typed in the emptied box while the last words are awaited, and sent
+    box.type("a new message");
+    assert.equal(page.wiring.pending({ box: "b1", ta: box }), false, "the held message owns the faint words now");
+    assert.equal(phone.doSend("b1", { advance: false }), undefined, "behind the held one, it waits its turn");
+    assert.equal(box.value, "", "and the box clears again");
+    assert.equal(phone.ops.length, 0);
+    box.type("a third, typed and not sent");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its last words.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.text, o.via]), [
+      ["the first message And its last words.", "dictation"], ["a new message", undefined]],
+      "the held message first, with all its words; the new one after it, with none of them");
+    assert.equal(box.value, "a third, typed and not sent", "what is typed after the last press stays in the box");
+  });
+});
+
+test("switching cards during the wait still sends the held message to the card it was written on", async () => {
+  await plainBox(async box => {
+    box.type("written on the first card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and finished");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    page.state.shown = "b2";   // the reader moves to another card
+    page.clock.advance(500);
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And finished.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.box, o.text]), [["b1", "written on the first card And finished."]]);
+    assert.ok(phone.log.includes("run send:b1"));
+  });
+  // and a card switched away from before the press, which ended the listening, is just as pending
+  await plainBox(async box => {
+    box.type("kept ");
+    const { page, compose, end } = await fadingPage(box, "last bit");
+    const phone = phoneSender(box, page, compose);
+    page.state.shown = "b2";
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(page.wiring.pending({ box: "b1", ta: box }), true, "the listening ended with its words still to come");
+    phone.doSend("b1", { advance: false });
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Last bit.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.box, o.text]), [["b1", "kept Last bit."]]);
+  });
+});
+
+test("a held message the phone cannot take, with fifty already unconfirmed, goes back in the box after what is typed there", async () => {
+  await plainBox(async box => {
+    box.type("a message with a full store ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and its end");
+    const phone = phoneSender(box, page, compose, { full: true });
+    await letGo();
+    phone.doSend("b1", { advance: false });
+    box.type("typed meanwhile");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its end.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(box.value, "typed meanwhile\n\na message with a full store And its end.", "its words are given back, never over what is there");
+    assert.match(phone.els.b1.meta.textContent, /^send held: fifty messages/);
+    assert.equal(phone.ops.length, 0);
+  });
+});
+
+test("the press while files are still on their way is held for them, and the faint words land in the box as ever", async () => {
+  await plainBox(async box => {
+    box.type("words ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and more");
+    const phone = phoneSender(box, page, compose, { files: [{ state: "up", kind: "image" }] });
+    await letGo();
+    assert.equal(phone.doSend("b1", { advance: false }), undefined);
+    assert.deepEqual(phone.log, ["tray held b1"], "nothing leaves the row before it can go");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And more.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(box.value, "words And more.", "the words land in the box, to go with their files");
+    assert.equal(phone.ops.length, 0);
+  });
+});
+
+test("a live listening with faint words ends when the send takes them, and the record button goes", async () => {
+  await plainBox(async box => {
+    box.type("said ");
+    const { page, compose, end } = await fadingPage(box, "so far");
+    const phone = phoneSender(box, page, compose);
+    // sent with the hold still on, as a tap on the send arrow can be
+    phone.doSend("b1", { advance: false });
+    assert.equal(page.audio.tracks.every((t: any) => t.stopped), true, "the microphone is closed");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), "the board is told to end it");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "So far.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => o.text), ["said So far."]);
+    // the Space still held ends nothing more, and types nothing into the empty box
+    page.keyup(key(" "));
+    await settle();
+    assert.equal(box.value, "");
+  });
+});
+
+// ---- the Mac's large card ----------------------------------------------------------
+
+function deskSender(box: any, page: any, compose: any) {
+  const sent: any[] = [], log: string[] = [];
+  const els: any = { b1: { ta: box, send: { disabled: false }, trayItems: [], tick: () => log.push("tick") } };
+  const ctx: any = vm.createContext({
+    els, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
+    traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
+    trayTake: () => log.push("tray taken"), composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
+    queueFatCaret: () => log.push("caret laid"),
+    boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
+    armSentMotion: () => ({ play: () => log.push("motion") }),
+    sentLaunch: (el: any, text: string, route: string, dictated: boolean) => { const item: any = { text, route, dictated }; sent.push(item); return item; },
+    sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
+    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone() {}, poll() {},
+  });
+  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(MAC_PAGE, "function speechHeard(") +
+    wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+  return { sent, log, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as Promise<void> };
+}
+
+test("on the Mac's large card a send with the last words still faint goes as one message too, and a press with no speech pending is unchanged", async () => {
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    page.clock.advance(1000);
+    await desk.doSend("b1", { advance: false });
+    assert.equal(box.value, "", "the box clears at once");
+    assert.equal(desk.sent.length, 0, "nothing is sent yet");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]), [[
+      "the part in black And the part still grey.", "/send?box=b1&via=dictation", true]]);
+    assert.equal(box.value, "");
+    assert.deepEqual(compose.words(), []);
+  });
+  await plainBox(async box => {
+    box.type("typed only");
+    const compose = realCompose();
+    const page = fakePage({ platform: "mac", compose, ta: box });
+    page.wiring.setOn(true);
+    const desk = deskSender(box, page, compose);
+    await desk.doSend("b1", { advance: false });
+    assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]), [["typed only", "/send?box=b1", false]]);
+    assert.equal(box.value, "");
+    assert.ok(desk.log.includes("motion"));
+  });
+});
+
+test("the Mac's small card takes the same wait, and its click and keys call it with no argument", () => {
+  const source = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
+  // the words are taken before the row empties, then waited for, then sent as the small card's own dictated message
+  const took = source.indexOf("wordsHeldTake(ta"), emptied = source.indexOf('ta.value = "";', took), waited = source.indexOf("dictation.wait(to", emptied);
+  assert.ok(took > 0 && emptied > took && waited > emptied, "the small card does not take, empty, then wait");
+  assert.match(source, /resolve\(fire\(\{ held, words \}\)\)/, "it does not send the held message once the words are in");
+  assert.match(source, /"&via=" \+ \(dictated \? "mini-dictation" : "mini"\)/, "it loses its own mark");
+  // the click is not the late send's argument
+  assert.ok(MAC_PAGE.includes('send.addEventListener("click", () => { fire(); });'));
+  assert.doesNotMatch(MAC_PAGE, /send\.addEventListener\("click", fire\)/);
+  // a pressed send of the large card, the arrow and the Enter key count the faint words as something to send
+  assert.equal(MAC_PAGE.match(/!speechHeard\(id\)/g)!.length, 3, "the arrow, Enter and the send itself do not count the faint words");
+  assert.ok(PHONE_PAGE.includes("|| speechHeard(b.id);") && PHONE_PAGE.includes("!speechHeard(id)"));
+});
+
+// ---- the wiring's wait, and compose-format's two calls -----------------------------
+
+test("what a send may take: faint words, words ahead of one on its way, and the last words of a listening that ended", async () => {
+  const end = deferred();
+  const s = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    if (url.startsWith("/speech/end")) return end.promise;
+    return undefined;
+  } });
+  assert.equal(s.talk.pending(s.ta), false, "no listening");
+  s.start();
+  await settle();
+  assert.equal(s.talk.pending(s.ta), false, "listening, nothing heard");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.talk.pending(s.ta), true, "faint words");
+  assert.equal(s.talk.pending({}), false, "another box's");
+  const got: string[] = [];
+  assert.equal(s.talk.takeWords({}, w => got.push(w)), false, "another box's words are not taken");
+  assert.equal(s.talk.takeWords(s.ta, w => got.push(w)), true);
+  assert.equal(s.talk.pending(s.ta), false, "taken once");
+  assert.equal(s.talk.takeWords(s.ta, w => got.push(w)), false);
+  assert.equal(s.compose.faint().at(-1), null, "the faint words leave the box when they are taken");
+  assert.equal(s.talk.state(), "ending", "a listening still open ends as a letting go does");
+  assert.equal(s.mic.closed, 1);
+  assert.deepEqual(got, []);
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
+  await settle();
+  assert.deepEqual(got, ["The plan works."], "handed once, when the last words are in");
+  assert.deepEqual(s.compose.words(), [], "and none went into the box");
+  assert.equal(s.talk.state(), "idle");
+  // an ended listening that never listened has nothing pending
+  const quiet = oneSession();
+  quiet.start();
+  quiet.talk.end("release");
+  assert.equal(quiet.talk.pending(quiet.ta), false);
+  await settle();
+  quiet.clock.advance(D.OPEN_MS);
+  assert.equal(quiet.talk.state(), "idle");
+});
+
+test("a send's words are every final in order and the newest faint words, and a listening closed any way hands them over", async () => {
+  for (const why of ["release", "stop", "hidden", "blur", "card", "key", "off", "offline"]) {
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "second part", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return { status: 200, data: { events: [
+        { kind: "final", text: "Second part done.", n: 2 }, { kind: "update", text: "and a tail", n: 3 }], done: true } };
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    const got: string[] = [];
+    assert.equal(s.talk.takeWords(s.ta, w => got.push(w)), true, why);
+    s.talk.end(why);
+    await settle();
+    assert.equal(s.talk.state(), "idle", why);
+    // a dropped connection, or the page going out of sight, ends it at once with the words
+    // as they stand; any other end waits for the board's last words
+    const atOnce = why === "offline" || why === "hidden";
+    assert.deepEqual(got, [atOnce ? "second part" : "Second part done. and a tail"], why + ": handed over once, the finals and then the newest faint words");
+    assert.deepEqual(s.compose.words(), [], why + ": none in the box");
+  }
+});
+
+test("a card's sends go in the order pressed: one pressed behind a waiting send waits for it", async () => {
+  await plainBox(async box => {
+    box.type("one ");
+    const { page, end, let: letGo } = await fadingPage(box, "two");
+    const to = { box: "b1", ta: box };
+    await letGo();
+    const order: string[] = [];
+    assert.equal(page.wiring.waits(to), true);
+    assert.equal(page.wiring.wait(to, w => order.push("first:" + w)), true);
+    assert.equal(page.wiring.waits(to), true, "a later send must wait behind it, though nothing is pending");
+    assert.equal(page.wiring.wait(to, w => order.push("second:" + w)), true);
+    assert.equal(page.wiring.wait({ box: "b2", ta: {} as any }, () => order.push("other")), false, "another card's send does not wait");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(order, ["first:Two.", "second:"]);
+    assert.equal(page.wiring.waits(to), false);
+    // a send that throws as it starts does not hold the ones behind it, and the error is not swallowed
+    assert.equal(page.wiring.wait(to, () => {}), false);
+  });
+});
+
+test("a send that throws when the words come cannot stop the listening closing or the sends behind it going", async () => {
+  await plainBox(async box => {
+    box.type("one ");
+    const { page, end, let: letGo } = await fadingPage(box, "two");
+    const to = { box: "b1", ta: box };
+    await letGo();
+    const order: string[] = [];
+    page.wiring.wait(to, () => { throw new Error("the first send broke"); });
+    page.wiring.wait(to, w => order.push("second:" + w));
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(order, ["second:"], "the one behind it went");
+    assert.deepEqual(page.listens.map((l: any) => l.on), [true, false], "and the page was told the listening is over");
+    assert.throws(() => page.clock.advance(1), /the first send broke/, "the error is left to the page");
+  });
+});
+
+test("compose-format puts words in a row's text as insertWords would, and says where", async () => {
+  assert.equal(CF.withWords("Dear team,", 10, "I think"), "Dear team, I think");
+  assert.equal(CF.withWords("Dear team, ", 11, "I think"), "Dear team, I think", "no second space after one");
+  assert.equal(CF.withWords("Dear team, ship it", 10, " I think "), "Dear team, I think ship it");
+  assert.equal(CF.withWords("", 0, "Just this."), "Just this.");
+  assert.equal(CF.withWords("kept", 4, "  "), "kept", "no words, no change");
+  assert.equal(CF.withWords("kept", 99, "more"), "kept more", "a caret past the end stands at the end");
+  assert.equal(CF.withWords("kept", -3, "more"), "morekept", "a caret before the start stands at it");
+  await plainBox(async box => {
+    box.value = "abc def";
+    box.selectionStart = box.selectionEnd = 3;
+    assert.equal(CF.caretOf(box), 3);
+    box.selectionEnd = null as any;
+    assert.equal(CF.caretOf(box), 7, "with no caret it is the end, as insertWords reads it");
+    // the same place insertWords lands a phrase
+    box.selectionStart = box.selectionEnd = 3;
+    const was = box.value;
+    CF.insertWords(box, "xyz");
+    assert.equal(box.value, CF.withWords(was, 3, "xyz"));
+  });
+});
+
+// ---- a waiting send is never lost ---------------------------------------------------
+
+test("a send waiting for the last words goes at once, with the words as they stand, when the page is put away", async () => {
+  // a phone may put a page in the background away for good, and the waiting send is in the
+  // page's memory alone until it goes: it goes when the page leaves sight, into the phone's
+  // kept store of sends, and the last words that come after are neither sent again nor put in the box
+  for (const leave of ["hidden", "pagehide"]) {
+    await plainBox(async box => {
+      box.type("the part in black ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey");
+      const phone = phoneSender(box, page, compose);
+      await letGo();
+      phone.doSend("b1", { advance: false });
+      assert.equal(phone.ops.length, 0, leave + ": the send waits");
+      if (leave === "hidden") { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }
+      else page.win.fire("pagehide", {});
+      assert.deepEqual(phone.ops.map(o => [o.box, o.text, o.via]), [["b1", "the part in black and the part still grey", "dictation"]],
+        leave + ": the message goes as the page leaves, faint words and all");
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+      await settle();
+      assert.equal(phone.ops.length, 1, leave + ": nothing is sent twice");
+      assert.equal(box.value, "", leave + ": and nothing lands in the box afterwards");
+      assert.deepEqual(compose.words(), []);
+    });
+  }
+  // a page put away with no send waiting is left to its listening's own end, as before
+  await plainBox(async box => {
+    box.type("kept ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "still to come");
+    await letGo();
+    page.doc.hidden = true;
+    page.doc.fire("visibilitychange", {});
+    assert.deepEqual(compose.words(), [], "the faint words wait for the board's answer");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Still to come.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(compose.words(), ["Still to come."]);
+  });
+});
+
+// the small card's send, cut out of the Mac's page, with the large card's own doSend
+// beside it, around stand-ins for both cards
+function miniSender(miniBox: any, page: any, compose: any) {
+  const sent: any[] = [], log: string[] = [];
+  const els: any = { b1: { ta: { value: "" }, send: { disabled: false }, trayItems: [], tick() {} } };
+  const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick") } };
+  const ctx: any = vm.createContext({
+    els, miniEls, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
+    traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
+    trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
+    queueFatCaret: () => log.push("caret laid"),
+    boxDone: () => false, captureSentView: () => () => false, holdListOrder() {},
+    armSentMotion: () => ({ play: () => log.push("motion") }),
+    sentLaunch: (el: any, text: string, route: string, dictated: boolean) => {
+      const item: any = { card: el === els.b1 ? "large" : "small", text, route, dictated };
+      sent.push(item);
+      return item;
+    },
+    sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
+    clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone() {}, poll() {},
+  });
+  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
+    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(MAC_PAGE, "function speechHeard(") +
+    wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+  const fire = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
+  const made = vm.runInContext("(function (b, ta, send) {\n" + fire + "\nreturn fire;\n})", ctx);
+  return { sent, log, miniEls, fire: made({ id: "b1" }, miniBox, { disabled: false }) as (late?: any) => Promise<boolean | null> };
+}
+
+test("a small card's waiting send still goes when the small card leaves its list before the last words come", async () => {
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and done", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    assert.equal(box.value, "", "the small card's row clears at once");
+    assert.equal(mini.sent.length, 0);
+    // the card leaves Doing (its done cross, its moon), and the small card goes with it
+    delete mini.miniEls.b1;
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
+    await settle();
+    await going;
+    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route, m.dictated]), [
+      ["large", "sent from the small card And done.", "/send?box=b1&via=dictation", true]],
+      "the message goes from the card's large card, whole and marked");
+  });
+  // with the small card still there, it goes from the small card with its own mark, as built
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and kept", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(await going, true, "it answers once the board has it");
+    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route]), [
+      ["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+  });
+});
+
+test("a card made by hand is not taken away as empty while its send waits for the last words", async () => {
+  // a new card is removed when it is left with nothing in it (handMadeLeave, card-logic.js);
+  // a send waiting for its last words is a message the board has not got yet, and each
+  // page's own test for what the record cannot see counts it, as the phone counts a send
+  // not yet confirmed
+  for (const [name, source] of [["phone", PHONE_PAGE], ["mac", MAC_PAGE]] as const) {
+    await plainBox(async box => {
+      box.type("the first message on a new card ");
+      const { page, compose, end, let: letGo } = await fadingPage(box, "and its end", name === "mac" ? "mac" : "phone");
+      const ctx: any = vm.createContext({ localSends: () => [], shelf: {}, miniEls: {}, phoneDictation: page.wiring,
+        dictation: page.wiring, handMadeView: null });
+      vm.runInContext(between(source, "handMadeView = {", "\n};\n") + "\n};\n", ctx);
+      const more = (id: string) => ctx.handMadeView.more(id);
+      assert.equal(more("b1"), false, name + ": a card with nothing sent holds nothing the record cannot see");
+      await letGo();
+      page.wiring.wait({ box: "b1", ta: box }, () => {});
+      assert.equal(more("b1"), true, name + ": a card whose send waits for its last words is not empty");
+      assert.equal(more("b2"), false, name + ": another card is judged as ever");
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its end.", n: 2 }], done: true } });
+      await settle();
+      assert.equal(more("b1"), false, name + ": once it has gone it is the page's own sends that count it");
+      assert.ok(compose, name);
+    });
+  }
+});
+
+test("on the Mac, the board's block caret is laid again when a waiting send empties the row", async () => {
+  // the caret stood among the words, with the grey words after it, often lines up in a
+  // tall box; the row is emptied with no input event, so the block is laid again at once
+  // and does not hang where the words were
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    const emptied = desk.log.indexOf("tick");
+    assert.ok(emptied >= 0 && desk.log.indexOf("caret laid", emptied) > emptied, "the large card's caret is laid again after the row empties");
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+  });
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    const emptied = mini.log.indexOf("mini tick");
+    assert.ok(emptied >= 0 && mini.log.indexOf("caret laid", emptied) > emptied, "the small card's caret is laid again after the row empties");
+    end.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+    await going;
+  });
+});
+
+// the phone's send arrow and its second press, cut out of m.html around the phone's doSend,
+// on the page's own clock
+function phoneArrow(box: any, page: any, compose: any) {
+  const phone = phoneSender(box, page, compose);
+  const moves: string[] = [];
+  const ctx: any = vm.createContext({
+    ...phone.ctx, ops: phone.ops, lastState: { boxes: [{ id: "b1" }] }, activeOwner: "facilitator", curView: () => "todo", autoNext: null,
+    Date: { now: () => page.clock.now() },
+    setTimeout: (fn: () => void, ms: number) => page.clock.wait(ms, fn), clearTimeout: (id: number) => page.clock.cancel(id),
+    schedulePhoneAdvance: (op: any) => moves.push("move after " + op.id),
+  });
+  const cut = (start: string) => wholeFunction(PHONE_PAGE, start);
+  vm.runInContext("let phoneEnterAgain = null;\nconst ENTER_AGAIN_MS = " + D_ENTER_AGAIN + ";\n" +
+    cut("function phoneEnterViewKey(") + cut("function clearPhoneEnterAgain(") + cut("function phoneArrowAgainFor(") +
+    cut("function cancelAutoNext(") + cut("function armPhoneEnterAgain(") + cut("function askPhoneEnterAdvance(") +
+    (PHONE_PAGE.includes("function phoneAgainOn(") ? cut("function phoneAgainOn(") : "") +
+    cut("function composerArrow("), ctx);
+  return { ...phone, moves, arrow: (id: string) => ctx.composerArrow(id), intent: () => vm.runInContext("phoneEnterAgain", ctx) };
+}
+const D_ENTER_AGAIN = Number(/const ENTER_AGAIN_MS = (\d+);/.exec(PHONE_PAGE)![1]);
+
+test("on the phone and the Mac's narrow window, the second press of a waiting send counts from the first, as on the Mac", async () => {
+  // a second tap on the send arrow while the last words are awaited is the move to the next
+  // card, once the message is in, as it is on the Mac's board
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneArrow(box, page, compose);
+    await letGo();
+    phone.arrow("b1");
+    assert.equal(phone.ops.length, 0, "the send waits");
+    page.clock.advance(200);
+    phone.arrow("b1");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops.map(o => [o.text, o.advance]), [["first part The rest.", true]],
+      "one message, which moves on once it is in");
+    assert.equal(phone.intent() && phone.intent().op, phone.ops[0], "the second press waits for that message");
+  });
+  // with no second press in time, the message that goes later arms nothing: a tap then,
+  // with new words typed in the wait, sends them
+  await plainBox(async box => {
+    box.type("first part ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "the rest");
+    const phone = phoneArrow(box, page, compose);
+    await letGo();
+    phone.arrow("b1");
+    page.clock.advance(D_ENTER_AGAIN + 1);
+    box.type("a new message");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.intent(), null, "no second press is waited for after the message goes");
+    phone.arrow("b1");
+    assert.deepEqual(phone.ops.map(o => [o.text, o.advance]), [["first part The rest.", false], ["a new message", false]],
+      "the tap sent the new words");
+  });
 });

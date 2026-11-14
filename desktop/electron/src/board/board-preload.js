@@ -69,6 +69,18 @@ ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
 });
 matchMedia(CLEAR).addEventListener("change", () => terminalGlass(last && { ...last, opacity: undefined }));
 
+// the page's active minutes (app/card-logic.js, activityStart) are told what the page cannot see: whether
+// this window is the one in front (facilitator-window-focus, true or false: the terminal panel is a view
+// of its own, so the page itself loses focus while the person types there), and that the person typed
+// or pressed in the terminal panel or the find bar (facilitator-app-input). each becomes a plain DOM
+// event on the page with no data in it: the focus as one of two events, so the page learns only which
+ipcRenderer.on("facilitator-window-focus", (event, on) => {
+  window.dispatchEvent(new Event(on === true ? "facilitator-window-focus" : "facilitator-window-blur"));
+});
+ipcRenderer.on("facilitator-app-input", () => {
+  window.dispatchEvent(new Event("facilitator-app-input"));
+});
+
 contextBridge.executeInMainWorld({
   args: [request => ipcRenderer.invoke("facilitator-share", request)],
   func: send => {

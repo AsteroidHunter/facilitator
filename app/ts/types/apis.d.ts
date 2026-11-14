@@ -220,6 +220,8 @@ interface MagicBoxApi {
   WIDGET: string;
   pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
   holderDoc(page: unknown): string;
+  // whether a message a box's frame posted (word is the frame's own) is the person's input
+  inputWord(word: string, data: unknown): boolean;
   SITE_SANDBOX: string;
 }
 
@@ -509,6 +511,8 @@ interface ComposeFormatApi {
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
+  caretOf(ta: unknown): number;
+  withWords(text: string, at: number, words: string): string;
   unType(ta: unknown, ch: string): boolean;
   dictated(ta: unknown): boolean;
 }
@@ -656,6 +660,8 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  // called with each piece of audio posted while it listens: the person is talking
+  talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
   listens?(on: boolean): void;
 }
@@ -664,11 +670,16 @@ interface DictationSessionOptions {
 type SessionState = "idle" | "opening" | "listening" | "ending";
 // latched: listening on after a hold the browser's question about the microphone ended,
 // until the person stops it, or waiting on that question's answer
+// pending: whether a reply box has words speech to text has not put in it yet (faint
+// words, or a listening that just ended whose last words have not come); takeWords: a send
+// takes them, and is handed them, joined, once the last words are in
 interface DictationSession {
   state(): SessionState;
   latched(): boolean;
   start(target: DictationTarget): void;
   end(why: string): void;
+  pending(ta: unknown): boolean;
+  takeWords(ta: unknown, fn: (words: string) => void): boolean;
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
@@ -680,7 +691,9 @@ interface DictationSession {
 // words to apply, the words come ahead of one still on its way, how the board said the
 // listening is over (null until it has), the words heard so far, the level, its
 // timers, whether the end has been posted, whether the page's step after the
-// microphone has run, and whether the page has been told it is recording
+// microphone has run, whether the page has been told it is recording, whether it ever
+// listened, the send that has taken its words (takeWords) and the words that send is
+// waiting for
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -708,6 +721,9 @@ interface DictationRun {
   endSent: boolean;
   micDone: boolean;
   rec: boolean;
+  spoke: boolean;
+  claim: ((words: string) => void) | null;
+  taken: string[];
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -739,6 +755,7 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  talked?(): void;
   listens?(on: boolean): void;
 }
 // the page around wire, which a test hands in: its document and window
@@ -746,12 +763,20 @@ interface DictationEnv {
   doc: Document;
   win: Window & typeof globalThis;
 }
-// what wire hands back: the switch the board's reading turns, whether it is on, and a
-// stop for whatever is listening
+// what wire hands back: the switch the board's reading turns, whether it is on, a
+// stop for whatever is listening, and the three calls a send makes: whether speech to
+// text has words for a reply box that are not in it yet (pending), whether a send
+// pressed now must wait, for those words or for an earlier send of the card (waits),
+// and the wait itself, which calls go once with the words when they are all in; and
+// whether a card has a send waiting (held)
 interface DictationWiring {
   setOn(on: boolean): void;
   on(): boolean;
   stop(why: string): void;
+  pending(target: DictationTarget): boolean;
+  waits(target: DictationTarget): boolean;
+  wait(target: DictationTarget, go: (words: string) => void): boolean;
+  held(box: string): boolean;
 }
 // GET /speech's answer: the provider in use and each provider with whether a key is
 // kept for it and whether the provider has refused it since
