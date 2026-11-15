@@ -123,10 +123,10 @@ test("the agent key opens every route, and what it sends is an agent's", async (
   assert.equal(keyedPage.status, 200, keyedPage.text);
   const box = json<{ boxes: { id: string; pendingBy: ("agent" | null)[] }[] }>(await raw("GET", "/state", { headers: key() })).boxes.find(b => b.id === "1.1")!;
   assert.deepEqual(box.pendingBy.slice(-2), ["agent", "agent"]);
-  assert.equal((await raw("GET", "/fresh?owner=pastureland", { headers: key() })).status, 200);
+  assert.equal((await raw("GET", "/fresh?project=pastureland", { headers: key() })).status, 200);
   // and the agent-only routes still refuse the window
   const cookie = await windowCookie();
-  assert.equal((await raw("GET", "/fresh?owner=pastureland", { headers: { Cookie: cookie, ...page() } })).status, 403);
+  assert.equal((await raw("GET", "/fresh?project=pastureland", { headers: { Cookie: cookie, ...page() } })).status, 403);
 });
 
 test("the window's cookie opens the board, and what the window sends is the person's", async () => {
@@ -211,10 +211,10 @@ test("a window the lock refuses opens itself again once, and the refusal is neve
 });
 
 test("/unread answers without the key, and reads only", async () => {
-  const r = await raw("GET", "/unread?owner=pastureland");
+  const r = await raw("GET", "/unread?project=pastureland");
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(Object.keys(json(r)).sort(), ["claimed", "queued"]);
-  assert.equal((await raw("POST", "/unread?owner=pastureland")).status, 401);
+  assert.equal((await raw("POST", "/unread?project=pastureland")).status, 401);
 });
 
 test("the phone's door is the gate's: it asks for the phone's sign-in, not the key", async () => {

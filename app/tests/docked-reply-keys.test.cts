@@ -16,7 +16,7 @@ function between(source: string, start: string, end: string) {
 }
 const block = (source: string, start: string) => between(source, start, '\n}\n') + '\n}\n';
 const modes = ['Mac', 'narrow Mac', 'phone'];
-const card = (id: string, extra: Partial<DockedReplyKeysCard> = {}): DockedReplyKeysCard => ({ id, owner: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
+const card = (id: string, extra: Partial<DockedReplyKeysCard> = {}): DockedReplyKeysCard => ({ id, project: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
 function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
   const desktop = mode === 'Mac', html = read(desktop ? 'index.html' : 'm.html');
   const nodes = new Map(), stored = new Map(), timers = new Map(), panes = new Map(), keyListeners: ((e: DockedReplyKeysKeyEvent) => void)[] = [];
@@ -45,7 +45,7 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
     localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v) },
     setTimeout(fn: () => void, ms: number) { timers.set(++timer, { fn, ms }); return timer; }, clearTimeout: id => timers.delete(id),
     FOCUS: true, phoneDeveloperMode: false, macHost: mode === 'narrow Mac' ? {} : null, innerWidth: desktop ? 1440 : 390,
-    selectedId: null, activeOwner: 'one', lastState: { boxes: [card('reply', { docked: true }), card('before', { ts: 30 }), card('after', { ts: 1 }), ...extra] },
+    selectedId: null, activeProject: 'one', lastState: { boxes: [card('reply', { docked: true }), card('before', { ts: 30 }), card('after', { ts: 1 }), ...extra] },
     els: {}, hist: null, enterAgain: null, phoneEnterAgain: null, autoNext: null, AUTONEXT_MS: 0,
     ComposeFormat: { outgoing },
     curWs: () => ({ id: 'work' }), ticketsShown: () => true,
@@ -158,7 +158,7 @@ for (const mode of modes) {
     });
   }
   test(`${mode}: a nonempty Docked list cannot capture the reply's next key`, async () => {
-    const f = fixture(mode, [card('other-docked', { docked: true }), card('foreign', { ws: 'elsewhere' }), card('other-project', { owner: 'two' })]);
+    const f = fixture(mode, [card('other-docked', { docked: true }), card('foreign', { ws: 'elsewhere' }), card('other-project', { project: 'two' })]);
     await f.send(); f.update(); f.key(1);
     assert.equal(f.ctx.selectedId, 'after');
   });
@@ -195,11 +195,11 @@ for (const mode of modes) {
     f.update(); f.key(1); assert.equal(f.ctx.selectedId, 'after');
   });
   test(`${mode}: a delayed confirmation cannot steal the chosen card, project or list`, async () => {
-    for (const change of [f => f.ctx.select('before'), f => { f.ctx.activeOwner = 'two'; }, f => f.ctx.setTicketViewOf('one', 'done'), f => { f.ctx.setTicketViewOf('one', 'done'); f.ctx.setTicketViewOf('one', 'docked'); }] as ((f: ReturnType<typeof fixture>) => unknown)[]) {
+    for (const change of [f => f.ctx.select('before'), f => { f.ctx.activeProject = 'two'; }, f => f.ctx.setTicketViewOf('one', 'done'), f => { f.ctx.setTicketViewOf('one', 'done'); f.ctx.setTicketViewOf('one', 'docked'); }] as ((f: ReturnType<typeof fixture>) => unknown)[]) {
       const f = fixture(mode);
       await f.send({ beforeLand: () => change(f) });
-      const selected = f.ctx.selectedId, owner = f.ctx.activeOwner, view = f.ctx.curView();
-      f.update(); assert.equal(f.ctx.selectedId, selected); assert.equal(f.ctx.activeOwner, owner); assert.equal(f.ctx.curView(), view);
+      const selected = f.ctx.selectedId, project = f.ctx.activeProject, view = f.ctx.curView();
+      f.update(); assert.equal(f.ctx.selectedId, selected); assert.equal(f.ctx.activeProject, project); assert.equal(f.ctx.curView(), view);
     }
   });
   test(`${mode}: a live second-press intent survives the automatic list follow`, async () => {

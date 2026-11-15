@@ -140,7 +140,7 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const reading: BoardState = json(await board.call("GET", "/state"));
   assert.equal(reading.pwds["facilitator-sample"], made.path);
   assert.deepEqual(reading.projects, [{ id: "facilitator-sample", name: "facilitator-sample", dir: made.path, sample: true }]);
-  assert.deepEqual(reading.boxes.filter(b => b.owner === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
+  assert.deepEqual(reading.boxes.filter(b => b.project === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
 
   // the closing card's save, an email given being the yes
   const answers = { name: "Ada Lovelace", email: "ada@example.org", emailYes: true,
@@ -975,7 +975,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
 });
 
 test("the board lays the onboarding over itself while the server says so, and takes it away when it ends", () => {
-  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showOwnerRefusal"));
+  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showProjectRefusal"));
   assert.ok(gate.startsWith("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), "the board never asks");
   assert.ok(gate.includes('frame.src = "/onboarding";'));
   assert.ok(gate.includes("document.documentElement.appendChild(frame);\n  document.body.inert = true;"),
@@ -1018,7 +1018,7 @@ function gate({ flag = false, homeOpen = false, LOCKED = null }: { flag?: boolea
     // the way out under the startup globe (first-run-intro.test.cjs), here at once
     leaveOnboarding: open => open(),
   } satisfies OnboardingTestGateWindow);
-  const block = MAC.slice(MAC.indexOf("const onboard = {"), MAC.indexOf("\nfunction showOwnerRefusal"));
+  const block = MAC.slice(MAC.indexOf("const onboard = {"), MAC.indexOf("\nfunction showProjectRefusal"));
   vm.runInContext(block, context);
   return {
     frames, moves, listeners, document,

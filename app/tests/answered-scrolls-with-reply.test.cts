@@ -33,11 +33,11 @@ async function api(route: string, body: string){
   return response.json();
 }
 async function claim(){
-  const response = await fetch(origin + "/wait?owner=facilitator&timeout=1&agent=scroll-with-reply");
+  const response = await fetch(origin + "/wait?project=facilitator&timeout=1&agent=scroll-with-reply");
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, cardId);
-  await api(`/ack?owner=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 
 before(async () => {
@@ -60,7 +60,7 @@ before(async () => {
     stdio:["ignore", "pipe", "pipe"] });
   origin = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 160; i++){ try { if ((await fetch(origin + "/state")).ok) break; } catch {} await wait(25); }
-  cardId = (await api("/create?owner=facilitator", "Invented scroll-with-reply card")).id;
+  cardId = (await api("/create?project=facilitator", "Invented scroll-with-reply card")).id;
   for (let i = 1; i <= 3; i++)
     await api(`/send?box=${cardId}`, `Invented earlier message ${i} that the reply below answers.`);
   await claim();

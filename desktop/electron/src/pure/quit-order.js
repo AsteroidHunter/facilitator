@@ -33,8 +33,8 @@ function lanesAtStake(state) {
   if (!state || typeof state !== "object") return 0;
   const listening = state.listening && typeof state.listening === "object" ? state.listening : {};
   const busy = state.busy && typeof state.busy === "object" ? state.busy : {};
-  const lanes = new Set([...Object.keys(listening).filter(ow => listening[ow]),
-                         ...Object.keys(busy).filter(ow => busy[ow])]);
+  const lanes = new Set([...Object.keys(listening).filter(lane => listening[lane]),
+                         ...Object.keys(busy).filter(lane => busy[lane])]);
   return lanes.size;
 }
 

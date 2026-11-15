@@ -19,11 +19,11 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,
     FOCUS: true, homeOpen: true, pageWarn: null, pageMenu: null, setOpen: false,
-    LOCKED: null, ownerReady: true, draft: false, tabDrag: null,
-    activeOwner: "alpha", selectedId: "a1", browsing: false,
-    lastSel: { alpha: "a1", beta: "b2" }, validActiveOwnerIds: new Set(["alpha", "beta", "hidden", "empty"]),
-    lastState: { boxes: [{ id: "a1", owner: "alpha" }, { id: "b1", owner: "beta" },
-      { id: "b2", owner: "beta", parked: true }, { id: "h1", owner: "hidden" }],
+    LOCKED: null, projectReady: true, draft: false, tabDrag: null,
+    activeProject: "alpha", selectedId: "a1", browsing: false,
+    lastSel: { alpha: "a1", beta: "b2" }, validActiveProjectIds: new Set(["alpha", "beta", "hidden", "empty"]),
+    lastState: { boxes: [{ id: "a1", project: "alpha" }, { id: "b1", project: "beta" },
+      { id: "b2", project: "beta", parked: true }, { id: "h1", project: "hidden" }],
       projects: [{ id: "empty" }], tabs: { order: ["alpha", "hidden", "beta", "empty"], closed: ["hidden"] } },
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } satisfies Pick<Storage, "getItem" | "setItem">,
     addEventListener(type: string, fn: Function) { if (type === "keydown") listeners.push(fn); },
@@ -42,17 +42,17 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   });
   const run: (source: string) => any = source => vm.runInContext(source, context);
   run(logic);
-  run(between("function setTab(owner){", "// clear the selection entirely:"));
-  run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
+  run(between("function setTab(project){", "// clear the selection entirely:"));
+  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("function onBoardPage(state){", "async function addPage(){"));
   run(between("const boardShortcutTyping =", "// releases, other keys"));
-  run(between("function chooseProject(ow){", "function projOpen(){"));
+  run(between("function chooseProject(lane){", "function projOpen(){"));
   return { context,
-    snapshot: () => ({ home: context.homeOpen, owner: context.activeOwner, selected: context.selectedId,
+    snapshot: () => ({ home: context.homeOpen, project: context.activeProject, selected: context.selectedId,
       browsing: context.browsing, stored: store.get("activeproj"), calls: [...calls] }),
     // a click on the project's row in the pill's list, or on its faint name
-    click(owner: string) { context.chooseProject(owner); },
+    click(project: string) { context.chooseProject(project); },
     key(key: string, extra = {}) {
       const e = { key, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: { closest: () => null }, defaultPrevented: false,
@@ -63,14 +63,14 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   };
 }
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] satisfies [string, string, string | null][]) {
-  test(`Command+${number} on Mac Home opens ${owner} exactly like its tab`, () => {
+for (const [number, project, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] satisfies [string, string, string | null][]) {
+  test(`Command+${number} on Mac Home opens ${project} exactly like its tab`, () => {
     const key = fixture(), click = fixture();
-    click.click(owner);
+    click.click(project);
     assert.equal(key.key(number).defaultPrevented, true);
     assert.deepEqual(key.snapshot(), click.snapshot());
     assert.equal(key.snapshot().home, false);
-    assert.equal(key.snapshot().owner, owner);
+    assert.equal(key.snapshot().project, project);
     assert.equal(key.snapshot().selected, selected);
   });
 }
@@ -81,7 +81,7 @@ test("Mac project shortcuts keep their existing order and selection outside Home
   assert.equal(f.snapshot().browsing, true);
   assert.equal(f.snapshot().selected, "a1");
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "beta");
+  assert.equal(f.snapshot().project, "beta");
   assert.equal(f.snapshot().selected, "b2");
   assert.equal(f.key("3").defaultPrevented, true);
   assert.equal(f.snapshot().selected, null);
@@ -91,25 +91,25 @@ test("Command + number follows the pill's list: the open project is 1 and the re
   const now = Date.now() / 1000;
   // gamma's agent replied a minute ago, beta's reader wrote an hour ago, alpha holds no message;
   // the board's saved order (gamma, beta, alpha) sets nothing, and the closed hidden takes no number
-  const f = fixture({ homeOpen: false, lastSel: {}, validActiveOwnerIds: new Set(["alpha", "beta", "gamma", "hidden"]),
-    lastState: { boxes: [{ id: "a1", owner: "alpha" }, { id: "b1", owner: "beta", ts: now - 3600, pending: 1 },
-      { id: "g1", owner: "gamma", replies: 1, agentTs: now - 60, ts: now - 60 }, { id: "h1", owner: "hidden", replies: 1, agentTs: now, ts: now }],
+  const f = fixture({ homeOpen: false, lastSel: {}, validActiveProjectIds: new Set(["alpha", "beta", "gamma", "hidden"]),
+    lastState: { boxes: [{ id: "a1", project: "alpha" }, { id: "b1", project: "beta", ts: now - 3600, pending: 1 },
+      { id: "g1", project: "gamma", replies: 1, agentTs: now - 60, ts: now - 60 }, { id: "h1", project: "hidden", replies: 1, agentTs: now, ts: now }],
       projects: [], tabs: { order: ["gamma", "beta", "alpha", "hidden"], closed: ["hidden"] } } });
   const order = () => [...f.context.rowsOf(f.context.lastState)];
   assert.deepEqual(order(), ["alpha", "gamma", "beta"]);
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "gamma");
+  assert.equal(f.snapshot().project, "gamma");
   // gamma moved into the pill: alpha, just left with no message, is now last
   assert.deepEqual(order(), ["gamma", "beta", "alpha"]);
   assert.equal(f.key("1").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "gamma", "Command + 1 is the open project");
+  assert.equal(f.snapshot().project, "gamma", "Command + 1 is the open project");
   assert.equal(f.key("3").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "alpha");
+  assert.equal(f.snapshot().project, "alpha");
   // a reply landing on beta makes it the newest after the pill's project
-  f.context.lastState.boxes.push({ id: "b2", owner: "beta", replies: 1, agentTs: now, ts: now });
+  f.context.lastState.boxes.push({ id: "b2", project: "beta", replies: 1, agentTs: now, ts: now });
   assert.deepEqual(order(), ["alpha", "beta", "gamma"]);
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "beta");
+  assert.equal(f.snapshot().project, "beta");
   // there are three open projects, so 4 opens nothing
   assert.equal(f.key("4").defaultPrevented, false);
 });
@@ -126,7 +126,7 @@ test("Mac Home preserves modal and focus guards and ignores unavailable numbers"
     assert.equal(f.key(key).defaultPrevented, false);
     assert.deepEqual(f.snapshot(), before);
   }
-  const loading = fixture({ ownerReady: false }), before = loading.snapshot();
+  const loading = fixture({ projectReady: false }), before = loading.snapshot();
   loading.key("2");
   assert.deepEqual(loading.snapshot(), before);
 });
@@ -140,7 +140,7 @@ test("Mac Home opens projects above a remembered blank page, which keeps the pro
   // the blank page chooses a project as Home does. beta is open now and stands
   // first, so alpha, which has no message either, is number 2
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "alpha");
+  assert.equal(f.snapshot().project, "alpha");
   const before = f.snapshot();
   for (const key of ["t", "ArrowLeft", "0"]) assert.equal(f.key(key).defaultPrevented, false, key);
   assert.deepEqual(f.snapshot(), before);
@@ -151,7 +151,7 @@ test("Mac Home respects a locked project and closes an unfinished draft through 
   assert.equal(f.key("2").defaultPrevented, false);
   assert.equal(f.key("1").defaultPrevented, true);
   assert.equal(f.snapshot().home, false);
-  assert.equal(f.snapshot().owner, "beta");
+  assert.equal(f.snapshot().project, "beta");
   assert.equal(f.context.draft, false);
 });
 

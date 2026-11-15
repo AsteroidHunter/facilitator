@@ -32,7 +32,7 @@ before(async () => {
   board = await startBoard({ extra: EXTRA, config: { compose_format_default: false } });
   // two cards waiting on the reader, the first one's turn the older
   for (const title of ["Older turn", "Newer turn"]) {
-    const madeCard = await board.call("POST", "/create?owner=facilitator", title);
+    const madeCard = await board.call("POST", "/create?project=facilitator", title);
     assert.equal(madeCard.status, 200);
     const id = JSON.parse(madeCard.text).id;
     cards.push(id);

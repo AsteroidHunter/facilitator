@@ -69,7 +69,7 @@ async function api(route: string, body: string) {
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -259,7 +259,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone keyboard test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
     ],
   }));
 

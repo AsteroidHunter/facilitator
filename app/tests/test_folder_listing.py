@@ -529,7 +529,7 @@ class Project(FolderBase):
         os.symlink(self.home, self.outer / "home-link")
         os.environ["HOME"] = str(self.outer / "home-link")
         with mock.patch.object(SERVER, "_save", lambda: None), mock.patch.object(SERVER, "_notify", lambda *a, **k: None), \
-                mock.patch.object(SERVER, "_register_owner", lambda *a: None), \
+                mock.patch.object(SERVER, "_register_lane", lambda *a: None), \
                 mock.patch.object(SERVER, "_create_box_record", lambda *a, **k: None), \
                 mock.patch.object(SERVER, "_log", lambda *a, **k: None):
             state = SERVER._state
@@ -573,7 +573,7 @@ class Project(FolderBase):
             holder.join()
         # and a good folder is still added
         with mock.patch.object(SERVER, "_save", lambda: None), mock.patch.object(SERVER, "_notify", lambda *a, **k: None), \
-                mock.patch.object(SERVER, "_register_owner", lambda *a: None), \
+                mock.patch.object(SERVER, "_register_lane", lambda *a: None), \
                 mock.patch.object(SERVER, "_create_box_record", lambda *a, **k: None), \
                 mock.patch.object(SERVER, "_log", lambda *a, **k: None):
             state = SERVER._state

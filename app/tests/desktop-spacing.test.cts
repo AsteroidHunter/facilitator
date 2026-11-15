@@ -30,11 +30,11 @@ async function api(route: string, body: string){
   return response.json();
 }
 async function claim(){
-  const response = await fetch(origin + "/wait?owner=facilitator&timeout=1&agent=spacing-fixture");
+  const response = await fetch(origin + "/wait?project=facilitator&timeout=1&agent=spacing-fixture");
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, cardId);
-  await api(`/ack?owner=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 async function wait(ms = 180){ await new Promise(resolve => setTimeout(resolve, ms)); }
 
@@ -75,7 +75,7 @@ before(async () => {
     try { if ((await fetch(origin + "/state")).ok) break; } catch {}
     await wait(25);
   }
-  cardId = (await api("/create?owner=facilitator", "Invented response spacing card")).id;
+  cardId = (await api("/create?project=facilitator", "Invented response spacing card")).id;
   await api(`/send?box=${cardId}`, "Please compare the two message boxes around the response.");
   await claim();
   const answer = Array.from({length:8}, (_, i) =>

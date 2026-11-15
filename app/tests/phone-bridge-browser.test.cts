@@ -175,8 +175,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone bridge test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 

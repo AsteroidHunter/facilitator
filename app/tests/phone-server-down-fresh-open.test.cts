@@ -271,8 +271,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "fresh open test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A card that stays open", owner: "facilitator", context: "It holds a reply." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A card that stays open", project: "facilitator", context: "It holds a reply." },
     ],
   }));
   origin = `http://127.0.0.1:${port}`;

@@ -61,10 +61,10 @@ test("a card made, sent, answered by an agent, and still there after Quit and re
     assert.equal(found.sendStatus, 200);
 
     // the disposable agent client
-    const claim = await h.api(info, "GET", "/wait?owner=facilitator&timeout=20&agent=roundtrip", undefined, 30000);
+    const claim = await h.api(info, "GET", "/wait?project=facilitator&timeout=20&agent=roundtrip", undefined, 30000);
     assert.equal(claim.box, id, "the wait answered with another card");
-    await h.api(info, "POST", "/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack));
-    const fresh = await h.api(info, "GET", "/fresh?owner=facilitator");
+    await h.api(info, "POST", "/ack?project=facilitator&token=" + encodeURIComponent(claim.ack));
+    const fresh = await h.api(info, "GET", "/fresh?project=facilitator");
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(id), ANSWER + "\n");
     found.agent = { claimed: claim.box, fresh: !!fresh };
     const shown = await h.waitFor(() => board.evaluate(cardId => els[cardId] && els[cardId].reply.textContent, id),

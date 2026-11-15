@@ -20,11 +20,11 @@ const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
 // below. the project section's lane is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
-function metaOwnerOf(key: string){
-  return key === "toolmeta" ? "facilitator" : (activeOwner !== "facilitator" ? activeOwner : null);
+function metaProjectOf(key: string){
+  return key === "toolmeta" ? "facilitator" : (activeProject !== "facilitator" ? activeProject : null);
 }
 const NAME: Record<string, string> = { facilitator: "facilitator agent" };
-const laneName: (ow: string) => string = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
+const laneName: (lane: string) => string = lane => NAME[lane] || (lane + " agent");   // project lanes name themselves
 /* the dormant worktree selector's mark: a branch fork drawn in stroke only,
    so it takes the name's own muted ink through currentColor
 const WT_ICON = '<svg class="wt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>';
@@ -73,11 +73,11 @@ const lastSel: Record<string, string> = keptLastCards();   // lane -> the card y
 // project tabs: one lane shown at a time; ?project=LANE locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
-let activeOwner: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
-let ownerReady = false;
-let ownerRefused = false;
-let knownOwnerIds = new Set<string>();
-let validActiveOwnerIds = new Set<string>();
+let activeProject: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
+let projectReady = false;
+let projectRefused = false;
+let knownProjectIds = new Set<string>();
+let validActiveProjectIds = new Set<string>();
 if (LOCKED) document.body.classList.add("locked");
 
 // the onboarding: a board with no complete profile (GET /profile in server.py)
@@ -169,54 +169,54 @@ function onboardingWatch(state: BoardReading){
   }
 }
 
-function showOwnerRefusal(message: string){
-  ownerReady = false;
-  ownerRefused = true;
-  let notice = document.getElementById("owner-refused");
+function showProjectRefusal(message: string){
+  projectReady = false;
+  projectRefused = true;
+  let notice = document.getElementById("project-refused");
   if (!notice){
     notice = document.createElement("div");
-    notice.id = "owner-refused";
+    notice.id = "project-refused";
     notice.style.cssText = "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;" +
       "padding:40px;background:#f4f0e8;color:#28231d;font:600 18px ui-monospace,monospace;text-align:center";
     document.body.appendChild(notice);
   }
   notice.textContent = message;
 }
-function clearOwnerRefusal(){
-  ownerRefused = false;
-  document.getElementById("owner-refused")?.remove();
+function clearProjectRefusal(){
+  projectRefused = false;
+  document.getElementById("project-refused")?.remove();
 }
-function validateActiveOwner(state: BoardReading){
-  knownOwnerIds = new Set<string>(Object.keys(state.pwds || {}));
+function validateActiveProject(state: BoardReading){
+  knownProjectIds = new Set<string>(Object.keys(state.pwds || {}));
   // the onboarding's sample project is never opened (sampleLane in card-logic.js)
-  validActiveOwnerIds = new Set([...knownOwnerIds].filter(owner => owner !== "qchat" && !sampleLane(state, owner)));
+  validActiveProjectIds = new Set([...knownProjectIds].filter(project => project !== "qchat" && !sampleLane(state, project)));
   if (LOCKED){
-    if (!validActiveOwnerIds.has(LOCKED)){
-      showOwnerRefusal('Project "' + LOCKED + '" is not available.');
+    if (!validActiveProjectIds.has(LOCKED)){
+      showProjectRefusal('Project "' + LOCKED + '" is not available.');
       return false;
     }
-    activeOwner = LOCKED;
-  } else if (activeOwner !== DRAFT || !draft){
-    if (!validActiveOwnerIds.has(activeOwner)){
+    activeProject = LOCKED;
+  } else if (activeProject !== DRAFT || !draft){
+    if (!validActiveProjectIds.has(activeProject)){
       // the sample project an older onboarding left open gives way to home,
       // where the onboarding ends now
-      if (sampleLane(state, activeOwner)) sampleLeft = true;
+      if (sampleLane(state, activeProject)) sampleLeft = true;
       try { localStorage.removeItem("activeproj"); } catch (err) {}
-      activeOwner = validActiveOwnerIds.has("facilitator")
-        ? "facilitator" : ([...validActiveOwnerIds][0] || null);
+      activeProject = validActiveProjectIds.has("facilitator")
+        ? "facilitator" : ([...validActiveProjectIds][0] || null);
     }
-    if (!activeOwner){
-      showOwnerRefusal("The server returned no project to open.");
+    if (!activeProject){
+      showProjectRefusal("The server returned no project to open.");
       return false;
     }
   }
-  const first = !ownerReady;
-  ownerReady = true;
-  clearOwnerRefusal();
+  const first = !projectReady;
+  projectReady = true;
+  clearProjectRefusal();
   if (first){
     // a board that opens on a project, as the last visit left it, asks the same
     // question; on no it goes to the home page
-    if (!LOCKED && activeOwner && !localStorage.getItem(HOME_KEY)) trustHold(state, activeOwner, () => {}, () => setHome(true), { kind: "panel", back: projPill });
+    if (!LOCKED && activeProject && !localStorage.getItem(HOME_KEY)) trustHold(state, activeProject, () => {}, () => setHome(true), { kind: "panel", back: projPill });
     migrateLegacyVisibility();
     migratePlayerVisibility();
     applySavedLayout();
@@ -225,7 +225,7 @@ function validateActiveOwner(state: BoardReading){
 }
 for (const type of ["click", "pointerdown", "keydown", "submit"]){
   addEventListener(type, event => {
-    if (!ownerRefused) return;
+    if (!projectRefused) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -441,27 +441,27 @@ window.addEventListener("pageshow", e => { if (e.persisted) pageNoteStart(); });
 // whose answer has not landed yet simply shows no name for a poll or two
 const wtLanes: Record<string, LaneWorktrees> = {};      // lane -> {current, names}, once it has landed
 const wtPending: Record<string, Promise<LaneWorktrees>> = {};    // lane -> the promise in flight, so one fetch serves all askers
-function laneWorktrees(owner: string): Promise<LaneWorktrees>{
-  if (!ownerReady || !knownOwnerIds.has(owner))
+function laneWorktrees(project: string): Promise<LaneWorktrees>{
+  if (!projectReady || !knownProjectIds.has(project))
     return Promise.resolve({ current: "", names: [] });
-  if (wtLanes[owner]) return Promise.resolve(wtLanes[owner]);
-  if (!wtPending[owner]){
-    wtPending[owner] = fetch("/worktrees?owner=" + encodeURIComponent(owner))
+  if (wtLanes[project]) return Promise.resolve(wtLanes[project]);
+  if (!wtPending[project]){
+    wtPending[project] = fetch("/worktrees?project=" + encodeURIComponent(project))
       .then(r => r.json())
-      .then(r => { wtLanes[owner] = { current: r.current || "", names: r.names || [] };
-                   return wtLanes[owner]; })
+      .then(r => { wtLanes[project] = { current: r.current || "", names: r.names || [] };
+                   return wtLanes[project]; })
       .catch<LaneWorktrees>(() => ({ current: "", names: [] }))
-      .finally(() => { delete wtPending[owner]; });
+      .finally(() => { delete wtPending[project]; });
   }
-  return wtPending[owner];
+  return wtPending[project];
 }
 // the name the bar prints: the card's own worktree when it has been moved, and
 // otherwise the lane's standing branch, which is what an empty field means
 function branchLabel(b: BoardBox){
   if (b.worktree) return b.worktree;
-  const lane = wtLanes[b.owner];
+  const lane = wtLanes[b.project];
   if (lane) return lane.current;
-  laneWorktrees(b.owner);   // fill it for the next poll
+  laneWorktrees(b.project);   // fill it for the next poll
   return "";
 }
 // whether this lane has anything for the bar's fork to offer. an empty list is
@@ -470,9 +470,9 @@ function branchLabel(b: BoardBox){
 // the one question the bar has to ask is the same for both: is there a name to
 // pick. a lane whose answer has not landed yet counts as none, so the fork
 // arrives once when the answer does rather than flashing and going away
-function laneHasBranches(owner: string){
-  const lane = wtLanes[owner];
-  if (!lane){ laneWorktrees(owner); return false; }   // fill it for the next poll
+function laneHasBranches(project: string){
+  const lane = wtLanes[project];
+  if (!lane){ laneWorktrees(project); return false; }   // fill it for the next poll
   return lane.names.length > 0;
 }
 function shutWtMenu(pick: HTMLElement, menu: HTMLElement){
@@ -509,11 +509,11 @@ function boardFadeTake(){
   for (const k of Object.keys(els)) if (!els[k].box.classList.contains("sel")) hidden.push(els[k].box);
   const still = stillCopy(stage, { leave: hidden });
   still.copy.classList.add("boardghost");
-  return { ...still, owner: activeOwner };
+  return { ...still, project: activeProject };
 }
 // the new project is drawn: the copy goes up and the two fades start together
 function boardFadeLand(fade: ReturnType<typeof boardFadeTake>){
-  if (!fade || activeOwner === fade.owner || homeOpen || draft) return;
+  if (!fade || activeProject === fade.project || homeOpen || draft) return;
   const body = document.body, stage = document.getElementById("stage");
   if (!stage || body.classList.contains("pageblank")) return;   // a blank page fades on its own
   // a switch that lands during a fade takes the copy before it down first,
@@ -534,19 +534,19 @@ function boardFadeStop(){
   document.body.classList.remove("boardswap");
 }
 
-function setTab(owner: string){
-  if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
+function setTab(project: string){
+  if (!projectReady || !validActiveProjectIds.has(project)) return;
   // a project whose folder the board does not trust yet asks Claude Code's question
   // first; on no the board stays where it was, home included
-  if (trustHold(lastState, owner, () => setTab(owner), null, { kind: "panel", back: projPill })) return;
+  if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
-  const fade = owner !== activeOwner ? boardFadeTake() : null;
-  if (LOCKED && owner !== LOCKED) return;
+  const fade = project !== activeProject ? boardFadeTake() : null;
+  if (LOCKED && project !== LOCKED) return;
   // a project chosen leaves home for its board. a step off the open project
   // because it was just closed (closeTab, or renderTabs when another window
   // closed it) is not a choice: home stays up, and the pill names the project
   // stepped onto
-  if (homeOpen && !tabShut(lastState, activeOwner!)) setHome(false);
+  if (homeOpen && !tabShut(lastState, activeProject!)) setHome(false);
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one saved from the
@@ -556,10 +556,10 @@ function setTab(owner: string){
   // recorded and take the first card
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
+    if (shown && shown.project === activeProject && shown.id !== "q") keepLastCard(activeProject, shown.id);
   }
-  activeOwner = owner; localStorage.setItem("activeproj", owner);
-  const pick = lastState && pickInRow(lastState, owner);
+  activeProject = project; localStorage.setItem("activeproj", project);
+  const pick = lastState && pickInRow(lastState, project);
   // the tab's card is shown, not selected: switching tabs is looking, the way
   // the arrow keys are, so it marks nothing read
   if (pick) browse(pick.id);
@@ -601,8 +601,8 @@ function deselect(){
 // as cheap to undo as it ever was. TABHIDE is the key the closed set used to
 // live under, read once by the carry-over below and written nowhere
 const TABHIDE = "tabhide.";
-function tabClosed(ow: string, st?: BoardReading){
-  return tabShut(st || lastState, ow);
+function tabClosed(lane: string, st?: BoardReading){
+  return tabShut(st || lastState, lane);
 }
 // ---- the one-time carry-over out of this browser's own storage ---------------
 // the bar's arrangement and the read marks used to live in localStorage, one
@@ -616,11 +616,11 @@ function seedTabsOnce(st: BoardReading){
   if (!Array.isArray(saved)) saved = [];
   const rows = allRowsOf(st);
   if (!rows.length) return;
-  const lead = saved.filter(ow => rows.includes(ow));
-  const closed = rows.filter(ow => {
-    try { return !!localStorage.getItem(TABHIDE + ow); } catch (err) { return false; }
+  const lead = saved.filter(lane => rows.includes(lane));
+  const closed = rows.filter(lane => {
+    try { return !!localStorage.getItem(TABHIDE + lane); } catch (err) { return false; }
   });
-  writeTabs({ order: [...lead, ...rows.filter(ow => !lead.includes(ow))], closed });
+  writeTabs({ order: [...lead, ...rows.filter(lane => !lead.includes(lane))], closed });
 }
 const SEEN_SEEDED = "seenseeded";
 function seedSeenOnce(st: BoardReading){
@@ -677,13 +677,13 @@ function renderTabs(st: BoardReading){
     if (!open.length && allRowsOf(st).length){
       const rec: BoardTabs = tabRecord(st), first = allRowsOf(st)[0];
       writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st),
-                  closed: rec.closed.filter(ow => ow !== first) });
+                  closed: rec.closed.filter(lane => lane !== first) });
       open = rowsOf(st);
     }
-    if (open.length && tabClosed(activeOwner!, st)) setTab(open[0]);
+    if (open.length && tabClosed(activeProject!, st)) setTab(open[0]);
   }
-  const owners = LOCKED ? [LOCKED] : rowsOf(st);
-  const name = draft ? "New Project" : owners.includes(activeOwner) ? labelOf(st, activeOwner!) : "";
+  const projects = LOCKED ? [LOCKED] : rowsOf(st);
+  const name = draft ? "New Project" : projects.includes(activeProject) ? labelOf(st, activeProject!) : "";
   if (projName.textContent !== name){ projName.textContent = name; projName.dataset.label = name; }
   projPill.hidden = !name;
   // while the home page is up the pill still names the project the reader came
@@ -696,50 +696,50 @@ function renderTabs(st: BoardReading){
   projChev.setAttribute("aria-hidden", String(!atHome));
   projPill.setAttribute("aria-haspopup", String(!atHome));
   // the open project's name takes the bold as every other name does
-  projPill.classList.toggle("unread", !draft && owners.includes(activeOwner) && laneUnread(st, activeOwner!));
+  projPill.classList.toggle("unread", !draft && projects.includes(activeProject) && laneUnread(st, activeProject!));
   // a project's own window shows its name and nothing to choose
   projPill.disabled = !!LOCKED;
-  const others = owners.some(ow => ow !== activeOwner && laneUnread(st, ow));
+  const others = projects.some(lane => lane !== activeProject && laneUnread(st, lane));
   projPill.setAttribute("aria-label", name + (others ? ", unread replies elsewhere" : "") + (LOCKED ? "" : atHome ? ", open project" : ", choose a project"));
-  renderProjList(st, owners);
-  renderHomeList(st, owners);
+  renderProjList(st, projects);
+  renderHomeList(st, projects);
   renderSuggestions(st);
 }
 // the list's rows: the project's number, the name, bold while it holds a reply
 // not yet read, and the cross that fades in on the row under the pointer. the
 // numbers are rebuilt with the rows, so a new order renumbers them. the open project's row
 // (none while home is up) is marked for assistive tech only (aria-current)
-function renderProjList(st: BoardReading, owners: string[]){
-  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+function renderProjList(st: BoardReading, projects: string[]){
+  const sig = projects.map(lane => lane + ":" + labelOf(st, lane)).join(",");
   if (projList.dataset.sig !== sig){
     projList.dataset.sig = sig;
     projList.textContent = "";
     // the number column is as wide as the longest number, the plus row's too
-    projMenu.style.setProperty("--pnum", String(owners.length).length + "ch");
-    for (const [i, ow] of owners.entries()){
+    projMenu.style.setProperty("--pnum", String(projects.length).length + "ch");
+    for (const [i, lane] of projects.entries()){
       const row = h("button", "projrow");
       row.type = "button";
-      row.dataset.owner = ow;
+      row.dataset.project = lane;
       // its place in the list, which is its Command + number up to 9
       const num = h("span", "pnum", String(i + 1));
       num.setAttribute("aria-hidden", "true");
       // the number and the name share one baseline (.pline)
       const line = h("span", "pline");
       line.appendChild(num);
-      line.appendChild(h("span", "pname", labelOf(st, ow)));
+      line.appendChild(h("span", "pname", labelOf(st, lane)));
       row.appendChild(line);
-      row.appendChild(projCloseMark(ow));
+      row.appendChild(projCloseMark(lane));
       projList.appendChild(row);
     }
   }
   // closing a project rebuilds the list, so the cross that is suddenly the
   // only one left learns here that it goes pale
-  const alone = owners.length < 2;
+  const alone = projects.length < 2;
   for (const row of projList.querySelectorAll(".projrow")){
-    const ow = row.dataset.owner!, on = ow === activeOwner && !homeOpen && !draft;
+    const lane = row.dataset.project!, on = lane === activeProject && !homeOpen && !draft;
     row.classList.toggle("on", on);
     row.setAttribute("aria-current", String(on));
-    row.classList.toggle("unread", laneUnread(st, ow));
+    row.classList.toggle("unread", laneUnread(st, lane));
     const kill = row.querySelector(".projx")!;
     kill.classList.toggle("off", alone);
     kill.dataset.tip = alone ? "Stays Open" : "Close Project";
@@ -756,34 +756,34 @@ const homeRows = document.getElementById<HomeRows>("homerows")!;
 const homeListBox = document.getElementById("homelistbox")!;
 const homeGlass = document.getElementById("homeglass")!;
 const homeEmpty = document.getElementById("homeempty")!;
-function renderHomeList(st: BoardReading, owners: string[]){
-  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+function renderHomeList(st: BoardReading, projects: string[]){
+  const sig = projects.map(lane => lane + ":" + labelOf(st, lane)).join(",");
   if (homeRows.dataset.sig !== sig){
     homeRows.dataset.sig = sig;
     homeRows.textContent = "";
-    homeListBox.style.setProperty("--pnum", String(owners.length).length + "ch");
-    for (const [i, ow] of owners.entries()){
+    homeListBox.style.setProperty("--pnum", String(projects.length).length + "ch");
+    for (const [i, lane] of projects.entries()){
       const row = h("button", "homerow");
       row.type = "button";
-      row.dataset.owner = ow;
+      row.dataset.project = lane;
       const num = h("span", "homenum", String(i + 1));
       num.setAttribute("aria-hidden", "true");
       row.appendChild(num);
-      row.appendChild(h("span", "homename", labelOf(st, ow)));
-      row.appendChild(projCloseMark(ow));
+      row.appendChild(h("span", "homename", labelOf(st, lane)));
+      row.appendChild(projCloseMark(lane));
       homeRows.appendChild(row);
     }
     homeFitSoon();
   }
-  const alone = owners.length < 2;
+  const alone = projects.length < 2;
   for (const row of homeRows.querySelectorAll(".homerow")){
-    const unread = laneUnread(st, row.dataset.owner!);
+    const unread = laneUnread(st, row.dataset.project!);
     if (row.classList.contains("unread") !== unread){ row.classList.toggle("unread", unread); homeFitSoon(); }
     const kill = row.querySelector(".projx")!;
     kill.classList.toggle("off", alone);
     kill.dataset.tip = alone ? "Stays Open" : "Close Project";
   }
-  homeEmpty.hidden = owners.length > 0;
+  homeEmpty.hidden = projects.length > 0;
 }
 // a click on a home row opens its project, as a row of the pill's list does;
 // the release that ends a carry is not a choice. the folder row opens the
@@ -791,7 +791,7 @@ function renderHomeList(st: BoardReading, owners: string[]){
 homeRows.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   const row = e.target.closest?.(".homerow");
   if (!row || projCarried) return;
-  if (row.dataset.owner) chooseProject(row.dataset.owner);
+  if (row.dataset.project) chooseProject(row.dataset.project);
 });
 document.getElementById("homenew")!.addEventListener("click", () => pickFolder(homePick));
 // the rows fade at the box's top and bottom edges as the ticket list's sections
@@ -811,37 +811,37 @@ homeRows.addEventListener("scroll", homeFades, { passive: true });
 // same order (rowsOf), never more than SUGGEST_MAX
 const SUGGEST_MAX = 4;
 function suggestedProjects(st: BoardReading, active: string | null){
-  return rowsOf(st).filter(ow => ow !== active).slice(0, SUGGEST_MAX);
+  return rowsOf(st).filter(lane => lane !== active).slice(0, SUGGEST_MAX);
 }
 function renderSuggestions(st: BoardReading){
   const bar = document.getElementById("tabbar")!;
   // on Home the project the reader came from (still the active one) is named in
   // the pill, so it is not repeated here: the names are the same on Home as on it
-  const owners = LOCKED || draft ? [] : suggestedProjects(st, activeOwner);
-  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+  const projects = LOCKED || draft ? [] : suggestedProjects(st, activeProject);
+  const sig = projects.map(lane => lane + ":" + labelOf(st, lane)).join(",");
   if (bar.dataset.sig !== sig){
     bar.dataset.sig = sig;
     bar.textContent = "";
-    for (const ow of owners){
+    for (const lane of projects){
       const b = h("button", "psug");
       b.type = "button";
-      b.dataset.owner = ow;
+      b.dataset.project = lane;
       // no data-label: a faint name holds no room for its bold self (see .psug)
-      b.appendChild(h("span", "plabel", labelOf(st, ow)));
-      b.addEventListener("click", () => chooseProject(ow));
+      b.appendChild(h("span", "plabel", labelOf(st, lane)));
+      b.addEventListener("click", () => chooseProject(lane));
       bar.appendChild(b);
     }
   }
-  for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.owner!));
+  for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.project!));
 }
 // a project chosen by a click on its row or its faint name. the open project's
 // own row, with home shut, lets go of the selected card on screen, which stays
 // there browsed, as a click on its tab did; any other switches to its lane,
 // leaving home for it
-function chooseProject(ow: string){
+function chooseProject(lane: string){
   closeProjMenu();
-  if (ow === activeOwner && !homeOpen && !draft && selectedId && !browsing) unselectShown();
-  else setTab(ow);
+  if (lane === activeProject && !homeOpen && !draft && selectedId && !browsing) unselectShown();
+  else setTab(lane);
 }
 function projOpen(){ return document.body.classList.contains("projopen"); }
 function openProjMenu(){
@@ -869,7 +869,7 @@ function closeProjMenu(){
 // chevron does that: a click on the name opens the project it names
 projPill.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   if (projPill.classList.contains("athome") && !e.target.closest?.("#projchev")){
-    chooseProject(activeOwner!);
+    chooseProject(activeProject!);
     return;
   }
   if (projOpen()){ closeProjMenu(); return; }
@@ -890,7 +890,7 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
   const row = e.target.closest?.(".projrow");
   if (!row || projCarried) return;
   if (row.id === "projnew"){ closeProjMenu(); pickFolder(menuPick); return; }
-  if (row.dataset.owner) chooseProject(row.dataset.owner);
+  if (row.dataset.project) chooseProject(row.dataset.project);
 });
 // the cross on the row under the pointer, and on that row alone
 projMenu.addEventListener<"mouseover", Targeted<MouseEvent, MaybeElement>>("mouseover", e => {
@@ -923,7 +923,7 @@ addEventListener("keydown", e => {
 // the cross, built with every row and held out of its flow. its presses stop
 // here, so the row under it never reads one as a choice or as the start of a
 // carry: the cross closes the project and does nothing else
-function projCloseMark(ow: string){
+function projCloseMark(lane: string){
   const b = h("span", "projx");
   b.setAttribute("role", "button");
   b.setAttribute("aria-label", "close project");
@@ -932,7 +932,7 @@ function projCloseMark(ow: string){
   b.addEventListener("click", ev => {
     ev.preventDefault(); ev.stopPropagation();   // never a switch on the way
     if (b.classList.contains("off")) return;     // closeTab refuses this too
-    closeTab(ow);
+    closeTab(lane);
   });
   return b;
 }
@@ -967,7 +967,7 @@ function dropRow(e: MouseEvent | null){
   if (lastState) renderTabs(lastState);   // the paint the carry held back
   if (!t.out || !e) return;   // let go over the list, or outside the window: nothing opens
   closeProjMenu();
-  open(location.pathname + "?project=" + t.ow, "_blank",
+  open(location.pathname + "?project=" + t.lane, "_blank",
        "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
 }
 // a press on a project's row, in the pill's list or on home, may become a carry
@@ -976,7 +976,7 @@ function carryFrom(list: HTMLElement, box: HTMLElement, row: string){
     if (e.button !== 0 || LOCKED) return;
     const el = e.target.closest?.(row);
     if (!el) return;
-    projCarry = { el, ow: el.dataset.owner!, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
+    projCarry = { el, lane: el.dataset.project!, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
   });
 }
 carryFrom(projList, projMenu, ".projrow");
@@ -1038,17 +1038,17 @@ document.addEventListener("visibilitychange", () => {
 // is written and nothing else. no card and no lane moves, so the project that
 // comes back brings itself back as it was, cards, layout and pictures included.
 // the record is the board's, so the phone's list loses it on its next poll
-function closeTab(ow: string){
-  if (LOCKED || !lastState || tabClosed(ow)) return;
+function closeTab(lane: string){
+  if (LOCKED || !lastState || tabClosed(lane)) return;
   const open = rowsOf(lastState);
   if (open.length < 2) return;   // the last project stays: the board must always have a lane to sit on
   const rec: BoardTabs = tabRecord(lastState);
   writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
-              closed: [...rec.closed, ow] });
+              closed: [...rec.closed, lane] });
   // the open project was closed: the board takes the one after it in the
   // list, or the one before it at the end. closed from home, home stays up
-  if (activeOwner === ow){
-    const i = open.indexOf(ow);
+  if (activeProject === lane){
+    const i = open.indexOf(lane);
     const next = open[i + 1] || open[i - 1];
     if (next) setTab(next);
   }
@@ -1057,13 +1057,13 @@ function closeTab(ow: string){
 // the way back: the home page's rows and the folder chooser land here holding
 // the lane whose folder was chosen. the key is dropped, the project is in the
 // list in its own place again, and the board steps onto it
-function reopenTab(ow: string){
+function reopenTab(lane: string){
   if (lastState){
     const rec: BoardTabs = tabRecord(lastState);
     writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
-                closed: rec.closed.filter(x => x !== ow) });
+                closed: rec.closed.filter(x => x !== lane) });
   }
-  setTab(ow);   // this ends the choosing tab and lands on the card left here
+  setTab(lane);   // this ends the choosing tab and lands on the card left here
   if (lastState) renderTabs(lastState);
 }
 
@@ -1092,21 +1092,21 @@ function endDraft(){
 function renderHome(st: BoardReading){
   if (!st || !(draft && draft.screen === "home")) return;
   const box = document.getElementById("nprows")!;
-  const owners = allRowsOf(st);
+  const projects = allRowsOf(st);
   const from = draft.from;
-  const sig = owners.map(ow => ow + labelOf(st, ow) + lanePlace(st, ow) + (tabClosed(ow, st) ? "~" : "")).join(",") + "|" + from;
+  const sig = projects.map(lane => lane + labelOf(st, lane) + lanePlace(st, lane) + (tabClosed(lane, st) ? "~" : "")).join(",") + "|" + from;
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.textContent = "";
-  for (const ow of owners){
-    const shut = tabClosed(ow, st);
-    const row = h("div", "nprow" + (ow === from ? " sel" : "") + (shut ? " shut" : ""));
-    row.appendChild(h("span", "npname", labelOf(st, ow)));
-    row.appendChild(h("span", "nppath", lanePlace(st, ow)));
+  for (const lane of projects){
+    const shut = tabClosed(lane, st);
+    const row = h("div", "nprow" + (lane === from ? " sel" : "") + (shut ? " shut" : ""));
+    row.appendChild(h("span", "npname", labelOf(st, lane)));
+    row.appendChild(h("span", "nppath", lanePlace(st, lane)));
     if (shut){
       row.dataset.tip = "Reopen Project";
       row.setAttribute("aria-description", "click to reopen this project");
-      row.addEventListener("click", () => reopenTab(ow));
+      row.addEventListener("click", () => reopenTab(lane));
     }
     box.appendChild(row);
   }
@@ -1121,7 +1121,7 @@ document.getElementById("homeico")!.addEventListener("click", () => {
   if (draft){
     const back = draft.from;
     endDraft();
-    if (validActiveOwnerIds.has(back)) activeOwner = back;
+    if (validActiveProjectIds.has(back)) activeProject = back;
   }
 });
 // the start button opens the board's own folder picker (folder-picker.js), the
@@ -1155,7 +1155,7 @@ async function pickFolder(slot: { picking: boolean } | null){
     // folder here says which one is wanted back
     const open = folderProject(lastState, r);
     if (open){
-      trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
+      trustedProjects.add(open);   // the picker asked its question of this folder before it chose it
       if (tabClosed(open)) reopenTab(open);
       else projNote("that folder is already open as " + labelOf(lastState!, open));
       return;
@@ -1170,8 +1170,8 @@ async function pickFolder(slot: { picking: boolean } | null){
     }
     const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
     endDraft();
-    trustedOwners.add(pr.id);
-    activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
+    trustedProjects.add(pr.id);
+    activeProject = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
     boardFadeLand(fade);
     // home stays up until the lane is drawn, so the old board never shows
@@ -1491,7 +1491,7 @@ const LIMITS_EVERY = 60 * 1000;
 const LIMITS_TICK = 15 * 1000;
 let homeOpen = false;
 let homeChecked = false;
-let sampleLeft = false;   // the saved open project was the onboarding's sample (validateActiveOwner)
+let sampleLeft = false;   // the saved open project was the onboarding's sample (validateActiveProject)
 let homePanel: TokenPanel | null = null;
 let homeLimits: LimitsBox | null = null;
 let homeTimer: number | null = null;
@@ -1631,9 +1631,9 @@ document.addEventListener("DOMContentLoaded", () => {
 // A page holds nothing. Deleting one takes the view record and only that: the
 // project's cards, their conversations, its internal workspaces and their
 // tasks are all somewhere else and are not touched by any of this.
-const pageKey: (ow: string) => string = ow => "activepage." + ow;
+const pageKey: (lane: string) => string = lane => "activepage." + lane;
 let pageMenu: { pid: string; dot: HTMLElement | null } | null = null;     // {pid, dot} while the right-click menu is open
-let pageWarn: { pid: string; owner: string; from: Element | null } | null = null;     // {pid, owner, from} while the confirmation is up
+let pageWarn: { pid: string; project: string; from: Element | null } | null = null;     // {pid, project, from} while the confirmation is up
 let pageBusy = false;    // one create or one delete at a time
 // the settings page is up, and covers the board the same way (see settings, near
 // the end of this script)
@@ -1653,19 +1653,19 @@ let setOpen = false;
 // had read the board even once drawn as a dot until the window was reloaded,
 // since the reading that should have retired it is exactly the one that no
 // longer names it.
-let pageHold: { owner: string; id: string; rev: number } | null = null;     // {owner, id, rev}
+let pageHold: { project: string; id: string; rev: number } | null = null;     // {project, id, rev}
 
-function pagesOf(state: BoardReading | null, owner: string): BoardPage[]{
-  const list = (state && state.pages && state.pages[owner]) || [];
+function pagesOf(state: BoardReading | null, project: string): BoardPage[]{
+  const list = (state && state.pages && state.pages[project]) || [];
   return Array.isArray(list) ? list.filter(p => p && typeof p.id === "string") : [];
 }
 // the row the pill draws: the board's own list, plus a just-made page no
 // reading old enough to matter has answered with yet. This is where the hold
 // ends, so every reader of the row gets the same answer from it
-function pageRow(state: BoardReading | null, owner: string){
-  const ow = owner || activeOwner!;
-  const list = pagesOf(state, ow);
-  if (!pageHold || pageHold.owner !== ow) return list;
+function pageRow(state: BoardReading | null, project: string){
+  const lane = project || activeProject!;
+  const list = pagesOf(state, lane);
+  if (!pageHold || pageHold.project !== lane) return list;
   if (list.some(p => p.id === pageHold!.id)){
     pageHold = null;        // the reading carries it; the hold has nothing left to do
     return list;
@@ -1679,23 +1679,23 @@ function pageRow(state: BoardReading | null, owner: string){
   }
   return [...list, { id: pageHold.id, kind: "blank" }];
 }
-function readPageId(ow: string){
-  try { return localStorage.getItem(pageKey(ow)); } catch (err){ return null; }
+function readPageId(lane: string){
+  try { return localStorage.getItem(pageKey(lane)); } catch (err){ return null; }
 }
-function writePageId(ow: string, pid: string | null){
+function writePageId(lane: string, pid: string | null){
   try {
-    if (pid) localStorage.setItem(pageKey(ow), pid);
-    else localStorage.removeItem(pageKey(ow));
+    if (pid) localStorage.setItem(pageKey(lane), pid);
+    else localStorage.removeItem(pageKey(lane));
   } catch (err){}
 }
 // the page this project is showing: the remembered one while it is still in
 // the row, and otherwise the first page of it. A project whose pages have all
 // been deleted shows none, and that is an answer rather than a gap
-function curPage(state: BoardReading | null, owner: string){
-  const ow = owner || activeOwner!;
-  const row = pageRow(state, ow);   // and the hold ends in there when it is done
+function curPage(state: BoardReading | null, project: string){
+  const lane = project || activeProject!;
+  const row = pageRow(state, lane);   // and the hold ends in there when it is done
   if (!row.length) return null;
-  const want = readPageId(ow);
+  const want = readPageId(lane);
   return row.find(p => p.id === want) || row[0];
 }
 // only a page that says it is blank hides the board: an unknown kind from a
@@ -1703,7 +1703,7 @@ function curPage(state: BoardReading | null, owner: string){
 function onBoardPage(state?: BoardReading){
   const st = state || lastState;
   if (!st || !st.pages) return true;   // an older board has no pages; this is the board
-  const p = curPage(st, activeOwner!);
+  const p = curPage(st, activeProject!);
   return !!p && p.kind !== "blank";
 }
 // whether the board's own keys are live: a blank page has no cards to walk,
@@ -1711,18 +1711,18 @@ function onBoardPage(state?: BoardReading){
 function boardKeysLive(){ return !pageWarn && !pageMenu && !setOpen && !homeOpen && onBoardPage(); }
 
 async function addPage(){
-  if (!ownerReady || draft || activeOwner === DRAFT || pageBusy) return;
+  if (!projectReady || draft || activeProject === DRAFT || pageBusy) return;
   pageBusy = true;
-  const ow = activeOwner!;
+  const lane = activeProject!;
   try {
-    const r = await fetch("/pages/new?owner=" + encodeURIComponent(ow), { method: "POST" })
+    const r = await fetch("/pages/new?project=" + encodeURIComponent(lane), { method: "POST" })
       .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.id) return;
     // the revision the page landed at: readings below it are older than the
     // page, readings at or above it settle whether it is still there. A board
     // that names no revision leaves -1, which the first reading clears
-    pageHold = { owner: ow, id: r.id, rev: Number.isFinite(r.rev) ? r.rev : -1 };
-    writePageId(ow, r.id);      // the new page is the one being looked at at once
+    pageHold = { project: lane, id: r.id, rev: Number.isFinite(r.rev) ? r.rev : -1 };
+    writePageId(lane, r.id);      // the new page is the one being looked at at once
     if (lastState) apply(lastState);
     await poll();
   } finally {
@@ -1736,22 +1736,22 @@ async function addPage(){
 async function dropPage(pid: string){
   if (pageBusy) return false;
   pageBusy = true;
-  const ow = activeOwner!;
+  const lane = activeProject!;
   try {
-    const row = pageRow(lastState, ow);
+    const row = pageRow(lastState, lane);
     const at = row.findIndex(p => p.id === pid);
-    const wasOn = curPage(lastState, ow)?.id === pid;
-    const r = await fetch("/pages/del?owner=" + encodeURIComponent(ow) +
+    const wasOn = curPage(lastState, lane)?.id === pid;
+    const r = await fetch("/pages/del?project=" + encodeURIComponent(lane) +
         "&id=" + encodeURIComponent(pid), { method: "POST" })
       .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.ok) return false;
-    if (pageHold && pageHold.owner === ow && pageHold.id === pid) pageHold = null;
+    if (pageHold && pageHold.project === lane && pageHold.id === pid) pageHold = null;
     if (wasOn){
       // the one after it takes over; the one before it when it was last in the
       // row; nothing at all when it was the only one
       const left = row.filter(p => p.id !== pid);
       const next = left[Math.min(Math.max(at, 0), left.length - 1)];
-      writePageId(ow, next ? next.id : null);
+      writePageId(lane, next ? next.id : null);
     }
     if (lastState) apply(lastState);
     await poll();
@@ -1762,10 +1762,10 @@ async function dropPage(pid: string){
 }
 
 function setPage(pid: string){
-  if (!ownerReady || draft || activeOwner === DRAFT) return;
-  if (!pageRow(lastState, activeOwner!).some(p => p.id === pid)) return;
+  if (!projectReady || draft || activeProject === DRAFT) return;
+  if (!pageRow(lastState, activeProject!).some(p => p.id === pid)) return;
   shutPageMenu();
-  writePageId(activeOwner!, pid);
+  writePageId(activeProject!, pid);
   if (lastState) apply(lastState);
 }
 
@@ -1801,8 +1801,8 @@ function openPageMenu(pid: string, x: number, y: number, dot: HTMLElement){
 
 // ---- the window a deletion goes through ------------------------------------
 function openPageWarn(pid: string, from: Element | null){
-  if (!pageRow(lastState, activeOwner!).some(p => p.id === pid)) return;
-  pageWarn = { pid, owner: activeOwner!,
+  if (!pageRow(lastState, activeProject!).some(p => p.id === pid)) return;
+  pageWarn = { pid, project: activeProject!,
                from: from || (document.activeElement !== document.body ? document.activeElement : null) };
   document.body.classList.add("pagewarn");
   document.getElementById("pagewarnno")!.focus();
@@ -1853,7 +1853,7 @@ addEventListener("blur", () => shutPageMenu());
 // what the row held on the last draw, so a page that has just joined it can be
 // told from one that was already there. Keyed by project: switching projects
 // swaps the whole row at once and that is not something arriving
-let pageDrawn: { owner: string | null; ids: string[] } = { owner: null, ids: [] };
+let pageDrawn: { project: string | null; ids: string[] } = { project: null, ids: [] };
 const gentleMotion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // a mark that grows in: it is put on the page with no width and no ink, and
 // handed back its own size on the next frame, so the pill widens under it
@@ -1905,18 +1905,18 @@ function renderPages(state: BoardReading){
   if (!pill) return;
   // no pill on the new-project landing, and none before the board has said
   // which projects there are
-  const away = !ownerReady || !!draft || activeOwner === DRAFT;
+  const away = !projectReady || !!draft || activeProject === DRAFT;
   pill.classList.toggle("off", away);
   if (away){
     shutPageMenu(); shutPageWarn();
     document.body.classList.remove("pageblank");
     return;
   }
-  const row = pageRow(state, activeOwner!);
-  const cur = curPage(state, activeOwner!);
+  const row = pageRow(state, activeProject!);
+  const cur = curPage(state, activeProject!);
   // a page removed in another window takes its menu and its question with it
   if (pageMenu && !row.some(p => p.id === pageMenu!.pid)) shutPageMenu();
-  if (pageWarn && (pageWarn.owner !== activeOwner || !row.some(p => p.id === pageWarn!.pid)))
+  if (pageWarn && (pageWarn.project !== activeProject || !row.some(p => p.id === pageWarn!.pid)))
     shutPageWarn();
   const blank = !onBoardPage(state);
   if (blank && editMode) setEditMode(false);   // there is no board here to arrange
@@ -1936,12 +1936,12 @@ function renderPages(state: BoardReading){
     add.addEventListener("click", addPage);
     pill.appendChild(add);
   }
-  const sig = activeOwner + "|" + row.map(p => p.id + ":" + (p.kind || "")).join(",");
+  const sig = activeProject + "|" + row.map(p => p.id + ":" + (p.kind || "")).join(",");
   if (pill.dataset.sig !== sig){
     pill.dataset.sig = sig;
     // only a row this project was already showing can have gained a page; a
     // first draw and a project switch both put their marks down as they are
-    const had = pageDrawn.owner === activeOwner ? pageDrawn.ids : null;
+    const had = pageDrawn.project === activeProject ? pageDrawn.ids : null;
     // the row is reconciled by page, not rebuilt. A mark whose page is still
     // there is the same element afterwards: it keeps the keys if it had them,
     // and it is never taken out and put back, because a focused element that
@@ -1967,7 +1967,7 @@ function renderPages(state: BoardReading){
       if (want !== dot) pill.insertBefore(dot, want);   // never moves one already in place
       mark = dot;
     });
-    pageDrawn = { owner: activeOwner, ids: row.map(p => p.id) };
+    pageDrawn = { project: activeProject, ids: row.map(p => p.id) };
   }
   // the mark of the page being looked at is written on its own, so switching
   // pages never rebuilds the row under the dot that was just pressed
@@ -2109,7 +2109,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) keepLastCard(b.owner, id);
+  if (b) keepLastCard(b.project, id);
   // a chosen card is read now, so its tab drops its bold on the click, not up
   // to a poll later. the bar itself is only rebuilt when its lanes change
   if (lastState) renderTabs(lastState);
@@ -2195,9 +2195,9 @@ function updatePwd(st?: BoardReading | null){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
-  const owner = st.boxes.find(x => x.id === selectedId)?.owner
-             || (activeOwner !== DRAFT ? activeOwner : null);
-  const dir = (st.pwds || {})[owner!] || st.pwd || "";
+  const project = st.boxes.find(x => x.id === selectedId)?.project
+             || (activeProject !== DRAFT ? activeProject : null);
+  const dir = (st.pwds || {})[project!] || st.pwd || "";
   const p = document.getElementById("pwdline")!;
   if (p.textContent !== dir) p.textContent = dir;
 }
@@ -2208,8 +2208,8 @@ function updatePwd(st?: BoardReading | null){
 // is none while a new project is choosing its folder, then the rest by their
 // newest message
 function rowsOf(state: BoardReading): string[]{
-  const open = allRowsOf(state).filter(ow => !tabClosed(ow, state));
-  return projectOrder(state, open, draft ? null : activeOwner);
+  const open = allRowsOf(state).filter(lane => !tabClosed(lane, state));
+  return projectOrder(state, open, draft ? null : activeProject);
 }
 
 function nav(dx: number, dy: number, opts?: { focus?: boolean }){
@@ -2218,9 +2218,9 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
   const cur = st.boxes.find(b => b.id === selectedId) || st.boxes[0];
   if (!cur) return;
   if (dy){
-    const owners = rowsOf(st);
-    const oi = Math.min(Math.max(owners.indexOf(activeOwner) + dy, 0), owners.length - 1);
-    if (owners[oi] !== activeOwner) setTab(owners[oi]);
+    const projects = rowsOf(st);
+    const oi = Math.min(Math.max(projects.indexOf(activeProject) + dy, 0), projects.length - 1);
+    if (projects[oi] !== activeProject) setTab(projects[oi]);
   } else if (dx){
     const pool = viewPool(st);
     if (!pool.length) return;
@@ -2237,7 +2237,7 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
 // selected box is gone, unset, or belongs to another tab
 function applySelection(state: BoardReading){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
-  const pool = state.boxes.filter(b => b.owner === activeOwner);
+  const pool = state.boxes.filter(b => b.project === activeProject);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
   if (!selectedId || !pool.some(b => b.id === selectedId)){
     // prefer a card from the tab being looked at, and only fall back to the
@@ -2267,7 +2267,7 @@ function applySelection(state: BoardReading){
 }
 
 function statusOf(b: BoardBox){
-  if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
+  if (b.bucket === "meta") return b.project === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
   const s = cardState(b);
@@ -2707,8 +2707,8 @@ function build(state: BoardReading){
       plus.setAttribute("aria-label", "new box");
       plus.dataset.tip = "New Box";
       plus.addEventListener("click", () => {
-        const metaOwner = metaOwnerOf(key);
-        if (metaOwner) newCard(metaOwner, "mac-outline-plus");
+        const metaProject = metaProjectOf(key);
+        if (metaProject) newCard(metaProject, "mac-outline-plus");
       });
       bucketRow.appendChild(plus);
     }
@@ -3050,7 +3050,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       wtmenu.classList.toggle("open", open);
       wtpick.setAttribute("aria-expanded", open ? "true" : "false");
       if (!open) return;
-      const wt = await laneWorktrees(b.owner);
+      const wt = await laneWorktrees(b.project);
       wtmenu.textContent = "";
       for (const n of wt.names){
         const row = h("button", null, n);
@@ -3131,8 +3131,8 @@ function addRows(){
     const addRow = h("div", "addrow");
     const addBtn = h("button", "addbtn", "＋ new box");
     addBtn.addEventListener("click", () => {
-      const owner = metaOwnerOf(key);
-      if (owner) newCard(owner, "mac-section-plus");
+      const project = metaProjectOf(key);
+      if (project) newCard(project, "mac-section-plus");
     });
     addRow.appendChild(addBtn);
     secEls[key].list.appendChild(addRow);
@@ -3154,9 +3154,9 @@ function landFocus(){
 // one way to make a card, for the plus buttons and the new card key alike. Landing
 // on it does not wait for a reading: one already in flight can have drawn the
 // card before this answer got here, and then no later draw is left to land on it
-async function newCard(owner: string, how: string){
+async function newCard(project: string, how: string){
   // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
-  const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
+  const r = await fetch("/create?project=" + encodeURIComponent(project) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id){ createRefused(r); return; }
   handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
@@ -3177,8 +3177,8 @@ function createRefused(r: { error?: unknown } | null){
 // under the ticket list both make it here, so the plus's card is the key's,
 // in the same place and with the same focus
 function newCardHere(e?: Event){
-  if (!ownerReady || draft) return;
-  newCard(activeOwner!, e && e.type === "click" ? "mac-plus" : "mac-key");
+  if (!projectReady || draft) return;
+  newCard(activeProject!, e && e.type === "click" ? "mac-plus" : "mac-key");
 }
 const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
@@ -3195,7 +3195,7 @@ handMadeView = {
   shown: () => {
     const on: string[] = [];
     if (homeOpen) return on;
-    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.project === activeProject; };
     const making = localStorage.getItem("focusbox");
     if (shownId && here(shownId)) on.push(shownId);
     if (making && here(making)) on.push(making);
@@ -3236,7 +3236,7 @@ const ENTER_AGAIN_MS = 700;
 let enterAgain: EnterIntent | null = null;   // transient by design; a reload never revives a move
 function enterViewKey(id: string){
   const ws = lastState && curWs(lastState);
-  return [id, activeOwner, curView(), ws ? ws.id : ""].join("|");
+  return [id, activeProject, curView(), ws ? ws.id : ""].join("|");
 }
 function clearEnterAgain(intent = enterAgain){
   if (!intent) return;
@@ -3578,12 +3578,12 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
-  showRemoteFade(remoteFaded(state, activeOwner!));
+  showRemoteFade(remoteFaded(state, activeProject!));
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
-  if (FOCUS && selectedId && activeOwner !== DRAFT){
+  if (FOCUS && selectedId && activeProject !== DRAFT){
     const sb = state.boxes.find(x => x.id === selectedId);
-    if (!sb || sb.owner !== activeOwner) deselect();
+    if (!sb || sb.project !== activeProject) deselect();
   }
   yield;
 
@@ -3673,7 +3673,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // so the class is written only on the flip, which happens once per lane when
     // its names land. an open list on a lane that has just lost its names is
     // shut in the same breath, since the thing that opened it is going away
-    const hasWt = laneHasBranches(b.owner);
+    const hasWt = laneHasBranches(b.project);
     if (el.hasWt !== hasWt){
       el.hasWt = hasWt;
       el.branch.classList.toggle("norepo", !hasWt);
@@ -3716,7 +3716,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const waiting = cs !== "done" && (b.writing || b.pending > 0);
     el.box.classList.toggle("waiting", waiting);
     if (!waiting && cs !== "done") el.box.classList.remove("peek");
-    const ws = b.writing ? '<span class="w2">' + laneName(b.owner) + ' is writing</span>'
+    const ws = b.writing ? '<span class="w2">' + laneName(b.project) + ' is writing</span>'
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat!.innerHTML !== ws) el.wstat!.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone. a click on
@@ -3732,7 +3732,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
       if (el.toc.className !== tocClass) el.toc.className = tocClass;
-      const tocShow = (FOCUS && b.owner !== activeOwner) ? "none" : "";
+      const tocShow = (FOCUS && b.project !== activeProject) ? "none" : "";
       if (el.toc.style.display !== tocShow) el.toc.style.display = tocShow;
       writeAge(el, b);
     }
@@ -3761,7 +3761,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     } else nm.textContent = state.title;
   }
   // the per-section counts still speak for the active tab only
-  const scope = FOCUS ? state.boxes.filter(x => x.owner === activeOwner) : state.boxes;
+  const scope = FOCUS ? state.boxes.filter(x => x.project === activeProject) : state.boxes;
   for (const [key] of SECTIONS){
     secEls[key].cnt.textContent = scope.filter(x => statusOf(x) === key).length;
     const visible = [...tocGroups[key].children]
@@ -3798,14 +3798,14 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
 // for a reading drawn again later from what is held (deskTick): each lane's
 // quiet is the reading's own plus that
 function drawListeners(state: BoardReading, gone = 0){
-  const offOwners = Object.keys(state.listening || NAME).filter(ow =>
-    (state.everListened || {})[ow] && !state.agents?.[ow]?.operator &&
-    !state.listening[ow] && !state.busy[ow] && state.listenerGap[ow] + gone > 300);
-  document.body.classList.toggle("offline", offOwners.length > 0);
-  if (offOwners.length){
+  const offProjects = Object.keys(state.listening || NAME).filter(lane =>
+    (state.everListened || {})[lane] && !state.agents?.[lane]?.operator &&
+    !state.listening[lane] && !state.busy[lane] && state.listenerGap[lane] + gone > 300);
+  document.body.classList.toggle("offline", offProjects.length > 0);
+  if (offProjects.length){
     document.getElementById("offline")!.textContent =
-      "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
-      Math.round((state.listenerGap[ow] + gone) / 60) + " min ago)").join(", ") +
+      "Offline: " + offProjects.map(lane => laneName(lane) + " (last heard " +
+      Math.round((state.listenerGap[lane] + gone) / 60) + " min ago)").join(", ") +
       ". Messages still queue safely; replies resume when the project's agent is back.";
     // the bar's own status line went with the strip; the banner below says it
   }
@@ -3872,7 +3872,7 @@ let taskFilter: string | null = null;    // when set, the carousel shows that ta
 // lives in card-logic.js; curView() answers with the open project's own
 
 function curWs(state: HostState){
-  const list = (state.workspaces || {})[activeOwner!] || [];
+  const list = (state.workspaces || {})[activeProject!] || [];
   return list.find(w => w.id === selectedWs) || list[0] || null;
 }
 
@@ -3883,9 +3883,9 @@ async function api(path: string, body?: string){
 
 function renderWorkspaces(state: BoardReading){
   const el = document.getElementById("wslist")!;
-  const list = (state.workspaces || {})[activeOwner!] || [];
+  const list = (state.workspaces || {})[activeProject!] || [];
   const cur = curWs(state);
-  const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
+  const sig = activeProject + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   el.textContent = "";
@@ -4585,19 +4585,19 @@ function panelSources(lane: string, sweep: boolean){
   return list;
 }
 async function panelPoll(){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   // one tab's thing only: everywhere else the box goes back to the stub and no
   // panel file is ever asked for
-  if (activeOwner !== P3_LANE){ panelOff(document.getElementById<HomeSeat>("magic3")!); return; }
+  if (activeProject !== P3_LANE){ panelOff(document.getElementById<HomeSeat>("magic3")!); return; }
   const host = panelBuild();
   if (!host || !host._p3) return;
-  if (p3For !== activeOwner){ p3For = activeOwner; panelClear(host); }
+  if (p3For !== activeProject){ p3For = activeProject; panelClear(host); }
   // while the old path is the one answering, look through the lane folder in
   // full every fifth poll (20s), so the lane folder still wins in the end
   // without every poll paying for the whole list
   p3Look++;
   const sweep = p3Src === "uploads" && p3Look % 5 === 0;
-  for (const cand of panelSources(activeOwner, sweep)){
+  for (const cand of panelSources(activeProject, sweep)){
     const r = await fetch(cand.url, { cache: "no-store" }).catch<null>(() => null);
     // a switch away while the fetch was in the air took the panel apart behind
     // this poll: it is answering for the tab we just left, so it says nothing
@@ -4711,7 +4711,7 @@ function magicCard(shut?: boolean){
   if (!FOCUS || !lastState || !shownId || cls.contains("home") || cls.contains("editmode") || phoneWanted) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
   const open = !!(b && b.magic && b.magic.open);
-  return b && b.owner === activeOwner && !b.done && open === !shut ? b : null;
+  return b && b.project === activeProject && !b.done && open === !shut ? b : null;
 }
 function magicSync(){
   if (!MB.el) return;
@@ -4853,7 +4853,7 @@ function magicAhead(){
 // project switch asks again (magicAhead, by way of magicMeasure)
 function magicPrepare(){
   if (!MB.el || !lastState || MB.measuring || MB.view!.kept().some(k => !k.said && k.age < 5000)) return;
-  const mine = lastState.boxes.filter(x => x.owner === activeOwner && !x.done && x.magic && x.magic.open && x.magic.kind === "html");
+  const mine = lastState.boxes.filter(x => x.project === activeProject && !x.done && x.magic && x.magic.open && x.magic.kind === "html");
   mine.sort((a, b) => !!a.parked as unknown as number - (!!b.parked as unknown as number));
   const wanted = new Set(mine.slice(0, MAGIC_KEEP).map(x => x.id + ":" + x.magic!.rev));
   for (const x of mine.slice(0, MAGIC_KEEP)){
@@ -5972,7 +5972,7 @@ if (PIPE.el){
 // board that wants it back fills in the three ids below
 const C3_LANE = "";
 const C3_BOX = "";
-const C3_OWNER = "";
+const C3_PROJECT = "";
 const C3_POLL = 2000;         // ms between reads of the thread
 const C3_RUN_GAP = 60000;     // the same side inside a minute is one run
 const C3_STAMP_GAP = 3600000; // an hour without a stamp brings the next one
@@ -6320,8 +6320,8 @@ function chatDraw(instant?: boolean){
   const card = lastState && lastState.boxes.find(b => b.id === C3_BOX);
   const writing = !!(card && card.writing);
   // somebody is on the lane if it is long polling, or already composing a reply
-  const heard = !!(lastState && ((lastState.listening || {})[C3_OWNER] ||
-                                 (lastState.busy || {})[C3_OWNER]));
+  const heard = !!(lastState && ((lastState.listening || {})[C3_PROJECT] ||
+                                 (lastState.busy || {})[C3_PROJECT]));
   const evs = c3Events();
   const sig = JSON.stringify([evs.map(e => e.key + "|" + e.blocks.length +
     (e.out && e.out.failed ? "!" : "")), writing, heard]);
@@ -6684,12 +6684,12 @@ async function chatSend(){
   try { await chatPost(out); } finally { el.send.disabled = false; }
 }
 async function chatPoll(){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   // one tab's thing only, the same rule the picture panel above follows
-  if (activeOwner !== C3_LANE){ chatOff(document.getElementById<HomeSeat>("magic3")!); return; }
+  if (activeProject !== C3_LANE){ chatOff(document.getElementById<HomeSeat>("magic3")!); return; }
   const host = chatBuild();
   if (!host || !host._c3) return;
-  if (c3For !== activeOwner){ c3For = activeOwner; c3Sig = ""; }
+  if (c3For !== activeProject){ c3For = activeProject; c3Sig = ""; }
   await chatFetch();
   if (!host._c3) return;   // a tab switch took the chat apart while that was in the air
   chatDraw();
@@ -6858,7 +6858,7 @@ function fileNavBrowseState(lane = fileNavFor, kind = fileNavKind): FileNavPlace
 // writes or clears a layout key for a tab it does not belong on. answers
 // whether the page changed, so a caller can put the edit handles back
 function fileNavBoxes(){
-  const mount = FILENAV_MOUNTS[activeOwner!];
+  const mount = FILENAV_MOUNTS[activeProject!];
   let moved = false;
   for (const box of FILENAV_OWN){
     const el = document.getElementById(box);
@@ -7020,10 +7020,10 @@ function fileNavTearDown(keep: boolean){
 // on the file it was on. nothing is read off disk here, on purpose, because
 // what was on screen may be ahead of what disk has and disk must not win
 function fileNavRestore(host: HomeSeat){
-  const k = fileNavKeep[activeOwner!];
+  const k = fileNavKeep[activeProject!];
   if (!k || fileNavOpen || !window.CM6) return;
-  delete fileNavKeep[activeOwner!];
-  fileNavOpen = { lane: activeOwner!, root: k.root, kind: k.kind, rel: k.rel, mtime: k.mtime };
+  delete fileNavKeep[activeProject!];
+  fileNavOpen = { lane: activeProject!, root: k.root, kind: k.kind, rel: k.rel, mtime: k.mtime };
   fileNavClean = k.clean;
   fileNavMount(host, "", false, k.state);
   host._filenav!.name.textContent = k.rel;
@@ -7097,7 +7097,7 @@ function fileNavSelect(row: HTMLElement, key: string){
 async function fileNavList(){
   const host = fileNavHost();
   if (!host || !host._filenav) return;
-  const lane = activeOwner!, kind = fileNavKind, gen = fileNavGen;
+  const lane = activeProject!, kind = fileNavKind, gen = fileNavGen;
   const state = fileNavBrowseState();
   const dir = state.dir;
   const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
@@ -7105,9 +7105,9 @@ async function fileNavList(){
                         "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch<null>(() => null);
   // gen guards against an older listing (say Internal) landing after a newer view
   // change (say a switch to Wiki): its result is dropped, never assigned to fileNavData
-  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane) return;
   const d: NavFilesAnswer | null = r && r.ok ? await r.json().catch<null>(() => null) : null;
-  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane) return;
   // an old server answers this route in the pre-navigator shape: no route at all
   // (d is null) or valid json carrying roots+files but no top-level entries array.
   // both mean the running server predates this navigator, so say the one thing to
@@ -7212,7 +7212,7 @@ function fileNavDrawList(){
 // no longer current, or a different lane) is inert, so a fast click on a stale
 // row can never open the old name under a new folder or root
 function fileNavActivate(entry: NavEntry, ctx: FileNavRowContext){
-  if (!ctx || ctx.gen !== fileNavGen || ctx.lane !== activeOwner || ctx.lane !== fileNavFor) return;
+  if (!ctx || ctx.gen !== fileNavGen || ctx.lane !== activeProject || ctx.lane !== fileNavFor) return;
   const rel = (ctx.dir ? ctx.dir + "/" : "") + entry.name;
   const root = ctx.root;
   if (!root) return;
@@ -7225,18 +7225,18 @@ function fileNavActivate(entry: NavEntry, ctx: FileNavRowContext){
 async function fileNavOpenFile(root: string, rel: string, meta: NavEntry, gen: number){
   const host = fileNavHost();
   if (!host || !host._filenav) return;
-  const lane = activeOwner!;   // the panel is only ever live on the tab it is drawn for
+  const lane = activeProject!;   // the panel is only ever live on the tab it is drawn for
   fileNavRememberList();
   fileNavNote(host, "opening");
   const ready = await fileNavBundle();
   // gen guards every resumption: a delayed open must not replace a newer file,
   // image, draft or navigation the reader has moved on to since
-  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane) return;
   if (!ready){ fileNavNote(host, "the editor did not load: restart the board's server", true); return; }
   const r = await fetch("/navfile?lane=" + encodeURIComponent(lane) +
                         "&root=" + encodeURIComponent(root) +
                         "&rel=" + encodeURIComponent(rel), { cache: "no-store" }).catch<null>(() => null);
-  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane) return;
   if (!r || !r.ok){
     // not text, too large, or gone: the file is still shown, as an info card that
     // names it and says why it does not open, rather than a bare error line
@@ -7249,7 +7249,7 @@ async function fileNavOpenFile(root: string, rel: string, meta: NavEntry, gen: n
     return;
   }
   const d: NavFileAnswer | null = await r.json().catch<null>(() => null);
-  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane) return;
+  if (gen !== fileNavGen || !host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane) return;
   if (!d){ fileNavNote(host, "could not open " + rel, true); return; }
   fileNavTearDown(false);
   // a non-markdown text file opens in the same editor but in plain mode, so its
@@ -7272,7 +7272,7 @@ function fileNavOpenImage(root: string, rel: string, meta: NavEntry, gen: number
   if (gen !== fileNavGen) return;
   const host = fileNavHost();
   if (!host || !host._filenav) return;
-  const lane = activeOwner!;
+  const lane = activeProject!;
   fileNavRememberList();
   fileNavTearDown(false);
   fileNavShown = { lane, root, rel, type: "image" };
@@ -7319,7 +7319,7 @@ function fileNavOpenInfo(root: string, rel: string, meta: NavEntry, reason: stri
   if (!host || !host._filenav) return;
   fileNavRememberList();
   fileNavTearDown(false);
-  fileNavShown = { lane: activeOwner!, root, rel, type: "info" };
+  fileNavShown = { lane: activeProject!, root, rel, type: "info" };
   const el = host._filenav;
   fileNavInfoInto(el, meta, rel, reason);
   el.name.textContent = rel;
@@ -7802,12 +7802,12 @@ async function fileNavSave(){
   fileNavNote(host, "saved");
 }
 async function fileNavPoll(){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   // the tabs that own a box, the same rule the picture panel and the chat
   // follow. the panel comes out of the box it was in whenever this tab is not
   // that box's tab, which is what frees magic box 3 for the chat on the way to
   // the chat lane's tab
-  const mount = FILENAV_MOUNTS[activeOwner!];
+  const mount = FILENAV_MOUNTS[activeProject!];
   // the panel's own box arrives before the build asks for it and leaves after
   // the teardown below has let go of it. a box put on the page here takes this
   // tab's layout at once, since only applySavedLayout puts a box away or in its
@@ -7820,18 +7820,18 @@ async function fileNavPoll(){
   // the box is the same but the tab is not the one it was drawn for: lanes past
   // the second share the one navigator-only box, so a switch between two of them
   // keeps the box yet must still hand the panel its own file and folder rather
-  // than leave the last lane's open on the new tab. fileNavFor lags activeOwner until
+  // than leave the last lane's open on the new tab. fileNavFor lags activeProject until
   // the rebuild below, so this reads it as the lane the panel is still drawn for
-  if (fileNavHome && (!mount || fileNavHome.box !== mount.box || fileNavFor !== activeOwner)) fileNavOff();
+  if (fileNavHome && (!mount || fileNavHome.box !== mount.box || fileNavFor !== activeProject)) fileNavOff();
   if (!mount) return;
   const host = fileNavBuild(mount);
   if (!host || !host._filenav) return;
-  if (fileNavFor !== activeOwner){
-    fileNavRememberList(); fileNavFor = activeOwner;
-    fileNavKind = fileNavBrowse[activeOwner + "|kind"] || FILENAV_KINDS[0];
+  if (fileNavFor !== activeProject){
+    fileNavRememberList(); fileNavFor = activeProject;
+    fileNavKind = fileNavBrowse[activeProject + "|kind"] || FILENAV_KINDS[0];
     fileNavSig = ""; fileNavData = null; fileNavBump();
   }
-  const lane = activeOwner!;
+  const lane = activeProject!;
   fileNavRestore(host);   // a text file open when the tab was left is open again before anything is drawn
   if (fileNavOpen){
     // while a file is open in the editor, the poll reads only that file's own
@@ -7842,9 +7842,9 @@ async function fileNavPoll(){
     const r = await fetch("/navfiles?lane=" + encodeURIComponent(lane) +
                           "&kind=" + encodeURIComponent(fileNavOpen.kind || fileNavKind) +
                           "&rel=" + encodeURIComponent(dir), { cache: "no-store" }).catch<null>(() => null);
-    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
+    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane || !fileNavOpen) return;
     const d: NavFilesAnswer | null = r && r.ok ? await r.json().catch<null>(() => null) : null;
-    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeOwner !== lane || !fileNavOpen) return;
+    if (!host._filenav || fileNavHost() !== host || fileNavFor !== lane || activeProject !== lane || !fileNavOpen) return;
     if (d && !host._filenav.note.classList.contains("bad")){
       const base = fileNavBaseName(fileNavOpen.rel);
       const f = (d.entries || []).find(x => x.type === "file" && x.name === base);
@@ -8042,7 +8042,7 @@ const miniEls: Record<string, MiniCardParts> = {};
 // the card it sits on is kept across reloads, per project tab, so a reload does
 // not always drop you back on the first card of the list. the open tab is
 // stored under "activeproj", so this follows that naming with the lane on the end
-const miniKey = () => "minibox." + activeOwner;
+const miniKey = () => "minibox." + activeProject;
 let miniId: BoardCardId | null = localStorage.getItem(miniKey()) || null;   // the one card magic box 2 is showing
 let miniOrder: string[] = [];       // the cards it can walk through, board order
 let miniFocused = false;  // clicked into: the arrows and command T are ours
@@ -8075,8 +8075,8 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
 }
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
-  if (!ownerReady) return;
-  const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
+  if (!projectReady) return;
+  const r = await fetch("/create?project=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   else createRefused(r);
@@ -8192,7 +8192,7 @@ addEventListener("keydown", e => {
 function renderMiniCards(state: BoardReading){
   const host = document.getElementById("magic2");
   if (!host) return;
-  const cards = state.boxes.filter(b => b.owner === "facilitator" && viewFilterFor(b, "todo"));
+  const cards = state.boxes.filter(b => b.project === "facilitator" && viewFilterFor(b, "todo"));
   let list = host.querySelector(":scope > .mlist");
   if (!list){
     host.textContent = "";           // drops the "magic box 2" placeholder text
@@ -8559,7 +8559,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText! });
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
-    const ag = state.agents?.[b.owner!];
+    const ag = state.agents?.[b.project!];
     const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
     meta.appendChild(engTag);
@@ -8610,7 +8610,7 @@ function renderCarousel(state: BoardReading){
   const chips = document.getElementById("chips")!;
   const w = curWs(state);
   paintViewTabs();
-  const lane = state.agents?.[activeOwner!];
+  const lane = state.agents?.[activeProject!];
   const laneSig = lane ? lane.name + lane.alive : "";
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
@@ -8887,9 +8887,9 @@ function chimeRing(){
 function chimeWanted(turned: BoardBox[]){
   const front = document.visibilityState === "visible" && document.hasFocus();
   const phone = window.macPhoneHost?.current();
-  const shown = phone ? (phone.home ? null : phone.owner) :
-    (homeOpen || activeOwner === DRAFT ? null : activeOwner);
-  return turned.some(b => !front || (b.owner || "facilitator") !== shown);
+  const shown = phone ? (phone.home ? null : phone.project) :
+    (homeOpen || activeProject === DRAFT ? null : activeProject);
+  return turned.some(b => !front || (b.project || "facilitator") !== shown);
 }
 
 // every reading goes through here. A card seen before turned when its turnTs
@@ -9527,7 +9527,7 @@ async function poll(timed = false){
   }
   noteDoing("render");
   try {
-    if (!validateActiveOwner(state)) return;
+    if (!validateActiveProject(state)) return;
     // the reply chime reads the same reading, on its own try so a card that will
     // not draw cannot silence it and it cannot stop the draw
     try { chimeWatch(state); } catch (e) {
@@ -9576,7 +9576,7 @@ async function poll(timed = false){
     fileNavMounts(state.navigatorLanes);
     if (Array.isArray(state.navigatorLanes)) restoreOwnNavigatorOnce();
     const fileNavSigNow = Object.entries(FILENAV_MOUNTS).map(([l, m]) => l + ":" + m.box).join(",");
-    if (ownerReady && fileNavSigNow !== fileNavSigWas) applySavedLayout();
+    if (projectReady && fileNavSigNow !== fileNavSigWas) applySavedLayout();
     // the Spotify app id is machine-local and rides in on the state; when it
     // first arrives, redraw the stub so a configured board drops the create
     // prompt for the sign-in
@@ -9607,7 +9607,7 @@ function boardResponseCard(){
   if (!FOCUS || !boardKeysLive() || miniFocused || p3Zoom || !el ||
       cls.contains("setopen") ||
       el.wtmenu?.classList.contains("open")) return null;
-  return { id: selectedId!, owner: activeOwner!, el };
+  return { id: selectedId!, project: activeProject!, el };
 }
 // the magic box in place of the card's response, while the person has clicked
 // into it (#magicbox.held; a click on the card gives the keys back): its words
@@ -9633,9 +9633,9 @@ function boardMagicScrollCard(){
   if (!card || !boardMagicHeld() || !MB.el.classList.contains("on") || MB.id === null) return null;
   // an agent's page is scrolled through the page itself (magicView's pageScroller)
   const page = MB.view!.pageScroller();
-  if (page) return { id: "magic:" + MB.id, owner: card.owner, el: page };
+  if (page) return { id: "magic:" + MB.id, project: card.project, el: page };
   if (!MB.scroller) MB.scroller = { replyview: MB.body!, box: MB.el };
-  return { id: "magic:" + MB.id, owner: card.owner, el: MB.scroller };
+  return { id: "magic:" + MB.id, project: card.project, el: MB.scroller };
 }
 // the card's response piped out beside it (pipeSync), in the card's place while
 // it holds the keys (pipeHold), by a click in it or the keys: its words scroll
@@ -9646,7 +9646,7 @@ function pipeHeld(){
 function pipeScrollCard(){
   const card = boardResponseCard();
   if (!card || !pipeHeld() || PIPE.id === null) return null;
-  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.part! };
+  return { id: "pipe:" + PIPE.id, project: card.project, el: PIPE.part! };
 }
 // and while it is out with the keys still on the card, typing in its box, on
 // its title or on the card itself: it is the card's response, so its words
@@ -9661,7 +9661,7 @@ function pipeScrollTyped(){
     PIPE.typedFor = card.el;
     PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
   }
-  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.typed! };
+  return { id: "pipe:" + PIPE.id, project: card.project, el: PIPE.typed! };
 }
 // a key typed in an agent's page, which the board never hears from a sealed
 // frame, as magicView hands it over (the page says it, MagicBox.pageDoc): the
@@ -9760,9 +9760,9 @@ const boardShortcutActions: ShortcutActions = {
   // command+1 to 9: the projects in the pill's list, in its order
   tab(e, shortcut){
     if (!lastState) return;
-    const owners = LOCKED ? [LOCKED] : rowsOf(lastState);
-    const ow = owners[shortcut.value];
-    if (ow){ e.preventDefault(); closeProjMenu(); setTab(ow); }
+    const projects = LOCKED ? [LOCKED] : rowsOf(lastState);
+    const lane = projects[shortcut.value];
+    if (lane){ e.preventDefault(); closeProjMenu(); setTab(lane); }
   },
   // command+0: the house's click. the key is cancelled on the home page
   // and in a typing box too, so it types nothing
@@ -9887,7 +9887,7 @@ listenResponseScroll();
 // looked at, and nothing else: another project keeps whatever view was chosen
 // for it, and one that has never been given a view opens on doing
 function setView(v: string){
-  if (!setTicketViewOf(activeOwner, v)) return;
+  if (!setTicketViewOf(activeProject, v)) return;
   chooseTicketNames(v);
   cancelAutoNext();
   paintViewTabs();
@@ -10053,7 +10053,7 @@ function frameLimits(){
 // per project, which pane the two-pane view is showing. It is deliberately kept
 // apart from the saved layout keys: it is a view offset, not an arrangement, so
 // it never rewrites where a region lives.
-function paneKey(){ return "pane." + activeOwner; }
+function paneKey(){ return "pane." + activeProject; }
 function getPane(){ return localStorage.getItem(paneKey()) === "1" ? 1 : 0; }
 function setPane(p: number){
   if (p) localStorage.setItem(paneKey(), "1"); else localStorage.removeItem(paneKey());
@@ -10368,8 +10368,8 @@ function layoutSource(){
   if (!dragEnabled) return null;
   for (const el of document.querySelectorAll(REGION_SEL)){
     const id = regionId(el);
-    if (settingsStore.getItem("pos." + activeOwner + "." + id) ||
-        settingsStore.getItem("size." + activeOwner + "." + id)) return activeOwner;
+    if (settingsStore.getItem("pos." + activeProject + "." + id) ||
+        settingsStore.getItem("size." + activeProject + "." + id)) return activeProject;
   }
   return "facilitator";
 }
@@ -10449,14 +10449,14 @@ const VISIBILITY_MIGRATION = "layoutvisibility.1";
 // magic box 1 joined the default-hidden set after the pass above had already run
 // in browsers that were using the board, so it gets a pass of its own
 const PLAYER_VISIBILITY_MIGRATION = "layoutvisibility.2";
-function hadLegacyVisibility(owner: string){
+function hadLegacyVisibility(project: string){
   // the open tab, the ticket view and the view page are this window's own and
   // stay in its storage; the places, sizes and hides are the board's
-  if (owner === "facilitator" || localStorage.getItem("activeproj") === owner ||
-      localStorage.getItem("tikview." + owner) || localStorage.getItem("activepage." + owner))
+  if (project === "facilitator" || localStorage.getItem("activeproj") === project ||
+      localStorage.getItem("tikview." + project) || localStorage.getItem("activepage." + project))
     return true;
   for (const id of ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"]){
-    if (["pos", "size", "hide"].some(kind => settingsStore.getItem(kind + "." + owner + "." + id)))
+    if (["pos", "size", "hide"].some(kind => settingsStore.getItem(kind + "." + project + "." + id)))
       return true;
   }
   return false;
@@ -10464,11 +10464,11 @@ function hadLegacyVisibility(owner: string){
 function migrateLegacyVisibility(){
   if (settingsStore.getItem(VISIBILITY_MIGRATION)) return;
   if (HAD_LEGACY_LAYOUT){
-    for (const owner of validActiveOwnerIds){
-      if (!hadLegacyVisibility(owner)) continue;
+    for (const project of validActiveProjectIds){
+      if (!hadLegacyVisibility(project)) continue;
       for (const id of DEFAULT_HIDDEN_REGIONS){
-        if (!settingsStore.getItem("hide." + owner + "." + id))
-          settingsStore.setItem("show." + owner + "." + id, "1");
+        if (!settingsStore.getItem("hide." + project + "." + id))
+          settingsStore.setItem("show." + project + "." + id, "1");
       }
     }
   }
@@ -10480,11 +10480,11 @@ function migrateLegacyVisibility(){
 function migratePlayerVisibility(){
   if (settingsStore.getItem(PLAYER_VISIBILITY_MIGRATION)) return;
   if (HAD_LEGACY_LAYOUT){
-    for (const owner of validActiveOwnerIds){
-      if (!hadLegacyVisibility(owner)) continue;
-      if (!settingsStore.getItem("hide." + owner + ".magic1") &&
-          !settingsStore.getItem("show." + owner + ".magic1"))
-        settingsStore.setItem("show." + owner + ".magic1", "1");
+    for (const project of validActiveProjectIds){
+      if (!hadLegacyVisibility(project)) continue;
+      if (!settingsStore.getItem("hide." + project + ".magic1") &&
+          !settingsStore.getItem("show." + project + ".magic1"))
+        settingsStore.setItem("show." + project + ".magic1", "1");
     }
   }
   settingsStore.setItem(PLAYER_VISIBILITY_MIGRATION, "1");
@@ -10499,24 +10499,24 @@ function restoreOwnNavigatorOnce(){
   if (mount) settingsStore.removeItem("hide.facilitator." + mount.box);
   settingsStore.setItem(NAVIGATOR_RESTORE, "1");
 }
-function regionHidden(owner: string, id: string){
+function regionHidden(project: string, id: string){
   // an explicit hide always wins: a box the reader put away by hand stays away
   // even when it is this lane's configured file navigator, and the reader is
   // told rather than having that choice quietly overwritten
-  if (settingsStore.getItem("hide." + owner + "." + id)) return true;
+  if (settingsStore.getItem("hide." + project + "." + id)) return true;
   // a lane's configured file navigator is on screen by default, like the three
   // default elements and unlike the other default-hidden boxes. the box it
   // mounts in is the reader the board named for this lane, so it is shown without
   // a reveal. read from the mount map, so no lane id is written here and a lane
   // with no configured reader keeps the plain default layout
-  const mount = FILENAV_MOUNTS[owner];
+  const mount = FILENAV_MOUNTS[project];
   if (mount && mount.box === id) return false;
   return DEFAULT_HIDDEN_REGIONS.has(id) &&
-    !settingsStore.getItem("show." + owner + "." + id);
+    !settingsStore.getItem("show." + project + "." + id);
 }
 
 function applySavedLayout(){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   // a box that belongs to the file navigator is put on this tab or taken off it
   // first, so everything below only ever sees the boxes this tab really has.
   // the edit handles are pinned to the boxes that were there when edit mode
@@ -10525,10 +10525,10 @@ function applySavedLayout(){
   const src = layoutSource();
   // which tab is open, for the stylesheet: a tab can drop boxes it has no use
   // for without touching any other tab
-  document.body.dataset.lane = activeOwner!;
+  document.body.dataset.lane = activeProject!;
   for (const el of document.querySelectorAll(REGION_SEL)){
     // Visibility belongs to this tab, unlike inherited position and size.
-    el.classList.toggle("region-off", regionHidden(activeOwner!, regionId(el)));
+    el.classList.toggle("region-off", regionHidden(activeProject!, regionId(el)));
     const saved = src ? settingsStore.getItem("pos." + src + "." + regionId(el)) : null;
     if (saved){
       try {
@@ -10619,7 +10619,7 @@ addEventListener("pointermove", e => {
 });
 addEventListener("pointerup", () => {
   if (!dragging) return;
-  settingsStore.setItem("pos." + activeOwner + "." + regionId(dragging.el),
+  settingsStore.setItem("pos." + activeProject + "." + regionId(dragging.el),
     JSON.stringify({ x: dragging.x, y: dragging.y }));
   document.body.classList.remove("dragging");
   dragging = null;
@@ -10644,9 +10644,9 @@ let handleRaf = 0;
 // inherited from another tab, so putting a box away here leaves every other tab
 // exactly as it was
 function toggleRegionHidden(id: string){
-  const key = "hide." + activeOwner + "." + id;
-  const show = "show." + activeOwner + "." + id;
-  if (regionHidden(activeOwner!, id)){
+  const key = "hide." + activeProject + "." + id;
+  const show = "show." + activeProject + "." + id;
+  if (regionHidden(activeProject!, id)){
     settingsStore.removeItem(key);
     settingsStore.setItem(show, "1");
   } else {
@@ -10990,7 +10990,7 @@ activityStart();
     if (s < 86400) return say(Math.floor(s / 3600), "hour");
     return say(Math.floor(s / 86400), "day");
   };
-  const showBin: (cards: { id: string; title: string; owner: string; ts: number }[]) => void = cards => {
+  const showBin: (cards: { id: string; title: string; project: string; ts: number }[]) => void = cards => {
     binList.textContent = "";
     if (!cards.length){
       const row = h("div", "setrow binrow");
@@ -11003,7 +11003,7 @@ activityStart();
       row.dataset.id = c.id;
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
-        h("small", "sethelp", (lastState ? labelOf(lastState, c.owner) : c.owner) + ", deleted " + binAgo(c.ts)));
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
       const restore = h("button", "binrestore");
       restore.type = "button";
       restore.setAttribute("aria-label", "Restore");
@@ -11222,11 +11222,11 @@ addEventListener("pointerup", () => {
   sizing = null;
   if (!s.moved) return;
   squelchClick = true;
-  settingsStore.setItem("size." + activeOwner + "." + regionId(s.el),
+  settingsStore.setItem("size." + activeProject + "." + regionId(s.el),
     JSON.stringify({ w: s.outw, h: s.outh }));
   if (s.x != null || s.y != null){
     // a moved origin must be saved too or the resize half-reverts on reload
-    settingsStore.setItem("pos." + activeOwner + "." + regionId(s.el),
+    settingsStore.setItem("pos." + activeProject + "." + regionId(s.el),
       JSON.stringify({ x: s.x != null ? s.x : onStar(s.left), y: s.y != null ? s.y : onStar(s.top) }));
   }
 });
@@ -11266,16 +11266,16 @@ document.getElementById("goaledit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   inlineEdit(document.getElementById("goaltext")!, w.goal,
-    v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => api("/ws/goal?project=" + activeProject + "&ws=" + w.id, v));
 });
 document.getElementById("taskedit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (t) inlineEdit(document.getElementById("tasktext")!, t.text,
-    v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+    v => api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id, v));
   else inlineEdit(document.getElementById("tasktext")!, "",
-    v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => v && api("/ws/task?project=" + activeProject + "&ws=" + w.id, v));
 });
 document.getElementById("taskstatus")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
@@ -11283,7 +11283,7 @@ document.getElementById("taskstatus")!.addEventListener("click", () => {
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (!t) return;
   const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-  api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+  api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
   const car = document.getElementById("carousel")!;
@@ -11348,14 +11348,14 @@ function graphBundle(){
 // answers false and the sheet stays up
 function openLinkedCard(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
-  if (!b || !els[id] || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return false;
-  if (tabClosed(b.owner)) reopenTab(b.owner);
-  else if (homeOpen || b.owner !== activeOwner) setTab(b.owner);
-  if (activeOwner !== b.owner || homeOpen) return false;
-  const ws = ((lastState!.workspaces || {})[b.owner] || []).find(w => w.id === b.ws);
+  if (!b || !els[id] || !validActiveProjectIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return false;
+  if (tabClosed(b.project)) reopenTab(b.project);
+  else if (homeOpen || b.project !== activeProject) setTab(b.project);
+  if (activeProject !== b.project || homeOpen) return false;
+  const ws = ((lastState!.workspaces || {})[b.project] || []).find(w => w.id === b.ws);
   if (ws && curWs(lastState!)?.id !== ws.id){ selectedWs = ws.id; selectedTask = taskFilter = null; }
   if (!onBoardPage()){
-    const board = pageRow(lastState, b.owner).find(p => p.kind !== "blank");
+    const board = pageRow(lastState, b.project).find(p => p.kind !== "blank");
     if (board) setPage(board.id);
   }
   const section = cardSection(b);
@@ -11366,7 +11366,7 @@ function openLinkedCard(id: string){
 // a card a message names by [[title]] opens as one picked on the links sheet does, and the list
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
-cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveOwnerIds.has(b.owner!) && (!LOCKED || b.owner === LOCKED));
+cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveProjectIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
@@ -11387,7 +11387,7 @@ if (graphBtn){
     const st = lastState;
     const shown = !homeOpen && selectedId && st?.boxes.find(b => b.id === selectedId);
     LinkGraph!.open({
-      lanes: st ? allRowsOf(st).map(ow => ({ id: ow, name: labelOf(st, ow) })) : [],
+      lanes: st ? allRowsOf(st).map(lane => ({ id: lane, name: labelOf(st, lane) })) : [],
       focus: shown ? { id: shown.id, title: shown.title } : null,
       openCard: openLinkedCard,
       store: settingsStore,
@@ -11524,14 +11524,14 @@ function closeSearch(back = true){
 function openFound(r: SearchHit | null){
   closeSearch(false);
   const b = r && lastState?.boxes.find(x => x.id === r.card);
-  if (!b || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return;
+  if (!b || !validActiveProjectIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return;
   const view = cardSection(b);
-  if (b.owner !== activeOwner || homeOpen || draft){
-    setTicketViewOf(b.owner, view);
-    lastSel[b.owner] = b.id;   // the project opens on this card rather than the one it was left on
-    if (tabClosed(b.owner)) reopenTab(b.owner);
-    else setTab(b.owner);
-    if (activeOwner !== b.owner || homeOpen) return;
+  if (b.project !== activeProject || homeOpen || draft){
+    setTicketViewOf(b.project, view);
+    lastSel[b.project] = b.id;   // the project opens on this card rather than the one it was left on
+    if (tabClosed(b.project)) reopenTab(b.project);
+    else setTab(b.project);
+    if (activeProject !== b.project || homeOpen) return;
   } else if (view && view !== curView()) setView(view);
   if (els[b.id]) select(b.id);
 }
@@ -12417,18 +12417,18 @@ if ("serviceWorker" in navigator){
 {
   const view = MacPhoneView;
   const adapter: PhoneViewAdapter = {
-    capture: () => ({ owner: activeOwner, id: selectedId, browsing, home: homeOpen,
+    capture: () => ({ project: activeProject, id: selectedId, browsing, home: homeOpen,
       rev: lastState?.rev, view: curView(), lastSel: { ...lastSel },
       drafts: view.readDrafts(els) }),
-    ready: state => !!lastState && ownerReady &&
+    ready: state => !!lastState && projectReady &&
       (!(Number.isFinite(state.rev) && Number.isFinite(lastState.rev)) || lastState.rev >= state.rev!),
     busy: () => !!draft || !!autoNext || !!document.querySelector('.title[contenteditable="true"]') ||
       Object.values(els).some(el => el.ta?.attachmentPending || trayBusy(el) || el.trayHold || el.sendsOut || el.sentHeld?.length),
     restore(state) {
       Object.assign(lastSel, state.lastSel);
-      if (validActiveOwnerIds.has(state.owner) && (!LOCKED || LOCKED === state.owner)) setTab(state.owner!);
-      setTicketViewOf(activeOwner, state.view);
-      if (state.id && els[state.id] && lastState!.boxes.some(b => b.id === state.id && b.owner === activeOwner)) {
+      if (validActiveProjectIds.has(state.project) && (!LOCKED || LOCKED === state.project)) setTab(state.project!);
+      setTicketViewOf(activeProject, state.view);
+      if (state.id && els[state.id] && lastState!.boxes.some(b => b.id === state.id && b.project === activeProject)) {
         select(state.id, { browse: true }); setBrowsing(state.browsing);
       } else deselect();
       setHome(state.home);

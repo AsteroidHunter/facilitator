@@ -97,7 +97,7 @@ async function board({ config }: { config?: Record<string, unknown> } = {}) {
     fs.copyFileSync(path.join(ROOT, name), path.join(dir, name));
   fs.writeFileSync(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
-    items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" }],
   }));
   if (config) fs.writeFileSync(path.join(dataOf(dir), "run.config.json"), JSON.stringify(config));
   const origin = `http://127.0.0.1:${await freePortPair()}`;

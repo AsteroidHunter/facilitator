@@ -1927,7 +1927,7 @@ class Server(unittest.TestCase):
         s._log = lambda kind, box, text, log_fields=None, **fields: self.rows.append({"kind": kind, "box": box, **fields})
         s._state.clear()
         s._state.update({"rev": 1, "boxes": [{
-            "id": "7", "bucket": "meta", "title": "a card", "owner": "facilitator", "done": False, "docked": False,
+            "id": "7", "bucket": "meta", "title": "a card", "project": "facilitator", "done": False, "docked": False,
             "parked": False, "replies": 0, "seen": 0, "pending": [], "ball": "me", "ts": 1.0, "state": "queued"}],
             "busy": {"facilitator": None}, "claimed": {"facilitator": []}, "inbox": [], "next_reply_id": 1})
         s._settings = {"rev": 0, "values": {}, "spotify": {}}

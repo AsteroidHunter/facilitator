@@ -46,8 +46,8 @@ async function api(route: string, body?: string) {
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title: string, owner = "facilitator"): Promise<string> {
-  const result = await api("/create?owner=" + encodeURIComponent(owner), title);
+async function create(title: string, project = "facilitator"): Promise<string> {
+  const result = await api("/create?project=" + encodeURIComponent(project), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -62,7 +62,7 @@ async function savedBox(id: string) {
 async function clearLane() {
   const state: BoardState = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -324,8 +324,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone shortcuts test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 
@@ -483,18 +483,18 @@ test("command and a number jumps to that project, counted along the project list
   const { page, problems } = await openPhone("/m");
   try {
     await page.waitForFunction(() => document.querySelectorAll("#projlist .projrow").length >= 2, { timeout: 5000 });
-    const bar = await page.evaluate(() => [...document.querySelectorAll("#projlist .projrow")].map(row => row.dataset.owner));
+    const bar = await page.evaluate(() => [...document.querySelectorAll("#projlist .projrow")].map(row => row.dataset.project));
     assert.deepEqual(bar, ["facilitator", "pastureland"], "the list is not the two lanes this fixture seeds");
     await chord(page, "2", "Meta");
-    await page.waitForFunction(() => activeOwner === "pastureland", { timeout: 3000 });
-    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on")!.dataset.owner), "pastureland",
+    await page.waitForFunction(() => activeProject === "pastureland", { timeout: 3000 });
+    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on")!.dataset.project), "pastureland",
       "the list did not check the project the number jumped to");
     await chord(page, "1", "Meta");
-    await page.waitForFunction(() => activeOwner === "facilitator", { timeout: 3000 });
+    await page.waitForFunction(() => activeProject === "facilitator", { timeout: 3000 });
     // a number past the end of the bar is nobody's tab, and moves nothing
     await chord(page, "9", "Meta");
     await settle(150);
-    assert.equal(await page.evaluate(() => activeOwner), "facilitator", "a number past the end of the bar moved the tab");
+    assert.equal(await page.evaluate(() => activeProject), "facilitator", "a number past the end of the bar moved the tab");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -509,7 +509,7 @@ test("command t makes a card in the lane on show, with its name ready to be type
     await chord(page, "t", "Meta");
     const madeId = (await (await created).json()).id;
     await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, madeId);
-    assert.equal((await savedBox(madeId)).owner, "facilitator", "the card did not land in the lane on show");
+    assert.equal((await savedBox(madeId)).project, "facilitator", "the card did not land in the lane on show");
     await page.keyboard.type("Named from the keyboard");
     await page.keyboard.press("Enter");
     await page.waitForFunction(id => lastState?.boxes.find(box => box.id === id)?.title === "Named from the keyboard", { timeout: 3000 }, madeId);
@@ -872,7 +872,7 @@ test("backspace and delete close no card, in the row or out of it", async () => 
     assert.equal(await shownId(page), id, "a key out of the row moved the screen off the card");
 
     await chord(page, "2", "Meta");
-    await page.waitForFunction(() => activeOwner === "pastureland", { timeout: 3000 });
+    await page.waitForFunction(() => activeProject === "pastureland", { timeout: 3000 });
     await page.evaluate(() => {
       openDrawer();
       [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(row => row.dataset.id === "1.1")!.click();
@@ -1001,7 +1001,7 @@ for (const { surface, route } of [
       await page.waitForFunction(id => selectedId === id, { timeout: 5000 }, next);
       assert.equal(await shownId(page), next);
       assert.equal((await savedBox(deferred)).parked, true);
-      assert.equal(await page.evaluate(() => activeOwner), "facilitator");
+      assert.equal(await page.evaluate(() => activeProject), "facilitator");
 
       // Opening the Deferred list is a deliberate selection, and the sun may
       // reverse the park in place. the document page never shows its cards and
@@ -1044,7 +1044,7 @@ test("Snooze uses Done's empty-Doing fallback and keeps project selection local"
     await page.evaluate(() => poll());
     await selectDesktop(page, pair);
     await page.evaluate(() => setTab("pastureland"));
-    assert.equal(await page.evaluate(() => activeOwner), "pastureland");
+    assert.equal(await page.evaluate(() => activeProject), "pastureland");
     await page.evaluate(() => setTab("facilitator"));
     assert.equal(await shownId(page), pair, "the snoozed card replaced this lane's remembered Doing selection");
     assert.deepEqual(problems, []);
@@ -1842,7 +1842,7 @@ test("visible and locked desktop tabs define command-number ordinals", async () 
   }));
   const { page, problems } = await openDesktop("/");
   try {
-    await page.waitForFunction(() => activeOwner === "facilitator");
+    await page.waitForFunction(() => activeProject === "facilitator");
     await page.evaluate(() => {
       window.shortcutObserved = null;
       addEventListener("keydown", event => {
@@ -1850,7 +1850,7 @@ test("visible and locked desktop tabs define command-number ordinals", async () 
       });
     });
     await chord(page, "2", "Meta");
-    assert.equal(await page.evaluate(() => activeOwner), "facilitator",
+    assert.equal(await page.evaluate(() => activeProject), "facilitator",
       "a closed tab still occupied a number ordinal");
     assert.deepEqual(await page.evaluate(() => window.shortcutObserved), { key: "2", prevented: false },
       "an unavailable tab target was claimed");
@@ -1861,11 +1861,11 @@ test("visible and locked desktop tabs define command-number ordinals", async () 
 
   const locked = await openDesktop("/?project=pastureland");
   try {
-    await locked.page.waitForFunction(() => activeOwner === "pastureland");
+    await locked.page.waitForFunction(() => activeProject === "pastureland");
     await chord(locked.page, "1", "Meta");
-    assert.equal(await locked.page.evaluate(() => activeOwner), "pastureland");
+    assert.equal(await locked.page.evaluate(() => activeProject), "pastureland");
     await chord(locked.page, "2", "Meta");
-    assert.equal(await locked.page.evaluate(() => activeOwner), "pastureland",
+    assert.equal(await locked.page.evaluate(() => activeProject), "pastureland",
       "a locked window accepted a tab outside its singleton ordinal list");
     assert.deepEqual(locked.problems, []);
   } finally {
@@ -1879,9 +1879,9 @@ test("visible and locked desktop tabs define command-number ordinals", async () 
   // Command + 2 on the phone is the other one
   const phone = await openPhone("/m");
   try {
-    await phone.page.waitForFunction(() => activeOwner === "facilitator");
+    await phone.page.waitForFunction(() => activeProject === "facilitator");
     await chord(phone.page, "2", "Meta");
-    await phone.page.waitForFunction(() => activeOwner === "pastureland");
+    await phone.page.waitForFunction(() => activeProject === "pastureland");
     assert.deepEqual(phone.problems, []);
   } finally {
     await phone.page.close();
@@ -2083,11 +2083,11 @@ test("desktop capture and component barriers retain keyboard priority", async ()
     await settle(120);
     assert.equal(creates.length, 0, "the inline editor let command-T reach the board");
 
-    await page.evaluate(() => showOwnerRefusal("fixture refusal"));
+    await page.evaluate(() => showProjectRefusal("fixture refusal"));
     await chord(page, "t", "Meta");
     await settle(120);
     assert.equal(creates.length, 0, "the refusal did not stop the board shortcut listener");
-    await page.evaluate(() => { ownerRefused = false; document.getElementById("owner-refused")?.remove(); });
+    await page.evaluate(() => { projectRefused = false; document.getElementById("project-refused")?.remove(); });
 
     await page.focus(`#box-${current} textarea`);
     await page.keyboard.type("picture draft");

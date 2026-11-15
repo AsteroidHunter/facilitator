@@ -46,7 +46,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets")))
     await copyFile(path.join(ROOT, "assets", name), path.join(app, "assets", name));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({ title: "Tray fixture", items: [
-    { id: "0", bucket: "meta", title: "Fixture card", owner: "facilitator", context: "Invented fixture" }] }));
+    { id: "0", bucket: "meta", title: "Fixture card", project: "facilitator", context: "Invented fixture" }] }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(app, "server.py")], {
     cwd: app, env: { ...process.env, FACILITATOR_TEST_PORT: String(port), FACILITATOR_LOG_DIR: path.join(outer, "logs") },
@@ -74,7 +74,7 @@ after(async () => {
 // a fresh card on the phone page, with every request the page makes counted and
 // the uploads held back while `hold` is set
 async function openCard(title?: string) {
-  const id = (await (await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title || "Tray card " + (++cards) })).json()).id;
+  const id = (await (await fetch(origin + "/create?project=facilitator", { method: "POST", body: title || "Tray card " + (++cards) })).json()).id;
   const page = await browser.newPage() as PhoneAttachmentsBrowserPage;
   page.errors = [];
   page.requests = [];

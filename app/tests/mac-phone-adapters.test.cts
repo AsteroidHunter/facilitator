@@ -21,15 +21,15 @@ function adapter(phone: boolean) {
   const els: Record<string, MacPhoneAdaptersCard> = { a: composer('desktop words'), b: composer('second card') };
   const shelf: Record<string, PhoneViewDraft> = {}, stored = new Map<string, string>(), handlers = {};
   const ctx = vm.createContext({ els, shelf, parent: { macPhoneProject: null, chimeMuted: () => false },
-    activeOwner: 'alpha', selectedId: 'a', browsing: true, homeOpen: false, lastSel: { alpha: 'a' },
-    lastState: { rev: 10, boxes: [{ id: 'a', owner: 'alpha' }, { id: 'b', owner: 'beta' }, { id: 'c', owner: 'beta' }] },
-    ownerReady: true, validActiveOwnerIds: new Set(['alpha', 'beta']), validOwners: new Set(['alpha', 'beta']),
+    activeProject: 'alpha', selectedId: 'a', browsing: true, homeOpen: false, lastSel: { alpha: 'a' },
+    lastState: { rev: 10, boxes: [{ id: 'a', project: 'alpha' }, { id: 'b', project: 'beta' }, { id: 'c', project: 'beta' }] },
+    projectReady: true, validActiveProjectIds: new Set(['alpha', 'beta']), validProjects: new Set(['alpha', 'beta']),
     LOCKED: null, draft: null, composing: false, pendingFocus: null, autoNext: null, ops: [],
     document: { querySelector: () => null, getElementById: () => ({}) },
     localStorage: { setItem: (key, value) => stored.set(key, value) },
     curView: () => ctx.section || 'todo',
-    setTicketViewOf(owner, section) { ctx.section = section; },
-    setTab(owner) { ctx.activeOwner = owner; },
+    setTicketViewOf(project, section) { ctx.section = section; },
+    setTab(project) { ctx.activeProject = project; },
     setHome(on) { ctx.homeOpen = on; }, setBrowsing(on) { ctx.browsing = on; },
     deselect() { ctx.selectedId = null; },
     select(id) {
@@ -64,15 +64,15 @@ function adapter(phone: boolean) {
 test('the real page adapters hand project, card, drafts and caret back and forth', () => {
   const mac = adapter(false), phone = adapter(true);
   phone.adapter.restore(mac.adapter.capture());
-  assert.equal(phone.ctx.activeOwner, 'alpha');
+  assert.equal(phone.ctx.activeProject, 'alpha');
   assert.equal(phone.ctx.selectedId, 'a');
   assert.equal(phone.els.a.ta.value, 'desktop words');
-  phone.ctx.activeOwner = 'beta'; phone.ctx.selectedId = 'b'; phone.ctx.section = 'deferred';
+  phone.ctx.activeProject = 'beta'; phone.ctx.selectedId = 'b'; phone.ctx.section = 'deferred';
   phone.els.a.ta.value = ''; phone.els.b.ta.value = 'phone edits';
   phone.els.b.ta.setSelectionRange(2, 4, 'backward');
   mac.adapter.restore(phone.adapter.capture());
   mac.adapter.focus(phone.adapter.capture());
-  assert.equal(mac.ctx.activeOwner, 'beta');
+  assert.equal(mac.ctx.activeProject, 'beta');
   assert.equal(mac.ctx.selectedId, 'b');
   assert.equal(mac.ctx.section, 'deferred');
   assert.equal(mac.els.a.ta.value, '', 'a cleared draft must erase the stale destination');
@@ -100,7 +100,7 @@ test('an unmounted phone card receives the draft and can transfer its shelf back
 test('a newly selected phone card is built from its incoming shelved draft', () => {
   const mac = adapter(false), phone = adapter(true);
   delete phone.els.b;
-  mac.ctx.activeOwner = 'beta'; mac.ctx.selectedId = 'b';
+  mac.ctx.activeProject = 'beta'; mac.ctx.selectedId = 'b';
   phone.adapter.restore(mac.adapter.capture());
   assert.equal(phone.ctx.selectedId, 'b');
   assert.equal(phone.els.b.ta.value, 'second card');
@@ -118,18 +118,18 @@ for (const isPhone of [false, true]) {
   });
   test(`${name} rejects deleted projects and missing cards without losing other drafts`, () => {
     const f = adapter(isPhone), state = f.adapter.capture();
-    state.owner = 'deleted'; state.id = 'deleted'; state.drafts.a.value = 'kept';
+    state.project = 'deleted'; state.id = 'deleted'; state.drafts.a.value = 'kept';
     f.adapter.restore(state);
-    assert.equal(f.ctx.activeOwner, 'alpha');
+    assert.equal(f.ctx.activeProject, 'alpha');
     assert.equal(f.ctx.selectedId, null);
     assert.equal(f.els.a.ta.value, 'kept');
   });
   test(`${name} keeps project-locked windows on their own project`, () => {
     const f = adapter(isPhone), state = f.adapter.capture();
     if (isPhone) f.ctx.parent.macPhoneProject = 'alpha'; else f.ctx.LOCKED = 'alpha';
-    state.owner = 'beta'; state.id = 'b';
+    state.project = 'beta'; state.id = 'b';
     f.adapter.restore(state);
-    assert.equal(f.ctx.activeOwner, 'alpha');
+    assert.equal(f.ctx.activeProject, 'alpha');
     assert.equal(f.ctx.selectedId, null);
   });
   test(`${name} Home transfer retains drafts without focusing a hidden composer`, () => {

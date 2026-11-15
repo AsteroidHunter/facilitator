@@ -53,7 +53,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets"))) await copyFile(path.join(ROOT, "assets", name), path.join(fixture, "assets", name));
   await writeFile(path.join(dataOf(fixture), "seed.json"), JSON.stringify({
     title: "tab order fixture",
-    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, owner: "facilitator", context: "" })),
+    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, project: "facilitator", context: "" })),
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(PYTHON, [path.join(fixture, "server.py")], {
@@ -97,7 +97,7 @@ const SURFACES = {
       const page = await context.newPage();
       await page.setViewport(this.viewport);
       await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
-      await page.waitForFunction(() => typeof ownerReady !== "undefined" && ownerReady && activeOwner === "facilitator" && lastState !== null, { timeout: 8000 });
+      await page.waitForFunction(() => typeof projectReady !== "undefined" && projectReady && activeProject === "facilitator" && lastState !== null, { timeout: 8000 });
       await pause(600);
       return { page, context };
     },

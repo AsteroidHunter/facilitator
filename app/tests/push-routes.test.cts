@@ -112,7 +112,7 @@ async function post(route: string, body?: string) {
 }
 
 async function create(title: string): Promise<string> {
-  const result = await post("/create?owner=facilitator", title);
+  const result = await post("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -535,9 +535,9 @@ test("a refused note and a refused progress update never push", async () => {
   assert.equal((await api<BoardState>("/state")).body.boxes.find(b => b.id === noted)!.ball, ball);
   const id = await create("Progress does not push");
   assert.equal((await post(`/send?box=${id}`, "please go on")).status, 200);
-  const claim = await api("/wait?owner=facilitator&timeout=2");
+  const claim = await api("/wait?project=facilitator&timeout=2");
   assert.equal(claim.body.box, id);
-  assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 200);
   assert.equal((await post(`/progress?box=${id}`, "half way")).status, 400);
   await noPushWithin(400);
   const before = pushes.length;

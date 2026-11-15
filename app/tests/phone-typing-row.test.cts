@@ -45,7 +45,7 @@ async function freePort() {
 }
 
 async function create(title: string): Promise<string> {
-  const response = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: title });
+  const response = await fetch(origin + "/create?project=facilitator", { method: "POST", body: title });
   assert.equal(response.status, 200);
   const { id } = await response.json();
   await fetch(origin + `/reply?box=${id}`, { method: "POST", body: "A reply to answer." });
@@ -148,7 +148,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone typing row test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." }],
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {

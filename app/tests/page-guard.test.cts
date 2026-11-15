@@ -63,7 +63,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
   const ctx = vm.createContext({ window: win, document: doc, navigator: win.navigator, URL,
     addEventListener: win.addEventListener.bind(win), Date, setTimeout, clearTimeout, setInterval, clearInterval,
     FOCUS: true, boardKeysLive: () => state === 'board', boardResponseCard: () => false,
-    ownerReady: true, draft: false, activeOwner: 'one', selectedId: null, lastState: {}, LOCKED: false,
+    projectReady: true, draft: false, activeProject: 'one', selectedId: null, lastState: {}, LOCKED: false,
     newCard: () => calls.push('create'), createCard: () => calls.push('create'),
     homeOpen: state === 'home', phoneDeveloperMode: false,
     menuOut: () => state === 'drawer' || state === 'settings' ? 'drawer' : null,

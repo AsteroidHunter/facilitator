@@ -144,7 +144,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
     const since = h.logLines(info).length;
     // an agent listening through it all, answered only when the board restarts
     let listenEnded = null;
-    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) })
+    const agent = fetch(`${info.origin}/wait?project=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) })
       .then(r => r.status, e => e.name).finally(() => { listenEnded = Date.now(); });
     await h.waitFor(() => h.api(info, "GET", "/state"), s => !!s.listening.facilitator, 15000);
     mark("restart");
@@ -207,9 +207,9 @@ test("with no change to the app, facilitator restart rebuilds nothing and relaun
 test("facilitator app restart: the board keeps its pid, a held /wait is answered after the swap, and the new copy starts closed",
   { timeout: 300000 }, async () => {
     const out: any = (found.appRestart = {});
-    const card = await h.api(info, "POST", "/create?owner=facilitator", "Swap card");
+    const card = await h.api(info, "POST", "/create?project=facilitator", "Swap card");
     const before = { app: appPid(), board: boardPid() };
-    const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) }).then(r => r.json());
+    const agent = fetch(`${info.origin}/wait?project=facilitator&timeout=120&agent=swap`, { headers: h.keyHeaders(info) }).then(r => r.json());
     await h.waitFor(() => h.api(info, "GET", "/state"), s => !!s.listening.facilitator, 15000);
     const since = h.logLines(info).length;
     mark("app-restart");
@@ -227,7 +227,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
                          marked: lines.filter(l => l.kind === "swap-mark").map(l => l.mark),
                          ready: lines.filter(l => l.kind === "ready" && l.src === "guard").map(l => [l.mode, l.pid]),
                          window: { visible: facts.visible, focusSeen: facts.focusSeen } });
-    if (claim) await h.api(info, "POST", "/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack));
+    if (claim) await h.api(info, "POST", "/ack?project=facilitator&token=" + encodeURIComponent(claim.ack));
     assert.equal(done.value.exit, null, JSON.stringify(done.value));
     assert.equal(out.after.board, before.board, "the board's pid changed");
     assert.deepEqual(out.ready, [["adopted", before.board]]);

@@ -15,8 +15,8 @@ const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 const SEED = { title: "agent routes board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "4", bucket: "now", title: "Card a link in another card points at", owner: "pastureland" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "4", bucket: "now", title: "Card a link in another card points at", project: "pastureland" },
 ] };
 const REFUSED = { error: "only the lane's agent asks this" };
 
@@ -87,7 +87,7 @@ test("a page's /wait claims nothing: the card stays queued with its messages wai
   const linesBefore = (await refusals()).length;
   for (const [name, headers] of PAGES) {
     const started = Date.now();
-    const said = await get("/wait?owner=pastureland&timeout=30&agent=claude", headers);
+    const said = await get("/wait?project=pastureland&timeout=30&agent=claude", headers);
     assert.equal(said.status, 403, name);
     assert.deepEqual(said.body, REFUSED, name);
     assert.ok(Date.now() - started < 5000, `${name}: the refusal sat in a listener's seat`);
@@ -98,18 +98,18 @@ test("a page's /wait claims nothing: the card stays queued with its messages wai
   assert.equal(busy, null, "a page's /wait left the card held");
   assert.deepEqual(claimed, []);
   assert.deepEqual(box.pending.map(m => m.text), ["an invented first message on the card"]);
-  assert.deepEqual((await get("/unread?owner=pastureland")).body, { queued: 1, claimed: 0 });
+  assert.deepEqual((await get("/unread?project=pastureland")).body, { queued: 1, claimed: 0 });
   // each refusal written down once, like every other
   const lines = (await refusals()).slice(linesBefore);
   assert.deepEqual(lines.map(line => [line.route, line.code, line.reason]),
     PAGES.map(() => ["/wait", 403, REFUSED.error]));
 
   // the agent, with no browser headers, claims it as ever
-  const handed = await get("/wait?owner=pastureland&timeout=5&agent=claude");
+  const handed = await get("/wait?project=pastureland&timeout=5&agent=claude");
   assert.equal(handed.status, 200);
   assert.equal(handed.body.box, "4");
   assert.deepEqual(handed.body.messages, ["an invented first message on the card"]);
-  await agentPost(`/ack?owner=pastureland&token=${handed.body.ack}`);
+  await agentPost(`/ack?project=pastureland&token=${handed.body.ack}`);
   assert.equal((await card()).busy, "4");
 });
 
@@ -118,7 +118,7 @@ test("a page's /fresh hands nothing over: the message stays waiting for the agen
   const before = await saved();
   const linesBefore = (await refusals()).length;
   for (const [name, headers] of PAGES) {
-    const said = await get("/fresh?owner=pastureland", headers);
+    const said = await get("/fresh?project=pastureland", headers);
     assert.equal(said.status, 403, name);
     assert.deepEqual(said.body, REFUSED, name);
   }
@@ -127,24 +127,24 @@ test("a page's /fresh hands nothing over: the message stays waiting for the agen
   assert.equal(busy, "4", "the agent's claim was let go");
   assert.equal(claimed.length, 1, "the waiting message was folded into the claim");
   assert.equal(box.pending.length, 2);
-  assert.deepEqual((await get("/unread?owner=pastureland")).body, { queued: 1, claimed: 1 });
+  assert.deepEqual((await get("/unread?project=pastureland")).body, { queued: 1, claimed: 1 });
   const lines = (await refusals()).slice(linesBefore);
   assert.deepEqual(lines.map(line => [line.route, line.code, line.reason]),
     PAGES.map(() => ["/fresh", 403, REFUSED.error]));
 
   // the agent's own /fresh hands it over, and its answer covers both
-  const fresh = await get("/fresh?owner=pastureland");
+  const fresh = await get("/fresh?project=pastureland");
   assert.equal(fresh.status, 200);
   assert.deepEqual(fresh.body.messages, ["an invented message sent while the agent works"]);
-  assert.deepEqual((await get("/unread?owner=pastureland")).body, { queued: 0, claimed: 2 });
+  assert.deepEqual((await get("/unread?project=pastureland")).body, { queued: 0, claimed: 2 });
   await agentPost("/reply?box=4", "an invented answer from the lane's agent");
   assert.deepEqual((await card()).box.pending, []);
 });
 
 test("/unread stays open to a page: it only reads", async () => {
-  const agents = (await get("/unread?owner=pastureland")).body;
+  const agents = (await get("/unread?project=pastureland")).body;
   for (const [name, headers] of PAGES) {
-    const said = await get("/unread?owner=pastureland", headers);
+    const said = await get("/unread?project=pastureland", headers);
     assert.equal(said.status, 200, name);
     assert.deepEqual(said.body, agents, name);
   }

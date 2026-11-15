@@ -37,7 +37,7 @@
 
   await step("open-lanes", async () => {
     const list = lanes();
-    for (const ow of list) { setTab(ow); await sleep(5000); }
+    for (const lane of list) { setTab(lane); await sleep(5000); }
     return { lanes: list.length };
   });
 
@@ -46,15 +46,15 @@
     const byLane = new Map();
     for (const b of lastState!.boxes) {
       if (!els[b.id] || !(b.replies > 0)) continue;
-      if (!byLane.has(b.owner)) byLane.set(b.owner, []);
-      byLane.get(b.owner).push(b);
+      if (!byLane.has(b.project)) byLane.set(b.project, []);
+      byLane.get(b.project).push(b);
     }
     const picks = [];
     for (let i = 0; picks.length < 20 && [...byLane.values()].some(list => i < list.length); i++)
       for (const list of byLane.values()) if (i < list.length && picks.length < 20) picks.push(list[i]);
     let scrolled = 0, tallest = 0;
     for (const b of picks) {
-      if (activeOwner !== b.owner) { setTab(b.owner); await sleep(1000); }
+      if (activeProject !== b.project) { setTab(b.project); await sleep(1000); }
       select(b.id);
       await sleep(3000);
       const view = els[b.id] && els[b.id].replyview;
@@ -103,7 +103,7 @@
   await step("file-navigator", async () => {
     const list = typeof FILENAV_MOUNTS === "object" && FILENAV_MOUNTS ? Object.keys(FILENAV_MOUNTS) : [];
     if (!list.length) return { skipped: "no navigator lane" };
-    const back = activeOwner;
+    const back = activeProject;
     setTab(list[0]);
     const row = await waitFor(() => {
       const host = fileNavHost();

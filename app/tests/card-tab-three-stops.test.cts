@@ -106,7 +106,7 @@ function page(which: string, { titled = false }: { titled?: boolean } = {}) {
     fetch: (url: string, opts?: RequestInit) => { posts.push(opts && opts.body); return Promise.resolve({}); },
     poll() {}, omniRetitleCard() {},
     addEventListener: (type: string, fn: (e: CardTabStopsKey) => void) => listeners.push({ type, fn }),
-    els: { 7: el }, selectedId: '7', activeOwner: 'facilitator', arrivedCard: null,
+    els: { 7: el }, selectedId: '7', activeProject: 'facilitator', arrivedCard: null,
     FOCUS: true, draft: false, pageWarn: null, pageMenu: null, setOpen: false, homeOpen: false,
     miniFocused: false, p3Zoom: false, onBoardPage: () => true,
     menuOut: () => null,

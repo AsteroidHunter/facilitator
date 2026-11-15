@@ -23,7 +23,7 @@ The operator does the listening for you:
 - A turn of yours that is cut short (a length or step limit, a refusal, a cancel) has what you wrote posted as it is. A turn that ends with nothing to post (you wrote no message, or the board kept refusing your reply) posts nothing: the operator lets the card go, so the person sees no reply from you. Answer the card in your last message to avoid it.
 - Post a reply yourself only for a card that is not this turn's. A worker's result needs no post of your own (see below). Use these two calls and nothing else:
 
-      curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?owner=YOURLANE"
+      curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?project=YOURLANE"
       curl -sS -K "$KEY" -X POST --data-binary @- "http://127.0.0.1:$PORT/reply?box=ID" <<'REPLY'
       The complete reply, as it should show on the card.
       REPLY
@@ -43,7 +43,7 @@ The operator does the listening for you:
 - A message marked `typed in the small card` gets a reply of 100 words or fewer; the board refuses a longer one and hands you its words so you can write it again.
 - A message marked `dictated with speech to text` was spoken into the card's reply box and sent as typed words, so a word in it may be misheard. It is held for typing like any typed message, and its reply is not read aloud.
 - A card is not handed to you until 3.5 seconds after the person's last change in its typing box or last message on it; a card the person speaks to by voice (its messages come marked `spoken`) is not held and goes out at once. A claim older than 15 minutes that the operator does not keep listening through is taken back, so the operator keeps your turn's claim for as long as the turn runs.
-- Before you go quiet, and between the steps of any follow-up work, you can check whether anything waits on your lane: `GET /unread?owner=YOURLANE` answers `{"queued": N, "claimed": M}`, messages still waiting plus messages in the claim the lane holds. It reads only, and is the one call on the Mac that needs no key file.
+- Before you go quiet, and between the steps of any follow-up work, you can check whether anything waits on your lane: `GET /unread?project=YOURLANE` answers `{"queued": N, "claimed": M}`, messages still waiting plus messages in the claim the lane holds. It reads only, and is the one call on the Mac that needs no key file.
 
 ## Sending for the person
 
@@ -60,11 +60,11 @@ An agent that puts a message on a card for the person, such as a voice or text a
 
 A project can live on one of the person's own servers, paired with the board by `facilitator remote pair --name NAME`. The server's operator starts that project's agent there, on the Node it downloaded, with the same rules as on the Mac. There `scripts/onboard.py inspect` answers `"remote": true` and the board is on the Mac, reached by connecting out to its agent door over Tailscale; the board never logs in to the server, and the server has no `run.config.json` and no port. Every curl in this runbook works the same with two changes: `$KEY` is the file `inspect` names in its `curl` field, the key file the server's operator keeps for your lane, which goes after `-K` on the `/unread` line too, and the `base` it answers, `http://board`, goes in place of `http://127.0.0.1:$PORT`:
 
-    curl -sS -K ~/.facilitator/operator/lanes/LANE.curl "http://board/fresh?owner=LANE"
+    curl -sS -K ~/.facilitator/operator/lanes/LANE.curl "http://board/fresh?project=LANE"
     curl -sS -K ~/.facilitator/operator/lanes/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"
 
 - That file holds your lane's own key, which the operator was given for the lane, marked as the operator's, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/schedules/all` and `/schedules/history` with `owner=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/doing`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedules/history`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/schedules/all` and `/schedules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/working`, `/title`, `/testing`, `/park`, `/doing`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedules/history`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later.
 
@@ -349,7 +349,7 @@ Cards link to each other the way notes do in Obsidian: a link ties a card to a r
 
 To link, write the other card's title in double square brackets, `[[Exact title]]`, as plain text in a reply; inside backticks or a code block it stays as typed. The board shows the title, without the brackets, as a link that opens that card, and links your card to it once. If that card is renamed later, the link shows its new title, while your words stay as you wrote them. The title must match character for character, so look it up with `GET /titles`. A title no card on the board has is kept, shown fainter, and opens nothing. When a card later gets exactly that title, by being made, named or renamed to it, or restored from the Bin, the board links each card that wrote it to that card, and the faint title becomes a link.
 
-`GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, owner, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
+`GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, project, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
 
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/titles?q=mic+check"
 
@@ -382,7 +382,7 @@ When you start work for a card on a git branch, set the card's branch, and its s
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&status=waiting+on+review&agent=opus-irm15"
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=&status=&agent=opus-irm15"
 
-`agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `owner` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
+`agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `project` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
 
 ## Reminders
 
@@ -499,13 +499,13 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 
 ### Change or stop one
 
-`GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?owner=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
+`GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
 `POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until` or `count`); a follow-up changes only `text` and `latest`. Confirm the result as above.
 
 ### Look back
 
-`GET $B/schedules/history?box=ID` lists what happened to a card's reminders and follow-ups, newest first, kept for good, a card deleted since included; `owner=YOURLANE` in place of `box=` lists your lane's. Add `&id=r7` for one reminder's, and `&limit=N` (50 unless given, at most 500); when the answer says `"more": true`, ask again with `&before=` and the `before` it gave. Each event:
+`GET $B/schedules/history?box=ID` lists what happened to a card's reminders and follow-ups, newest first, kept for good, a card deleted since included; `project=YOURLANE` in place of `box=` lists your lane's. Add `&id=r7` for one reminder's, and `&limit=N` (50 unless given, at most 500); when the answer says `"more": true`, ask again with `&before=` and the `before` it gave. Each event:
 
 ```
 {"seq": 41, "at": "2026-11-05T09:00:12-08:00",
@@ -539,7 +539,7 @@ Only this fires the follow-ups waiting on that card; closing the card does not. 
 ## Status changes
 
 - Only the person closes. The agent flags duplicates and proposes merges; Done comes from the person's hand or explicit word.
-- A finding unrelated to the card's question goes on a new card (`POST /create?owner=YOURLANE`, the body's first line as its title), not into this card's reply.
+- A finding unrelated to the card's question goes on a new card (`POST /create?project=YOURLANE`, the body's first line as its title), not into this card's reply.
 
 ## Permission blocks
 
@@ -581,4 +581,4 @@ Green is checked, not trusted: a raised flag stays green while your lane is in t
 
 ## Lane routing
 
-Several agents share one board, one per project. Every box carries an `owner` tag: `facilitator` (discussion about this tool) or a project lane such as `example` (the project under discussion), and each lane is served by its own agent, which the operator starts and listens for. The operator's listen on a lane claims only that lane's boxes, and each lane has its own busy slot and listener-presence tracking, so the agents never block or steal from each other. The server always registers the `facilitator` lane, but nothing is drawn for it until a card or a project gives it a tab: a fresh install's `run.config.example.json` has `"lanes": []` and `"navigator_lanes": []`, so it starts with no lanes, and the onboarding then makes a `facilitator-sample` project in the home folder holding one Omni Ticket #1, whose starting reply says to write on it, and ends on the home page; the board keeps that project, marked `sample` in `state.json`, but never lists it among the projects or opens it. Name your own lane, `owner=YOURLANE`, on `/fresh`, `/unread` and `/create`.
+Several agents share one board, one per project. Every box carries a `project` tag: `facilitator` (discussion about this tool) or a project lane such as `example` (the project under discussion), and each lane is served by its own agent, which the operator starts and listens for. The operator's listen on a lane claims only that lane's boxes, and each lane has its own busy slot and listener-presence tracking, so the agents never block or steal from each other. The server always registers the `facilitator` lane, but nothing is drawn for it until a card or a project gives it a tab: a fresh install's `run.config.example.json` has `"lanes": []` and `"navigator_lanes": []`, so it starts with no lanes, and the onboarding then makes a `facilitator-sample` project in the home folder holding one Omni Ticket #1, whose starting reply says to write on it, and ends on the home page; the board keeps that project, marked `sample` in `state.json`, but never lists it among the projects or opens it. Name your own lane, `project=YOURLANE`, on `/fresh`, `/unread` and `/create`.

@@ -1814,7 +1814,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   const ctx: MagicBoxUnitPhoneContext = {
     document: { getElementById: id => parts[id], createElement: () => notch, body: { classList: { add() {} }, append() {} } },
     getComputedStyle: el => el.style,
-    tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeOwner: "p", page: pageEl,
+    tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeProject: "p", page: pageEl,
     tikwin: { getAnimations: () => [], animate: animate("window"), style: { top: "0px" } }, cardPane, tikArrows: [],
     // the page's run machinery, as far as the swap uses it: a straight spring of
     // 100ms, the drawer's 300px travel, the card's drop (120px under the list,
@@ -1826,7 +1826,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     listDrop: 120, listLift: 10, listRoom: 400, listPlay: [], listRun: null, ticketDrawerRun: 0, performance: { now: () => 0 },
     stopList: () => { classes.delete("swapface"); for (const a of ctx.listPlay) a.cancel(); ctx.listPlay = []; },
     settleTicketDrawer: () => calls.push("settled"), renderTickets() {},
-    lastState: { boxes: [{ id: "a", owner: "p", done: false, magic: { open: true, rev: 1 } }, { id: "b", owner: "p", done: false }] },
+    lastState: { boxes: [{ id: "a", project: "p", done: false, magic: { open: true, rev: 1 } }, { id: "b", project: "p", done: false }] },
     magicView: () => ({ body, want: () => ({ height: 89 }), waiting: () => false,
       draw: (box: unknown, seen: unknown) => draws.push([box, seen]), clear() {}, solo() {}, widgetSync() {}, keepOnly() {} }),
     MagicBox: { fit: (room, want) => ({ width: room.width, height: Math.min(room.height, want.height) }) },
@@ -2334,10 +2334,10 @@ function phoneBoxPictures({ slow = false } = {}) {
 
 test("the phone fetches boxes only for the cards it builds, once for each revision, and lets go of the ones it no longer keeps", async () => {
   const { ctx, PB, draws, fetched, near, tick } = phoneBoxPictures();
-  const card = (id: string, more = {}): MagicBoxUnitPhoneCard => ({ id, owner: "p", done: false, magic: { open: true, rev: 1 }, ...more });
+  const card = (id: string, more = {}): MagicBoxUnitPhoneCard => ({ id, project: "p", done: false, magic: { open: true, rev: 1 }, ...more });
   ctx.lastState = { boxes: ["a", "b", "c", "d", "e", "f", "g"].map(id => card(id)).concat(
-    card("shut", { magic: { open: false, rev: 1 } }), card("done", { done: true }), card("other", { owner: "q" }),
-    { id: "none", owner: "p", done: false }) };
+    card("shut", { magic: { open: false, rev: 1 } }), card("done", { done: true }), card("other", { project: "q" }),
+    { id: "none", project: "p", done: false }) };
   // b on show, a and c beside it (and cards that have no open box of this project's)
   ctx.shownId = "b";
   near(["a", "b", "c", "shut", "done", "other", "none"], ["a", "b", "c", "d", "g"]);
@@ -2395,7 +2395,7 @@ test("the phone fetches boxes only for the cards it builds, once for each revisi
 
 test("the card on show's box is fetched first, and the cards beside it wait for it", async () => {
   const { ctx, fetched, near, tick, land } = phoneBoxPictures({ slow: true });
-  ctx.lastState = { boxes: ["a", "b", "c"].map(id => ({ id, owner: "p", done: false, magic: { open: true, rev: 1 } })) };
+  ctx.lastState = { boxes: ["a", "b", "c"].map(id => ({ id, project: "p", done: false, magic: { open: true, rev: 1 } })) };
   near(["b", "a", "c"]);
   ctx.select();
   ctx.reachCards();

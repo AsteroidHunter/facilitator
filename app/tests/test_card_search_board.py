@@ -85,7 +85,7 @@ class Sandbox:
         (self.data / "profile.json").write_text(json.dumps(
             {"name": "Sandbox Person", "email": None, "email_yes": False, "work": None, "time_zone": None}))
         (self.data / "seed.json").write_text(json.dumps({"title": "sandbox board", "items": [
-            {"id": "1", "bucket": "meta", "title": "Seeded fence card", "owner": "facilitator"}]}))
+            {"id": "1", "bucket": "meta", "title": "Seeded fence card", "project": "facilitator"}]}))
         self.child = None
         test.addCleanup(self.stop)
 
@@ -190,7 +190,7 @@ class Board(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(index.stat().st_mode), 0o600)
         self.assertEqual(box.ids(q="fence"), ["1"])
 
-        made = box.post("/create?owner=facilitator", "Gutter repair")["id"]
+        made = box.post("/create?project=facilitator", "Gutter repair")["id"]
         box.post(f"/send?box={made}", f"the downpipe leaks near the {SECRET}")
         box.until(lambda: box.ids(q="downpipe") == [made])
         hit = box.search(q=SECRET)["results"][0]
@@ -251,7 +251,7 @@ class Board(unittest.TestCase):
     def test_the_fake_model_searches_by_meaning_through_the_route(self):
         box = Sandbox(self, config={"embedder": "fake", "dims": 512})
         box.start()
-        made = box.post("/create?owner=facilitator", "Weekend errands")["id"]
+        made = box.post("/create?project=facilitator", "Weekend errands")["id"]
         box.post(f"/send?box={made}", "my car broke down on the motorway")
 
         def embedded():

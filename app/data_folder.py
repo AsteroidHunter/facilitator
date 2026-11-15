@@ -237,6 +237,55 @@ def _write_json(path, value):
         raise
 
 
+def project_named(entries):
+    """A lane list's lanes, or a seed file's items, with the field that names the
+    project said as `project` where an older version said `owner`: (the new list,
+    how many were changed). The new key stands where the old one did, so the
+    order of an entry's keys is kept. An entry that has `project` already, or
+    has no `owner`, is returned as it was."""
+    moved = []
+    count = 0
+    for entry in entries:
+        if isinstance(entry, dict) and "owner" in entry and "project" not in entry:
+            entry = {("project" if key == "owner" else key): value for key, value in entry.items()}
+            count += 1
+        moved.append(entry)
+    return moved, count
+
+
+def move_project_field(data, write=True, seed=True):
+    """The one-time move of the field that names a card's project: in
+    run.config.json each lane, and in seed.json each item, that says `owner` and
+    not `project` is rewritten to say `project`. A file is written only when
+    something in it changed, whole and with its own mode, and a file that is
+    missing or is not a JSON object with that list is left for the checks that
+    read it to report. Returns (lanes changed, items changed). With write False
+    nothing is written and the counts are what a write would change; with seed
+    False seed.json is not opened, as for a command that reads only the config.
+    Idempotent: once moved, every later call changes nothing."""
+    counts = []
+    for name, key in (("run.config.json", "lanes"), ("seed.json", "items")):
+        if name == "seed.json" and not seed:
+            counts.append(0)
+            continue
+        path = Path(os.path.realpath(Path(data) / name))
+        try:
+            value = json.loads(path.read_text())
+        except (OSError, ValueError):
+            counts.append(0)
+            continue
+        if not isinstance(value, dict) or not isinstance(value.get(key), list):
+            counts.append(0)
+            continue
+        moved, count = project_named(value[key])
+        if count and write:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            _write_json(path, {**value, key: moved})
+            os.chmod(path, mode)
+        counts.append(count)
+    return counts[0], counts[1]
+
+
 def _stop_here(point, count=0, total=0):
     """The test seam that stops a move the way a kill would, at a named point:
     FACILITATOR_TEST_MOVE_STOP names it, and a point with a count stops half

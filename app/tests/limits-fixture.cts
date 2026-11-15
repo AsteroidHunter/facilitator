@@ -174,7 +174,7 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 }:
   fs.copyFileSync(path.join(ROOT, "agent_operator", "agents", "codex", "package-lock.json"), path.join(pinned, "package-lock.json"));
   fs.writeFileSync(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
-    items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" }],
   }));
   if (claude) fs.writeFileSync(path.join(dataOf(dir), "claude-limits.json"), JSON.stringify(claude));
   const board: LimitsFixtureBoard = {

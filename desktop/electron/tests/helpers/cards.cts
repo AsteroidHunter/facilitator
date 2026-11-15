@@ -12,13 +12,13 @@ function lines(what?, n?) {
 // a card in the given lane whose message was claimed and answered with reply. a send
 // holds its card from agents for the board's typing hold (TYPING_HOLD, 7 s, in
 // app/server.py), so the claim waits past it
-async function answered(info?, owner?, title?, message?, reply?) {
-  const made = await h.api(info, "POST", `/create?owner=${encodeURIComponent(owner)}`, title);
+async function answered(info?, project?, title?, message?, reply?) {
+  const made = await h.api(info, "POST", `/create?project=${encodeURIComponent(project)}`, title);
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(made.id), message);
-  const claim = await h.api(info, "GET", `/wait?owner=${encodeURIComponent(owner)}&timeout=20&agent=test`, undefined, 30000);
+  const claim = await h.api(info, "GET", `/wait?project=${encodeURIComponent(project)}&timeout=20&agent=test`, undefined, 30000);
   if (!claim || claim.box !== made.id) throw new Error("the claim was not for the new card: " + JSON.stringify(claim));
-  await h.api(info, "POST", `/ack?owner=${encodeURIComponent(owner)}&token=${encodeURIComponent(claim.ack)}`);
-  await h.api(info, "GET", `/fresh?owner=${encodeURIComponent(owner)}`);
+  await h.api(info, "POST", `/ack?project=${encodeURIComponent(project)}&token=${encodeURIComponent(claim.ack)}`);
+  await h.api(info, "GET", `/fresh?project=${encodeURIComponent(project)}`);
   await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), reply);
   return made.id;
 }
@@ -26,17 +26,17 @@ async function answered(info?, owner?, title?, message?, reply?) {
 // a card with both message bubbles taller than their previews: on top the messages
 // its reply answered, at its foot one still waiting. its lane keeps that message
 // queued, so a card answered later is made in another lane
-async function bubbleCard(info?, owner = "alpha") {
-  const id = await answered(info, owner, "Bubbles card", lines("An answered message", 14), "A short reply.");
+async function bubbleCard(info?, project = "alpha") {
+  const id = await answered(info, project, "Bubbles card", lines("An answered message", 14), "A short reply.");
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(id), lines("A waiting message", 14));
   return id;
 }
 
 // a card with a long answer, for the response piped out beside a long reply
-async function longAnswerCard(info?, owner = "facilitator") {
+async function longAnswerCard(info?, project = "facilitator") {
   const paragraphs = Array.from({ length: 30 }, (_, i) =>
     `Paragraph ${i + 1} of a long answer, with enough words in it to wrap across the card more than once.`);
-  return answered(info, owner, "Long answer card", "A question.", paragraphs.join("\n\n") + "\n");
+  return answered(info, project, "Long answer card", "A question.", paragraphs.join("\n\n") + "\n");
 }
 
 // the card selected on the board, in its own lane, as a click on its ticket selects it
@@ -45,7 +45,7 @@ async function pick(board?, id?) {
     lastState.boxes.some(b => b.id === cardId), id), ok => ok, 15000);
   await board.evaluate(cardId => {
     const b = lastState.boxes.find(x => x.id === cardId);
-    if (b.owner !== activeOwner || document.body.classList.contains("home")) setTab(b.owner);
+    if (b.project !== activeProject || document.body.classList.contains("home")) setTab(b.project);
   }, id);
   await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
   await board.evaluate(cardId => select(cardId), id);

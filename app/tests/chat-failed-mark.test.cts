@@ -35,9 +35,9 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets")))
     await copyFile(path.join(ROOT, "assets", name), path.join(app, "assets", name));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({ title: "Chat mark fixture", items: [
-    { id: "0", bucket: "meta", title: "Fixture card", owner: "facilitator", context: "Invented fixture" },
-    { id: "q", bucket: "meta", title: "Fixture chat", owner: "qchat", context: "Invented chat" },
-    { id: "1.1", bucket: "now", title: "Fixture lane", owner: "pastureland", context: "Invented lane" },
+    { id: "0", bucket: "meta", title: "Fixture card", project: "facilitator", context: "Invented fixture" },
+    { id: "q", bucket: "meta", title: "Fixture chat", project: "qchat", context: "Invented chat" },
+    { id: "1.1", bucket: "now", title: "Fixture lane", project: "pastureland", context: "Invented lane" },
   ] }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(app, "server.py")], {

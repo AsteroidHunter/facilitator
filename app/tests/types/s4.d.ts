@@ -128,17 +128,17 @@ interface QuickNotesSmallDocument {
   querySelector(selector: string): null;
   querySelectorAll(selector: string): QuickNotesSmallNode[];
 }
-// one of a lane's two folders as /navfiles names it (pastureland-owner-hard-cut.test,
+// one of a lane's two folders as /navfiles names it (pastureland-project-hard-cut.test,
 // server.py _get_navfiles): the folder's name, the tab it answers to and whether it exists
-interface PasturelandOwnerNavRoot {
+interface PasturelandProjectNavRoot {
   root: string;
   kind: string;
   exists: boolean;
 }
-// one child of the folder /navfiles lists (pastureland-owner-hard-cut.test, server.py
+// one child of the folder /navfiles lists (pastureland-project-hard-cut.test, server.py
 // _nav_entry): its name and type, whether it can be opened and why not, and a file's
 // extension, size and stamp
-interface PasturelandOwnerNavEntry {
+interface PasturelandProjectNavEntry {
   name: string;
   type: "dir" | "file" | "other";
   avail: boolean;
@@ -147,12 +147,12 @@ interface PasturelandOwnerNavEntry {
   size?: number;
   mtime?: string;
 }
-// a route's json answer as pastureland-owner-hard-cut.test's api reads it: /state's
+// a route's json answer as pastureland-project-hard-cut.test's api reads it: /state's
 // cards and /navfiles' folders and listing where the route gives them, and any other field
-interface PasturelandOwnerAnswer {
+interface PasturelandProjectAnswer {
   boxes?: BoardBox[];
-  roots?: PasturelandOwnerNavRoot[];
-  entries?: PasturelandOwnerNavEntry[];
+  roots?: PasturelandProjectNavRoot[];
+  entries?: PasturelandProjectNavEntry[];
   [field: string]: any;
 }
 // one push the stub push service of push-routes.test received (pushes): the path it
@@ -336,10 +336,10 @@ interface OnboardingSkillFolders {
   project: string;
   second: string;
 }
-// one lane of the run.config.json onboarding-skill.test's fixture writes: its `owner` and
+// one lane of the run.config.json onboarding-skill.test's fixture writes: its `project` and
 // its folder
 interface OnboardingSkillLane {
-  owner: string;
+  project: string;
   dir: string;
 }
 // one answer onboarding-skill.test's raw request reads off the board's own port: its

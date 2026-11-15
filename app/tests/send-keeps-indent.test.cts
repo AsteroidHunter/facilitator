@@ -17,10 +17,10 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "indent-fixture-pass-7";
 const SEED = { title: "indent board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card the Mac page types on", owner: "facilitator" },
-  { id: "8", bucket: "now", title: "Card the phone types on", owner: "orchard" },
-  { id: "9", bucket: "now", title: "Card an agent writes on", owner: "pastureland" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card the Mac page types on", project: "facilitator" },
+  { id: "8", bucket: "now", title: "Card the phone types on", project: "orchard" },
+  { id: "9", bucket: "now", title: "Card an agent writes on", project: "pastureland" },
 ] };
 
 let board: BoardFixture & { phoneCookie?: string };

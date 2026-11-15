@@ -48,7 +48,7 @@ async function startServer(config: Record<string, unknown> | null) {
   if (config !== null) await writeFile(path.join(dataOf(dir), "run.config.json"), JSON.stringify(config));
   await writeFile(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "background default fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing card", project: "facilitator" }],
   }));
 
   const origin = "http://127.0.0.1:" + port;

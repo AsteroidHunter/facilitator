@@ -47,7 +47,7 @@ function fnSource(signature: string) {
 }
 
 const HIDDEN_SET = between("const DEFAULT_HIDDEN_REGIONS = new Set([", "]);");
-const REGION_HIDDEN = fnSource("function regionHidden(owner, id)");
+const REGION_HIDDEN = fnSource("function regionHidden(project, id)");
 const TOGGLE = fnSource("function toggleRegionHidden(id)");
 const TRACK = fnSource("function trackHandles(){");
 
@@ -173,7 +173,7 @@ test("hiding a visible box removes the box's handles and cross on the next frame
 
 function buildRegions(seed?: Record<string, string>) {
   const preamble = `
-    let activeOwner = "facilitator";
+    let activeProject = "facilitator";
     let FILENAV_MOUNTS = {};
     let applyCalls = 0;
     const writes = [];
@@ -189,7 +189,7 @@ function buildRegions(seed?: Record<string, string>) {
   const tail = `
     ctl.regionHidden = (o, id) => regionHidden(o, id);
     ctl.toggle = id => toggleRegionHidden(id);
-    ctl.setOwner = o => { activeOwner = o; };
+    ctl.setProject = o => { activeProject = o; };
     ctl.setMounts = m => { FILENAV_MOUNTS = m; };
     ctl.get = k => settingsStore.getItem(k);
     ctl.writes = () => writes.slice();
@@ -204,11 +204,11 @@ function buildRegions(seed?: Record<string, string>) {
 
 test("the default layout: only the clock, the ticket list and the card show on a fresh lane", () => {
   const r = buildRegions();
-  const owner = "willow";
+  const project = "willow";
   for (const id of ["main", "clockbox", "tickets"])
-    assert.equal(r.regionHidden(owner, id), false, id + " must be one of the three default-visible boxes");
+    assert.equal(r.regionHidden(project, id), false, id + " must be one of the three default-visible boxes");
   for (const id of ["rail", "magic1", "magic2", "magic3", "magic4", "goalbox"])
-    assert.equal(r.regionHidden(owner, id), true, id + " must be hidden by default");
+    assert.equal(r.regionHidden(project, id), true, id + " must be hidden by default");
   // the default-hidden set is exactly these six and no more
   assert.deepEqual([...r.defaultHidden].sort(),
     ["goalbox", "magic1", "magic2", "magic3", "magic4", "rail"]);
@@ -216,7 +216,7 @@ test("the default layout: only the clock, the ticket list and the card show on a
 
 test("hiding a visible box marks it hidden for this tab only and reapplies the layout", () => {
   const r = buildRegions();
-  r.setOwner("cedar");
+  r.setProject("cedar");
   assert.equal(r.regionHidden("cedar", "clockbox"), false);
   r.toggle("clockbox");
   assert.equal(r.get("hide.cedar.clockbox"), "1", "an explicit hide key is written for this tab");
@@ -227,7 +227,7 @@ test("hiding a visible box marks it hidden for this tab only and reapplies the l
 
 test("restoring a removed box clears the hide and reveals it on this tab only", () => {
   const r = buildRegions({ "hide.cedar.clockbox": "1" });
-  r.setOwner("cedar");
+  r.setProject("cedar");
   assert.equal(r.regionHidden("cedar", "clockbox"), true);
   r.toggle("clockbox");
   assert.equal(r.get("hide.cedar.clockbox"), null, "the hide key is cleared");
@@ -241,7 +241,7 @@ test("toggling visibility never rewrites a saved position or size", () => {
     "pos.cedar.clockbox": JSON.stringify({ x: 300, y: 200 }),
     "size.cedar.clockbox": JSON.stringify({ w: 400, h: 320 }),
   });
-  r.setOwner("cedar");
+  r.setProject("cedar");
   r.toggle("clockbox");   // hide
   r.toggle("clockbox");   // restore
   for (const [, key] of r.writes())

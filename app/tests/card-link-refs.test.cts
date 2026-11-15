@@ -36,7 +36,7 @@ async function get<T = any>(route: string): Promise<T> {
   assert.equal(r.status, 200, `${route}: ${r.text}`);
   return JSON.parse(r.text);
 }
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const links: (id: string) => Promise<RefsLinks> = id => get(`/links?box=${id}`);
 const cardOf: (id: string) => Promise<RefsCard> = async id =>
   (await get<{ boxes: RefsCard[] }>("/state")).boxes.find(b => b.id === id)!;
@@ -177,13 +177,13 @@ test("the refs outlast a restart, and the batch a reply answers carries them", a
       assert.equal(r.status, 200, `${route}: ${r.text}`);
       return JSON.parse(r.text);
     };
-    const target = (await call("POST", "/create?owner=facilitator", "Kept over a restart")).id;
-    const source = (await call("POST", "/create?owner=facilitator", "Restart watcher")).id;
+    const target = (await call("POST", "/create?project=facilitator", "Kept over a restart")).id;
+    const source = (await call("POST", "/create?project=facilitator", "Restart watcher")).id;
     await call("POST", `/send?box=${source}`, "remember [[Kept over a restart]]");
     await lone.restart();
     const cardNow = async () => (await call("GET", "/state")).boxes.find((b: RefsCard) => b.id === source) as RefsCard;
     assert.deepEqual((await cardNow()).pendingRefs, [{ "Kept over a restart": target }]);
-    const claimed = await call("GET", "/wait?owner=facilitator&agent=opus", undefined, lone.keyed());
+    const claimed = await call("GET", "/wait?project=facilitator&agent=opus", undefined, lone.keyed());
     assert.equal(claimed.box, source);
     await call("POST", `/reply?box=${source}`, "done");
     assert.deepEqual((await cardNow()).answered!.map(m => m.refs), [{ "Kept over a restart": target }],

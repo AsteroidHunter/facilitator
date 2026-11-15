@@ -66,7 +66,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "New tab test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn("python3", [path.join(fixtureDir, "server.py")], {

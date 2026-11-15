@@ -199,7 +199,7 @@ test("the keys typed in an agent's page reach the board as keys it can read, fro
 test("the Mac board follows control+S in a page whether the keys came by control+option+right or by a click in it", () => {
   // the held box's scroller is the page when it holds one, and the words as before when it does not
   const card = fn("boardMagicScrollCard");
-  assert.match(card, /const page = MB\.view\.pageScroller\(\);\s*if \(page\) return \{ id: "magic:" \+ MB\.id, owner: card\.owner, el: page \};\s*if \(!MB\.scroller\)/);
+  assert.match(card, /const page = MB\.view\.pageScroller\(\);\s*if \(page\) return \{ id: "magic:" \+ MB\.id, project: card\.project, el: page \};\s*if \(!MB\.scroller\)/);
   assert.match(card, /!card \|\| !boardMagicHeld\(\)/, "the runbook's rule: only when the keys are in the box");
   // what the page says of its keys is run through the same three the board's own listeners run
   const key = fn("magicPageKey");

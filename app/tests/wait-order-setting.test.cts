@@ -37,7 +37,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") },
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: null, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: null, activeProject: "lane", lastSel: {},
     select: (id, opts) => calls.push(id),
     deselect: () => {},
   };
@@ -47,7 +47,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
   if (newest !== undefined) vm.runInContext(`waitNewestFirst = () => ${newest}`, sandbox);
   return { sandbox, calls };
 }
-const card = (id: string, extra: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra: Record<string, unknown>) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 function board() {

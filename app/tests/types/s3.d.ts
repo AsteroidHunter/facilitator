@@ -59,7 +59,7 @@ interface ServerCopyAnswer<T> {
 // what startServer is asked for: the run.config.json (its lanes each get the server's
 // folder), the seed.json, and a state.json an older board saved
 interface FirstRunBoardServerOptions {
-  config?: { lanes?: { owner: string }[] };
+  config?: { lanes?: { project: string }[] };
   seed?: FixtureBoardSeed;
   state?: Record<string, unknown>;
 }

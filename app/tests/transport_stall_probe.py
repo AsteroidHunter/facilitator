@@ -49,7 +49,7 @@ def main() -> None:
     for name in ("bridge_auth.py", "bridge_gate.py", "m-gate.html", "data_folder.py", "mac_tools.py"):
         shutil.copy(os.path.join(os.path.dirname(server_py), name), app)
     json.dump({"title": "stall probe",
-               "items": [{"id": "0", "bucket": "meta", "title": "Standing", "owner": "facilitator"}]},
+               "items": [{"id": "0", "bucket": "meta", "title": "Standing", "project": "facilitator"}]},
               open(os.path.join(data, "seed.json"), "w"))
 
     # the board holds two ports side by side, its own and the phone's
@@ -116,7 +116,7 @@ def main() -> None:
 
         # a board far larger than the small client buffer, so the write pauses
         for n in range(4):
-            box = call("/create?owner=facilitator", "POST", f"Big {n}".encode())[1]["id"]
+            box = call("/create?project=facilitator", "POST", f"Big {n}".encode())[1]["id"]
             call(f"/reply?box={box}", "POST", b"x" * (900 * 1024))
         board_bytes = len(call("/state")[1] and json.dumps(call("/state")[1]))
 

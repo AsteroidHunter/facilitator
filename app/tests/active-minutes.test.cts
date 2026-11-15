@@ -24,8 +24,8 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "active-fixture-pass-9";
 const SEED = { title: "active board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card the reader writes on", owner: "facilitator" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card the reader writes on", project: "facilitator" },
 ] };
 const OLD_PHONE = JSON.stringify({ opened: [1760000000, 1760000300] });
 

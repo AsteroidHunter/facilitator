@@ -1013,9 +1013,9 @@ class Lines(unittest.TestCase):
 
         board = Listened()
         self.assertIsNone(cards.take_card(board, "lane", "opus", 5))
-        self.assertEqual(board.query, {"owner": "lane", "timeout": 5, "agent": "opus"})
+        self.assertEqual(board.query, {"project": "lane", "timeout": 5, "agent": "opus"})
         self.assertIsNone(cards.take_card(board, "lane", "opus", 5, keep="t1"))
-        self.assertEqual(board.query, {"owner": "lane", "timeout": 5, "agent": "opus", "keep": "t1"})
+        self.assertEqual(board.query, {"project": "lane", "timeout": 5, "agent": "opus", "keep": "t1"})
 
 
 LAUNCH = """

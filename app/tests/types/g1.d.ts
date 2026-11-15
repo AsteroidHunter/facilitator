@@ -500,7 +500,7 @@ interface CardLinksSavedLink {
 // was made, and the links it starts, where it has any
 interface CardLinksSavedCard {
   id: string;
-  owner?: string;
+  project?: string;
   ts?: number;
   links?: CardLinksSavedLink[];
 }

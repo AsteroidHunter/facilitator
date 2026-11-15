@@ -251,7 +251,7 @@ test("the operator's agent, and the worker it started, outlive a crash of the ap
       fs.mkdirSync(folder, { recursive: true });
       await asPage(page, "POST", "/trust", folder);
       const lane = (await asPage(page, "POST", "/project?name=" + PROJECT_NAME, folder)).id;
-      const card = (await asPage(page, "POST", "/create?owner=" + encodeURIComponent(lane), "Kept agent")).id;
+      const card = (await asPage(page, "POST", "/create?project=" + encodeURIComponent(lane), "Kept agent")).id;
       await asPage(page, "POST", "/send?box=" + encodeURIComponent(card), "spawn a process");
       out.started = { lane, card, reply: await answered(info, card, "spawn a process") };
 

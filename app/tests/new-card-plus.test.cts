@@ -42,7 +42,7 @@ test("the plus's click is the function Command + T's action calls", () => {
   assert.equal(clicks[0].fn, f.ctx.newCardHere, "the plus listens with newCardHere itself");
   const create = between(MAC, "  create(e){\n    e.preventDefault();\n    newCardHere();", "},");
   assert.ok(create, "the board's Command + T action calls newCardHere");
-  assert.equal((MAC.match(/newCard\(activeOwner, /g) || []).length, 1, "the open project's new card is made in one place");
+  assert.equal((MAC.match(/newCard\(activeProject, /g) || []).length, 1, "the open project's new card is made in one place");
 });
 
 test("a click and Command + T make the same card in the same project", () => {
@@ -54,7 +54,7 @@ test("a click and Command + T make the same card in the same project", () => {
 test("where Command + T makes nothing, the plus makes nothing", () => {
   const held: Record<string, (f: NewCardPlusBoard) => void> = {
     "a new tab choosing its folder": f => { f.ctx.draft = { screen: "home", from: "one" }; },
-    "the project not ready": f => { f.ctx.ownerReady = false; },
+    "the project not ready": f => { f.ctx.projectReady = false; },
   };
   for (const [name, hold] of Object.entries(held)) {
     const keyed = board(), clicked = board();

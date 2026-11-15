@@ -106,13 +106,13 @@ class MagicFromAServer(unittest.TestCase):
             cls.pair()
             cls.demo_box = cls.project("demo")
             cls.other_box = cls.project("other")
-            status, made = cls.call("POST", "/create?owner=facilitator", "a card on the Mac")
+            status, made = cls.call("POST", "/create?project=facilitator", "a card on the Mac")
             assert status == 200, made
             cls.mac_box = made["id"]
             cls.top = cls.home / ".facilitator"
             cls.gate().join("demo")
             joined = cls.helper("inspect", lane="demo")
-            assert (joined["status"], joined["owner"]) == ("ready", "demo"), joined
+            assert (joined["status"], joined["project"]) == ("ready", "demo"), joined
         except BaseException:
             cls.tearDownClass()
             raise
@@ -186,7 +186,7 @@ class MagicFromAServer(unittest.TestCase):
         status, made = cls.call("POST", f"/project?name={name}&machine=lab", str(cls.home / name))
         assert status == 200, made
         _, st = cls.call("GET", "/state")
-        return next(b["id"] for b in st["boxes"] if b["owner"] == name)
+        return next(b["id"] for b in st["boxes"] if b["project"] == name)
 
     @classmethod
     def gate(cls):
@@ -327,7 +327,7 @@ class MagicFromAServer(unittest.TestCase):
     def test_c_two_lanes_here_each_with_its_own_key(self):
         self.gate().join("other")
         joined = self.helper("inspect", lane="other")
-        self.assertEqual((joined["status"], joined["owner"]), ("ready", "other"))
+        self.assertEqual((joined["status"], joined["project"]), ("ready", "other"))
         try:
             self.assertEqual(self.filled(self.other_box, "text", "for the other lane")["box"], self.other_box)
             self.assertEqual(self.held(self.other_box)["text"], "for the other lane")

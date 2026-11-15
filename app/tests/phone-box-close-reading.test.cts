@@ -25,7 +25,7 @@ before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-box-close-"));
   html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const state = boardState({ cards: 40, seed: 1223, dir: outer });
-  const open = state.boxes.filter(b => b.owner === "facilitator" && !b.done && !b.parked);
+  const open = state.boxes.filter(b => b.project === "facilitator" && !b.done && !b.parked);
   [card, other] = open.map(b => b.id);
   board = await startBoard(outer, { state });
 });
@@ -63,7 +63,7 @@ function page(): PhoneBoxCloseReadingPage{
     document: { hidden: true, getElementById: () => element(), querySelector: () => element(), body: { classList: flags } },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
-    validateOwners(){}, holdFlags: s => s, apply(){}, renderTickets(){}, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: s => s, apply(){}, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     phoneMagicOff(){},
     reportProblem(kind, e){ throw e; },
@@ -80,7 +80,7 @@ function page(): PhoneBoxCloseReadingPage{
     },
   } satisfies PhoneBoxCloseReadingSandbox);
   vm.runInContext(
-    `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
+    `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, opsStarted = true;\nconst PB = { id: null };\n${block}\n` +
     `${close.slice(0, close.indexOf("\n}\n") + 2)}\n` +
     `globalThis.probe = { poll, phoneMagicClose, PB, settle: async () => { while (pollRun) await pollRun; },` +

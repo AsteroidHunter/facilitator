@@ -37,7 +37,7 @@ async function board(): Promise<BoardState> {
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", { method: "POST", body: title });
+  const result = await api("/create?project=facilitator", { method: "POST", body: title });
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -60,11 +60,11 @@ before(async () => {
     items: [
       {
         id: "reply-only", bucket: "meta", title: "Reply only",
-        context: "A saved reply with no reply counter", owner: "facilitator",
+        context: "A saved reply with no reply counter", project: "facilitator",
       },
       {
         id: "static-empty", bucket: "now", title: "Empty fixed card",
-        owner: "facilitator",
+        project: "facilitator",
       },
     ],
   }));

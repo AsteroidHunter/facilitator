@@ -20,7 +20,7 @@ function node(): CloseCardNode {
     getAttribute: k => attrs.get(k), setAttribute: (k, v) => attrs.set(k, v), removeAttribute: k => attrs.delete(k),
     addEventListener() {}, getBoundingClientRect: () => ({ width: 300 }) };
 }
-const card = (id: string, extra: Partial<CloseCardBox>) => ({ id, owner: "lane", bucket: "meta", state: "yours", replies: 1, agentTs: 1,
+const card = (id: string, extra: Partial<CloseCardBox>) => ({ id, project: "lane", bucket: "meta", state: "yours", replies: 1, agentTs: 1,
   ts: 1, ball: "you", done: false, parked: false, docked: false, pending: 0, ...extra });
 
 // a page holding three Doing cards, listed a, b, c (the oldest turn first), with b on screen. every request is held until
@@ -32,7 +32,7 @@ function page() {
     document: { getElementById: () => node(), createElement: node, body: node() },
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) },
     window: {}, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({}),
-    els: {}, activeOwner: "lane", selectedId: "b", polls: 0, drawn: [],
+    els: {}, activeProject: "lane", selectedId: "b", polls: 0, drawn: [],
     lastState: { boxes: [card("a", { agentTs: 1 }), card("b", { agentTs: 2 }), card("c", { agentTs: 3 })],
                  now: Date.now() / 1000, fetchedAt: Date.now() },
     fetch: url => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),

@@ -32,7 +32,7 @@ const TIMING = between(phone, 'const AUTONEXT_MS = 0;', 'let phoneEnterAgain = n
 const SECTIONS = between(logic, 'const TICKET_VIEWS = ', 'function ticketPageOf(') +
   between(logic, 'const TICKET_VIEW_KEY = ', 'function ticketViewOf(') +
   block(logic, 'function ticketViewOf(') + block(logic, 'function setTicketViewOf(') +
-  'function curView(){ return ticketViewOf(activeOwner); }\n';
+  'function curView(){ return ticketViewOf(activeProject); }\n';
 
 // a phone page with one card on screen in the given section. `calls` is the
 // log of what the page was asked to do, in order
@@ -45,7 +45,7 @@ function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
     ta, b, calls, sent, setTimeout, clearTimeout, Date,
     localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
     document: { body: { classList: { contains: () => false } }, activeElement: null },
-    activeOwner: 'one', selectedId: 'card', lastState: { boxes: [{ id: 'card', ws: 'work' }] },
+    activeProject: 'one', selectedId: 'card', lastState: { boxes: [{ id: 'card', ws: 'work' }] },
     ops: [], createDiagnostics: new Map(),
     els: { card: { ta, field: { focused: () => false }, sentItems: [], meta: { textContent: '' } } },
     controlShiftEnter: e => e.key === 'Enter' && e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey,
@@ -293,7 +293,7 @@ test('an Enter on an empty box with nothing sent opens nothing', async () => {
 test('the board\'s double Enter still jumps and has no card list to open', async () => {
   const calls: (string | [string, string, boolean | undefined])[] = [];
   const ctx = vm.createContext({
-    calls, setTimeout, clearTimeout, Date, FOCUS: true, selectedId: 'card', activeOwner: 'one',
+    calls, setTimeout, clearTimeout, Date, FOCUS: true, selectedId: 'card', activeProject: 'one',
     lastState: { boxes: [] }, els: {}, curView: () => 'todo', curWs: () => ({ id: 'work' }),
     jumpNextYellow: (id: string, opts?: { focus?: boolean }) => { calls.push(['jump', id, opts && opts.focus]); },
     openDrawer() { calls.push('open'); }, phoneOpenDrawer() { calls.push('open'); },

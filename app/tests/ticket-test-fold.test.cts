@@ -294,7 +294,7 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
     const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
+      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
@@ -316,7 +316,7 @@ const POOL = [
   { id: "m5", title: "Queued behind a message", state: "queued" as CardShownState, ball: "me", pending: 1, agentTs: NOW - 300, testing: true },
   { id: "m6", title: "A new card", state: "new" as CardShownState, ball: "me", testing: true },
   { id: "m7", title: "Closed", state: "done" as CardShownState, done: true, testing: true },
-].map(b => ({ owner: "lane", bg: false, task: "", ...b }));
+].map(b => ({ project: "lane", bg: false, task: "", ...b }));
 const classesOf: (rows: FakeElement[]) => Record<string, string[]> = rows => Object.fromEntries(rows.filter(r => r.dataset.id).map(r => [r.dataset.id, r.className.split(/\s+/)]));
 
 for (const [where, surface] of Object.entries(SURFACES)) {

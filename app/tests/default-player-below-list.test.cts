@@ -121,7 +121,7 @@ const SOURCE = [
   line("const GRID = "), line("const onStar = "), line("const REGION_SEL = "),
   fnSource("function regionId(el)"), fnSource("function layoutSource()"),
   fnSource("function applySavedLayout()"),
-  "this.apply = owner => { activeOwner = owner; applySavedLayout(); };",
+  "this.apply = project => { activeProject = project; applySavedLayout(); };",
 ].join("\n");
 
 const IDS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
@@ -141,7 +141,7 @@ function board(saved: Record<string, string>){
     regionHidden: () => false, fileNavBoxes: () => false, buildHandles: () => {}, seatPagePill: () => {},
   };
   vm.createContext(sandbox);
-  vm.runInContext("let ownerReady = true, editMode = false, dragEnabled = true, activeOwner = '';\n" + SOURCE, sandbox);
+  vm.runInContext("let projectReady = true, editMode = false, dragEnabled = true, activeProject = '';\n" + SOURCE, sandbox);
   return { sandbox, writes, propertyCalls, player: els[IDS.indexOf("magic1")] };
 }
 

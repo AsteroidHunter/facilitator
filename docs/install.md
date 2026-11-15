@@ -16,7 +16,7 @@ Every update is checked. `facilitator update` moves the folder forward only to a
 
 ## Seeding a board
 
-A new board starts with no cards, and the onboarding opens the sample project. To start a brand new board with cards of your own, put them in `data/seed.json` before its first start: a `title` for the board and an `items` list with one entry per card, such as `{"id": "1.1", "bucket": "must", "owner": "myproject", "title": "Fix the login timeout", "context": "the card's first reply"}`. `id`, `bucket` and `title` are required, and every seeded card starts in Doing; `owner` is the lane it belongs to (`facilitator` when left out), and `context` is optional. The file is read only at the very first start.
+A new board starts with no cards, and the onboarding opens the sample project. To start a brand new board with cards of your own, put them in `data/seed.json` before its first start: a `title` for the board and an `items` list with one entry per card, such as `{"id": "1.1", "bucket": "must", "project": "myproject", "title": "Fix the login timeout", "context": "the card's first reply"}`. `id`, `bucket` and `title` are required, and every seeded card starts in Doing; `project` is the lane it belongs to (`facilitator` when left out), and `context` is optional. An item from an older version that says `owner` is renamed `project` once, at the board's start. The file is read only at the very first start.
 
 ## Bringing everything up
 
@@ -42,4 +42,4 @@ A board left unused for three days stops itself, the same way `facilitator stop`
 
 ## Adding a lane
 
-A lane is added to `run.config.json` by hand as `{"owner": "myproject", "dir": "~/projects/myproject"}`: `owner` is required, and `dir` is the folder the board shows for that lane. A lane from an older version may also have `tmux`, `instruction` and `prompt`; nothing reads them any more, so they can stay or go. A project added from the home page needs no lane entry. Nothing rewrites an existing `run.config.json`, so a board that has lanes keeps them.
+A lane is added to `run.config.json` by hand as `{"project": "myproject", "dir": "~/projects/myproject"}`: `project` is required, and `dir` is the folder the board shows for that lane. A lane from an older version may also have `tmux`, `instruction` and `prompt`; nothing reads them any more, so they can stay or go. A lane from an older version that says `owner` is renamed `project` once, at the board's next start, and nothing else in the file changes, so a board that has lanes keeps them. A project added from the home page needs no lane entry.

@@ -100,7 +100,7 @@ async function mountedEditor(source: string, height = 520) {
     // page never gets, and while it stands it takes every click on the page
     document.getElementById("loading")?.remove();
     fileNavMounts(["website", "pastureland"]);
-    activeOwner = "pastureland";
+    activeProject = "pastureland";
     fileNavBoxes();
     const host = fileNavBuild(FILENAV_MOUNTS.pastureland);
     host.style.left = "32px";

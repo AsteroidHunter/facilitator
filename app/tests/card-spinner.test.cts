@@ -35,21 +35,21 @@ async function api(route: string, body = "") {
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title: string, owner = "facilitator") {
-  const result = await api("/create?owner=" + encodeURIComponent(owner), title);
+async function create(title: string, project = "facilitator") {
+  const result = await api("/create?project=" + encodeURIComponent(project), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
 // the card a test before left held by the agent is answered, so the lane is free
 // to claim again, and every card it left is put out of the doing view
-async function clearLane(owner = "facilitator") {
-  const held = ((await (await fetch(origin + "/state")).json()).busy || {})[owner];
+async function clearLane(project = "facilitator") {
+  const held = ((await (await fetch(origin + "/state")).json()).busy || {})[project];
   if (held) await api(`/reply?box=${held}`, "Released.");
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === owner && box.bg) await api(`/working?box=${box.id}&v=0`);
-    if (box.owner === owner && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === project && box.bg) await api(`/working?box=${box.id}&v=0`);
+    if (box.project === project && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -69,9 +69,9 @@ async function answeredCard(title: string) {
 
 // the agent picks the waiting message up and confirms it: the card turns green
 async function claimWaiting(id: string) {
-  const claim = await (await fetch(origin + "/wait?owner=facilitator&timeout=5")).json();
+  const claim = await (await fetch(origin + "/wait?project=facilitator&timeout=5")).json();
   assert.equal(claim.box, id, "the claim was for another card");
-  const ack = await api(`/ack?owner=facilitator&token=${encodeURIComponent(claim.ack)}`);
+  const ack = await api(`/ack?project=facilitator&token=${encodeURIComponent(claim.ack)}`);
   assert.equal(ack.status, 200);
 }
 
@@ -299,7 +299,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "card spinner test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Meta notes." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Meta notes." }],
   }));
 
   origin = `http://127.0.0.1:${port}`;

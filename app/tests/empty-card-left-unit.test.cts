@@ -215,7 +215,7 @@ test("both pages leave at each move off a card and note each card they make by h
     assert.match(source, /addEventListener\("pagehide", e => \{ if \(!e\.persisted\) handMadeMoved\(true\); \}\)/, `${name} pagehide`);
     assert.match(source, /handMadeView = \{\s*shown: /, `${name} says what is on screen`);
   }
-  assert.match(body(board, "async function newCard(owner, how){", "\n}\n"), /handMadeNote\(r\.id\)/);
+  assert.match(body(board, "async function newCard(project, how){", "\n}\n"), /handMadeNote\(r\.id\)/);
   assert.match(body(board, "async function miniCreate(){", "\n}\n"), /handMadeNote\(r\.id\)/);
   assert.match(body(board, "function miniStep(", "\nlet miniEditPending"), /handMadeMoved\(\)/);
   assert.match(body(phone, "function landCreate(op, result){", "\n}\n"), /handMadeNote\(result\.id\)/);

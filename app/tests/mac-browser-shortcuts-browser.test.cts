@@ -13,7 +13,7 @@ before(async () => {
   const { targetInfos } = await session.send("Target.getTargets");
   assert.ok(targetInfos.some(t => t.type === "page"), "no existing test-browser window; creation stopped");
   board = await startBoard();
-  const created = await board.call("POST", "/create?owner=facilitator", "Shortcut fixture card");
+  const created = await board.call("POST", "/create?project=facilitator", "Shortcut fixture card");
   assert.equal(created.status, 200); id = JSON.parse(created.text).id;
 });
 after(async () => {
@@ -124,12 +124,12 @@ test("CodeMirror loaded after the guard still saves and moves the caret; only no
   const tab = await page();
   try {
     const result = await tab.evaluate(async () => {
-      fileNavMounts([activeOwner]); fileNavBoxes();
-      const host = fileNavBuild(FILENAV_MOUNTS[activeOwner]); host.classList.remove("region-off");
+      fileNavMounts([activeProject]); fileNavBoxes();
+      const host = fileNavBuild(FILENAV_MOUNTS[activeProject]); host.classList.remove("region-off");
       host.style.width = "400px"; host.style.height = "400px";
       if (!await fileNavBundle()) throw new Error("CodeMirror did not load");
-      fileNavFor = activeOwner;
-      fileNavOpen = { lane: activeOwner, root: "fixture", rel: "fixture.md", mtime: "1" };
+      fileNavFor = activeProject;
+      fileNavOpen = { lane: activeProject, root: "fixture", rel: "fixture.md", mtime: "1" };
       fileNavClean = "abc\ndef"; fileNavMount(host, fileNavClean, false); host.classList.add("editing");
       let saves = 0; fileNavSave = () => { saves++; };
       const send = (target: EventTarget, key: string, code: string) => { const e = new KeyboardEvent("keydown", { key, code, metaKey: true, bubbles: true, cancelable: true }); target.dispatchEvent(e); return e.defaultPrevented; };

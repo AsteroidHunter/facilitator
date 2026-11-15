@@ -38,12 +38,12 @@ const SOURCE = [
   line("const REGION_SEL = "), fnSource("function regionId(el)"),
   line("const LAYOUT_SYNC = "), line("const HAD_LEGACY_LAYOUT = "), fnSource("function syncLayoutsOnce()"),
   line("const DEFAULT_HIDDEN_REGIONS = "), line("const VISIBILITY_MIGRATION = "),
-  line("const PLAYER_VISIBILITY_MIGRATION = "), fnSource("function hadLegacyVisibility(owner)"),
+  line("const PLAYER_VISIBILITY_MIGRATION = "), fnSource("function hadLegacyVisibility(project)"),
   fnSource("function migrateLegacyVisibility()"), fnSource("function migratePlayerVisibility()"),
   "this.hadLegacy = HAD_LEGACY_LAYOUT;",
   // the end of the page script, then the first /state answer
   "this.start = () => syncLayoutsOnce();",
-  "this.firstState = owners => { validActiveOwnerIds = new Set(owners); migrateLegacyVisibility(); migratePlayerVisibility(); };",
+  "this.firstState = projects => { validActiveProjectIds = new Set(projects); migrateLegacyVisibility(); migratePlayerVisibility(); };",
 ].join("\n");
 
 function storage() {
@@ -66,7 +66,7 @@ function load(values: Record<string, string>) {
     now: () => 1000, later: () => {} });
   const sandbox: import("node:vm").Context = { settingsStore: store, localStorage: local, document: { querySelectorAll: () => [] } };
   vm.createContext(sandbox);
-  vm.runInContext("let dragEnabled = true, validActiveOwnerIds = new Set();\n" + SOURCE, sandbox);
+  vm.runInContext("let dragEnabled = true, validActiveProjectIds = new Set();\n" + SOURCE, sandbox);
   return { sandbox, store, calls };
 }
 function settings(store: BoardSettingsStore) {

@@ -190,8 +190,8 @@ before(async () => {
     // a lane exists only where a card or the run config names it, so the
     // seats test has a card for its second lane
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "1.1", bucket: "now", title: "A lane card", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A lane card", project: "pastureland" },
     ],
   }));
   await startServer();
@@ -210,7 +210,7 @@ test("a reader that stops reading a large board holds no command or claim up, an
   // connection. The board is built far larger than a normal one so the stall is
   // as hard as it gets; the reader is a real TCP socket that never reads.
   for (let n = 0; n < 4; n++) {
-    const made = await post("/create?owner=facilitator", `Big card ${n}`);
+    const made = await post("/create?project=facilitator", `Big card ${n}`);
     assert.equal(made.status, 200);
     assert.equal((await post(`/reply?box=${made.body.id}`, BIG)).status, 200);
   }
@@ -223,16 +223,16 @@ test("a reader that stops reading a large board holds no command or claim up, an
 
   // commands, a claim and the health read all answer at once while the reader
   // sits on its unread socket: the lock is free, which is the whole fix
-  const unread = await httpGet("/unread?owner=facilitator");
+  const unread = await httpGet("/unread?project=facilitator");
   assert.equal(unread.status, 200);
   assert.ok(unread.ms < LOCAL_TARGET_MS, `/unread took ${unread.ms} ms behind a stalled reader`);
   const sent = await post("/send?box=0", "sent behind a stalled reader");
   assert.equal(sent.status, 200);
   assert.ok(sent.ms < LOCAL_TARGET_MS, `/send took ${sent.ms} ms behind a stalled reader`);
-  const claim = await httpGet("/wait?owner=facilitator&timeout=2&agent=probe");
+  const claim = await httpGet("/wait?project=facilitator&timeout=2&agent=probe");
   assert.equal(claim.body.box, "0", "the agent could not claim while a reader stalled");
   assert.ok(claim.ms < LOCAL_TARGET_MS, `/wait took ${claim.ms} ms behind a stalled reader`);
-  assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 200);
   assert.equal((await post("/reply?box=0", "answered behind a stalled reader")).status, 200);
   const again = await httpGet<BridgeTransportState>("/state");
   assert.equal(again.status, 200, "a second reader could not read while the first stalled");
@@ -407,7 +407,7 @@ test("the listeners' seats are counted: past them a wait is told to come back, a
   // each slot-filling wait on its own socket, dispatched at once
   const waiting: Promise<BridgeTransportAnswer>[] = [];
   for (let n = 0; n < WAIT_SLOTS; n++) {
-    waiting.push(httpGet(`/wait?owner=pastureland&timeout=4&agent=seat${n}`));
+    waiting.push(httpGet(`/wait?project=pastureland&timeout=4&agent=seat${n}`));
   }
   // the seats are taken once the board says both listeners are on the line
   const deadline = Date.now() + 3000;
@@ -417,14 +417,14 @@ test("the listeners' seats are counted: past them a wait is told to come back, a
     assert.ok(Date.now() < deadline, "the listeners never showed as listening");
     await new Promise(resolve => setTimeout(resolve, 25));
   }
-  const refused = await httpGet("/wait?owner=pastureland&timeout=4&agent=extra");
+  const refused = await httpGet("/wait?project=pastureland&timeout=4&agent=extra");
   assert.equal(refused.status, 503, JSON.stringify(refused.body));
   assert.equal(refused.body.error, "too many listeners waiting");
   assert.ok(refused.ms < LOCAL_TARGET_MS, `the refusal took ${refused.ms} ms`);
   assert.equal(refused.retryAfter, "5");
   // the seats are for waiting; a command, the unread count and a reading are not seated there
-  assert.equal((await post("/create?owner=pastureland", "Made while the seats were full")).status, 200);
-  assert.equal((await httpGet("/unread?owner=pastureland")).status, 200);
+  assert.equal((await post("/create?project=pastureland", "Made while the seats were full")).status, 200);
+  assert.equal((await httpGet("/unread?project=pastureland")).status, 200);
   assert.equal((await httpGet("/state")).status, 200);
   const overload = (await events()).filter(e => e.kind === "overload");
   assert.ok(overload.length >= 1, "the full house wrote no line");
@@ -433,7 +433,7 @@ test("the listeners' seats are counted: past them a wait is told to come back, a
 
   const answers = await Promise.all(waiting);
   assert.ok(answers.every(a => a.body && a.body.idle === true), JSON.stringify(answers.map(a => a.body)));
-  const admitted = await httpGet("/wait?owner=pastureland&timeout=1&agent=later");
+  const admitted = await httpGet("/wait?project=pastureland&timeout=1&agent=later");
   assert.equal(admitted.status, 200, "a seat given back was not given out again");
 });
 
@@ -453,7 +453,7 @@ test("a burst of readers and senders is answered whole, in order, with no refusa
 });
 
 test("a stop sends a waiting listener home at once and leaves within its grace", async () => {
-  const waiting = httpGet("/wait?owner=facilitator&timeout=30&agent=stopper")
+  const waiting = httpGet("/wait?project=facilitator&timeout=30&agent=stopper")
     .then(r => r.body, error => ({ closed: String(error) }));
   const deadline = Date.now() + 3000;
   for (;;) {

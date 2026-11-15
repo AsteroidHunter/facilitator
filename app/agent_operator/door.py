@@ -168,7 +168,7 @@ class Door:
             if found != "ready":
                 raise cards.BoardError("the board joined no lane: %s" % found[:40])
             key = said.get("key")
-            if said.get("owner") != lane or not isinstance(key, str) or not KEY_SHAPE.fullmatch(key):
+            if said.get("project") != lane or not isinstance(key, str) or not KEY_SHAPE.fullmatch(key):
                 raise cards.BoardError("the board's join gave no key this server can use")
             name = said.get("name")
             name = name.split()[0] if isinstance(name, str) and name.strip() and len(name) <= NAME_MAX \

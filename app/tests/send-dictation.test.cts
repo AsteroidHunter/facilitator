@@ -20,10 +20,10 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "dictation-fixture-pass-3";
 const SEED = { title: "dictation board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card dictated to and typed on", owner: "facilitator" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card dictated to and typed on", project: "facilitator" },
   // a lane of its own, so its claim is not behind the card above
-  { id: "8", bucket: "now", title: "Card on the small card", owner: "orchard" },
+  { id: "8", bucket: "now", title: "Card on the small card", project: "orchard" },
 ] };
 
 let board: BoardFixture & { phoneCookie?: string };
@@ -42,9 +42,9 @@ before(async () => {
     await writeFile(file, patched);
   } });
   await typed("/send?box=7", WARM);
-  const handed = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "7");
-  assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
   assert.equal((await post("/reply?box=7", "an invented answer before the test")).status, 200);
 });
 after(async () => { if (board) await board.stop(); });
@@ -145,13 +145,13 @@ test("a message sent with dictated words in it is kept as dictated, and both pag
 });
 
 test("the lane's agent reads it in message_via, and the answer, /thread and the history keep the mark", async () => {
-  const handed = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "7");
   assert.deepEqual(handed.message_via, ["dictation", null, "voice", "dictation", "dictation", null]);
-  assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
   // mid-work, a dictated one
   await typed("/send?box=7&via=dictation", "an invented message dictated while the agent works");
-  const fresh = (await get("/fresh?owner=facilitator")).body;
+  const fresh = (await get("/fresh?project=facilitator")).body;
   assert.deepEqual([fresh.messages, fresh.message_via], [["an invented message dictated while the agent works"], ["dictation"]]);
 
   assert.equal((await post("/reply?box=7", "an invented first answer")).status, 200);
@@ -167,8 +167,8 @@ test("the lane's agent reads it in message_via, and the answer, /thread and the 
 
   // a second answer puts the first in the history, its batch's marks with it
   await typed("/send?box=7", "an invented message typed after the answer");
-  const again = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
-  assert.equal((await post(`/ack?owner=facilitator&token=${again.ack}`)).status, 200);
+  const again = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
+  assert.equal((await post(`/ack?project=facilitator&token=${again.ack}`)).status, 200);
   assert.equal((await post("/reply?box=7", "an invented second answer")).status, 200);
   const history = (await get<HistoryAnswer>("/history?box=7")).body;
   assert.deepEqual(marks(history.replyMeta.at(-1)!.answered!), first, "the history lost which older messages were dictated");
@@ -179,10 +179,10 @@ test("a message dictated in the small card wears the microphone and keeps the sm
   await typed("/send?box=8&via=mini-dictation", "an invented message dictated in the small card");
   assert.equal((await stored("8")).pending[0].via, "mini-dictation");
   assert.deepEqual((await get<BoardState>("/state")).body.boxes.find(b => b.id === "8")!.pendingVia, ["dictation"]);
-  const handed = (await get("/wait?owner=orchard&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=orchard&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "8");
   assert.deepEqual(handed.message_via, ["mini-dictation"]);
-  assert.equal((await post(`/ack?owner=orchard&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=orchard&token=${handed.ack}`)).status, 200);
   const long = await post("/reply?box=8", Array.from({ length: 101 }, (_, i) => "word" + i).join(" "));
   assert.equal(long.status, 400, "a long answer to the small card's dictated message was taken");
   assert.match(long.body.error, /small card reply over 100 words/);

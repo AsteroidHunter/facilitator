@@ -128,7 +128,7 @@ function section() {
 
 const NOW = () => clock.now / 1000;
 const MIN = 60, HOUR = 3600, DAY = 86400;
-const done = (n: number, ageSec: number): Partial<BoardBox> => ({ id: "m" + n, title: "Card " + n, owner: "lane", ball: "you", bg: false, writing: false,
+const done = (n: number, ageSec: number): Partial<BoardBox> => ({ id: "m" + n, title: "Card " + n, project: "lane", ball: "you", bg: false, writing: false,
   task: "", pending: 0, pendingStamps: [], replies: 1, agent: "claude", done: true, state: "done", agentTs: NOW() - ageSec });
 const ages = (pane: FakeElement) => pane.children.map(r => r.children[0].children.find(c => c.className === "tmeta")!.children[0].textContent);
 

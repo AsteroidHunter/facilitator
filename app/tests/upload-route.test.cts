@@ -99,7 +99,7 @@ before(async () => {
   await writeFile(path.join(app, "server.py"), source);
   copyBridgeFiles(app);
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({ title: "Upload fixture", items: [
-    { id: "0", bucket: "meta", title: "Fixture card", owner: "facilitator", context: "Invented fixture" }] }));
+    { id: "0", bucket: "meta", title: "Fixture card", project: "facilitator", context: "Invented fixture" }] }));
   // a part left by a server that stopped mid-upload long ago, and one young
   // enough that it could still be another server's
   await writeFile(path.join(uploads, ".1-old.part"), "left behind");

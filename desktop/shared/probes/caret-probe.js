@@ -119,13 +119,13 @@
   }
 
   const result = { composer: null, navigator: null };
-  const backTab = typeof activeOwner === "undefined" ? null : activeOwner;
+  const backTab = typeof activeProject === "undefined" ? null : activeProject;
 
   // the selected card's composer, or the first card of the lane on screen
   try {
     let id = selectedId;
     if (!id || !els[id]) {
-      const b = lastState.boxes.find(x => x.owner === activeOwner && els[x.id]);
+      const b = lastState.boxes.find(x => x.project === activeProject && els[x.id]);
       if (b) { select(b.id); id = b.id; }
     }
     if (!id || !els[id]) throw new Error("no card to type in");
@@ -152,7 +152,7 @@
       result.navigator = { skipped: "no navigator lane on this board" };
     } else {
       const lane = lanes[0];
-      if (activeOwner !== lane) setTab(lane);
+      if (activeProject !== lane) setTab(lane);
       const row = await waitFor(() => {
         const host = fileNavHost();
         const rows = host && host._filenav ? Array.from(host._filenav.list.querySelectorAll(".fnavrow.file")) : [];
@@ -173,7 +173,7 @@
   } catch (e) {
     result.navigator = { error: String((e && e.message) || e) };
   } finally {
-    try { if (backTab && activeOwner !== backTab) setTab(backTab); } catch (e) {}
+    try { if (backTab && activeProject !== backTab) setTab(backTab); } catch (e) {}
   }
 
   const all = [result.composer, result.navigator]

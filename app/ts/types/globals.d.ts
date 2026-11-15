@@ -121,7 +121,7 @@ declare function clearInterval(id: number | null | undefined): void;
 // and a value that may be missing (null or undefined) to look for among the members of an
 // array or a set that holds none: includes and has answer false and indexOf -1, as they do
 // for any value that is no member (TICKET_VIEWS.includes(view) with a view read off
-// storage, page.html's validActiveOwnerIds.has(activeOwner) while the server names no lane)
+// storage, page.html's validActiveProjectIds.has(activeProject) while the server names no lane)
 interface Array<T> {
   includes(searchElement: T | null | undefined, fromIndex?: number): boolean;
   indexOf(searchElement: T | null | undefined, fromIndex?: number): number;

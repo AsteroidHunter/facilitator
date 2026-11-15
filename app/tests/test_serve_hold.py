@@ -112,7 +112,7 @@ class Sandbox:
         (self.data / "profile.json").write_text(json.dumps(
             {"name": "Sandbox Person", "email": None, "email_yes": False, "work": None, "time_zone": None}))
         (self.data / "seed.json").write_text(json.dumps({"title": "sandbox board", "items": [
-            {"id": "1", "bucket": "meta", "title": "Seeded card", "owner": "facilitator"}]}))
+            {"id": "1", "bucket": "meta", "title": "Seeded card", "project": "facilitator"}]}))
         self.port = _free_pair()
         (self.data / "run.config.json").write_text(json.dumps({"port": self.port, "lanes": []}))
         self.child = None

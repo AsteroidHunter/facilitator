@@ -10,7 +10,7 @@ interface Element {
   set style(cssText: string);
   // whether an element is hidden, as HTMLElement has it (phone-home.test.cts: $eval(".tk-tip", t => t.hidden))
   hidden: boolean | "until-found";
-  // an element's data- attributes, as HTMLElement has them (phone-home.test.cts: $eval("#projlist .projrow:last-child", t => t.dataset.owner))
+  // an element's data- attributes, as HTMLElement has them (phone-home.test.cts: $eval("#projlist .projrow:last-child", t => t.dataset.project))
   readonly dataset: DOMStringMap;
   // taking the focus off an element, as HTMLElement has it, for the page's focused element,
   // which no type argument reaches either (phone-drawer-keys-browser.test.cts: document.activeElement.blur())

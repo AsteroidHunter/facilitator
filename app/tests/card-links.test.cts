@@ -37,7 +37,7 @@ const card: (id: string) => Promise<CardLinksSavedCard> = async id => (await sav
 const rows = async () => (await readFile(path.join(board.data, "transcript.jsonl"), "utf8"))
   .split("\n").filter(Boolean).map(line => JSON.parse(line));
 const linkRows = async () => (await rows()).filter(r => r.kind === "link" || r.kind === "unlink");
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const links: (id: string) => Promise<LinksAnswer> = id => get(`/links?box=${id}`);
 const ids: (list: { id: string }[]) => string[] = list => list.map(row => row.id);
 
@@ -59,16 +59,16 @@ test("a link is kept on the card it starts from and read back both ways, across 
   const fromA = await links(a);
   assert.equal(fromA.box, a);
   assert.equal(fromA.title, "Continues the graph work");
-  assert.deepEqual(fromA.links, [{ id: b, title: "The graph work", owner: "facilitator",
+  assert.deepEqual(fromA.links, [{ id: b, title: "The graph work", project: "facilitator",
     section: "doing", ts: made.ts, agent: "claude" }]);
   assert.equal(fromA.backlinks.length, 1);
   assert.equal(fromA.backlinks[0].id, lane);
-  assert.equal(fromA.backlinks[0].owner, "pastureland", "a link may join cards of different lanes");
+  assert.equal(fromA.backlinks[0].project, "pastureland", "a link may join cards of different lanes");
   assert.equal(fromA.backlinks[0].agent, "codex");
   const toB = await links(b);
   assert.deepEqual(toB.links, []);
   assert.deepEqual(ids(toB.backlinks), [a], "the card linked to sees who links to it");
-  assert.deepEqual((await links(lane)).links.map(r => [r.id, r.owner]), [[a, "facilitator"]]);
+  assert.deepEqual((await links(lane)).links.map(r => [r.id, r.project]), [[a, "facilitator"]]);
 
   assert.deepEqual((await card(a)).links, [{ to: b, ts: made.ts, agent: "claude" }], "saved on the card it starts from");
   assert.ok(!("links" in (await card(b))), "the card linked to stores nothing");
@@ -250,7 +250,7 @@ test("links survive a restart exactly as they were made", async () => {
   await board.restart();
   assert.deepEqual(await links(a), before);
   assert.deepEqual((await links(b)).backlinks, [{ id: a, title: "Linked before the restart",
-    owner: "facilitator", section: "doing", ts: made.ts, agent: "claude" }]);
+    project: "facilitator", section: "doing", ts: made.ts, agent: "claude" }]);
   assert.deepEqual((await card(a)).links, [{ to: b, ts: made.ts, agent: "claude" }]);
 });
 

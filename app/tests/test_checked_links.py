@@ -92,12 +92,12 @@ async def ask(app, method, path, query="", body=b"", headers=None, server=None):
 
 class Base(unittest.TestCase):
     CARDS = [
-        {"id": "m101", "bucket": "meta", "title": "Where we write", "owner": "facilitator"},
-        {"id": "m102", "bucket": "meta", "title": "Mic check", "owner": "facilitator"},
-        {"id": "m103", "bucket": "meta", "title": "Ann's plan - draft", "owner": "facilitator"},
-        {"id": "m104", "bucket": "meta", "title": "Mic", "owner": "facilitator"},
-        {"id": "m105", "bucket": "meta", "title": "Demo work", "owner": "demo"},
-        {"id": "m106", "bucket": "meta", "title": "Sensor wiring", "owner": "demo"},
+        {"id": "m101", "bucket": "meta", "title": "Where we write", "project": "facilitator"},
+        {"id": "m102", "bucket": "meta", "title": "Mic check", "project": "facilitator"},
+        {"id": "m103", "bucket": "meta", "title": "Ann's plan - draft", "project": "facilitator"},
+        {"id": "m104", "bucket": "meta", "title": "Mic", "project": "facilitator"},
+        {"id": "m105", "bucket": "meta", "title": "Demo work", "project": "demo"},
+        {"id": "m106", "bucket": "meta", "title": "Sensor wiring", "project": "demo"},
     ]
 
     def setUp(self):
@@ -113,7 +113,7 @@ class Base(unittest.TestCase):
         self.hold.start()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
         S._save()
@@ -182,7 +182,7 @@ class Renamed(Base):
                          "[[Sensor wiring]] names no card; close: [[Sensor cabling]]. Fix it, or " + HINT)
 
     def test_an_earlier_title_is_read_back_from_the_transcript(self):
-        status, made = self.agent("POST", "/create", "owner=facilitator", "Garden plan")
+        status, made = self.agent("POST", "/create", "project=facilitator", "Garden plan")
         self.assertEqual(status, 200, made)
         self.agent("POST", "/title", f"box={made['id']}", "Yard layout")
         S._load()   # the board read again: the titles come from the transcript's rows
@@ -213,7 +213,7 @@ class New(Base):
         card = S._box("m101")
         self.assertEqual(card["waiting"], {"Mic chek": "opus"})
         self.assertNotIn("waiting_kinds", card)
-        self.assertEqual(self.agent("POST", "/create", "owner=facilitator", "Mic chek")[0], 200)
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Mic chek")[0], 200)
         link = S._card_links(S._box("m101"))[0]
         self.assertNotIn("kind", link)
 
@@ -287,7 +287,7 @@ class Text(Base):
                          "[[Anns plan draft]] names no card; close: [[Ann's plan - draft]]. Fix them, or " + HINT)
 
     def test_the_close_titles_go_closest_first(self):
-        self.agent("POST", "/create", "owner=facilitator", "Mic checks")
+        self.agent("POST", "/create", "project=facilitator", "Mic checks")
         self.assertIn("close: [[Mic check]], [[Mic checks]].", self.refused("[[Mic check.]]"))
 
     def test_the_log_keeps_no_title(self):
@@ -306,14 +306,14 @@ class Titles(Base):
     def test_the_best_matches_first_with_their_fields(self):
         status, said = self.agent("GET", "/titles", "q=mic+chek")
         self.assertEqual(status, 200, said)
-        self.assertEqual(said["cards"][0], {"id": "m102", "title": "Mic check", "owner": "facilitator", "section": "doing"})
+        self.assertEqual(said["cards"][0], {"id": "m102", "title": "Mic check", "project": "facilitator", "section": "doing"})
         self.assertEqual(self.titles("q=check+mic")[0], "Mic check", "words in any order")
         self.assertEqual(self.titles("q=wiring")[0], "Sensor wiring", "one word of the title")
         self.assertEqual(self.titles("q=zzzz+qqqq"), [])
 
     def test_at_most_ten(self):
         for n in range(12):
-            self.agent("POST", "/create", "owner=facilitator", f"Release note {n}")
+            self.agent("POST", "/create", "project=facilitator", f"Release note {n}")
         self.assertEqual(len(self.titles("q=release+note")), 10)
 
     def test_an_earlier_title_finds_the_card(self):
@@ -371,10 +371,10 @@ class Lanes(Base):
 
     def test_titles_through_the_door_answer_the_lanes_cards_alone(self):
         self.assertIn(("GET", "/titles"), operator_link.AGENT_ROUTES)
-        for q in ("q=mic+check", "q=mic+check&owner=facilitator", "q=demo+work"):
+        for q in ("q=mic+check", "q=mic+check&project=facilitator", "q=demo+work"):
             status, said = self.door("GET", "/titles", q)
             self.assertEqual(status, 200, said)
-            self.assertEqual({c["owner"] for c in said["cards"]} - {"demo"}, set(), q)
+            self.assertEqual({c["project"] for c in said["cards"]} - {"demo"}, set(), q)
         self.assertEqual([c["title"] for c in self.door("GET", "/titles", "q=demo+work")[1]["cards"]][:1], ["Demo work"])
         self.assertEqual(self.door("GET", "/titles", "")[0], 400)
 

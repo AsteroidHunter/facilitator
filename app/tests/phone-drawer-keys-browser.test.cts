@@ -59,7 +59,7 @@ async function api(route: string, body?: string) {
 }
 
 async function card(title: string, reply: string) {
-  const made = await api("/create?owner=facilitator", title);
+  const made = await api("/create?project=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
@@ -176,7 +176,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "drawer keys fixture",
-    items: [{ id: "0", bucket: "meta", title: "A standing card", owner: "facilitator", context: "Invented content." }],
+    items: [{ id: "0", bucket: "meta", title: "A standing card", project: "facilitator", context: "Invented content." }],
   }));
 
   origin = "http://127.0.0.1:" + port;

@@ -82,10 +82,10 @@ async function openSeeded() {
 }
 
 before(async () => {
-  fx = await launch({ seed: { title: "Sheet nav", items: [{ id: "0", bucket: "meta", owner: "facilitator", title: "Meta" }] } });
-  for (const t of ["Doing a", "Doing b", "Doing c", "Doing d"]) await fx.post("/create?owner=facilitator", t);
-  for (const t of ["Parked a", "Parked b"]) { const id = (await fx.post("/create?owner=facilitator", t)).id; await fx.post("/park?box=" + id + "&v=1"); }
-  for (const t of ["Done a", "Done b"]) { const id = (await fx.post("/create?owner=facilitator", t)).id; await fx.post("/done?box=" + id + "&v=1"); }
+  fx = await launch({ seed: { title: "Sheet nav", items: [{ id: "0", bucket: "meta", project: "facilitator", title: "Meta" }] } });
+  for (const t of ["Doing a", "Doing b", "Doing c", "Doing d"]) await fx.post("/create?project=facilitator", t);
+  for (const t of ["Parked a", "Parked b"]) { const id = (await fx.post("/create?project=facilitator", t)).id; await fx.post("/park?box=" + id + "&v=1"); }
+  for (const t of ["Done a", "Done b"]) { const id = (await fx.post("/create?project=facilitator", t)).id; await fx.post("/done?box=" + id + "&v=1"); }
 });
 after(async () => { if (fx) await fx.stop(); });
 

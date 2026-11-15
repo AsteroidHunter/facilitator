@@ -23,7 +23,7 @@ before(async () => {
   home = mkdtempSync(path.join(tmpdir(), "facilitator-new-layout-home-"));
   board = await startBoard({ config: { compose_format_default: false }, env: { HOME: home }, extra: ["hover-labels.js"] });
   for (const title of ["Issue creation task", "New facilitator UI"]) {
-    const made = await board.call("POST", "/create?owner=facilitator", title);
+    const made = await board.call("POST", "/create?project=facilitator", title);
     assert.equal(made.status, 200);
     cardId = JSON.parse(made.text).id;
     await board.call("POST", "/reply?box=" + cardId, "A reply to " + title + ".");
