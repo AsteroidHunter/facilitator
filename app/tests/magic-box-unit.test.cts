@@ -297,7 +297,9 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   // and in the phone's drawer, which lays the page out that tall (tall), or a
   // height already known for it at the box's width, and on the board is kept
   // hidden a moment while it says it
-  assert.match(want, /if \(!\(hooks\.sized \|\| hooks\.tall\) \|\| !run\) return null;\s*if \(!run\.height && hooks\.pageHeight\) run\.height = hooks\.pageHeight\(room\.width - edges\) \|\| 0;\s*return run\.height \? \{ height: run\.height \+ edges \+ head \} : null;/);
+  // (a page with a design width is laid out at it, or the box's if wider, and drawn shrunk to the box, so the box takes its
+  // height at that width as drawn: a page without one is as it was)
+  assert.match(want, /if \(!\(hooks\.sized \|\| hooks\.tall\) \|\| !run\) return null;(?:\s*\/\/[^\n]*)*\s*const across = room\.width - edges, laid = run\.design \? MagicBox\.designLaid\(run\.design, across\) : across;\s*if \(!run\.height && hooks\.pageHeight\) run\.height = hooks\.pageHeight\(laid\) \|\| 0;\s*return run\.height \? \{ height: run\.height \* \(run\.design \? MagicBox\.designScale\(run\.design, across\) : 1\) \+ edges \+ head \} : null;/);
   assert.ok(!/PB\.view = magicView\([^)]*sized/.test(read("m.html")), "the phone asks a page its height");
   assert.match(read("m.html"), /PB\.view = magicView\(PB\.el, \{ placed: \(\) => phoneMagicFit\(\),/);
 });
@@ -717,7 +719,7 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   assert.match(view, /if \(tall > 0 && hooks\.heard && !view\.big\) hooks\.heard\(tall, run\.frame\.clientWidth\);/);
   const measure = html.slice(html.indexOf("function magicMeasure(){"), html.indexOf("function magicDraw("));
   assert.match(measure, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\);/);
-  assert.match(measure, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(have\.box\.html \|\| "", word, true, false, !!have\.box\.widget\)\);/);
+  assert.match(measure, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(have\.box\.html \|\| "", word, true, false, !!have\.box\.widget, \{ store: have\.box\.store \}\)\);/);
   assert.match(measure, /frame\.inert = true;/);
   assert.match(measure, /visibility: "hidden", pointerEvents: "none"/);
   assert.match(measure, /frame\.remove\(\);/);
@@ -1265,10 +1267,15 @@ test("an agent's page gets the sealing policy first, before anything it wrote", 
 test("the shared view builds its frames from those lists, and a site's frame carries no logins", () => {
   const view = read("card-logic.js");
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\)/);
-  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget\)\)/);
+  assert.match(view, /frame\.srcdoc = MagicBox\.holderDoc\(MagicBox\.pageDoc\(html, run\.word, !!hooks\.sized, !!hooks\.tall, !!widget, \{ store: storeOf\(box\) \}\)\)/);
   assert.match(view, /frame\.setAttribute\("credentialless", ""\)/);
   assert.match(view, /frame\.setAttribute\("sandbox", MagicBox\.SITE_SANDBOX\)/);
-  assert.equal((view.match(/frame\.setAttribute\("referrerpolicy", "no-referrer"\)/g) || []).length, 2);
+  // the page's frame, a site's, and the hidden copy the check draws a page in (magicCheck), each sealed and never sent a referrer
+  assert.equal((view.match(/frame\.setAttribute\("referrerpolicy", "no-referrer"\)/g) || []).length, 3);
+  const check = view.slice(view.indexOf("async function magicCheck("), view.indexOf("\n}\n", view.indexOf("async function magicCheck(")));
+  assert.match(check, /frame\.setAttribute\("sandbox", MagicBox\.PAGE_SANDBOX\)/);
+  assert.match(check, /frame\.inert = true;/);
+  assert.match(check, /visibility: "hidden", pointerEvents: "none"/);
 });
 
 // the holder an agent's page stands in, run with stand-ins for its window: the
@@ -4019,4 +4026,304 @@ test("the kit is the box's own: its words and sizes, and the one place its sourc
     "the places the box draws a page at: the phone's drawer, the Mac's narrowest and widest beside the card, and expanded");
   const code = read("magic-box.js");
   assert.ok(!/—/.test(code), "no em dash in the box's own words");
+});
+
+// ---- the shared view's side of the kit: the store, the copy, the design width and the check ----
+// card-logic.js's magicView and magicCheck, run in a bare context made of what they touch: elements that only
+// remember what was done to them, a fetch that records its calls, and the box's own script
+class KitEl {
+  tag: string; cls: string; textContent: string; children: KitEl[] = []; style: Record<string, any> = {}; dataset: Record<string, string> = {}; attrs: Record<string, string> = {};
+  on: Record<string, ((e?: any) => void)[]> = {}; classes = new Set<string>(); value = ""; readOnly = false; type = ""; clientWidth = 0; clientHeight = 0; offsetWidth = 0;
+  contentWindow: { postMessage(m: unknown, to?: string): void } | null = null; isConnected = true; removed = false; inert = false; tabIndex = 0;
+  constructor(tag: string, cls = "", text = "") {
+    this.tag = tag; this.cls = cls; this.textContent = text; for (const c of cls.split(" ")) if (c) this.classes.add(c);
+    // custom properties are kept apart from the plain ones a page sets, which a test reads as they are
+    const vars: Record<string, string> = {};
+    Object.defineProperties(this.style, { setProperty: { value: (k: string, v: string) => { vars[k] = v; } }, removeProperty: { value: (k: string) => { delete vars[k]; } },
+      getPropertyValue: { value: (k: string) => vars[k] || "" } });
+  }
+  setAttribute(k: string, v: string) { this.attrs[k] = v; }
+  addEventListener(t: string, f: (e?: any) => void) { (this.on[t] ||= []).push(f); }
+  append(...n: KitEl[]) { this.children.push(...n); }
+  appendChild(n: KitEl) { this.children.push(n); return n; }
+  remove() { this.removed = true; }
+  focus() {}
+  select() {}
+  offsetHeight = 0;
+  querySelector(s: string): KitEl | null { return this.children.find(c => s === "." + c.cls.split(" ")[0]) || null; }
+  get classList() { const me = this; return { add: (c: string) => me.classes.add(c), remove: (c: string) => me.classes.delete(c), contains: (c: string) => me.classes.has(c),
+    toggle: (c: string, on?: boolean) => { if (on === undefined ? !me.classes.has(c) : on) me.classes.add(c); else me.classes.delete(c); } }; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+}
+function viewSide(page: { kind?: string; html?: string; width?: number; store?: object; box?: string; rev?: number; widget?: string } = {}, hooks: Record<string, unknown> = {}) {
+  const logic = read("card-logic.js");
+  const timers: { f: () => void; ms: number; live: boolean }[] = [];
+  const heard: ((e: any) => void)[] = [], calls: { url: string; init?: any }[] = [], posted: any[] = [], copied: string[] = [];
+  let clipboardOk = true, now = 1000;
+  const frames: KitEl[] = [];
+  const mk = (tag: string, cls = "", text = "") => {
+    const e = new KitEl(tag, cls, text);
+    if (tag === "iframe") { e.contentWindow = { postMessage: m => posted.push(JSON.parse(JSON.stringify(m))) }; frames.push(e); }
+    return e;
+  };
+  class FakeDate { static now() { return now; } }
+  const env: any = { MagicBox: api(), h: mk, Date: FakeDate, JSON, Math, Promise, Map, Set, Number, Array, Object, String, console,
+    getComputedStyle: () => ({ getPropertyValue: () => "0", marginTop: "0", marginBottom: "0" }),
+    setTimeout: (f: () => void, ms: number) => timers.push({ f, ms, live: true }), clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].live = false; },
+    navigator: { clipboard: { writeText: async (t: string) => { if (!clipboardOk) throw new Error("not allowed"); copied.push(t); } }, userActivation: { isActive: true } },
+    fetch: async (url: string, init?: any) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({}) }; },
+    document: { body: new KitEl("body"), createElement: (tag: string) => mk(tag) },
+    addEventListener: (type: string, f: (e: any) => void) => { if (type === "message") heard.push(f); }, removeEventListener() {},
+    WIDGET_ID: undefined };
+  const ctx = vm.createContext(env);
+  const grab = logic.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)![0];
+  vm.runInContext(grab + ";this.magicView = magicView;", ctx);
+  const body = new KitEl("div", "mbbody"), el = new KitEl("div", "magicbox");
+  el.children.push(body, new KitEl("div", "mbbar"));
+  body.clientWidth = 340; body.clientHeight = 500; el.offsetWidth = 340; el.clientWidth = 340;
+  const view = ctx.magicView(el, { placed() {}, tall: true, ...hooks });
+  const box = { kind: "html", html: "<p>x</p>", box: "7", rev: 3, ...page };
+  view.draw(box);
+  body.dataset.kind = "html";
+  const run = view.page;
+  const frame = run.frame as KitEl;
+  const say = (m: unknown, source: unknown = frame.contentWindow) => heard.forEach(f => f({ source, data: m }));
+  // the page says its word: it has loaded, as the holder says (true) and the page itself
+  const load = () => { say(true); say(run.word); };
+  const flush = () => { for (let n = 0; n < 30; n++) { const due = timers.filter(t => t.live); if (!due.length) return; for (const t of due) { t.live = false; t.f(); } } };
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+  return { ctx, view, run, frame, body, el, say, load, flush, tick, posted, calls, copied, frames, box, timers,
+    clipboard: (ok: boolean) => { clipboardOk = ok; }, clock: (t: number) => { now = t; },
+    note: (m: object) => say({ jsonrpc: "2.0", ...m }) };
+}
+const keptStore = { local: { a: "1" }, fields: { "#gap": "40" } };
+// the page a frame holds: the holder's srcdoc carries it as one string
+const innerDoc = (srcdoc: string): string => JSON.parse(srcdoc.match(/f\.srcdoc = ("(?:[^"\\]|\\.)*");/)![1]);
+
+test("a page's store is kept by the board's own page: heard after the word, from the shown page, at most four a second and the latest", async () => {
+  const p = viewSide({ store: { local: { old: "x" } } });
+  p.note({ method: "page/store", params: { store: keptStore } });
+  await p.tick();
+  assert.equal(p.calls.length, 0, "not before the page has said its word");
+  p.load();
+  p.note({ method: "page/store", params: { store: keptStore } });
+  await p.tick();
+  assert.equal(p.calls.length, 1);
+  assert.equal(p.calls[0].url, "/magic/store?box=7&rev=3");
+  assert.equal(p.calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(p.calls[0].init.body), { store: keptStore });
+  // a second within a quarter second waits, and of several only the latest goes
+  const next = (n: number) => ({ local: { a: String(n) }, fields: {} });
+  for (const n of [2, 3, 4]) p.note({ method: "page/store", params: { store: next(n) } });
+  await p.tick();
+  assert.equal(p.calls.length, 1, "waiting for the quarter second");
+  p.clock(1300);
+  p.flush();
+  await p.tick();
+  assert.equal(p.calls.length, 2);
+  assert.deepEqual(JSON.parse(p.calls[1].init.body).store, next(4));
+  // what is no store, and what is too much, is not kept
+  for (const bad of [null, "x", [], { local: [] }, { fields: "x" }, { local: { big: "x".repeat(70 * 1024) } }]) p.note({ method: "page/store", params: { store: bad } });
+  p.clock(2000); p.flush(); await p.tick();
+  assert.equal(p.calls.length, 2);
+  // from no page of this view: its measuring copy and a check frame are not a run of it
+  p.say({ jsonrpc: "2.0", method: "page/store", params: { store: next(9) } }, {});
+  p.clock(3000); p.flush(); await p.tick();
+  assert.equal(p.calls.length, 2, "a frame that is not the box's page keeps nothing");
+});
+
+test("a page built again finds what the last kept at that revision, and a newer body wins over what this view kept for an older one", async () => {
+  const p = viewSide({ store: { local: { old: "x" } } });
+  p.load();
+  assert.match(innerDoc(p.run.frame.srcdoc), /const KEPT = \{"local":\{"old":"x"\}\};/, "the body's store at first");
+  p.note({ method: "page/store", params: { store: keptStore } });
+  await p.tick();
+  p.view.clear();
+  p.view.draw({ ...p.box, store: { local: { old: "x" } } });
+  assert.match(innerDoc(p.view.page.frame.srcdoc), /const KEPT = \{"local":\{"a":"1"\},"fields":\{"#gap":"40"\}\};/, "the same revision's page finds its own latest");
+  p.view.clear();
+  p.view.draw({ ...p.box, rev: 4, store: { local: { newer: "y" } } });
+  assert.match(innerDoc(p.view.page.frame.srcdoc), /const KEPT = \{"local":\{"newer":"y"\}\};/, "a newer revision's body is what the board kept");
+  // a widget's store is its own, under its name
+  const w = viewSide({ widget: "notes" });
+  w.load();
+  w.note({ method: "page/store", params: { store: keptStore } });
+  await w.tick();
+  assert.equal(w.calls[0].url, "/magic/store?box=7&rev=3", "the same route: the server names it by the box's widget");
+});
+
+test("a page's copy is made by the board; where it cannot be, a sheet shows the text with a Copy button, and the page is answered once it is copied", async () => {
+  const p = viewSide();
+  p.load();
+  const copyId = (n: number) => "copyid" + String(n).padStart(4, "0");
+  const answers = () => p.posted.filter(m => m && m.jsonrpc === "2.0" && m.id);
+  p.note({ id: copyId(1), method: "page/copy", params: { text: "exported" } });
+  await p.tick();
+  assert.deepEqual(p.copied, ["exported"]);
+  assert.deepEqual(answers().map(a => [a.id, a.result]), [[copyId(1), { copied: true }]], "answered when copied");
+  p.posted.length = 0;
+  // the board's window refuses: the sheet
+  p.clipboard(false);
+  p.clock(2000);
+  p.note({ id: copyId(2), method: "page/copy", params: { text: "by hand" } });
+  await p.tick();
+  assert.deepEqual(answers(), [], "not answered while the sheet is up");
+  const sheet = p.el.children.find(c => c.cls === "mbcopy")!;
+  assert.ok(sheet, "a sheet over the box");
+  const [field, hint, row] = sheet.children;
+  assert.equal(field.value, "by hand");
+  assert.equal(field.readOnly, true, "no keyboard on the phone");
+  const [go, away] = row.children;
+  assert.equal(go.textContent, "Copy");
+  assert.equal(away.attrs["aria-label"], "Close");
+  go.on.click[0]();
+  await p.tick();
+  assert.equal(hint.textContent, "Select the text and copy it.", "when even the board's own tap cannot copy");
+  assert.deepEqual(answers(), []);
+  p.clipboard(true);
+  go.on.click[0]();
+  await p.tick();
+  assert.deepEqual([go.textContent, hint.textContent, p.copied.at(-1)], ["Copied", "", "by hand"]);
+  assert.deepEqual(answers().map(a => [a.id, a.result]), [[copyId(2), { copied: true }]]);
+  p.flush();
+  assert.equal(sheet.removed, true, "put away a moment after");
+  // put away unused: the page's copy fails, as a refused copy does
+  p.posted.length = 0; p.clipboard(false); p.clock(3000);
+  p.note({ id: copyId(3), method: "page/copy", params: { text: "never" } });
+  await p.tick();
+  const second = p.el.children.filter(c => c.cls === "mbcopy").at(-1)!;
+  second.children[2].children[1].on.click[0]();
+  assert.deepEqual(answers().map(a => [a.id, a.error && a.error.code]), [[copyId(3), -32005]]);
+  assert.equal(second.removed, true);
+  // a second sheet replaces the first, which is refused; what is no text, too long, or too often is refused at once
+  p.posted.length = 0; p.clock(4000);
+  p.note({ id: copyId(4), method: "page/copy", params: { text: "one" } }); await p.tick();
+  p.clock(4500);
+  p.note({ id: copyId(5), method: "page/copy", params: { text: "two" } }); await p.tick();
+  assert.deepEqual(answers().map(a => [a.id, a.error && a.error.code]), [[copyId(4), -32005]], "the first sheet's page is told it was not copied");
+  p.posted.length = 0;
+  p.note({ id: copyId(6), method: "page/copy", params: { text: "quick" } });
+  p.clock(4600);
+  p.note({ id: copyId(7), method: "page/copy", params: { text: 5 } });
+  p.note({ id: copyId(8), method: "page/copy", params: { text: "x".repeat(200001) } });
+  assert.deepEqual(answers().map(a => [a.id, a.error && a.error.code]), [[copyId(6), -32002], [copyId(7), -32602], [copyId(8), -32602]]);
+});
+
+test("a page that is not shown is not given a sheet, and a page with no word yet is heard of nothing", async () => {
+  const p = viewSide();
+  p.note({ id: "copyid0001", method: "page/copy", params: { text: "early" } });
+  await p.tick();
+  assert.deepEqual(p.copied, [], "before the page's word, nothing is done for it");
+  p.load();
+  p.clipboard(false);
+  p.view.clear();
+  p.note({ id: "copyid0002", method: "page/copy", params: { text: "hidden" } });
+  await p.tick();
+  assert.equal(p.el.children.filter(c => c.cls === "mbcopy").length, 0, "no sheet from a page put away");
+});
+
+test("a page with a design width is laid out at it and drawn shrunk to the box, which takes its height as drawn; one without is as it was", () => {
+  const p = viewSide({ width: 1440 });
+  assert.equal(p.run.design, 1440);
+  p.body.clientWidth = 340; p.body.clientHeight = 300;
+  p.load();
+  p.say(p.run.word + " 900");   // the page says how tall it is laid out at its design width
+  const s = 340 / 1440;
+  assert.ok(close(p.view.want({ width: 340, height: 720 }).height, 900 * s), "the box is the page's height at its design width, as drawn");
+  const f = p.frame.style;
+  assert.equal(f.width, "1440px", "laid out at the design width");
+  assert.equal(f.transformOrigin, "0 0");
+  assert.ok(f.transform.startsWith("scale(0.236") , f.transform);
+  assert.ok(close(parseFloat(f.height), Math.max(300 / s, 900)), "as tall as the box at that scale, or the page");
+  assert.ok(close(parseFloat(f.marginBottom), -(parseFloat(f.height) * (1 - s))), "what it takes of the box is what it is drawn at");
+  assert.equal(p.body.classes.has("wide"), false, "nothing to scroll sideways");
+  // the box wider than the design: laid out at the box, whole
+  p.body.clientWidth = 1600;
+  p.view.expand(true);
+  p.say(p.run.word + " 800");
+  assert.equal(p.frame.style.width, "1600px");
+  assert.equal(p.frame.style.transform, "");
+  // a page with no mark is not touched
+  const plain = viewSide();
+  plain.load();
+  plain.say(plain.run.word + " 900");
+  assert.equal(plain.run.design, 0);
+  assert.equal(plain.view.want({ width: 340, height: 720 }).height, 900);
+  assert.deepEqual(plain.frame.style, {}, "no width, no transform");
+  // a mark outside the range is not taken
+  assert.equal(viewSide({ width: 99999 }).run.design, 0);
+  assert.equal(viewSide({ width: 100 }).run.design, 0);
+});
+
+test("with the design width flipped to true size the box scrolls the page sideways instead", () => {
+  const MB = api();
+  const logic = read("card-logic.js");
+  assert.match(logic, /body\.classList\.toggle\("wide", scale >= 1 && laid > room\)/);
+  assert.match(read("card-tokens.css"), /\.magicbox \.mbbody\.wide\{overflow-x:auto\}/);
+  assert.match(read("index.html"), /#magicbox \.mbbody\.wide\{overflow-x:auto\}/, "the Mac's own rule hides it otherwise");
+  // what flipping the one flag does to the numbers: laid at the design width, whole
+  const src = read("magic-box.js").replace("const DESIGN_FIT = true;", "const DESIGN_FIT = false;");
+  const scope = vm.createContext({});
+  vm.runInContext(src, scope);
+  assert.equal(scope.MagicBox.designScale(1440, 340), 1);
+  assert.equal(scope.MagicBox.designLaid(1440, 340), 1440, "laid out at its design width, the box scrolling");
+  assert.equal(MB.DESIGN_FIT, true);
+});
+
+test("the check draws a page in hidden sealed copies at each place, and sends the board's verdict back, once", async () => {
+  const logic = read("card-logic.js");
+  const grab = logic.slice(logic.indexOf("const CHECK_MOST = 6000;"), logic.indexOf("// a card's reply that says a failure"));
+  const MB = api();
+  const heard: ((e: any) => void)[] = [], calls: { url: string; init?: any }[] = [], frames: KitEl[] = [], sent: any[][] = [], timers: { f: () => void; live: boolean }[] = [];
+  const answerFor = (url: string) => url.startsWith("/magic/check?id=") ? { ok: true, json: async () => ({ id: "c1", box: "7", html: "<p>hello</p>", width: null, widget: "w1" }) } : { ok: true, json: async () => ({}) };
+  const ctx = vm.createContext({ MagicBox: MB, JSON, Object, Promise, Set, Map, Math,
+    setTimeout: (f: () => void) => timers.push({ f, live: true }), clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].live = false; },
+    document: { body: new KitEl("body"), createElement: (tag: string) => { const e = new KitEl(tag); if (tag === "iframe") { e.contentWindow = { postMessage: (...a: unknown[]) => sent.push(a) }; frames.push(e); } return e; } },
+    addEventListener: (t: string, f: (e: any) => void) => { if (t === "message") heard.push(f); }, removeEventListener: (t: string, f: (e: any) => void) => { const i = heard.indexOf(f); if (i >= 0) heard.splice(i, 1); },
+    fetch: async (url: string, init?: any) => { calls.push({ url, init }); return answerFor(url); } });
+  vm.runInContext(grab + ";this.magicChecks = magicChecks;", ctx);
+  ctx.magicChecks([{ id: "c1", box: "7" }, { id: "c1", box: "7" }]);
+  for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls.map(c => c.url), ["/magic/check?id=c1"], "an id already taken is not asked for twice");
+  assert.deepEqual(frames.map(f => [f.style.width, f.style.height, f.style.visibility]), [["340px", "700px", "hidden"], ["205px", "600px", "hidden"], ["386px", "600px", "hidden"], ["1296px", "800px", "hidden"]]);
+  for (const f of frames) {
+    assert.equal(f.attrs.sandbox, "allow-scripts");
+    assert.equal(f.inert, true);
+    assert.ok(f.style.left === "-10000px" && f.style.pointerEvents === "none", "off screen and taking no touch");
+  }
+  const word = (f: KitEl) => innerDoc((f as any).srcdoc).match(/postMessage\("(magic-[a-z0-9]+)", "\*"\)/)![1];
+  assert.match(innerDoc((frames[0] as any).srcdoc), /securitypolicyviolation/, "each copy carries the check's own script");
+  assert.match(innerDoc((frames[0] as any).srcdoc), /Object\.defineProperty\(window, 'facilitator'/, "a widget's copy has its way to ask the board");
+  // each says its word, which hushes it, then what it measured; a widget's asks are answered with an empty record
+  const clean = (W: number, H: number) => ({ W, H, spill: 0, causes: [], fixedCut: [], cutLeft: 0, fixed: 0, sticky: 0, scrollers: 0, ctls: 0, ctl44: 0, small: [], narrow: [], wide: {}, empty: false, height: 120, errors: [], res: [], csp: [] });
+  const say = (f: KitEl, data: unknown) => [...heard].forEach(h => h({ source: f.contentWindow, data }));
+  say(frames[0], word(frames[0]));
+  assert.deepEqual(sent.at(-1), [word(frames[0]) + " hush", "*"]);
+  say(frames[0], { jsonrpc: "2.0", id: "w1id0001", method: "widget/ready", params: {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1)![0])), { jsonrpc: "2.0", id: "w1id0001", result: { thread: [], trev: 0, state: null, srev: 0 } });
+  say(frames[0], { jsonrpc: "2.0", id: "w1id0002", method: "widget/send", params: {} });
+  assert.equal((sent.at(-1)![0] as any).error.code, -32001, "nothing else a page asks is done for it");
+  say({ contentWindow: {} } as any, word(frames[1]) + " check " + JSON.stringify(clean(205, 600)));
+  assert.equal(calls.length, 1, "a word from a frame that is not one of the copies is not heard");
+  const widths = [340, 205, 386, 1296], heights = [700, 600, 600, 800];
+  frames.forEach((f, i) => say(f, word(f) + " check " + JSON.stringify(i === 0 ? { ...clean(340, 700), spill: 56, causes: [["div.panel", 330, 56]] } : clean(widths[i], heights[i]))));
+  for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
+  assert.ok(frames.every(f => f.removed), "the hidden copies are gone");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "/magic/check?id=c1");
+  assert.equal(calls[1].init.method, "POST");
+  const verdict = JSON.parse(calls[1].init.body);
+  assert.deepEqual([verdict.ran, verdict.refuse.map((r: { code: string }) => r.code), verdict.warn.length], [true, ["spill"], 0]);
+  assert.match(verdict.refuse[0].text, /runs 56 px past the edge/);
+});
+
+test("both pages hand the readings' checks to the shared runner, and a page with a design width is checked at that width alone", () => {
+  const board = read("index.html"), phone = read("m.html");
+  assert.equal((board.match(/magicChecks\(/g) || []).length, 2, "the board's reading and its clock-only reading");
+  assert.match(board, /magicChecks\(state\.checks\)/);
+  assert.match(board, /magicChecks\(clock\.checks\)/);
+  assert.match(phone, /magicChecks\(data\.live && data\.live\.checks\)/);
+  assert.match(read("card-logic.js"), /const places = design \? \[\{ place: "design", width: design, tall: false, sized: true, height: 800 \}\] : MagicBox\.CHECK_PLACES;/);
+  // the Mac's measuring copy is laid out at the design width as the page is shown, and is no run of the view, so it keeps nothing
+  assert.match(board, /MagicBox\.designLaid\(have\.box\.width, across\)/);
 });

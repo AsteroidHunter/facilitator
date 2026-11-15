@@ -1666,7 +1666,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    one, in index.html (#magicbox), and the phone the same in m.html (#mbface). the bar stands at the box's top on the
    board, in a portrait window too, and at its foot on the phone, where m.html
    puts it after what the box holds and turns the far edge's white over */
-.magicbox{display:flex; flex-direction:column; overflow:hidden;
+.magicbox{display:flex; flex-direction:column; overflow:hidden; position:relative;
   /* its own lengths, in the board's pixels; the phone gives them in its own
      (m.html). --mb-x is the cross's seat and --mb-gap the space round it: the
      bar, --mb-bar, is the seat and that gap over and under it, still shorter
@@ -1815,6 +1815,27 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    came, and it comes off at once, before any click */
 .magicbox .mbcover{position:absolute; inset:0}
 .magicbox.over .mbcover{display:none}
+/* a page wider than its box that is shown at its true size (MagicBox.DESIGN_FIT off, magicView's
+   fitDesign) is scrolled sideways by the box; shown shrunk to fit, which it is by default, it has
+   nothing to scroll */
+.magicbox .mbbody.wide{overflow-x:auto}
+/* where a page's copy cannot be made by the board itself (magicView's copySheet), the text comes up
+   over the middle of the box, selected, with a Copy button that is the board's own tap, and a cross
+   that puts it away. a sheet of the card's own white, edge and corner */
+.magicbox .mbcopy{position:absolute; z-index:5; left:10px; right:10px; top:50%; transform:translateY(-50%);
+  display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--card);
+  border:var(--edge) solid var(--line); border-radius:7px}
+.magicbox .mbcopytext{display:block; box-sizing:border-box; width:100%; height:6.5em; margin:0; resize:none; padding:8px;
+  border:var(--edge) solid var(--line); border-radius:5px; background:color-mix(in srgb, var(--ink) 4%, var(--card));
+  color:var(--ink); font:13px/1.4 ui-monospace, Menlo, monospace; -webkit-user-select:text; user-select:text}
+.magicbox .mbcopyhint{min-height:1.3em; color:var(--sub); font:13px/1.3 var(--inter)}
+.magicbox .mbcopyrow{display:flex; gap:8px; justify-content:flex-end}
+.magicbox :is(.mbcopygo, .mbcopyaway){min-width:44px; min-height:36px; padding:0 14px; cursor:pointer;
+  border:var(--edge) solid var(--line); border-radius:7px; color:var(--ink); font:625 15px/1 var(--inter);
+  background:color-mix(in srgb, var(--ink) 4%, var(--card))}
+.magicbox :is(.mbcopygo, .mbcopyaway):hover{background:color-mix(in srgb, #000 calc(var(--press) / 2), color-mix(in srgb, var(--ink) 4%, var(--card)))}
+.magicbox :is(.mbcopygo, .mbcopyaway):active{background:color-mix(in srgb, #000 var(--press), color-mix(in srgb, var(--ink) 4%, var(--card)))}
+.magicbox :is(.mbcopygo, .mbcopyaway):focus-visible{outline:2px solid var(--line); outline-offset:2px}
 /* a site that will not be framed: the box comes square, and in its middle a
    smaller box with the site's name and the mark for opening it in a new page,
    which it does when clicked. a breath of the board's ink over the card's

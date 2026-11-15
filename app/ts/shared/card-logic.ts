@@ -11338,6 +11338,71 @@ function reportNote(note: HTMLElement, text: string, fields: ReportFieldsIn | nu
   else delete note.dataset.said;
   if (text && fields) note.appendChild(reportButton(() => fields, "rptnote"));
 }
+// the html pages waiting to be drawn and checked before they are posted (checks, on every
+// reading, _check_reading in server.py): one the page takes (GET /magic/check) is drawn in
+// hidden copies at the places the box shows a page at (MagicBox.CHECK_PLACES, or its design
+// width alone), each sealed as the box's own page is and gone once it has answered, and the
+// verdict (MagicBox.judge) is sent back (POST /magic/check). The first page to ask has it, so
+// when the Mac's board and the phone are both open one of them does it. A widget's page is
+// answered an empty record, so it draws as it will for someone who has never used it; nothing
+// else a page asks of the board is done, and nothing is copied or kept
+const CHECK_MOST = 6000;
+const checkSeen = new Set<string>();
+function magicChecks(list: MagicCheckAsk[] | null | undefined){
+  for (const ask of list || []){
+    if (checkSeen.has(ask.id)) continue;
+    checkSeen.add(ask.id);
+    if (checkSeen.size > 50) checkSeen.delete(checkSeen.values().next().value!);
+    magicCheck(ask).catch(() => {});
+  }
+}
+async function magicCheck(ask: MagicCheckAsk){
+  const got = await fetch("/magic/check?id=" + encodeURIComponent(ask.id), { cache: "no-store", credentials: "same-origin" });
+  if (!got.ok) return;
+  const cand: { html: string; width?: number | null; widget?: string | null } = await got.json();
+  const design = cand.width || 0;
+  const places = design ? [{ place: "design", width: design, tall: false, sized: true, height: 800 }] : MagicBox.CHECK_PLACES;
+  const reports: Record<string, MagicCheckReport | null> = {};
+  const frames: HTMLIFrameElement[] = [];
+  await Promise.all(places.map(place => new Promise<void>(done => {
+    const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
+    const finish = () => { removeEventListener("message", listen); clearTimeout(limit); done(); };
+    const listen = (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow) return;
+      const m = e.data;
+      if (typeof m === "string"){
+        // loaded: it goes quiet, as a page kept out of sight does, and then says what it measured
+        if (m === word){ try { frame.contentWindow!.postMessage(word + " hush", "*"); } catch (_) {} }
+        else if (m.startsWith(word + " check ")){
+          try { reports[place.place] = JSON.parse(m.slice(word.length + 7)); } catch (_) { reports[place.place] = null; }
+          finish();
+        }
+      } else if (m && typeof m === "object" && m.jsonrpc === "2.0" && typeof m.id === "string" && typeof m.method === "string"){
+        const say = (r: object) => { try { frame.contentWindow!.postMessage({ jsonrpc: "2.0", id: m.id, ...r }, "*"); } catch (_) {} };
+        if (m.method === "widget/ready") say({ result: { thread: [], trev: 0, state: null, srev: 0 } });
+        else if (m.method === "widget/state") say({ result: { srev: 1 } });
+        else if (m.method === "page/copy") say({ result: { copied: true } });
+        else say({ error: { code: -32001, message: "not while the page is checked" } });
+      }
+    };
+    const limit = setTimeout(finish, CHECK_MOST);
+    addEventListener("message", listen);
+    frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.inert = true;
+    Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: place.width + "px", height: place.height + "px",
+      border: "0", visibility: "hidden", pointerEvents: "none" });
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(cand.html, word, place.sized, place.tall, !!cand.widget, { check: true }));
+    document.body.appendChild(frame);
+    frames.push(frame);
+  })));
+  for (const frame of frames) frame.remove();
+  const verdict = MagicBox.judge(reports, design);
+  await fetch("/magic/check?id=" + encodeURIComponent(ask.id), { method: "POST", credentials: "same-origin",
+    body: JSON.stringify({ ran: verdict.ran, refuse: verdict.refuse, warn: verdict.warn }) });
+}
 // a card's reply that says a failure (the board's replyReport): the button under its words,
 // which sends where it failed, the raw error and the reply as the person read it
 function replyReportRow(el: { reply: HTMLElement }, b: HostBox | null | undefined, text: string | null | undefined){
@@ -11442,7 +11507,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   };
   view.body.addEventListener("scroll", bands, { passive: true });
   // the box changing size lets go of a zoom (zoomResized, below)
-  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); }) : null;
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); }) : null;
   if (sized) sized.observe(view.body);
   // expanded, the picture the box shows (.mbimg: an image box's own, or one
   // from its words shown alone, view.solo) zooms and moves where it stands, as
@@ -11666,6 +11731,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // back
   view.clear = () => {
     zoomOff(false);
+    copyDone(false);
     if (view.page) keep(view.page);
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
@@ -11858,9 +11924,13 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
     frame.setAttribute("referrerpolicy", "no-referrer");
     const widget = box && box.widget ? { box: box.box!, rev: box.rev!, name: box.widget } : null;
+    // a page that says it is wide on purpose (its box mark, which the server read) is laid out at that width
+    // and drawn shrunk to fit (fitDesign)
+    const design = box && box.width! >= MagicBox.DESIGN_MIN && box.width! <= MagicBox.DESIGN_MAX ? box.width! : 0;
     const run: MagicPage = { frame, cover: h("div", "mbcover"), box: box ? box.box : null, key: keyOf(box), widget,
       word: "magic-" + Math.random().toString(36).slice(2), loads: 0, said: 0, tries, height: 0,
-      seen: { top: 0, whole: 0, client: 0 }, sent: 0, ready: false, wrev: null, sends: [], save: null };
+      seen: { top: 0, whole: 0, client: 0 }, sent: 0, ready: false, wrev: null, sends: [], save: null,
+      design, rev: box && box.rev != null ? box.rev : null, storing: null, storeAt: storeKey(box), copies: 0 };
     run.loaded = () => {
       run.loads++;
       // the word is posted from the page's own load, so it lands about when
@@ -11871,7 +11941,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
         else drop(run);
       }, 500);
     };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget, { store: storeOf(box) }));
     run.since = Date.now();
     return run;
   };
@@ -11885,6 +11955,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     // (view.waiting), then shows it at whatever size it has
     if (hooks.sized) setTimeout(placed, PAGE_WAIT + 50);
     view.body.append(run.frame, run.cover);
+    fitDesign();
   };
   // a kept page shown again, as the page in the box. the height it last said
   // at the box's width is the box's again (on the phone, laid out that tall),
@@ -11898,6 +11969,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     if (hooks.tall && run.height) view.body.style.setProperty("--mb-page", run.height + "px");
     run.since = Date.now();
     if (hooks.sized && !run.height) setTimeout(placed, PAGE_WAIT + 50);
+    fitDesign();
   };
   // the page a message came from: the one shown, or a kept one
   const runOf: (source: MessageEventSource | null) => MagicPage | null = source => {
@@ -11923,16 +11995,17 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     run.same = over > 0 && over === run.over ? (run.same || 0) + 1 : 0;
     run.over = over;
     if (run.same < 2) view.body.style.setProperty("--mb-page", run.height + "px");
+    fitDesign();
   };
   addEventListener("message", e => {
     const run = runOf(e.source);
     if (!run) return;
     // the page has loaded in its holder, which alone says true (MagicBox.holderDoc)
     if (e.data === true) return run.loaded!();
-    // a widget's request, heard only once the page has said its word since it
-    // last loaded (widgetNote, below)
+    // a page's store and copy, and a widget's request, heard only once the page
+    // has said its word since it last loaded (pageNote and widgetNote, below)
     if (e.data && typeof e.data === "object"){
-      if (run.said && run.said >= run.loads) widgetNote(run, e.data);
+      if (run.said && run.said >= run.loads) pageNote(run, e.data);
       return;
     }
     if (typeof e.data !== "string") return;
@@ -11996,6 +12069,132 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       }
     }
   });
+  // what a page keeps of itself and how it copies, for every page (MagicBox.PAGE_KIT): its
+  // storage and its fields' values, handed over a moment after each change (page/store, a
+  // note with no id), and a copy (page/copy, answered once it is copied). Heard from the page
+  // shown or kept, never from the Mac's measuring copy or a check frame, which are no run of
+  // this view, so neither writes the store
+  // stores: "card@name" -> what the page last kept at that revision, so a page built again
+  // from a body fetched before finds its own latest; a body fetched after a newer revision is
+  // used as it is. The page's name is the widget's, or the page's own (_page)
+  const stores = new Map<string, { rev: number; store: MagicStore }>();
+  const storeKey: (box: MagicShown | null | undefined) => string | null = box => box && box.box ? box.box + "@" + (box.widget || "_page") : null;
+  const storeOf: (box: MagicShown | null | undefined) => MagicStore = box => {
+    const own = storeKey(box) && stores.get(storeKey(box)!);
+    return own && box && own.rev === box.rev ? own.store : box && box.store || {};
+  };
+  const pageStore = (run: MagicPage, p: WidgetParams) => {
+    const store = p.store as MagicStore | null | undefined;
+    if (run.box == null || run.rev == null || !run.storeAt || !store || typeof store !== "object" || Array.isArray(store)) return;
+    for (const part of [store.local, store.fields]) if (part != null && (typeof part !== "object" || Array.isArray(part))) return;
+    let size = Infinity;
+    try { size = JSON.stringify(store).length; } catch (_) {}
+    if (size > MagicBox.STORE_MAX) return;
+    stores.set(run.storeAt, { rev: run.rev, store });
+    // at most four a second, and only the latest goes: one asked while another is on its way waits
+    const save = run.storing || (run.storing = { busy: false, next: null, at: 0, timer: 0 });
+    save.next = store;
+    storeSave(run, { box: run.box, rev: run.rev });
+  };
+  const storeSave = (run: MagicPage, w: { box: string; rev: number }) => {
+    const save = run.storing;
+    if (!save || save.busy || !save.next || !live(run)) return;
+    const wait = save.at + 250 - Date.now();
+    if (wait > 0){
+      if (!save.timer) save.timer = setTimeout(() => { save.timer = 0; storeSave(run, w); }, wait);
+      return;
+    }
+    const store = save.next;
+    save.next = null; save.busy = true; save.at = Date.now();
+    widgetAsk<{ ok?: boolean }>("/magic/store?box=" + encodeURIComponent(w.box) + "&rev=" + encodeURIComponent(w.rev),
+      { method: "POST", body: JSON.stringify({ store }) })
+      .catch(() => {}).finally(() => { save.busy = false; storeSave(run, w); });
+  };
+  // a page's copy. The board copies it from its own window, which has the person's tap (a tap
+  // in a frame gives every window above it its activation); where the browser refuses, the
+  // text is shown on a small sheet over the box with a Copy button, which is the board's own
+  // tap, and the page's request is answered once it is copied, or refused when the sheet is put
+  // away unused. One sheet at a time
+  let copying: { run: MagicPage; id: string; sheet: HTMLElement; answered: boolean } | null = null;
+  const copyWrite = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { return false; }
+  };
+  const copyAnswer = (c: { run: MagicPage; id: string; answered: boolean }, ok: boolean) => {
+    if (c.answered) return;
+    c.answered = true;
+    widgetPost(c.run, ok ? { id: c.id, result: { copied: true } } : { id: c.id, error: { code: -32005, message: "not copied" } });
+  };
+  const copyDone = (ok: boolean) => {
+    const c = copying;
+    if (!c) return;
+    copying = null;
+    copyAnswer(c, ok);
+    c.sheet.remove();
+  };
+  const copySheet = (run: MagicPage, id: string, text: string) => {
+    copyDone(false);
+    const sheet = h("div", "mbcopy"), field = h("textarea", "mbcopytext") as HTMLTextAreaElement, go = h("button", "mbcopygo", "Copy") as HTMLButtonElement;
+    const hint = h("div", "mbcopyhint"), away = h("button", "mbcopyaway", "\u00d7") as HTMLButtonElement;
+    field.readOnly = true; field.value = text; field.setAttribute("aria-label", "The text to copy");
+    go.type = "button"; away.type = "button"; away.setAttribute("aria-label", "Close");
+    const mine = copying = { run, id, sheet, answered: false };
+    go.addEventListener("click", async () => {
+      if (copying !== mine) return;
+      if (await copyWrite(text)){
+        go.textContent = "Copied"; hint.textContent = "";
+        copyAnswer(mine, true);
+        setTimeout(() => { if (copying === mine) copyDone(true); }, 900);
+        return;
+      }
+      hint.textContent = "Select the text and copy it.";
+      field.focus({ preventScroll: true }); field.select();
+    });
+    away.addEventListener("click", () => { if (copying === mine) copyDone(false); });
+    const row = h("div", "mbcopyrow");
+    row.append(go, away);
+    sheet.append(field, hint, row);
+    el.appendChild(sheet);
+  };
+  const pageCopy = (run: MagicPage, id: string, p: WidgetParams) => {
+    const text = p.text;
+    if (typeof text !== "string" || !text || text.length > 200000) return widgetFail(run, id, -32602, "text to copy is up to 200000 characters");
+    const now = Date.now();
+    if (now - (run.copies || 0) < 300) return widgetFail(run, id, -32002, "too many copies");
+    run.copies = now;
+    copyWrite(text).then(ok => {
+      if (!live(run)) return;
+      if (ok) return widgetPost(run, { id, result: { copied: true } });
+      if (run !== view.page) return widgetFail(run, id, -32005, "not copied");
+      copySheet(run, id, text);
+    });
+  };
+  function pageNote(run: MagicPage, m: WidgetRequest){
+    const p: WidgetParams = m.params && typeof m.params === "object" ? m.params : {};
+    if (m.method === "page/store" && m.id === undefined) return pageStore(run, p);
+    if (m.method === "page/copy" && typeof m.id === "string" && WIDGET_ID.test(m.id)) return pageCopy(run, m.id, p);
+    widgetNote(run, m);
+  }
+  // a page with a design width is drawn as it would be laid out there, shrunk to the box
+  // (MagicBox.designScale; MagicBox.DESIGN_FIT turns it to true size, the box then scrolling
+  // sideways): the frame is laid out at that width, scaled from its top left, as tall as the
+  // box is at that scale or the page says it is, and given a negative foot so that what it
+  // takes of the box, which a transform does not change, is what it is drawn at
+  const fitDesign = () => {
+    const run = view.page, body = view.body;
+    if (!run || !run.frame || !run.frame.style) return;
+    const f = run.frame.style;
+    if (!run.design || !body.clientWidth){
+      if (run.fitted){ f.width = f.height = f.transform = f.transformOrigin = f.marginBottom = ""; run.fitted = false; body.classList.remove("wide"); }
+      return;
+    }
+    const room = body.clientWidth, laid = MagicBox.designLaid(run.design, room), scale = MagicBox.designScale(run.design, room);
+    const high = Math.max(body.clientHeight / scale, run.height || 0);
+    run.fitted = true;
+    f.width = laid + "px"; f.height = high + "px"; f.transformOrigin = "0 0";
+    f.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    f.marginBottom = scale < 1 ? -(high * (1 - scale)) + "px" : "";
+    body.classList.toggle("wide", scale >= 1 && laid > room);
+  };
   // a widget: a page its agent named one (box.widget) asks the board in plain
   // JSON objects (MagicBox.WIDGET) and is answered here, for its own card and
   // nothing else: its record (widget/ready), the person's message about one of
@@ -12180,8 +12379,11 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     if (kind === "html"){
       const run = view.page;
       if (!(hooks.sized || hooks.tall) || !run) return null;
-      if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(room.width - edges) || 0;
-      return run.height ? { height: run.height + edges + head } : null;
+      // a page with a design width is laid out at it (or the box's, if wider) and drawn shrunk to the box (fitDesign),
+      // so the box takes the page's height at that width, as drawn
+      const across = room.width - edges, laid = run.design ? MagicBox.designLaid(run.design, across) : across;
+      if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(laid) || 0;
+      return run.height ? { height: run.height * (run.design ? MagicBox.designScale(run.design, across) : 1) + edges + head } : null;
     }
     const words = view.body.querySelector<HTMLElement>(".mbtext");
     if (!words) return null;
@@ -12229,6 +12431,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       run.height = run.small;
       if (hooks.tall && run.laid) view.body.style.setProperty("--mb-page", run.laid);
     }
+    fitDesign();
   };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
