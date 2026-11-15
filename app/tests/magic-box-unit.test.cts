@@ -4242,6 +4242,18 @@ test("a page's copy is made by the board; where it cannot be, a sheet shows the 
   assert.deepEqual(answers().map(a => [a.id, a.error && a.error.code]), [[copyId(6), -32002], [copyId(7), -32602], [copyId(8), -32602]]);
 });
 
+test("the copy sheet fits the box it stands over, the smallest one too: capped to it, its text giving way, an empty hint taking no room", () => {
+  // drawn in a box of the smallest size (a 100 px page and its bar) the sheet stood 8 px past the box's top and bottom,
+  // cut off there, and its text was 53 px tall rather than 6.5em, squeezed by the pages' own textarea rule (flex:1)
+  const css = read("card-tokens.css");
+  const rule = (sel: string) => { const at = css.indexOf("\n" + sel + "{"); return at < 0 ? "" : css.slice(at + sel.length + 2, css.indexOf("}", at)).replace(/\s+/g, " "); };
+  assert.match(rule(".magicbox .mbcopy"), /max-height:calc\(100% - \d+px\)/, "never taller than the box");
+  assert.match(rule(".magicbox .mbcopy"), /box-sizing:border-box/, "its padding and edge counted in that");
+  assert.match(rule(".magicbox .mbcopytext"), /flex:0 1 6\.5em/, "its own size, giving way in a small box, and not the pages' textarea flex:1");
+  assert.match(rule(".magicbox .mbcopytext"), /min-height:\d/, "and never gone");
+  assert.match(rule(".magicbox .mbcopyhint:empty"), /display:none/, "no room kept for a hint not said");
+});
+
 test("a page that is not shown is not given a sheet, and a page with no word yet is heard of nothing", async () => {
   const p = viewSide();
   p.note({ id: "copyid0001", method: "page/copy", params: { text: "early" } });
