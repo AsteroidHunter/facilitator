@@ -152,13 +152,13 @@ REMINDER_SHOWN = ("from", "text", "line", "ts")
 BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line
 STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
 # what the agent is told with a message when the person put the card away after writing to it
-# (filed, in the claim and in what comes after it): the section and the route that takes a card
-# back from it. The board moves the card back there when the answer is posted, so doing nothing
-# is the answer for a message that needs none
-FILED_SECTIONS = {"done": ("Done", "done"), "docked": ("Docked", "dock"), "deferred": ("Deferred", "park")}
+# (filed, in the claim and in what comes after it): the section, and the one call that keeps the
+# card in Doing, which works on a server too. The board moves the card back there when the answer
+# is posted, so doing nothing is the answer for a message that needs none
+FILED_SECTIONS = {"done": "Done", "docked": "Docked", "deferred": "Deferred"}
 FILED_NOTE = ("The person put this card in %s after writing to it, so the board moves it back to %s when your "
               "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
-              "card in Doing: call POST /%s?box=%s&v=0 as the runbook's moving rules say, or add doing=1 to "
+              "card in Doing: call POST /doing?box=%s as the runbook's Replies rules say, or add doing=1 to "
               "your own /reply call. Otherwise leave it.")
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
@@ -475,7 +475,7 @@ def _filed(card, filed):
     section = FILED_SECTIONS.get(filed) if isinstance(filed, str) else None
     if section is None or not card:
         return ""
-    return FILED_NOTE % (section[0], section[0], section[1], card)
+    return FILED_NOTE % (section, section, card)
 
 
 def prompt_text(claim):

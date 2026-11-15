@@ -316,6 +316,15 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
+  POST /doing?box=ID        -> the lane's agent keeps a card in Doing: the section
+                               the person put it in, held for the moment the
+                               claim ends (filed, in /wait and /fresh), is let
+                               go, and a card in Done, Docked or Deferred comes
+                               back to Doing. Under the claim or after the
+                               answer, whether or not it has posted one, and
+                               allowed on a server's lane too. Answers {ok,
+                               doing: true} with the card's sections; a page
+                               asking is 403, a card not on the board 400
   POST /dock?box=ID&v=1|0[&after=T&sid=S&seq=N] -> move a card to Docked / Doing
   POST /park?box=ID&v=1|0[&after=T&sid=S&seq=N] -> defer a card / bring it back.
                                Docked keeps the card's working or reply color.
@@ -346,7 +355,7 @@ Endpoints:
                                when the answer is posted. Any newer move, a
                                move back to Doing (v=0, from the agent too: how
                                it keeps the card in Doing, as /reply's doing=1
-                               does), a message from the person without stay, a
+                               and /doing do), a message from the person without stay, a
                                raised working flag (the person's held move
                                excepted) and the Bin let a held move go. A
                                reminder brings its card to Doing for good and
@@ -3325,7 +3334,7 @@ _lane_start = time.monotonic()
 LANE_ROUTES = {
     "/ack": "owner", "/fresh": "owner", "/unread": "owner", "/create": "owner",
     "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
-    "/testing": "box", "/park": "box", "/dock": "box", "/done": "box", "/props": "box", "/context": "box", "/link": "from",
+    "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
@@ -13683,6 +13692,33 @@ def _post_done(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _post_doing(q: Query, text: str):
+    """The lane's agent keeps a card in Doing: whatever section the person put
+    it in, held for the moment its claim ends (move_after, by "filed" or
+    "person", the claim's filed field) or already made, is let go, and a card in
+    Done, Docked or Deferred comes back to Doing the way their own routes take
+    it out (_to_doing). Under the claim or after the answer, with or without a
+    reply: the one call that works on a server too, where /done and /dock are
+    not the agent's. A page asks 403, since a page has the sun and the moves
+    back; a card not on the board is 400. Answers {ok, doing: true, sections};
+    a card already in Doing with nothing held changes nothing and says the
+    same."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        held = box.pop("move_after", None) is not None
+        before = _section_of(box)
+        _to_doing(box)
+        if held or before:
+            _log("keep", bid, "agent kept the card in Doing")
+            _save()
+        return 200, {"ok": True, "doing": True, **_section_fields(box)}
+
+
 def _post_working(q: Query, text: str):
     # a job runs behind this card: green without a claim, so the
     # lane stays free, for as long as the lane's agent stays in
@@ -18167,6 +18203,7 @@ ROUTES = [
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
     Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),
+    Route("/doing", _state_endpoint(_post_doing, "text"), methods=["POST"]),
     Route("/working", _state_endpoint(_post_working, "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_post_testing, "text"), methods=["POST"]),

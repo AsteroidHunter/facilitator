@@ -763,22 +763,64 @@ class Filed(Base):
                 self.assertEqual(self.desk(bid)["state"], "yours")
 
     def test_the_agent_keeps_the_card_in_doing_with_a_call_of_its_own(self):
-        # under its claim, by the move back to Doing from the section's own route
+        # under its claim: the one call, whichever section the card was put in
         for (route, flag, _stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
             with self.subTest(section=flag):
                 self.file_after_writing(bid, route, b"also fix the bubble")
                 got = self.wait()
                 self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
-                self.assertTrue(self.agent("POST", f"/{route}", f"box={bid}&v=0")["ok"])
+                said = self.agent("POST", "/doing", f"box={bid}")
+                self.assertEqual((said["ok"], said["doing"], said["done"], said["parked"], said["docked"]),
+                                 (True, True, False, False, False))
                 self.assertNotIn("move_after", self.saved(bid))
                 self.agent("POST", "/reply", f"box={bid}", b"Fixing the bubble now.")
                 self.assertEqual(self.section(bid), "doing")
-        # after its reply, the card is back in its section and the same call brings it out
-        self.file_after_writing("m4", "done")
-        self.answer(self.wait())
-        self.assertEqual(self.section("m4"), "done")
-        self.agent("POST", "/done", "box=m4&v=0")
+                self.assertEqual(self.kinds(bid)[-1], move)
+        # the move back to Doing from the section's own route does the same, as it always could
+        self.file_after_writing("m4", "park", b"also fix the bubble")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/park", "box=m4&v=0")
+        self.agent("POST", "/reply", "box=m4", b"Fixing the bubble now.")
         self.assertEqual(self.section("m4"), "doing")
+
+    def test_the_agent_brings_the_card_back_to_doing_after_its_reply_too(self):
+        for (route, flag, stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
+            with self.subTest(section=flag):
+                self.file_after_writing(bid, route)
+                self.answer(self.wait(), b"You're welcome.")
+                self.assertEqual(self.section(bid), flag)
+                said = self.agent("POST", "/doing", f"box={bid}")
+                self.assertEqual((said["ok"], said["doing"]), (True, True))
+                self.assertEqual((self.section(bid), self.kinds(bid)[-1]), ("doing", move))
+                self.assertNotIn(stamp, self.saved(bid))
+                for read in (self.desk, self.phone):
+                    self.assertEqual((read(bid)[flag], read(bid)["state"] == "done"), (False, False), read.__name__)
+
+    def test_the_call_lets_go_of_the_persons_held_move_and_changes_nothing_on_a_card_in_doing(self):
+        self.page("POST", "/send", "box=m1", b"Look at this")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.page("POST", "/dock", "box=m1&v=1")
+        self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
+        self.agent("POST", "/doing", "box=m1")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Looked at it.")
+        self.assertEqual(self.section("m1"), "doing")
+        # a card that was never put away: nothing changes and nothing is written down
+        before = json.loads(S.STATE_PATH.read_text())["boxes"]
+        rows = self.kinds("m2") if S.TRANSCRIPT_PATH.exists() else []
+        said = self.agent("POST", "/doing", "box=m2")
+        self.assertTrue(said["doing"])
+        self.assertEqual(self.kinds("m2"), rows)
+        self.assertEqual(json.loads(S.STATE_PATH.read_text())["boxes"], before)
+
+    def test_the_call_is_the_agents_and_names_a_card_on_the_board(self):
+        status, said = asyncio.run(ask(self.app, "POST", "/doing", "box=m1", b"", PAGE_WRITE))
+        self.assertEqual((status, said["error"]), (403, S.AGENT_ONLY), said)
+        status, said = asyncio.run(ask(self.app, "POST", "/doing", "box=nowhere", b"", CURL))
+        self.assertEqual((status, said["error"]), (400, "bad box"), said)
+        self.assertIn("/doing", S.LANE_ROUTES)
 
     def test_a_reply_that_asks_for_something_else_than_doing_is_refused(self):
         self.file_after_writing("m1", "done")
