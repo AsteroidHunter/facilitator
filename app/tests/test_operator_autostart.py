@@ -632,6 +632,10 @@ class Autostart(unittest.TestCase):
 
     # -- helpers
     def setUp(self):
+        # the date code in an agent's name reads the local day: fix the zone, so a clock fixed at a moment gives one date
+        zone = mock.patch.object(lanes, "local_time", time.gmtime)
+        zone.start()
+        self.addCleanup(zone.stop)
         self.table["fake"].update(program=sys.executable, args=[FAKE], env={})
         self.table["fake"].pop("background_subagents", None)
         self.prompts = self.root / ("prompts-%s.log" % secrets.token_hex(3))
@@ -727,18 +731,19 @@ class Autostart(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         told = self.prompts_seen()
         self.assertEqual(len(told), 1, "what the agent is went in a turn of its own")
-        intro = lanes.INTRO.format(project="by-card", lane=lane)
+        intro = lanes.intro_text("by-card", lane, "haiku-irm06", "irm06")
         self.assertEqual(told[0], intro + "\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
                          % card)
         self.assertIn("You never listen to the board", told[0])
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["mode"],
                           entry["introduced"], entry["started"]),
-                         (lane + "-haiku-20261106_221351Z", "fake", "running", "Haiku", "auto", True, FIXED))
-        self.assertEqual(self.board.card(card)["agent"], "haiku")
-        # the next card goes to the same agent, with nothing on top
-        second = self.say(lane, "Second", "words of the second card")
-        self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+                         ("haiku-irm06", "fake", "running", "Haiku", "auto", True, FIXED))
+        self.assertEqual(self.board.card(card)["agent"], "haiku-irm06")
+        # the next card goes to the same agent, with nothing on top (the same day: a later one is told its date code)
+        with mock.patch.object(lanes, "now", lambda: FIXED + 60):
+            second = self.say(lane, "Second", "words of the second card")
+            self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
         self.assertEqual(self.prompts_seen()[1], "Card %s: Second\n\nMessage from the person:\nwords of the second card"
                          % second)
         self.assertEqual(len([n for n in self.notes if "started an agent (fake, lane %s," % lane in n]), 1)
@@ -773,8 +778,10 @@ class Autostart(unittest.TestCase):
     def test_an_agent_that_no_longer_knows_its_conversation_gets_a_new_one_with_a_new_name(self):
         lane = self.lane("forgot")
         self.use_env(FAKE_ACP_WAY="resume")
-        first = self.say(lane, "First", "hello there")
-        self.assertTrue(self.reply_of(first))
+        with mock.patch.object(lanes, "now", lambda: FIXED - 86400):        # Nov 5: irm05
+            first = self.say(lane, "First", "hello there")
+            self.assertTrue(self.reply_of(first))
+        self.assertEqual(self.entry(lane)["name"], "haiku-irm05")
         self.lanes.stop(lane)
         # the record names a conversation the agent never had
         self.lanes.record.update(lane, session="a-conversation-it-forgot")
@@ -782,9 +789,9 @@ class Autostart(unittest.TestCase):
             second = self.say(lane, "Second", "are you there")
             self.assertEqual(self.reply_of(second), "ECHO: are you there")
         entry = self.entry(lane)
-        self.assertEqual((entry["name"], entry["session"], entry["state"]),
-                         (lane + "-haiku-20261106_221351Z", "fake-session-1", "running"))
-        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.INTRO.format(project="forgot", lane=lane)))
+        self.assertEqual((entry["name"], entry["names"], entry["session"], entry["state"]),
+                         ("haiku-irm06", ["haiku-irm05", "haiku-irm06"], "fake-session-1", "running"))
+        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.intro_text("forgot", lane, "haiku-irm06", "irm06")))
         self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
 
     # -- reminder

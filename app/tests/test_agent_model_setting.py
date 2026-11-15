@@ -40,6 +40,7 @@ Code and Codex; no real claude, codex or node is started.
     python3 -B -m unittest tests/test_agent_model_setting.py -v
 """
 
+import calendar
 import json
 import os
 import shutil
@@ -322,11 +323,49 @@ class SetUp(unittest.TestCase):
 
     def orchestrator(self, agent, setting, client, follows=""):
         owner = Owner(self.root, setting, agents.KNOWN)
-        mine = lanes.Orchestrator(owner, "demo", agent, "demo-opus-20261109_000000Z", "", "/tmp", "demo")
+        mine = lanes.Orchestrator(owner, "demo", agent, "opus-irm15", "", "/tmp", "demo")
         mine.client, mine.table, mine._follows = client, agents.KNOWN, follows
         owner.record.put({"lane": "demo", "name": mine.name, "agent": agent, "started": 1794200000, "mode": "auto",
                           "model": "Opus 5.5", "effort": "xhigh", "follows": follows, "state": "running"})
         return owner, mine
+
+    def test_the_lines_above_a_card_say_each_change_of_name_and_day_once(self):
+        owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
+        mine.name, mine.model = "fable-irm15", "Fable 5.2"
+        nov15, nov16 = calendar.timegm((2026, 11, 15, 12, 0, 0)), calendar.timegm((2026, 11, 16, 12, 0, 0))
+
+        def lead(at, intro=None, **told):
+            owner.record.update("demo", **told)
+            with mock.patch.object(lanes, "now", lambda: at), mock.patch.object(lanes, "local_time", time.gmtime):
+                return mine._lead(intro)
+
+        # a conversation set up before the names (no told), or one a compaction cleared: the name, the day and the rule
+        for told in (None, "nonsense", {"name": 5, "day": "irm15"}, {"name": "fable-irm15"}):
+            text, now_told = lead(nov15, told=told)
+            self.assertEqual(text, lanes.TOLD_NAMES.format(name="fable-irm15", day="irm15"), told)
+            self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm15"})
+            self.assertTrue(text.startswith("Facilitator's operator now gives each conversation a code name.\n"
+                                            "- Your code name is fable-irm15:"))
+        # told it all: nothing above the card, and nothing to record
+        self.assertEqual(lead(nov15, told={"name": "fable-irm15", "day": "irm15"}), (None, None))
+        # a rename, then a new day, then both: each said once, in a line
+        self.assertEqual(lead(nov15, told={"name": "opus-irm15", "day": "irm15"}),
+                         ("Your code name is now fable-irm15, since this conversation now runs on Fable 5.2.",
+                          {"name": "fable-irm15", "day": "irm15"}))
+        self.assertEqual(lead(nov16, told={"name": "fable-irm15", "day": "irm15"}),
+                         ("Today's date code is irm16: use it in the names of workers you start today.",
+                          {"name": "fable-irm15", "day": "irm16"}))
+        both = lead(nov16, told={"name": "opus-irm15", "day": "irm15"})
+        self.assertEqual(both[0], "Your code name is now fable-irm15, since this conversation now runs on Fable 5.2. "
+                                  "Today's date code is irm16: use it in the names of workers you start today.")
+        # a conversation not yet introduced gets what it is, named, with the date code of the day, and the line
+        # naming the conversation it continues when that one has a code name
+        text, now_told = lead(nov16, intro=("The handoff text.", "opus-irm15"), told=None)
+        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16") + "\n\n"
+                         + lanes.previous_line("opus-irm15") + "\n\nThe handoff text.")
+        self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm16"})
+        text, _ = lead(nov16, intro=(None, None), told=None)
+        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16"))
 
     def test_default_sets_opus_5_5_at_xhigh_on_claude_and_gpt_6_astra_at_xhigh_on_codex(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
@@ -447,8 +486,10 @@ class SetUp(unittest.TestCase):
         self.assertTrue(mine._follow())
         self.assertEqual(mine.client.sets, [("model", "sonnet")])    # sonnet offers no xhigh here: its own stays
         entry = owner.record.get("demo")
+        # the code name's model part follows the switch, its date part stays, and the new name is kept in the names
         self.assertEqual((entry["model"], entry["follows"], entry["name"], entry["effort"]),
-                         ("Sonnet 5.5", "claude-sonnet-5-5", "demo-sonnet-20261109_045320Z", None))
+                         ("Sonnet 5.5", "claude-sonnet-5-5", "sonnet-irm15", None))
+        self.assertEqual((mine.name, entry["names"]), ("sonnet-irm15", ["sonnet-irm15"]))
         self.assertEqual(mine.word, "sonnet")
         self.assertTrue(mine._follow())                              # taken: nothing more to do
         self.assertEqual(len(mine.client.sets), 1)
@@ -726,24 +767,33 @@ class Operator(unittest.TestCase):
         first = self.answered(lane, "First")
         before = self.entry(lane)
         self.assertEqual((self.model_seen("claude", first), self.board.card(first)["agent"], before["model"],
-                          before["effort"], before["follows"]), ("opus", "opus", "Opus 5.5", "xhigh", ""))
+                          before["effort"], before["follows"]), ("opus", before["name"], "Opus 5.5", "xhigh", ""))
         self.pick("claude-haiku-5-5")
         # taken at once with nothing open: no card is needed for it
         self.assertTrue(until(lambda: self.entry(lane).get("follows") == "claude-haiku-5-5", 20), self.notes[-5:])
         second = self.answered(lane, "Second")
         after = self.entry(lane)
         self.assertEqual((self.model_seen("claude", second), self.board.card(second)["agent"], after["model"]),
-                         ("haiku", "haiku", "Haiku 5.5"))
+                         ("haiku", after["name"], "Haiku 5.5"))
         self.assertEqual((after["agent"], after["session"], after["started"]),
                          (before["agent"], before["session"], before["started"]))
-        self.assertEqual(after["name"], before["name"].replace("-opus-", "-haiku-"))
-        self.assertEqual(self.board.card(first)["agent"], "opus")       # an earlier ticket keeps its own
+        self.assertEqual(after["name"], "haiku-" + before["name"].split("-", 1)[1])
+        self.assertEqual(after["names"], before["names"] + [after["name"]])
+        self.assertEqual(self.board.card(first)["agent"], before["name"])       # an earlier ticket keeps its own
+        # the next card tells the agent its new name once
+        said = self.seen("claude", second)["prompt"]
+        self.assertTrue(said.startswith("Your code name is now %s, since this conversation now runs on Haiku 5.5.\n\n"
+                                        "Card %s:" % (after["name"], second)), said)
+        self.assertEqual(after["told"], {"name": after["name"], "day": before["told"]["day"]})
+        third = self.answered(lane, "Third")
+        self.assertTrue(self.seen("claude", third)["prompt"].startswith("Card %s:" % third))
 
     def test_a_pick_of_the_other_agent_ends_this_one_and_the_next_card_starts_that_one(self):
         self.pick(None)
         lane = self.lane("other")
         first = self.answered(lane, "First")
         self.assertEqual(self.entry(lane)["agent"], "claude")
+        before_name = self.entry(lane)["name"]
         self.pick("gpt-6-astra")
         self.assertTrue(until(lambda: lane not in self.lanes.running(), 20), self.notes[-5:])
         self.assertEqual(self.entry(lane)["state"], "off")
@@ -751,9 +801,11 @@ class Operator(unittest.TestCase):
         after = self.entry(lane)
         self.assertEqual((after["agent"], after["model"], after["follows"], after["effort"]),
                          ("codex", "6 Astra", "gpt-6-astra", "xhigh"))
-        self.assertEqual((self.model_seen("codex", second), self.board.card(second)["agent"]), ("gpt-6-astra", "astra"))
+        self.assertEqual((self.model_seen("codex", second), self.board.card(second)["agent"]), ("gpt-6-astra", after["name"]))
         self.assertIsNone(self.model_seen("codex", first))
-        self.assertRegex(after["name"], r"^%s-astra-\d{8}_\d{6}Z$" % lane)
+        # a new conversation, so a new name with the other agent's class, and the project's names keep both
+        self.assertRegex(after["name"], r"^astra-[0-9a-z]{3}\d{2}$")
+        self.assertEqual(after["names"], [before_name, after["name"]])
 
     def test_a_picked_model_reaches_the_agents_start(self):
         self.pick("claude-haiku-5-5")
@@ -761,14 +813,15 @@ class Operator(unittest.TestCase):
         card = self.answered(lane, "First")
         entry = self.entry(lane)
         self.assertEqual((entry["agent"], entry["model"], entry["follows"]), ("claude", "Haiku 5.5", "claude-haiku-5-5"))
-        self.assertEqual((self.model_seen("claude", card), self.board.card(card)["agent"]), ("haiku", "haiku"))
+        self.assertEqual((self.model_seen("claude", card), self.board.card(card)["agent"]), ("haiku", entry["name"]))
 
     def test_a_picked_codex_model_starts_codex_though_claude_code_comes_first(self):
         self.pick("gpt-6.1-sol")
         lane = self.lane("codex-first")
         card = self.answered(lane, "First")
         self.assertEqual(self.entry(lane)["agent"], "codex")
-        self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]), ("gpt-6.1-sol", "sol"))
+        self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]),
+                         ("gpt-6.1-sol", self.entry(lane)["name"]))
 
     def test_fable_5_2_runs_at_xhigh_where_the_agent_lists_it_and_a_pick_up_takes_the_setting(self):
         # the Claude agent's list with its model catalog on; the agent goes off, then Fable 5.2 is picked
@@ -784,10 +837,10 @@ class Operator(unittest.TestCase):
         after = self.entry(lane)
         self.assertEqual((after["session"], after["state"], after["model"], after["effort"], after["follows"]),
                          (before["session"], "running", "Fable 5.2", "xhigh", "claude-fable-5-2"))
-        self.assertEqual(after["name"], before["name"].replace("-opus-", "-fable-"))
+        self.assertEqual(after["name"], "fable-" + before["name"].split("-", 1)[1])
         seen = self.seen("claude", second)
         self.assertEqual((seen["model"], seen["effort"], seen["mode"], self.board.card(second)["agent"]),
-                         ("fable", "xhigh", "auto", "fable"))
+                         ("fable", "xhigh", "auto", after["name"]))
         self.assertEqual(self.count("picked an agent's conversation up again (claude, lane %s," % lane), 1)
 
     def test_fable_5_2_runs_by_its_id_where_the_agents_own_list_leaves_it_out(self):
@@ -810,10 +863,10 @@ class Operator(unittest.TestCase):
         after = self.entry(lane)
         self.assertEqual((after["session"], after["state"], after["model"], after["effort"], after["follows"]),
                          (before["session"], "running", "Fable 5.2", "xhigh", "claude-fable-5-2"))
-        self.assertEqual(after["name"], before["name"].replace("-opus-", "-fable-"))
+        self.assertEqual(after["name"], "fable-" + before["name"].split("-", 1)[1])
         seen = self.seen("claude", second)
         self.assertEqual((seen["model"], seen["effort"], seen["mode"], self.board.card(second)["agent"]),
-                         ("claude-fable-5-2", "xhigh", "auto", "fable"))
+                         ("claude-fable-5-2", "xhigh", "auto", after["name"]))
         # a new conversation is opened naming it as well
         other = self.lane("fable-by-id-new")
         card = self.answered(other, "First")
@@ -858,7 +911,7 @@ class Operator(unittest.TestCase):
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["session"], entry["model"]), ("running", session, "Opus 5.5"))
         self.assertEqual(self.model_seen("claude", card), "opus")
-        self.assertEqual(self.board.card(first)["agent"], "opus")
+        self.assertEqual(self.board.card(first)["agent"], entry["name"])
 
     def test_an_unknown_saved_value_is_default(self):
         self.pick("claude-made-up-9")
