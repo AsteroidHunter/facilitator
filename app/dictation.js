@@ -14,11 +14,17 @@
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
+ * From letting go until the last words land the record button shows a turning
+ * ring where the microphone was, and while a piece of voice is stuck on the way
+ * to the board the same ring turns around the microphone (loading).
  * A send pressed while words are still faint, or while the last words of a
  * listening that has just ended have not come, does not take the box as it
- * stands: it takes the words (takeWords, wait) and goes as one message once the last
- * words are in, with every one of them in it and none left to land in the box
- * afterwards.
+ * stands: the page draws the message at once with the words as they stand
+ * (heard, read at the press), and takes the words (takeWords, wait): the
+ * message goes as one once the last words are in, which take the place of what
+ * its bubble shows, with every one of them in it and none left to land in the
+ * box afterwards. Last words that come after the page stopped waiting for them
+ * (END_MS) go into the box once, unless a send took them (late).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -462,20 +468,33 @@
   // them, and two posts on their way may be answered in either order, so the
   // words are applied by their numbers, never by the order their answers came
   // in: an update replaces the faint words, a final goes into the box. At the
-  // end the microphone is closed at once, the rest of the audio goes with the
-  // end, and the listening lasts until the board has answered the end and
-  // every post before it, or END_MS has passed. Every way out goes through
+  // end the microphone is closed at once and the rest of the audio goes with
+  // the end: when the board's start answer said resend, at once, in pieces of at
+  // most PIECE_MAX, without waiting for the answers to the posts on their way (the
+  // board puts the pieces in order and waits for a late one); for a board that did
+  // not, as before, behind them. A post is kept until the board has answered it and
+  // is sent again, with the same number and the same piece, after RETRY_MS when it
+  // got no answer or a gateway's 408, 502, 503 or 504, so a link that freezes
+  // for a few seconds loses no words; posts that fail without a break for
+  // OFFLINE_MS end the listening as the network dropping does. Each post carries
+  // the highest word number applied in unbroken order (got), and the board hands
+  // every word again until it is acknowledged, so an answer lost on the way loses
+  // none either. The listening lasts until the board has answered the end and
+  // every post before it, or END_MS has passed; from the end of a hold until it
+  // closes the record button shows its ring (loading). Every way out goes through
   // close, once, which puts in every final that has come, and then the words
   // heard so far in a phrase the provider did not finish, so no way of ending
   // takes away words that stood faint. The page is told a listening is open
   // (listens) from its start until close has put its words in.
-  // When the audio stopped reaching the board and it ended the session, it asked
-  // the provider for its last words and answers the next post on that session
-  // with them (410 ended, words): the whole phrase, which stands in place of the
-  // faint words (finished), so what was heard is in the box once. Where an
-  // answer comes after the listening is over, the faint words have already gone
-  // into the box (landed), and what the board's words add to them is put in
-  // after them (late), never the same words again.
+  // When the audio stopped reaching the board for 30 seconds and it ended the
+  // session, it asked the provider for its last words and answers the next post on
+  // that session with them (410 ended, words, or the word events above got): the
+  // whole phrase, which stands in place of the faint words (finished), so what was
+  // heard is in the box once. Where an answer comes after the listening is over (an
+  // end answered after END_MS, or the board's kept words for a page whose answer was
+  // lost), the faint words have already gone into the box (landed), and what the
+  // words it carries add to them is put in after them (late), never the same words
+  // again, and never for a listening a send took.
   function session(o) {
     let cur = null;
 
