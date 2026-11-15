@@ -341,11 +341,21 @@ class Command(unittest.TestCase):
 
 
 def _functions(path, text):
-    """(first line, last line, name) of each function in a python file."""
+    """(first line, last line, name) of each function in a python file, a method
+    named with its class (Transport.__call__), so the methods of one name that
+    many classes have are never all let through for the one that moves the name."""
     found = []
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.append((node.lineno, node.end_lineno, node.name))
+
+    def visit(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.append((child.lineno, child.end_lineno, prefix + child.name))
+                visit(child, prefix + child.name + ".")
+            elif isinstance(child, ast.ClassDef):
+                visit(child, prefix + child.name + ".")
+            else:
+                visit(child, prefix)
+    visit(ast.parse(text), "")
     return found
 
 
@@ -366,11 +376,11 @@ def _enclosing(path, text, line):
 
 # the code that moves the old name or refuses it, which names it on purpose
 MOVES = {("app/data_folder.py", "project_named"), ("app/data_folder.py", "move_project_field"),
-         ("app/server.py", "_move_card_project_field"), ("app/server.py", "__call__"),
-         ("app/server.py", "_renamed_field_words"), ("app/operator_link.py", "__call__"),
+         ("app/server.py", "_move_card_project_field"), ("app/server.py", "Transport.__call__"),
+         ("app/server.py", "_renamed_field_words"), ("app/operator_link.py", "RemoteGate.__call__"),
          ("app/facilitator", "move_project_field"), ("app/ts/pages/phone/6-phone.ts", "loadOps")}
 OLD = [re.compile(p) for p in (r"""["']owner["']""", r"""[?&"'`]owner=""", r"\bdata-owner\b", r"\bowner-refused\b",
-                              r"\bactiveOwner\b", r"\bOWNERS\b")]
+                              r"\bactiveOwner\b", r"\bOWNERS\b", r"\bow\b")]
 OLD_TS = re.compile(r"\.owner\b")
 
 
@@ -384,22 +394,52 @@ def _product_files():
             and p.name not in ("compose-format.ts", "home-widgets.ts", "folder-picker.ts")]
 
 
+def _sweep(repo, paths):
+    """Each line of paths that names the field by the old word, outside the code
+    that moves or refuses it, as "file:line: text"."""
+    found = []
+    for path in paths:
+        rel = str(path.relative_to(repo))
+        text = path.read_text()
+        patterns = OLD + ([OLD_TS] if path.suffix == ".ts" else [])
+        for number, line in enumerate(text.splitlines(), 1):
+            if any(p.search(line) for p in patterns):
+                if (rel, _enclosing(path, text, number)) in MOVES:
+                    continue
+                found.append(f"{rel}:{number}: {line.strip()[:100]}")
+    return found
+
+
 class Sweep(unittest.TestCase):
     def test_no_product_file_names_the_field_by_the_old_word_but_the_code_that_moves_it(self):
-        repo = ROOT.parent
-        found = []
-        for path in _product_files():
-            rel = str(path.relative_to(repo))
-            text = path.read_text()
-            patterns = OLD + ([OLD_TS] if path.suffix == ".ts" else [])
-            for number, line in enumerate(text.splitlines(), 1):
-                if any(p.search(line) for p in patterns):
-                    if (rel, _enclosing(path, text, number)) in MOVES:
-                        continue
-                    found.append(f"{rel}:{number}: {line.strip()[:100]}")
-        # docs/install.md says once that a lane or item that says owner is renamed
-        found = [f for f in found if not f.startswith("docs/install.md")]
+        found = _sweep(ROOT.parent, _product_files())
         self.assertEqual(found, [], "the old name stands in code that does not move or refuse it")
+
+    def test_the_sweep_lets_through_only_the_methods_that_move_the_name_and_reads_every_doc(self):
+        # another class's __call__ in the same file is not the one that refuses
+        # the old name, and the install guide's example is read like any doc
+        repo = Path(tempfile.mkdtemp(prefix="project-field-sweep-")).resolve()
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        (repo / "app").mkdir()
+        (repo / "docs").mkdir()
+        server = repo / "app" / "server.py"
+        server.write_text("class Transport:\n"
+                          "    async def __call__(self, scope, receive, send):\n"
+                          "        sent = scope.get(\"owner\")\n"
+                          "\n"
+                          "\n"
+                          "class Gate:\n"
+                          "    async def __call__(self, scope, receive, send):\n"
+                          "        lane = scope.get(\"owner\")\n"
+                          "\n"
+                          "\n"
+                          "def status(st):\n"
+                          "    return [ow for ow in st]\n")
+        guide = repo / "docs" / "install.md"
+        guide.write_text('A lane is added as `{"owner": "myproject"}`.\n')
+        found = _sweep(repo, [server, guide])
+        self.assertEqual([f.split(": ")[0] for f in found],
+                         ["app/server.py:8", "app/server.py:12", "docs/install.md:1"], found)
 
 
 if __name__ == "__main__":

@@ -2529,10 +2529,10 @@ def cmd_status():
     if st is None:
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
-        f"{ow}: " + ("attached" if st["listening"][ow]
-                     else "last heard never" if st["listenerGap"][ow] > NEVER_HEARD_GAP
-                     else f"last heard {round(st['listenerGap'][ow] / 60)}m ago")
-        for ow in st["listening"])
+        f"{lane}: " + ("attached" if st["listening"][lane]
+                       else "last heard never" if st["listenerGap"][lane] > NEVER_HEARD_GAP
+                       else f"last heard {round(st['listenerGap'][lane] / 60)}m ago")
+        for lane in st["listening"])
     by_app = " | run by the Facilitator app" if desktop_app()["running"] else ""
     print(f"server up, {len(st['boxes'])} boxes, {st['queued']} queued | {lanes}{by_app}")
 
