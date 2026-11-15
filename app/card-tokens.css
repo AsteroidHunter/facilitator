@@ -1918,6 +1918,19 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .tsq:is(.queued,.wait,.indet) .tsqring{animation:tsqturn .8s linear infinite}
 .tsq:is(.queued,.wait,.indet) .tsqring .arc{stroke-dashoffset:49.48; transition:none}
 @keyframes tsqturn{from{transform:rotate(-90deg)} to{transform:rotate(270deg)}}
+/* the record button's ring (dictation.js): the tray's own ring, a light track and a quarter
+   arc in the ink colour turning every .8s, laid over the reply box's record button, 22 wide
+   inside its 28. it stands in the microphone's place from the hold's end until the last words
+   have landed (.coming), and turns around the microphone while a piece the board has not
+   answered holds the words up (.stuck). it fades in and out as the microphone does */
+.clipbtn svg.recring{position:absolute; left:50%; top:50%; width:calc(22 * var(--u)); height:calc(22 * var(--u));
+  margin:calc(-11 * var(--u)) 0 0 calc(-11 * var(--u)); overflow:visible; opacity:0; pointer-events:none;
+  transition:opacity .18s var(--gentle); animation:tsqturn .8s linear infinite}
+.recring circle{fill:none; stroke-width:2.5}
+.recring .track{stroke:rgba(33,29,23,.14)}
+.recring .arc{stroke:var(--ink); stroke-linecap:round; stroke-dasharray:65.97; stroke-dashoffset:49.48}
+.clipbtn:is(.stuck, .coming) svg.recring{opacity:1}
+@media (prefers-reduced-motion: reduce){ .clipbtn svg.recring{transition:none} }
 /* the file did not go: a mark in the card's own red, just there, no entrance */
 .tsqbang{position:absolute; left:50%; top:50%; width:calc(22 * var(--u)); height:calc(22 * var(--u)); margin:calc(-11 * var(--u)) 0 0 calc(-11 * var(--u));
   border-radius:50%; background:var(--must); color:#fff; font:700 calc(13 * var(--u))/calc(22 * var(--u)) var(--sans);

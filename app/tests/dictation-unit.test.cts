@@ -88,6 +88,11 @@ function fakeClock() {
 }
 // every promise waiting on another settles
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve)); };
+// the clock moves in steps, each followed by the promises it set going, so every retry and the
+// answer it got happen as they would in time
+async function passing(clock: any, ms: number, step = 500) {
+  for (let at = 0; at < ms; at += step) { clock.advance(step); await settle(); }
+}
 
 function deferred() {
   let resolve: (value: any) => void = () => {};
@@ -124,6 +129,10 @@ function fakeButton(attrs: Record<string, string> = {}) {
     setAttribute: (name: string, value: string) => { kept[name] = String(value); },
     removeAttribute: (name: string) => { delete kept[name]; },
     style: { props, setProperty: (name: string, value: string) => { props[name] = String(value); } },
+    // the markup added to the button (the record button's ring), each piece as it came
+    inserted: [] as string[],
+    querySelector: (sel: string) => (sel === ".recring" && el.inserted.length ? {} : null),
+    insertAdjacentHTML: (where: string, html: string) => { el.inserted.push(html); },
   };
   return el;
 }
@@ -154,6 +163,9 @@ function fakeBoard(reply?: (url: string, entry: any) => any) {
   const urls = () => asked.map(entry => entry.url);
   return { asked, fetch, urls };
 }
+
+// whether a url is the audio post numbered seq (which also says how many words the page has: got)
+const audioSeq = (url: string, seq: number) => url.startsWith("/speech/audio?session=s1&got=") && url.endsWith("&seq=" + seq);
 
 // the reply box's two calls, written down
 function fakeCompose() {
@@ -225,7 +237,7 @@ function fakeMic() {
 function oneSession(over: any = {}) {
   const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
   const { mic, push } = fakeMic();
-  const notes: string[] = [], steps: string[] = [], cues: string[] = [];
+  const notes: string[] = [], steps: string[] = [], cues: string[] = [], looks: (string | null)[] = [];
   let shown = "b1";
   const talk = D.session({
     fetch: board.fetch, clock, platform: over.platform || "mac",
@@ -233,10 +245,11 @@ function oneSession(over: any = {}) {
     compose, note: (to, text) => notes.push(text), shown: () => shown,
     beforeMic: () => steps.push("before"), afterMic: () => steps.push("after"),
     cue: over.cue || (kind => cues.push(kind)),
+    loading: (to, look) => looks.push(look),
     provider: over.provider === undefined ? undefined : () => over.provider,
   });
   const ta = {};
-  return { clock, board, compose, mic, push, notes, steps, cues, talk, ta,
+  return { clock, board, compose, mic, push, notes, steps, cues, looks, talk, ta,
     start: () => talk.start({ box: "b1", ta: ta as any }), show: (id: string) => { shown = id; } };
 }
 
@@ -633,7 +646,7 @@ test("a held space takes back its space and listens; the words land; letting go 
   page.frame();
   page.clock.advance(D.PIECE_MS);
   await settle();
-  assert.equal(page.board.asked[1].url, "/speech/audio?session=s1&seq=0");
+  assert.equal(page.board.asked[1].url, "/speech/audio?session=s1&got=0&seq=0");
   assert.equal(page.board.asked[1].body.byteLength, 2 * 1600 * 2, "200 ms at 16 kHz, two bytes a sample");
   assert.deepEqual(page.compose.faint().slice(-1), ["so the"], "an update stands faint");
   page.frame();
@@ -648,7 +661,7 @@ test("a held space takes back its space and listens; the words land; letting go 
   page.keyup(key(" "));
   assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the microphone closes at the release");
   await settle();
-  assert.equal(page.board.asked.at(-1).url, "/speech/end?session=s1&seq=2");
+  assert.equal(page.board.asked.at(-1).url, "/speech/end?session=s1&got=0&seq=2");
   assert.equal(page.board.asked.at(-1).body.byteLength, 1600 * 2, "the rest of the audio goes with the end");
   assert.deepEqual(page.compose.words(), ["So the build.", "Ship it."], "the last words land");
   assert.equal(page.compose.faint().at(-1), null, "and the box stops listening");
@@ -688,7 +701,7 @@ test("the device losing its network stops a listening: the phone says the Mac is
 
 test("on the phone a finger held on the reply box listens, shows the record button, and its press's mouse events never reach the box", async () => {
   const page = fakePage({ platform: "phone",
-    reply: (url: string) => (url === "/speech/audio?session=s1&seq=0"
+    reply: (url: string) => (audioSeq(url, 0)
       ? { status: 200, data: { events: [{ kind: "final", text: "So the build." }] } } : undefined) });
   page.wiring.setOn(true);
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
@@ -792,12 +805,14 @@ test("on the Mac the paperclip is the record button while a held space listens, 
   assert.equal(page.clip.getAttribute("data-tip"), null, "no hover label names the paperclip");
   page.doc.fire("pointerdown", { ...point(), target: page.clip });
   assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the press closes the microphone");
-  assert.ok(!page.clip.classList.contains("rec"), "and the record button is the paperclip again");
-  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  assert.ok(!page.clip.classList.contains("rec"), "and the microphone is out");
+  assert.ok(page.clip.classList.contains("coming"), "the ring stands in its place until the last words land");
   page.doc.fire("pointerup", point());
   const click = page.doc.fire("click", clickEvent(page.clip));
   assert.ok(click.stopped && click.prevented, "its click opens no picker");
   await settle();
+  assert.ok(!page.clip.classList.contains("coming"), "and the record button is the paperclip again once they have");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
   // the space still held types nothing, and letting it go ends nothing more
   assert.equal(page.keydown(key(" ", { repeat: true })).prevented, true);
   page.keyup(key(" "));
@@ -1302,9 +1317,9 @@ test("words arriving after END_MS are dropped", async () => {
 // answers with `answer`
 async function heardThenAnswered(answer: any, over: any = {}) {
   const s = oneSession({ ...over, reply: (url: string) => {
-    if (url === "/speech/audio?session=s1&seq=0")
+    if (audioSeq(url, 0))
       return { status: 200, data: { events: [{ kind: "update", text: "So the build is green and the", n: 1 }] } };
-    if (url === "/speech/audio?session=s1&seq=1") return answer;
+    if (audioSeq(url, 1)) return answer;
     return undefined;
   } });
   s.start();
@@ -1331,6 +1346,12 @@ test("when the board ends a listening early, the words heard so far go into the 
   ];
   for (const [name, answer, landed, lines] of cases) {
     const s = await heardThenAnswered(answer);
+    // a post the board does not answer is sent again: the listening ends when posts have failed for OFFLINE_MS
+    if (answer === "network") {
+      await passing(s.clock, D.OFFLINE_MS - D.RETRY_MS);
+      assert.equal(s.talk.state(), "listening", name + ": still trying");
+      await passing(s.clock, 2 * D.RETRY_MS);
+    }
     assert.equal(s.talk.state(), "idle", name);
     assert.deepEqual(s.compose.words(), [landed], name + ": the words heard so far are in the box");
     assert.equal(s.compose.faint().at(-1), null, name + ": and no longer faint");
@@ -1349,7 +1370,7 @@ const STALL_WORDS = "Let's ship the globe today.";
 // the board answers with `then` on every later post and on the end
 async function stalledListening(then: any, over: any = {}) {
   const s = oneSession({ ...over, reply: (url: string) => {
-    if (url === "/speech/audio?session=s1&seq=0")
+    if (audioSeq(url, 0))
       return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
     if (url.startsWith("/speech/audio") || url.startsWith("/speech/end")) return typeof then === "function" ? then(url) : then;
     return undefined;
@@ -1366,7 +1387,7 @@ async function stalledListening(then: any, over: any = {}) {
 test("the audio stalls with a word finished and not sent: the whole phrase lands in the box once, on the Mac and the phone", async () => {
   for (const platform of ["mac", "phone"]) {
     const page = fakePage({ platform, reply: (url: string) => {
-      if (url === "/speech/audio?session=s1&seq=0")
+      if (audioSeq(url, 0))
         return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
       if (url.startsWith("/speech/audio")) return { status: 410, data: { kind: "ended", words: STALL_WORDS } };
       return undefined;
@@ -1406,7 +1427,7 @@ test("the last words come with the board's answer to the end too: the hold let g
 test("words the board hands back go in place of finished phrases already in the box only for the phrase being heard", async () => {
   // a phrase already finished stays; the phrase heard so far is the one the words replace
   const s = oneSession({ reply: (url: string) => {
-    if (url === "/speech/audio?session=s1&seq=0") return { status: 200, data: { events: [
+    if (audioSeq(url, 0)) return { status: 200, data: { events: [
       { kind: "final", text: "First one.", n: 1 }, { kind: "update", text: "and the second", n: 2 }] } };
     if (url.startsWith("/speech/audio")) return { status: 410, data: { kind: "ended", words: "And the second one." } };
     return undefined;
@@ -1435,8 +1456,8 @@ test("the faint words already in the box when the board's last words come are no
     // land, and the answers come afterwards, both carrying the words
     const audio = deferred(), end = deferred();
     const s = oneSession({ reply: (url: string) => {
-      if (url === "/speech/audio?session=s1&seq=0") return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
-      if (url === "/speech/audio?session=s1&seq=1") return audio.promise;
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
+      if (audioSeq(url, 1)) return audio.promise;
       if (url.startsWith("/speech/end")) return end.promise;
       return undefined;
     } });
@@ -1625,10 +1646,10 @@ test("the words heard so far land however a listening ends with no finished phra
   stalled.clock.advance(1);
   assert.deepEqual(stalled.compose.words(), ["the plan"]);
   assert.equal(stalled.compose.faint().at(-1), null);
-  // never twice: the phrase the provider finishes after that is not put in again
+  // the phrase the provider finishes after that is put in after its faint words, once: what it adds
   end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
   await settle();
-  assert.deepEqual(stalled.compose.words(), ["the plan"], "the phrase finished later was put in again");
+  assert.deepEqual(stalled.compose.words(), ["the plan", "works."], "only what the finished phrase adds is put in");
 });
 
 test("faint words never land beside the phrase they became, and past a missing number the newest words stand for it", async () => {
@@ -1661,6 +1682,504 @@ test("faint words never land beside the phrase they became, and past a missing n
   gap.clock.advance(D.END_MS);
   assert.equal(gap.talk.state(), "idle");
   assert.deepEqual(gap.compose.words(), ["the plan works"]);
+});
+
+// ---- a link that freezes: nothing is lost --------------------------------------------
+// the posts are kept until the board has answered them and sent again, the end goes at once, the
+// board's words come again until the page says it has them, and what comes after the wait lands
+
+// the audio posts a session made, as {seq, got, body}
+function audioPosts(s: any) {
+  return s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio")).map((e: any) => ({
+    seq: Number(e.url.split("seq=")[1]), got: Number(e.url.split("got=")[1].split("&")[0]), body: e.body }));
+}
+
+test("a post the board does not answer is sent again, the same piece with the same number, and the listening goes on", async () => {
+  let down = true;
+  const s = oneSession({ reply: (url: string) => (down && url.startsWith("/speech/audio") ? "network" : undefined) });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(s).length, 1);
+  assert.equal(s.talk.state(), "listening", "one post with no answer no longer ends the listening");
+  assert.deepEqual(s.notes, []);
+  await passing(s.clock, D.RETRY_MS * 3);
+  const tries = audioPosts(s);
+  assert.ok(tries.length >= 3, "sent again after each RETRY_MS");
+  assert.deepEqual([...new Set(tries.map((t: any) => t.seq))], [0], "always the same number");
+  assert.ok(tries.every((t: any) => t.body === tries[0].body), "and the same piece");
+  // audio gathered meanwhile goes in the posts' free slot, and no more than IN_FLIGHT are out
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual([...new Set(audioPosts(s).map((t: any) => t.seq))], [0, 1], "two in flight and no third");
+  down = false;
+  await passing(s.clock, D.RETRY_MS * 3);
+  const tried = audioPosts(s).length;
+  await passing(s.clock, D.RETRY_MS * 3);
+  assert.equal(audioPosts(s).length, tried, "once the board answers, a post is not sent again");
+  assert.equal(s.talk.state(), "listening");
+  assert.deepEqual(s.notes, []);
+});
+
+test("a gateway's 408, 502, 503 and 504 are sent again, and any other answer is taken as it always was", async () => {
+  for (const status of [408, 502, 503, 504]) {
+    let answers = 0;
+    const s = oneSession({ reply: (url: string) => {
+      if (!url.startsWith("/speech/audio")) return undefined;
+      return ++answers < 3 ? { status, data: { error: "gateway" } } : undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    await passing(s.clock, D.RETRY_MS * 4);
+    assert.equal(s.talk.state(), "listening", status + ": still listening");
+    assert.equal(audioPosts(s).filter((t: any) => t.seq === 0).length, 3, status + ": sent until answered");
+    assert.deepEqual(s.notes, [], String(status));
+  }
+  for (const [status, line] of [[500, DRAFTS.dropped], [410, DRAFTS.dropped], [400, DRAFTS.dropped]] as [number, string][]) {
+    const s = oneSession({ reply: (url: string) => (url.startsWith("/speech/audio") ? { status, data: { kind: "failed" } } : undefined) });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(s.talk.state(), "idle", status + ": taken as it always was");
+    assert.equal(audioPosts(s).length, 1, status + ": not sent again");
+    assert.equal(s.notes.length, 1, String(status));
+    void line;
+  }
+});
+
+test("posts that fail for OFFLINE_MS without a break end the listening as being offline does, with the words as they stand in the box", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const s = oneSession({ platform, reply: (url: string) => {
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "update", text: "So the build is green and the", n: 1 }] } };
+      if (url.startsWith("/speech/audio")) return "network";
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    await passing(s.clock, D.OFFLINE_MS - D.RETRY_MS * 2);
+    assert.equal(s.talk.state(), "listening", platform + ": a freeze shorter than OFFLINE_MS loses nothing");
+    await passing(s.clock, D.RETRY_MS * 4);
+    assert.equal(s.talk.state(), "idle", platform);
+    assert.deepEqual(s.notes, [platform === "mac" ? DRAFTS.offlineMac : DRAFTS.offlinePhone], platform);
+    assert.deepEqual(s.compose.words(), ["So the build is green and the"], platform + ": the words as they stand are in the box");
+    const tries = audioPosts(s).length;
+    await passing(s.clock, D.RETRY_MS * 4);
+    assert.equal(audioPosts(s).length, tries, platform + ": nothing is sent after it ended");
+  }
+});
+
+test("a post that failed and then went through starts the failing count over", async () => {
+  let down = true;
+  const s = oneSession({ reply: (url: string) => (down && url.startsWith("/speech/audio") ? "network" : undefined) });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  await passing(s.clock, D.OFFLINE_MS - 2 * D.RETRY_MS);
+  down = false;
+  await passing(s.clock, D.RETRY_MS * 2);          // goes through
+  down = true;
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  await passing(s.clock, D.OFFLINE_MS - 2 * D.RETRY_MS);
+  assert.equal(s.talk.state(), "listening", "the time before the break does not count");
+});
+
+test("every post carries the words the page has, and a word that comes again lands once", async () => {
+  const s = oneSession({ reply: (url: string) => {
+    if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }] } };
+    // the answer to the first post was lost on its way once: the board hands the word again
+    if (audioSeq(url, 1)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }, { kind: "update", text: "tw", n: 2 }] } };
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "tw", n: 2 }, { kind: "final", text: "Two.", n: 3 }] } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "Two.", n: 3 }], done: true } };
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  for (let piece = 0; piece < 3; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  s.talk.end("release");
+  await settle();
+  assert.deepEqual(audioPosts(s).map((t: any) => [t.seq, t.got]), [[0, 0], [1, 1], [2, 2]], "each post says how far the words have come");
+  assert.equal(s.board.urls().at(-1), "/speech/end?session=s1&got=3&seq=3");
+  assert.deepEqual(s.compose.words(), ["One.", "Two."], "a word that came again landed once");
+});
+
+test("5:22:44 PM: the end's answer comes 7 seconds after the release and its words land, as one at 14 seconds does", async () => {
+  for (const wait of [7000, 14000, D.END_MS - 1]) {
+    const end = deferred();
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("release");
+    s.clock.advance(wait);
+    assert.equal(s.talk.state(), "ending", wait + ": still waiting");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(s.talk.state(), "idle", String(wait));
+    assert.deepEqual(s.compose.words(), ["The plan works."], wait + ": the words that came after 6 seconds are not thrown away");
+  }
+});
+
+test("an end answered after the page stopped waiting puts what its words add into the box, once", async () => {
+  const run = async () => {
+    const end = deferred();
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    return { s, end };
+  };
+  const late = { status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 2 }, { kind: "final", text: "The plan works.", n: 3 },
+    { kind: "update", text: "and then", n: 4 }], done: true } };
+  // past END_MS: the faint words land when the wait ends, and what the answer adds after them lands once
+  const a = await run();
+  a.s.talk.end("release");
+  a.s.clock.advance(D.END_MS + 1000);
+  assert.deepEqual(a.s.compose.words(), ["the plan"]);
+  a.end.resolve(late);
+  await settle();
+  assert.deepEqual(a.s.compose.words(), ["the plan", "works. and then"], "finished phrase, then the phrase being heard");
+  // the same answer again (the post that closing sent) adds nothing
+  a.s.clock.advance(1000);
+  a.end.resolve(late);
+  await settle();
+  assert.deepEqual(a.s.compose.words(), ["the plan", "works. and then"], "never twice");
+  // a box changed since is left alone
+  const b = await run();
+  b.s.talk.end("release");
+  b.s.clock.advance(D.END_MS + 1000);
+  b.s.compose.set("typed since");
+  b.end.resolve(late);
+  await settle();
+  assert.deepEqual(b.s.compose.words(), ["the plan"]);
+  // past the board's keep
+  const c = await run();
+  c.s.talk.end("release");
+  c.s.clock.advance(D.END_MS + D.KEEP_MS + 1);
+  c.end.resolve(late);
+  await settle();
+  assert.deepEqual(c.s.compose.words(), ["the plan"]);
+  // not after a send took the words: they went with the message
+  const d = await run();
+  const sent: string[] = [];
+  assert.equal(d.s.talk.takeWords(d.s.ta, w => sent.push(w)), true);
+  d.s.clock.advance(D.END_MS + 1000);
+  assert.deepEqual(sent, ["the plan"]);
+  d.end.resolve(late);
+  await settle();
+  assert.deepEqual(d.s.compose.words(), [], "words that come after a send never land in the box");
+  // a number the listening has applied is not words it lacks
+  const e = await run();
+  e.s.talk.end("release");
+  e.s.clock.advance(D.END_MS + 1000);
+  e.end.resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }], done: true } });
+  await settle();
+  assert.deepEqual(e.s.compose.words(), ["the plan"]);
+});
+
+test("a stall's 410 for a page that says got brings the events above it, once, and an end sent again is a finished end", async () => {
+  // the board ended the session for want of audio: its answer carries the events the page lacks, not words
+  const s = oneSession({ reply: (url: string) => {
+    if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
+    if (url.startsWith("/speech/audio")) return { status: 410, data: { kind: "ended", events: [
+      { kind: "update", text: "let's ship the globe today", n: 2 }, { kind: "final", text: STALL_WORDS, n: 3 }] } };
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  for (let piece = 0; piece < 2; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.compose.words(), [STALL_WORDS], "the whole phrase once, in place of the faint words");
+  assert.deepEqual(s.notes, [DRAFTS.dropped], "the line a listening the board ended always had");
+  // the end sent again after its answer was lost: the board says it was done, and the words come with it
+  const t = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/end")) return { status: 410, data: { kind: "ended", events: [{ kind: "final", text: "The plan works.", n: 1 }], done: true } };
+    return undefined;
+  } });
+  t.start();
+  await settle();
+  t.talk.end("release");
+  await settle();
+  assert.equal(t.talk.state(), "idle");
+  assert.deepEqual(t.compose.words(), ["The plan works."]);
+  assert.deepEqual(t.notes, [], "no line: nothing dropped");
+});
+
+test("the end goes at once with a board that holds late pieces, and in today's order with one that does not", async () => {
+  for (const resend of [true, false]) {
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/start")) return { status: 200, data: { session: "s1", ...(resend ? { resend: true } : {}) } };
+      if (url.startsWith("/speech/audio")) return deferred().promise;       // every answer is slow
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    for (let piece = 0; piece < 2; piece++) {
+      s.push(3200);
+      s.clock.advance(D.PIECE_MS);
+      await settle();
+    }
+    assert.equal(audioPosts(s).length, 2, "two posts on their way");
+    s.talk.end("release");
+    await settle();
+    const ends = s.board.urls().filter((u: string) => u.startsWith("/speech/end"));
+    assert.equal(ends.length, resend ? 1 : 0, resend ? "the end is posted at the release" : "the end waits for a slot, as it did");
+  }
+});
+
+test("a backlog at the release goes as pieces of at most PIECE_MAX and the end, all at once and in order, with a board that says resend", async () => {
+  const s = oneSession({ reply: (url: string) => {
+    if (url.startsWith("/speech/start")) return { status: 200, data: { session: "s1", resend: true } };
+    if (url.startsWith("/speech/audio")) return deferred().promise;
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(160000);                  // 10 seconds of audio gathered and not yet posted
+  s.talk.end("release");
+  await settle();
+  const posts = s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio") || e.url.startsWith("/speech/end"));
+  assert.deepEqual(posts.map((e: any) => e.url.split("seq=")[1]), ["0", "1", "2", "3", "4"], "in order");
+  assert.deepEqual(posts.map((e: any) => e.url.split("?")[0].replace("/speech/", "")), ["audio", "audio", "audio", "audio", "end"]);
+  const sizes = posts.map((e: any) => e.body.byteLength);
+  assert.ok(sizes.every((size: number) => size <= D.PIECE_MAX));
+  assert.equal(sizes.reduce((a: number, b: number) => a + b, 0), 320000, "every byte went");
+});
+
+test("the faint words standing in a reply box are the page's to take at the press, and only for that box", async () => {
+  const page = await listeningPage({ reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "so the plan", n: 1 }] } };
+    return undefined;
+  } });
+  const to = { box: "b1", ta: page.ta };
+  assert.equal(page.wiring.heard(to), "", "nothing heard yet");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(page.wiring.heard(to), "so the plan");
+  assert.equal(page.wiring.heard({ box: "b2", ta: {} as any }), "", "another box's listening is not this one's");
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(page.wiring.heard(to), "", "none once the listening has closed");
+});
+
+// ---- the record button's ring ----------------------------------------------------------
+// while a piece holds the words up the ring turns around the microphone (stuck); from the hold's end
+// until the last words land it turns alone in the microphone's place (coming)
+
+test("the session says when the words are held up, when the last words are coming and when they are not", async () => {
+  // stuck once the oldest piece the board has not answered has waited STUCK_MS, and not when it is answered
+  const answer = deferred();
+  const s = oneSession({ reply: (url: string) => (audioSeq(url, 0) ? answer.promise : undefined) });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.clock.advance(D.STUCK_MS - D.PIECE_MS * 2);
+  assert.deepEqual(s.looks, [], "not yet");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.deepEqual(s.looks, ["stuck"], "the piece has waited STUCK_MS");
+  answer.resolve({ status: 200, data: { events: [] } });
+  await settle();
+  assert.deepEqual(s.looks, ["stuck", null], "it goes as soon as the board answers");
+  // the hold ends: the last words are coming, until they land
+  const end = deferred();
+  const t = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  t.start();
+  await settle();
+  t.push(3200);
+  t.clock.advance(D.PIECE_MS);
+  await settle();
+  t.talk.end("release");
+  assert.deepEqual(t.looks, ["coming"]);
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Done.", n: 1 }], done: true } });
+  await settle();
+  assert.deepEqual(t.looks, ["coming", null], "and not after the words landed");
+  // the wait ran out
+  const slow = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? deferred().promise : undefined) });
+  slow.start();
+  await settle();
+  slow.talk.end("release");
+  slow.clock.advance(D.END_MS);
+  assert.deepEqual(slow.looks, ["coming", null]);
+});
+
+test("a hold that never listened shows no ring", async () => {
+  const cases: [string, any, (s: any) => void][] = [
+    ["the microphone refused", { mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, () => {}],
+    ["no key", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) }, () => {}],
+    ["the board out of reach", { reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined) }, () => {}],
+    ["the hold let go while the microphone opened", { mic: () => new Promise(() => {}) }, (s: any) => s.talk.end("release")],
+  ];
+  for (const [name, over, then] of cases) {
+    const s = oneSession(over);
+    s.start();
+    then(s);
+    await settle();
+    s.clock.advance(D.END_MS);
+    await settle();
+    assert.deepEqual(s.looks, [], name);
+  }
+});
+
+// a page whose record button is the paperclip, for the Mac and the phone
+async function ringPage(platform: string, reply?: (url: string) => any) {
+  const page = fakePage({ platform, reply });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  return page;
+}
+const has = (el: any, name: string) => el.classList.contains(name);
+
+test("the record button wears the ring while a piece is stuck and from the release until the last words land, on the Mac and the phone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const answer = deferred(), end = deferred();
+    const page = await ringPage(platform, (url: string) => {
+      if (audioSeq(url, 0)) return answer.promise;
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    });
+    const clip = page.clip;
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [true, false, false], platform + ": the microphone");
+    assert.equal(clip.inserted.length, 1, platform + ": the ring is added to the button once");
+    assert.ok(clip.inserted[0].includes('class="recring"') && clip.inserted[0].includes("track") && clip.inserted[0].includes("arc"),
+      platform + ": the tray ring's markup");
+    // a piece the board has not answered
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.clock.advance(D.STUCK_MS + D.PIECE_MS);
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck")], [true, true], platform + ": the microphone stays and the ring turns around it");
+    answer.resolve({ status: 200, data: { events: [{ kind: "update", text: "so the plan", n: 1 }] } });
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck")], [true, false], platform + ": gone once the board answers");
+    // let go: the microphone's off sound plays once, and the ring stands in the microphone's place
+    // a sound is three notes now, so what is counted is the sounds, not the tones
+    const sounds = () => page.audio.heard.sounds.length;
+    const before = sounds();
+    page.keyup(key(" "));
+    await settle();
+    assert.equal(sounds() - before, 1, platform + ": the off sound plays once at the release");
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [false, false, true], platform + ": the ring alone");
+    assert.equal(clip.getAttribute("aria-label"), D.COMING_LABEL, platform);
+    assert.equal(clip.getAttribute("title"), null, platform + ": no tooltip");
+    assert.equal(clip.getAttribute("data-tip"), null, platform + ": no hover label");
+    assert.equal(clip.inserted.length, 1, platform + ": and the ring is the one that was added");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "So the plan works.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [false, false, false], platform + ": the paperclip is back");
+    assert.equal(clip.getAttribute("aria-label"), "attach a file", platform);
+    assert.equal(clip.getAttribute("title"), "attach a file", platform);
+    assert.equal(clip.getAttribute("data-tip"), "Attach File", platform);
+    assert.equal(page.wiring.on(), true);
+  }
+});
+
+test("a press on the ring starts nothing and its click opens no picker, and a new hold waits for the last words", async () => {
+  const end = deferred();
+  const page = await ringPage("mac", (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined));
+  page.keyup(key(" "));
+  await settle();
+  assert.ok(has(page.clip, "coming"));
+  const asked = page.board.urls().length;
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(D.HOLD_MS + 100);
+  await settle();
+  assert.equal(page.board.urls().length, asked, "a press on the ring starts no listening and posts nothing");
+  const click = clickEvent(page.clip);
+  page.doc.fire("click", click);
+  assert.deepEqual([click.prevented, click.stopped], [true, true], "its click is kept from the file picker");
+  // a space held while the last words are coming does not start another listening
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1);
+  end.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  assert.ok(!has(page.clip, "coming"));
+  // and a tap on the paperclip once it is back is the paperclip's own
+  const tap = clickEvent(page.clip);
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.doc.fire("pointerup", point());
+  page.doc.fire("click", tap);
+  assert.equal(tap.prevented, false, "the paperclip's click is its own again");
+});
+
+test("a card with no record button, the Mac's small card, shows no ring", async () => {
+  const to = { box: "f1", ta: { selectionStart: 0, selectionEnd: 0 } as any };
+  const notes: string[] = [];
+  const page: DictationPage = {
+    platform: "mac", focusedBox: () => to, clipBox: () => null, recordButton: () => null,
+    shown: () => "f1", note: (target, text) => notes.push(text),
+  };
+  const run = fakePage({ page });
+  run.wiring.setOn(true);
+  run.keydown(key(" "));
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  run.keyup(key(" "));
+  await settle();
+  assert.equal(run.clip.inserted.length, 0, "nothing was added to any button");
+  assert.deepEqual([has(run.clip, "coming"), has(run.clip, "stuck"), has(run.clip, "rec")], [false, false, false]);
+  run.clock.advance(D.END_MS);
+  await settle();
+});
+
+test("the ring's markup and rules are in both pages and the shared sheet, and the paperclip's rules leave it alone", () => {
+  const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*animation:tsqturn \.8s linear infinite/, "it turns as the tray's ring does");
+  assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*width:calc\(22 \* var\(--u\)\)/, "22 wide");
+  assert.match(tokens, /\.clipbtn:is\(\.stuck, \.coming\) svg\.recring\{opacity:1\}/);
+  assert.match(mac, /body\.focus \.box\.sel \.clipbtn:is\(\.rec, \.coming\) svg:not\(\.recring\)\{opacity:0\}/, "the Mac, in both layouts");
+  assert.match(phone, /\.clipbtn:is\(\.rec, \.coming\) svg:not\(\.recring\)\{opacity:0\}/, "the phone and the Mac's narrow window");
+  for (const page of [mac, phone]) assert.doesNotMatch(page, /\.clipbtn\.rec svg\{opacity:0\}/, "no rule hides every svg of the button");
 });
 
 test("the page is told a listening is open from its hold until its words have landed and the faint words have gone", async () => {
@@ -1905,14 +2424,14 @@ function liveBox(run: (box: any) => void, options: ComposeOptions = { held: true
 test("a message typed by hand after a dictated send is not marked, on the phone and on the Mac", () => {
   const desk = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  const pages: [string, string, ComposeOptions][] = [
-    ["the phone", phone, { held: true, newline: () => false }],
-    ["the Mac", desk, { held: true, newline: (e: KeyboardEvent) => e.shiftKey }],
+  const pages: [string, string, string, ComposeOptions][] = [
+    ["the phone", phone, "const dictated = ComposeFormat.dictated(", { held: true, newline: () => false }],
+    ["the Mac", desk, "const dictated = said ? said.dictated : ComposeFormat.dictated(", { held: true, newline: (e: KeyboardEvent) => e.shiftKey }],
   ];
-  for (const [page, source, options] of pages) {
+  for (const [page, source, ask, options] of pages) {
     // the page empties the box at a send with no input event, which is why its
     // record of the dictated words can only be brought up to date by what comes after
-    const at = source.indexOf("const dictated = said ? said.dictated : ComposeFormat.dictated(", source.indexOf("function doSend("));
+    const at = source.indexOf(ask, source.indexOf("function doSend("));
     const emptied = source.indexOf('el.ta.value = "";', at);
     assert.ok(at > 0 && emptied > at, `${page} does not empty the box after asking it`);
     assert.doesNotMatch(source.slice(at, emptied), /dispatchEvent|\.input\b/, `${page} tells the box it was emptied`);
@@ -2004,12 +2523,15 @@ test("both pages ask the box at the press and tell the board, the small card kee
   // each asks before the words leave the row, and sends what it found. a send that waits
   // for the last spoken words asks at its own press too, in the words it takes
   // (wordsHeldTake), before it empties the row, and sends what that found with the words
-  const before = (text: string, start: string, ask: string, empty: string, send: string) => {
+  // that send is drawn at the press with the mark found then (press.dictated), and its finished words,
+  // which the page gives it later, carry the mark again (said.dictated, where `finished` is searched from)
+  const before = (text: string, start: string, ask: string, empty: string, send: string, finished = start) => {
     const at = text.indexOf(start), asked = text.indexOf(ask, at), emptied = text.indexOf(empty, asked), sent = text.indexOf(send, at);
     assert.ok(at >= 0 && asked > at && emptied > asked && sent > asked, `${start} does not ask the box before its words leave it`);
     const took = text.indexOf("wordsHeldTake(", at), tookEmptied = text.indexOf(empty, took);
     assert.ok(took > at && tookEmptied > took, `${start} does not take the box's words before emptying it for a send that waits`);
-    assert.ok(text.indexOf("said.dictated", at) > at, `${start} does not send what the waiting send found`);
+    assert.ok(text.indexOf("press.dictated", took) > took, `${start} does not mark the message it draws at the press`);
+    assert.ok(text.indexOf("said.dictated", text.indexOf(finished)) > 0, `${start} does not send what the waiting send found`);
   };
   // the large card
   before(desk, "async function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
@@ -2018,8 +2540,8 @@ test("both pages ask the box at the press and tell the board, the small card kee
   before(desk, "const fire = async (", "const dictated = said ? said.dictated : ComposeFormat.dictated(ta);", 'ta.value = "";',
     '"&via=" + (dictated ? "mini-dictation" : "mini")');
   // the phone, on the operation every try sends
-  before(phone, "function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
-    '...(dictated ? { via: "dictation" } : {})');
+  before(phone, "function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
+    '...(dictated ? { via: "dictation" } : {})', "function fillHeldSend(");
   assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")'),
     "a try of the phone's send does not tell the board it was dictated");
 });
@@ -2157,6 +2679,7 @@ test("only the two lines Report to developer goes with name their kind beside th
     push(3200);
     clock.advance(D.PIECE_MS);
     await settle();
+    if (answer === "network") await passing(clock, D.OFFLINE_MS + D.RETRY_MS);
     assert.deepEqual(reports, [kind], name);
   }
 });
@@ -2177,6 +2700,7 @@ test("a listening the board or the provider ends says why", async () => {
     s.push(3200);
     s.clock.advance(D.PIECE_MS);
     await settle();
+    if (answer === "network") await passing(s.clock, D.OFFLINE_MS + D.RETRY_MS);
     assert.equal(s.talk.state(), "idle", name);
     assert.deepEqual(s.notes, lines, name);
     assert.equal(s.mic.closed, 1, name);
@@ -2228,7 +2752,7 @@ test("the microphone allowed while the space, the paperclip or the reply box is 
     page.frame();
     page.clock.advance(D.PIECE_MS);
     await settle();
-    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), by + ": the audio goes to the board");
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), by + ": the audio goes to the board");
     page.letGo(by);
     await settle();
     assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": letting go closes the microphone");
@@ -2269,7 +2793,7 @@ test("the microphone allowed after the question ended the hold listens at once, 
     page.frame();
     page.clock.advance(D.PIECE_MS);
     await settle();
-    assert.ok(page.board.urls().includes("/speech/audio?session=s1&seq=0"), name + ": the audio goes to the board");
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), name + ": the audio goes to the board");
     assert.equal(page.compose.faint().at(-1), "so the", name + ": the words heard stand faint at the caret");
     // no hold is on, and still it listens, past every time limit but the cap
     page.clock.advance(D.END_MS + D.OPEN_MS);
@@ -2931,7 +3455,7 @@ test("the record button is the paperclip faded out and the microphone faded in a
       }
       return found.join(";");
     };
-    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ":is(.rec, .coming) svg:not(.recring)");
     // one solid shape with no outline, cut to its own bounds, so the red runs from its lowest
     // point to its highest
     const shape = decodeURIComponent(/--micshape:url\("data:image\/svg\+xml,([^"]+)"\);/.exec(mic)![1]);
@@ -2951,11 +3475,11 @@ test("the record button is the paperclip faded out and the microphone faded in a
     assert.match(mic, /opacity:0/, name + ": out of sight until it records");
     assert.match(mic, /pointer-events:none/, name + ": the press is the button's");
     assert.match(mic, /transition:opacity \.18s/, name + ": a short fade");
-    assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
+    assert.match(rules(at + " svg:not(.recring)"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
     assert.equal(on, "opacity:1", name);
     assert.equal(clipOn, "opacity:0", name);
     // with reduced motion the two swap at once
-    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
+    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg:not(.recring), " + at + "::after{transition:none} }"), name);
   }
   // the paperclip it stands in for is drawn at 17 on both pages
   assert.match(phone, /\.clipbtn svg\{width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)\}/);
@@ -3066,11 +3590,15 @@ type Shelf = { place: string };
 const SHELF_KIND: Record<string, string> = { done: "done", deferred: "park", docked: "dock" };
 const shown = (shelf: Shelf) => (_id: string, kind: string) => SHELF_KIND[shelf.place] === kind;
 
-// the phone's doSend, cut out of m.html, around stand-ins for the card, the operation
-// store and the drawing; what it does to them is written down
+// the phone's doSend, cut out of m.html, around stand-ins for the card and the drawing. The page's own
+// operation store (mintOp, saveOps, loadOps) and sending loop (runOps, which stops at a held operation)
+// run here; the one try at the board (tryOp) is a stand-in that writes down what it was asked to post.
+// What the page does to the stand-ins is written down
+const maybeFunction = (source: string, start: string) => (source.includes(start) ? wholeFunction(source, start) : "");
 function phoneSender(box: any, page: any, compose: any, over: any = {}) {
-  const ops: any[] = [], log: string[] = [];
+  const log: string[] = [], posted: any[] = [], drawn: string[][] = [], stored = new Map<string, string>();
   const shelf: Shelf = over.shelf || { place: "doing" };
+  let made = 0;
   const els: any = { b1: { ta: box, meta: { textContent: "" }, trayItems: over.files || [],
     tick: () => log.push("tick") }, b2: { ta: {}, meta: { textContent: "" }, trayItems: [], tick() {} } };
   const ctx: any = vm.createContext({
@@ -3083,21 +3611,38 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
     composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null,
-    mintOp: (kind: string, fields: any) => {
-      if (over.full) return null;
-      const op = { kind, id: "op" + (ops.length + 1), ...fields };
-      ops.push(op);
-      return op;
-    },
     captureSentView: () => () => false, holdListOrder() {},
     armSentMotion: () => ({ play: () => log.push("motion") }),
-    drawSent: () => log.push("drawn"), hist: null, histExit() {},
-    runOps: (lane: string) => log.push("run " + lane), laneOf: (op: any) => "send:" + op.box,
+    // the bubbles as they stand in the card's panel after each drawing: the words of this card's operations
+    drawSent: (_el: any, id: string, arrival?: boolean) => {
+      log.push(arrival ? "drawn" : "redrawn");
+      drawn.push(ctx.ops.filter((o: any) => o.box === id).map((o: any) => o.text));
+    },
+    hist: null, histExit() {}, note: (line: string) => log.push(line),
+    laneOf: (op: any) => "send:" + op.box,
+    ops: [], opWorkers: {}, OPS_KEY: "pendops", OPS_MAX: over.full ? 0 : 50,
+    OP_STATES: new Set(["pending", "unsure", "failed"]), OP_GIVE_UP_MS: 15 * 60 * 1000,
+    newOpId: () => "op" + ++made, drawOpState() {}, clearTimeout() {},
+    localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } },
+    tryOp: async (op: any) => {
+      posted.push({ op: op.id, box: op.box, text: op.text, via: op.via, stay: op.stay, reopen: op.reopen });
+      op.state = "done";
+      return "done";
+    },
   });
-  vm.runInContext(wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
+  vm.runInContext("let phoneEnterAgain = null;\n" + wholeFunction(PHONE_PAGE, "function clearPhoneEnterAgain(") +
+    wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
     wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
-    wholeFunction(PHONE_PAGE, "function speechHeard(") + wholeFunction(PHONE_PAGE, "function doSend("), ctx);
-  return { ops, log, els, ctx, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
+    wholeFunction(PHONE_PAGE, "function speechHeard(") + wholeFunction(PHONE_PAGE, "function saveOps(") +
+    wholeFunction(PHONE_PAGE, "function loadOps(") + wholeFunction(PHONE_PAGE, "function mintOp(") +
+    // the page's sending loop, called for the lane as the page does, and written down
+    wholeFunction(PHONE_PAGE, "function runOps(").replace("function runOps(", "function loopOps(") +
+    "function runOps(lane){ note('run ' + lane); loopOps(lane); }\n" +
+    maybeFunction(PHONE_PAGE, "function fillHeldSend(") + wholeFunction(PHONE_PAGE, "function doSend("), ctx);
+  return { get ops() { return [...ctx.ops] as any[]; }, posted, drawn, log, els, ctx, stored,
+    // the page opened again: the operations are read back from the store, as loadOps does at its start
+    reload: () => ctx.loadOps(),
+    doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
 }
 
 test("letting go and sending a second later, with the last words still faint, goes as one message and leaves the box empty", async () => {
@@ -3109,9 +3654,10 @@ test("letting go and sending a second later, with the last words still faint, go
     await letGo();
     // a second later, with the last sentences still faint, the send is pressed
     page.clock.advance(1000);
-    assert.equal(phone.doSend("b1", { advance: false }), undefined, "nothing goes at the press: the message waits");
+    const held = phone.doSend("b1", { advance: false });
+    assert.equal(held && held.hold, true, "the message has its operation at the press, held for its last words");
     assert.equal(box.value, "", "the box clears at once");
-    assert.equal(phone.ops.length, 0, "nothing is sent while the last words are awaited");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is sent while the last words are awaited");
     assert.equal(compose.faint().at(-1), null, "the faint words leave the box at the press");
     assert.deepEqual(phone.log.slice(0, 4), ["next line", "tray taken", "draft cleared", "tick"], "the box is left as any send leaves it");
     assert.equal(phone.els.b1.trayItems.length, 0, "and the pictures leave the tray with the words");
@@ -3119,6 +3665,7 @@ test("letting go and sending a second later, with the last words still faint, go
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And then the rest of what I said.", n: 2 }], done: true } });
     await settle();
     assert.equal(phone.ops.length, 1, "one message goes");
+    assert.equal(phone.posted.length, 1, "and is posted once");
     assert.deepEqual(phone.ops.map(o => [o.box, o.text, o.via]), [[
       "b1", "/uploads/one.jpg\n\nhere are my pictures and the first part And then the rest of what I said.", "dictation"]],
       "with the pictures, the black words, the last words in place of the faint ones, and the dictation mark");
@@ -3176,7 +3723,7 @@ test("when the last words have not come by the end of the wait, the message goes
     await letGo();
     phone.doSend("b1", { advance: false });
     page.clock.advance(3000);
-    assert.equal(phone.ops.length, 0, "still waiting at 3 seconds, while the answer travels");
+    assert.equal(phone.posted.length, 0, "still waiting at 3 seconds, while the answer travels");
     end.resolve({ status: 200, data: { events: [], done: true } });
     await settle();
     assert.deepEqual(phone.ops.map(o => o.text), ["first part the rest"], "the faint words stand in the message, nothing dropped");
@@ -3190,13 +3737,13 @@ test("when the last words have not come by the end of the wait, the message goes
     await letGo();
     phone.doSend("b1", { advance: false });
     page.clock.advance(D.END_MS - 1);
-    assert.equal(phone.ops.length, 0);
+    assert.equal(phone.posted.length, 0);
     page.clock.advance(1);
-    assert.deepEqual(phone.ops.map(o => o.text), ["first part the rest"]);
+    assert.deepEqual(phone.posted.map(o => o.text), ["first part the rest"]);
     // and the phrase it finishes after that is neither sent again nor dropped into the box
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest of it.", n: 2 }], done: true } });
     await settle();
-    assert.equal(phone.ops.length, 1, "nothing is sent twice");
+    assert.equal(phone.posted.length, 1, "nothing is sent twice");
     assert.equal(box.value, "", "and nothing lands in the box afterwards");
     assert.deepEqual(compose.words(), []);
   });
@@ -3219,7 +3766,7 @@ test("the last words land in place of the faint ones, at the caret, spaced as ty
     const { page, compose, end, let: letGo } = await fadingPage(box, "just this");
     const phone = phoneSender(box, page, compose);
     await letGo();
-    assert.equal(phone.doSend("b1", { advance: false }), undefined);
+    assert.ok(phone.doSend("b1", { advance: false }), "the message has its operation at the press");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Just this.", n: 2 }], done: true } });
     await settle();
     assert.deepEqual(phone.ops.map(o => [o.text, o.via]), [["Just this.", "dictation"]]);
@@ -3256,9 +3803,9 @@ test("typing in the cleared box during the wait is a new message that goes after
     // typed in the emptied box while the last words are awaited, and sent
     box.type("a new message");
     assert.equal(page.wiring.pending({ box: "b1", ta: box }), false, "the held message owns the faint words now");
-    assert.equal(phone.doSend("b1", { advance: false }), undefined, "behind the held one, it waits its turn");
+    assert.ok(phone.doSend("b1", { advance: false }), "behind the held one, it has its operation at its press and waits its turn");
     assert.equal(box.value, "", "and the box clears again");
-    assert.equal(phone.ops.length, 0);
+    assert.equal(phone.posted.length, 0);
     box.type("a third, typed and not sent");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its last words.", n: 2 }], done: true } });
     await settle();
@@ -3299,19 +3846,25 @@ test("switching cards during the wait still sends the held message to the card i
   });
 });
 
-test("a held message the phone cannot take, with fifty already unconfirmed, goes back in the box after what is typed there", async () => {
+test("a send the phone cannot take at the press, with fifty already unconfirmed, takes nothing and says why", async () => {
+  // the operation is made at the press now, so the store's room is known then: the row, the faint
+  // words and the listening stay as they are, and the last words land in the box as ever
   await plainBox(async box => {
     box.type("a message with a full store ");
     const { page, compose, end, let: letGo } = await fadingPage(box, "and its end");
     const phone = phoneSender(box, page, compose, { full: true });
     await letGo();
-    phone.doSend("b1", { advance: false });
-    box.type("typed meanwhile");
+    assert.equal(phone.doSend("b1", { advance: false }), undefined, "nothing is made");
+    assert.equal(box.value, "a message with a full store ", "the black words stay in the row");
+    assert.equal(compose.faint().at(-1), "and its end", "and so do the faint ones");
+    assert.deepEqual(phone.log, [], "nothing of the send was done: no next line, tray, draft, bubble or flight");
+    assert.match(phone.els.b1.meta.textContent, /^send held: fifty messages/, "the card says why");
+    assert.equal(phone.ops.length, 0);
+    assert.equal(page.wiring.waits({ box: "b1", ta: box }), true, "the listening still has its last words to bring");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its end.", n: 2 }], done: true } });
     await settle();
-    assert.equal(box.value, "typed meanwhile\n\na message with a full store And its end.", "its words are given back, never over what is there");
-    assert.match(phone.els.b1.meta.textContent, /^send held: fifty messages/);
-    assert.equal(phone.ops.length, 0);
+    assert.equal(box.value, "a message with a full store And its end.", "the last words land in the box, to be sent when there is room");
+    assert.equal(phone.posted.length, 0);
   });
 });
 
@@ -3351,24 +3904,42 @@ test("a live listening with faint words ends when the send takes them, and the r
 
 // ---- the Mac's large card ----------------------------------------------------------
 
+// the card logic every send of the Mac's page runs through, from card-logic.js: a send's bubble
+// (launched at the press, given its finished words in place, or taken away) is the page's own, around
+// stand-ins for the drawing
+const MAC_SEND_LOGIC = () => ["function wordsHeldTake(", "function wordsHeldMessage(", "function sectionShown(", "function sentLaunch(",
+  "function sentSettled("].map(start => wholeFunction(LOGIC, start)).join("") +
+  ["function sentFill(", "function sentAway("].map(start => maybeFunction(LOGIC, start)).join("");
+function sendStandIns(log: string[]) {
+  let made = 0;
+  return {
+    newOpId: () => "op" + ++made, draftSave() {}, draftCardOf: () => "b1", sentCurseFree: () => null, sentRefsFor: () => null,
+    syncSent: (_el: any, _items: any[], arrival?: boolean) => log.push(arrival ? "bubble drawn" : "bubble changed"),
+  };
+}
+// what a try was asked to post: the message as the bubble holds it then
+const triedOf = (item: any) => ({ card: item.card, text: item.text, route: item.route, dictated: item.via === "dictation", held: !!item.held });
+
 function deskSender(box: any, page: any, compose: any, shelf: Shelf = { place: "doing" }) {
-  const sent: any[] = [], log: string[] = [];
-  const els: any = { b1: { ta: box, send: { disabled: false }, trayItems: [], tick: () => log.push("tick") } };
+  const tried: any[] = [], log: string[] = [], armed: any[] = [];
+  const card: any = { ta: box, send: { disabled: false }, trayItems: [], sentItems: [], sendsOut: 0, tick: () => log.push("tick") };
   const ctx: any = vm.createContext({
-    els, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
+    els: { b1: card }, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake: () => log.push("tray taken"), composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     queueFatCaret: () => log.push("caret laid"),
-    boxDone: () => shelf.place === "done", flagShown: shown(shelf), captureSentView: () => () => false, holdListOrder() {},
-    armSentMotion: () => ({ play: () => log.push("motion") }),
-    sentLaunch: (el: any, text: string, route: string, dictated: boolean) => { const item: any = { text, route, dictated }; sent.push(item); return item; },
-    sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf),
+    captureSentView: () => { log.push("view kept"); return () => false; }, holdListOrder: () => log.push("order held"),
+    armSentMotion: () => { log.push("motion armed"); armed.push(compose.faint().at(-1)); return { play: () => log.push("motion") }; },
+    ...sendStandIns(log),
+    sentTry: async (item: any) => { tried.push(triedOf(item)); return "landed"; },
+    sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
     clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone: (id: string) => log.push("undone " + id), poll() {},
   });
-  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
-    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + MAC_SEND_LOGIC() +
     wholeFunction(MAC_PAGE, "function speechHeard(") + wholeFunction(MAC_PAGE, "async function doSend("), ctx);
-  return { sent, log, doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as Promise<void> };
+  return { tried, log, armed, card, ctx, get sent() { return [...card.sentItems] as any[]; },
+    doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as Promise<void> };
 }
 
 test("on the Mac's large card a send with the last words still faint goes as one message too, and a press with no speech pending is unchanged", async () => {
@@ -3380,10 +3951,12 @@ test("on the Mac's large card a send with the last words still faint goes as one
     page.clock.advance(1000);
     await desk.doSend("b1", { advance: false });
     assert.equal(box.value, "", "the box clears at once");
-    assert.equal(desk.sent.length, 0, "nothing is sent yet");
+    assert.deepEqual(desk.tried, [] as any[], "nothing is sent yet");
+    assert.deepEqual(desk.sent.map(m => [m.text, m.held]), [["the part in black and the part still grey", true]],
+      "the message stands in its bubble at the press, as it stands, the faint words as black ones");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
     await settle();
-    assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]), [[
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [[
       "the part in black And the part still grey.", "/send?box=b1&via=dictation", true]]);
     assert.equal(box.value, "");
     assert.deepEqual(compose.words(), []);
@@ -3395,7 +3968,7 @@ test("on the Mac's large card a send with the last words still faint goes as one
     page.wiring.setOn(true);
     const desk = deskSender(box, page, compose);
     await desk.doSend("b1", { advance: false });
-    assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]), [["typed only", "/send?box=b1", false]]);
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [["typed only", "/send?box=b1", false]]);
     assert.equal(box.value, "");
     assert.ok(desk.log.includes("motion"));
   });
@@ -3404,9 +3977,13 @@ test("on the Mac's large card a send with the last words still faint goes as one
 test("the Mac's small card takes the same wait, and its click and keys call it with no argument", () => {
   const source = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
   // the words are taken before the row empties, then waited for, then sent as the small card's own dictated message
-  const took = source.indexOf("wordsHeldTake(ta"), emptied = source.indexOf('ta.value = "";', took), waited = source.indexOf("dictation.wait(to", emptied);
-  assert.ok(took > 0 && emptied > took && waited > emptied, "the small card does not take, empty, then wait");
-  assert.match(source, /resolve\(fire\(\{ held, words, place \}\)\)/, "it does not send the held message once the words are in");
+  // and the faint words are read before the wait takes them; the message is drawn at the press, with the words
+  // as they stand, and the late call finds that bubble again
+  const took = source.indexOf("wordsHeldTake(ta"), heard = source.indexOf("dictation.heard(to)", took), waited = source.indexOf("dictation.wait(to", heard),
+    emptied = source.indexOf('ta.value = "";', waited), launched = source.indexOf("sentLaunch(stands", emptied);
+  assert.ok(took > 0 && heard > took && waited > heard && emptied > waited && launched > emptied,
+    "the small card does not take, read, wait, empty, then draw the message");
+  assert.match(source, /resolve\(fire\(\{ held, words, place, item \}\)\)/, "it does not send the held message once the words are in");
   assert.match(source, /"&via=" \+ \(dictated \? "mini-dictation" : "mini"\)/, "it loses its own mark");
   // the click is not the late send's argument
   assert.ok(MAC_PAGE.includes('send.addEventListener("click", () => { fire(); });'));
@@ -3557,14 +4134,15 @@ test("a send waiting for the last words goes at once, with the words as they sta
       const phone = phoneSender(box, page, compose);
       await letGo();
       phone.doSend("b1", { advance: false });
-      assert.equal(phone.ops.length, 0, leave + ": the send waits");
+      assert.deepEqual(phone.posted, [] as any[], leave + ": the send waits");
       if (leave === "hidden") { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }
       else page.win.fire("pagehide", {});
-      assert.deepEqual(phone.ops.map(o => [o.box, o.text, o.via]), [["b1", "the part in black and the part still grey", "dictation"]],
+      assert.deepEqual(phone.posted.map(o => [o.box, o.text, o.via]), [["b1", "the part in black and the part still grey", "dictation"]],
         leave + ": the message goes as the page leaves, faint words and all");
+      assert.equal(phone.ops[0].hold, undefined, leave + ": and its hold is let go of");
       end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
       await settle();
-      assert.equal(phone.ops.length, 1, leave + ": nothing is sent twice");
+      assert.equal(phone.posted.length, 1, leave + ": nothing is sent twice");
       assert.equal(box.value, "", leave + ": and nothing lands in the box afterwards");
       assert.deepEqual(compose.words(), []);
     });
@@ -3586,30 +4164,36 @@ test("a send waiting for the last words goes at once, with the words as they sta
 // the small card's send, cut out of the Mac's page, with the large card's own doSend
 // beside it, around stand-ins for both cards
 function miniSender(miniBox: any, page: any, compose: any, shelf: Shelf = { place: "doing" }) {
-  const sent: any[] = [], log: string[] = [];
-  const els: any = { b1: { ta: { value: "" }, send: { disabled: false }, trayItems: [], tick() {} } };
-  const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick") } };
+  const sent: any[] = [], tried: any[] = [], log: string[] = [];
+  const large: any = { ta: { value: "" }, send: { disabled: false }, trayItems: [], sentItems: [], sendsOut: 0, tick() {} };
+  const els: any = { b1: large };
+  const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick"), sentItems: [], sendsOut: 0 } };
   const ctx: any = vm.createContext({
     els, miniEls, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
     traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
     trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
     queueFatCaret: () => log.push("caret laid"),
-    boxDone: () => shelf.place === "done", flagShown: shown(shelf), captureSentView: () => () => false, holdListOrder() {},
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf),
+    captureSentView: () => { log.push("view kept"); return () => false; }, holdListOrder: () => log.push("order held"),
     armSentMotion: () => ({ play: () => log.push("motion") }),
-    sentLaunch: (el: any, text: string, route: string, dictated: boolean) => {
-      const item: any = { card: el === els.b1 ? "large" : "small", text, route, dictated };
-      sent.push(item);
-      return item;
-    },
-    sentTry: async () => "landed", sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
+    ...sendStandIns(log),
+    sentTry: async (item: any) => { tried.push(triedOf(item)); return "landed"; },
+    sentLanded() {}, sentFailed() {}, scheduleDesktopAdvance() {}, cancelAutoNext() {},
     clearEnterAgain() {}, renderCarousel() {}, lastState: {}, hist: null, histExit() {}, undone: (id: string) => log.push("undone " + id), poll() {},
   });
-  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
-    wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+  vm.runInContext(wholeFunction(MAC_PAGE, "function deskMessage(") + MAC_SEND_LOGIC() +
     wholeFunction(MAC_PAGE, "function speechHeard(") + wholeFunction(MAC_PAGE, "async function doSend("), ctx);
+  // every bubble launched, told apart by the card it stands in
+  const launch = ctx.sentLaunch;
+  ctx.sentLaunch = (el: any, ...rest: any[]) => {
+    const item = launch(el, ...rest);
+    item.card = el === large ? "large" : "small";
+    sent.push(item);
+    return item;
+  };
   const fire = between(MAC_PAGE, "const fire = async (", 'send.addEventListener("click", () => { fire(); });');
   const made = vm.runInContext("(function (b, ta, send) {\n" + fire + "\nreturn fire;\n})", ctx);
-  return { sent, log, miniEls, fire: made({ id: "b1" }, miniBox, { disabled: false }) as (late?: any) => Promise<boolean | null> };
+  return { sent, tried, log, miniEls, large, fire: made({ id: "b1" }, miniBox, { disabled: false }) as (late?: any) => Promise<boolean | null> };
 }
 
 test("a small card's waiting send still goes when the small card leaves its list before the last words come", async () => {
@@ -3620,15 +4204,17 @@ test("a small card's waiting send still goes when the small card leaves its list
     await letGo();
     const going = mini.fire();
     assert.equal(box.value, "", "the small card's row clears at once");
-    assert.equal(mini.sent.length, 0);
+    assert.deepEqual(mini.tried, [] as any[]);
+    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.held]), [["small", "sent from the small card and done", true]],
+      "the message stands in the small card's panel from the press");
     // the card leaves Doing (its done cross, its moon), and the small card goes with it
     delete mini.miniEls.b1;
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
     await settle();
     await going;
-    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route, m.dictated]), [
+    assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route, m.dictated]), [
       ["large", "sent from the small card And done.", "/send?box=b1&via=dictation", true]],
-      "the message goes from the card's large card, whole and marked");
+      "the message goes from the card's large card, whole and marked, as a bubble of its own there");
   });
   // with the small card still there, it goes from the small card with its own mark, as built
   await plainBox(async box => {
@@ -3640,8 +4226,9 @@ test("a small card's waiting send still goes when the small card leaves its list
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
     await settle();
     assert.equal(await going, true, "it answers once the board has it");
-    assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.route]), [
+    assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route]), [
       ["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+    assert.equal(mini.sent.length, 1, "from the bubble it drew at the press, which took the finished words");
   });
 });
 
@@ -3705,19 +4292,19 @@ test("on the Mac, the board's block caret is laid again when a waiting send empt
 function phoneArrow(box: any, page: any, compose: any) {
   const phone = phoneSender(box, page, compose);
   const moves: string[] = [];
-  const ctx: any = vm.createContext({
-    ...phone.ctx, ops: phone.ops, lastState: { boxes: [{ id: "b1" }] }, activeOwner: "facilitator", curView: () => "todo", autoNext: null,
+  Object.assign(phone.ctx, {
+    lastState: { boxes: [{ id: "b1" }] }, activeOwner: "facilitator", curView: () => "todo", autoNext: null,
     Date: { now: () => page.clock.now() },
     setTimeout: (fn: () => void, ms: number) => page.clock.wait(ms, fn), clearTimeout: (id: number) => page.clock.cancel(id),
     schedulePhoneAdvance: (op: any) => moves.push("move after " + op.id),
   });
   const cut = (start: string) => wholeFunction(PHONE_PAGE, start);
-  vm.runInContext("let phoneEnterAgain = null;\nconst ENTER_AGAIN_MS = " + D_ENTER_AGAIN + ";\n" +
-    cut("function phoneEnterViewKey(") + cut("function clearPhoneEnterAgain(") + cut("function phoneArrowAgainFor(") +
+  vm.runInContext("const ENTER_AGAIN_MS = " + D_ENTER_AGAIN + ";\n" +
+    cut("function phoneEnterViewKey(") + cut("function phoneArrowAgainFor(") +
     cut("function cancelAutoNext(") + cut("function armPhoneEnterAgain(") + cut("function askPhoneEnterAdvance(") +
     (PHONE_PAGE.includes("function phoneAgainOn(") ? cut("function phoneAgainOn(") : "") +
-    cut("function composerArrow("), ctx);
-  return { ...phone, moves, arrow: (id: string) => ctx.composerArrow(id), intent: () => vm.runInContext("phoneEnterAgain", ctx) };
+    cut("function composerArrow("), phone.ctx);
+  return Object.assign(phone, { moves, arrow: (id: string) => phone.ctx.composerArrow(id), intent: () => vm.runInContext("phoneEnterAgain", phone.ctx) });
 }
 const D_ENTER_AGAIN = Number(/const ENTER_AGAIN_MS = (\d+);/.exec(PHONE_PAGE)![1]);
 
@@ -3730,7 +4317,7 @@ test("on the phone and the Mac's narrow window, the second press of a waiting se
     const phone = phoneArrow(box, page, compose);
     await letGo();
     phone.arrow("b1");
-    assert.equal(phone.ops.length, 0, "the send waits");
+    assert.equal(phone.posted.length, 0, "the send waits");
     page.clock.advance(200);
     phone.arrow("b1");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The rest.", n: 2 }], done: true } });
@@ -4297,11 +4884,11 @@ test("on the Mac's large card a card put away while its send waits for the last 
       await letGo();
       page.clock.advance(1000);
       await desk.doSend("b1", { advance: false });
-      assert.equal(desk.sent.length, 0, place + ": the message waits");
+      assert.equal(desk.tried.length, 0, place + ": the message waits");
       shelf.place = place;   // the reader puts the card away while the last words are awaited
       end.resolve(LAST_WORDS);
       await settle();
-      assert.deepEqual(desk.sent.map(m => [m.text, m.route, m.dictated]),
+      assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]),
         [["closing this one off Thanks for all of it.", "/send?box=b1&via=dictation&stay=1", true]],
         place + ": one message, and the board is told to leave the card where it is");
       assert.ok(!desk.log.includes("undone b1"), place + ": and nothing reopens it");
@@ -4319,7 +4906,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     await desk.doSend("b1", { advance: false });
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay on a card nobody moved");
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay on a card nobody moved");
     assert.ok(!desk.log.includes("undone b1"));
   });
   // pressed on a card in Done, and left there: the message reopens it, as any send to a done card does
@@ -4331,7 +4918,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     await desk.doSend("b1", { advance: false });
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay: the send is meant to reopen it");
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay: the send is meant to reopen it");
     assert.ok(desk.log.includes("undone b1"), "the done card is reopened once the message is in");
   });
   // pressed on a card in Done and put in Docked in the wait: it stays where it was last put
@@ -4345,7 +4932,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     shelf.place = "docked";
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1&via=dictation&stay=1"]);
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation&stay=1"]);
     assert.ok(!desk.log.includes("undone b1"));
   });
 });
@@ -4360,7 +4947,7 @@ test("a send pressed after the card was put away is the ordinary send: a done ca
       page.wiring.setOn(true);
       const desk = deskSender(box, page, compose, { place });
       await desk.doSend("b1", { advance: false });
-      assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1"], place + ": no stay");
+      assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1"], place + ": no stay");
       assert.equal(desk.log.includes("undone b1"), place === "done", place + ": a done card reopens, the others are the board's to bring back");
     });
     // dictated, the last words already in at the press
@@ -4371,7 +4958,7 @@ test("a send pressed after the card was put away is the ordinary send: a done ca
       page.wiring.setOn(true);
       const desk = deskSender(box, page, compose, { place });
       await desk.doSend("b1", { advance: false });
-      assert.deepEqual(desk.sent.map(m => m.route), ["/send?box=b1"], place + ": no stay");
+      assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1"], place + ": no stay");
     });
   }
 });
@@ -4390,7 +4977,7 @@ test("the small card's send held for the last words leaves a card put away where
       end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
       await settle();
       await going;
-      assert.deepEqual(mini.sent.map(m => [m.card, m.route]),
+      assert.deepEqual(mini.tried.map(m => [m.card, m.route]),
         [["small", "/send?box=b1&via=mini-dictation&stay=1"]], place + ": from the small card, with its own mark");
     });
     // the small card left its list with the card, and the large card sends it
@@ -4406,7 +4993,7 @@ test("the small card's send held for the last words leaves a card put away where
       end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And done.", n: 2 }], done: true } });
       await settle();
       await going;
-      assert.deepEqual(mini.sent.map(m => [m.card, m.route]),
+      assert.deepEqual(mini.tried.map(m => [m.card, m.route]),
         [["large", "/send?box=b1&via=dictation&stay=1"]], place + ": from the large card");
       assert.ok(!mini.log.includes("undone b1"), place + ": and nothing reopens it");
     });
@@ -4421,7 +5008,7 @@ test("the small card's send held for the last words leaves a card put away where
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
     await settle();
     await going;
-    assert.deepEqual(mini.sent.map(m => m.route), ["/send?box=b1&via=mini-dictation"]);
+    assert.deepEqual(mini.tried.map(m => m.route), ["/send?box=b1&via=mini-dictation"]);
   });
 });
 
@@ -4434,7 +5021,7 @@ test("on the phone a card put away while its send waits for the last words stays
       const phone = phoneSender(box, page, compose, { shelf });
       await letGo();
       phone.doSend("b1", { advance: false });
-      assert.equal(phone.ops.length, 0, place + ": the message waits");
+      assert.equal(phone.posted.length, 0, place + ": the message waits");
       shelf.place = place;
       end.resolve(LAST_WORDS);
       await settle();
@@ -4498,8 +5085,10 @@ test("on the phone a held send with the card not moved, or pressed on a done car
   }
 });
 
-// the phone's own try at a send, cut out of m.html: the address it posts to
-async function phoneTry(op: any) {
+// the phone's own try at a send, cut out of m.html: the address it posts to. it tries a copy, so the
+// page's own sending loop, which may still hold the operation, does not meet it half way
+async function phoneTry(sent: any) {
+  const op = { ...sent };
   const posted: string[] = [];
   const ctx: any = vm.createContext({
     drawOpState() {}, tracePhone: () => null, endPhoneTrace() {}, macHost: false, OP_TRY_MS: 1000,
@@ -4511,3 +5100,225 @@ async function phoneTry(op: any) {
   assert.equal(await ctx.tryOp(op), "retry");
   return posted[0];
 }
+
+// ---- a send with its last words still to come is drawn at the press ------------------
+// A send pressed while words are still faint used to show nothing until the last words were in.
+// Now the message stands in its bubble at the press with the words as they stand, the faint ones
+// as black ones; the last words take their place in the bubble, and only then is it posted. On
+// the phone the operation is made at the press and held, and its lane waits for it.
+
+test("on the phone a send pressed with the last words faint is an operation at the press, drawn as it stands, and goes once they are in", async () => {
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(phone.ops.length, 1, "the operation is made at the press");
+    assert.equal(phone.ops[0], op);
+    assert.deepEqual([op.box, op.text, op.via, op.hold, op.state], ["b1", "the part in black and the part still grey", "dictation", true, "pending"],
+      "with the words as they stand, the faint ones as black ones, the dictation mark, and held");
+    assert.deepEqual(phone.drawn, [["the part in black and the part still grey"]], "its bubble is drawn at the press");
+    assert.ok(phone.log.indexOf("drawn") > phone.log.indexOf("tick") && phone.log.indexOf("motion") > phone.log.indexOf("drawn"),
+      "after the row emptied, with the words' flight after it");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is posted: the lane stops at the held operation");
+    assert.equal(JSON.parse(phone.stored.get("pendops")!)[0].hold, true, "and the store keeps it held");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.ops.length, 1, "still the one operation");
+    assert.equal(phone.ops[0], op);
+    assert.deepEqual(phone.drawn.at(-1), ["the part in black And the part still grey."], "its bubble's words are changed in place");
+    assert.equal(op.hold, undefined, "it is let go of");
+    assert.equal(JSON.parse(phone.stored.get("pendops")!)[0].hold, undefined, "in the store too");
+    assert.deepEqual(phone.posted.map(p => [p.op, p.text, p.via]), [[op.id, "the part in black And the part still grey.", "dictation"]],
+      "posted once, under the operation made at the press, marked dictated");
+  });
+});
+
+test("on the phone a send pressed behind a held one is drawn at its press and is posted after it", async () => {
+  await plainBox(async box => {
+    box.type("the first message ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and its last words");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    const first = phone.doSend("b1", { advance: false });
+    box.type("a new message");
+    const second = phone.doSend("b1", { advance: false });
+    assert.ok(first && second && first !== second, "each press has its operation");
+    assert.deepEqual(phone.ops.map(o => [o.text, o.hold]), [["the first message and its last words", true], ["a new message", true]]);
+    assert.deepEqual(phone.drawn.at(-1), ["the first message and its last words", "a new message"], "both bubbles stand, in the order pressed");
+    assert.deepEqual(phone.posted, [] as any[], "neither is posted: the lane waits for the first one's last words");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its last words.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.posted.map(p => [p.op, p.text, p.via]), [
+      [first.id, "the first message And its last words.", "dictation"], [second.id, "a new message", undefined]],
+      "the first goes first, with its words, and the one behind it after it");
+    assert.deepEqual(phone.drawn.at(-1), ["the first message And its last words.", "a new message"]);
+  });
+});
+
+test("on the phone a reload puts the hold down, and the message goes with the words it holds, once", async () => {
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(op.hold, true);
+    // the page is opened again: its operations are read back from the store, and its first reading starts the lanes
+    phone.reload();
+    assert.equal(phone.ops.length, 1);
+    assert.notEqual(phone.ops[0], op, "an operation read back is a new one");
+    assert.equal(phone.ops[0].hold, undefined, "the hold is put down: the listening went with the page");
+    assert.deepEqual(phone.posted, [] as any[]);
+    phone.ctx.runOps("send:b1");
+    await settle();
+    assert.deepEqual(phone.posted.map(p => [p.text, p.via]), [["the part in black and the part still grey", "dictation"]],
+      "it goes with the words it holds, the faint ones included");
+    // the last words of the old listening, if they come, are not sent again nor put in the box
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(phone.posted.length, 1, "nothing is sent twice");
+    assert.equal(box.value, "");
+  });
+});
+
+test("on the phone a held send whose finished message is empty takes its bubble away and sends nothing", async () => {
+  await plainBox(async box => {
+    const { page, compose, end, let: letGo } = await fadingPage(box, "um");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(op.text, "um", "the bubble stands at the press with what was heard");
+    assert.deepEqual(phone.drawn.at(-1), ["um"]);
+    // the provider takes back what it heard: the finished message has no words
+    end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.ops, [] as any[], "the operation is gone");
+    assert.deepEqual(phone.drawn.at(-1), [], "and its bubble with it");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is sent");
+    assert.deepEqual(JSON.parse(phone.stored.get("pendops")!), [], "nor kept");
+  });
+});
+
+test("on the Mac's large card the message is drawn at the press, takes its last words in place, and is tried only then", async () => {
+  await plainBox(async box => {
+    box.type("the part in black ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and the part still grey", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    const bubble = desk.sent[0];
+    const at = (what: string) => desk.log.indexOf(what);
+    assert.equal(desk.sent.length, 1, "one bubble at the press");
+    assert.deepEqual([bubble.text, bubble.route, bubble.via, bubble.held], ["the part in black and the part still grey",
+      "/send?box=b1&via=dictation", "dictation", true], "with the words as they stand and the microphone mark");
+    assert.deepEqual(desk.armed, ["and the part still grey"], "the flight was armed while the row still showed its faint words");
+    assert.ok(at("motion armed") < at("tick") && at("tick") < at("bubble drawn") && at("bubble drawn") < at("motion"),
+      "armed, then the row emptied, the bubble drawn, the words' flight played");
+    assert.ok(at("view kept") >= 0 && at("order held") >= 0, "the card list's place is kept at the press, where the bubble appears");
+    assert.equal(desk.card.sendsOut, 1, "the held message counts as out from the press, so the board's readings leave it");
+    assert.deepEqual(desk.tried, [] as any[], "and it is not tried");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(desk.sent.length, 1, "no second bubble");
+    assert.equal(desk.sent[0], bubble, "the same bubble took the finished words in place");
+    assert.deepEqual([bubble.text, bubble.via, bubble.held], ["the part in black And the part still grey.", "dictation", undefined]);
+    assert.ok(desk.log.includes("bubble changed"), "and it was redrawn");
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.held]), [["the part in black And the part still grey.", "/send?box=b1&via=dictation", false]],
+      "tried once, with its finished words, after them");
+    for (const once of ["view kept", "order held", "motion armed", "bubble drawn", "motion"]) {
+      assert.equal(desk.log.filter(line => line === once).length, 1, once + " happens once, at the press");
+    }
+  });
+  // a bubble that left the card's list before the words came is launched as a send of its own
+  await plainBox(async box => {
+    box.type("kept ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "last bit", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    desk.card.sentItems = [];
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Last bit.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(desk.sent.map(m => [m.text, m.held]), [["kept Last bit.", undefined]], "a bubble of its own");
+    assert.deepEqual(desk.tried.map(m => m.text), ["kept Last bit."]);
+  });
+});
+
+test("on the Mac's small card the message is drawn at the press, takes its last words in place, and is tried only then", async () => {
+  await plainBox(async box => {
+    box.type("sent from the small card ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and kept", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    assert.equal(box.value, "", "the small card's row clears at once");
+    assert.equal(mini.sent.length, 1);
+    const bubble = mini.sent[0];
+    assert.deepEqual([bubble.card, bubble.text, bubble.route, bubble.held], ["small", "sent from the small card and kept",
+      "/send?box=b1&via=mini-dictation", true], "its bubble stands in the small card's panel with the words as they stand");
+    assert.ok(mini.log.includes("order held"), "the card list's place is kept at the press");
+    assert.deepEqual(mini.tried, [] as any[], "not tried");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(await going, true);
+    assert.equal(mini.sent.length, 1, "no second bubble");
+    assert.deepEqual([bubble.text, bubble.held], ["sent from the small card And kept.", undefined], "the finished words are in place in it");
+    assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route]), [["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+    assert.equal(mini.log.filter(line => line === "order held").length, 1, "the list's place was kept once, at the press");
+  });
+});
+
+test("a held message that finishes with no words takes its bubble away on the Mac's large and small card and sends nothing", async () => {
+  await plainBox(async box => {
+    const { page, compose, end, let: letGo } = await fadingPage(box, "um", "mac");
+    const desk = deskSender(box, page, compose);
+    await letGo();
+    await desk.doSend("b1", { advance: false });
+    assert.deepEqual(desk.sent.map(m => m.text), ["um"], "the bubble stands at the press");
+    end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(desk.sent, [] as any[], "the bubble is taken away");
+    assert.deepEqual(desk.tried, [] as any[], "nothing is sent");
+    assert.equal(desk.card.sendsOut, 0, "and it no longer counts as out");
+  });
+  await plainBox(async box => {
+    const { page, compose, end, let: letGo } = await fadingPage(box, "um", "mac");
+    const mini = miniSender(box, page, compose);
+    await letGo();
+    const going = mini.fire();
+    assert.deepEqual([...mini.miniEls.b1.sentItems].map((m: any) => m.text), ["um"]);
+    end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
+    await settle();
+    assert.equal(await going, null, "nothing was sent");
+    assert.deepEqual([...mini.miniEls.b1.sentItems], [] as any[], "the bubble is taken away");
+    assert.deepEqual(mini.tried, [] as any[]);
+    assert.equal(mini.miniEls.b1.sendsOut, 0);
+  });
+});
+
+test("a held bubble takes its finished words in place, and one no longer in the list is left alone", () => {
+  const log: string[] = [];
+  const ctx: any = vm.createContext({ ...sendStandIns(log), sentCurseFree: (text: string) => (text.includes("darn") ? text.replace("darn", "d***") : null) });
+  vm.runInContext(MAC_SEND_LOGIC(), ctx);
+  const el: any = { sentItems: [], sendsOut: 0 };
+  const item = ctx.sentLaunch(el, "darn it", "/send?box=b1", false);
+  item.held = true;
+  assert.equal(item.saved, "d*** it", "launched with the words the board will keep");
+  assert.equal(ctx.sentFill(el, item, "All fine.", true, "/send?box=b1&via=dictation&stay=1"), true);
+  assert.deepEqual([item.text, item.route, item.via, item.held, item.saved], ["All fine.", "/send?box=b1&via=dictation&stay=1", "dictation", undefined, undefined],
+    "the text, route and mark are the finished message's, the old kept words are gone, and it is no longer held");
+  assert.equal(el.sentItems[0], item, "in place");
+  assert.equal(el.sendsOut, 1, "still one out");
+  assert.deepEqual(log, ["bubble drawn", "bubble changed"], "drawn once, then changed in place");
+  assert.equal(ctx.sentFill(el, item, "A darn thing.", false, "/send?box=b1"), true);
+  assert.deepEqual([item.via, item.saved], [undefined, "A d*** thing."], "the mark is dropped when the finished words carry none, and the kept words follow them");
+  const gone: any = { text: "x", held: true };
+  assert.equal(ctx.sentFill(el, gone, "y", false, "/send"), false, "a bubble that is not in the list is not filled");
+  assert.deepEqual([gone.text, gone.held], ["x", true]);
+  ctx.sentAway(el, item);
+  assert.deepEqual([el.sentItems.length, el.sendsOut], [0, 0], "taken away, and no longer out");
+  ctx.sentAway(el, item);
+  assert.equal(el.sendsOut, 0, "taken away again is nothing");
+});

@@ -59,12 +59,12 @@ agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
 but not while one of that operator's agents is at work: in the middle of a
-turn, running a background command, or waiting for the person's OK (its own
-word that nothing runs, quiet.json, when that is fresh). The replacement waits,
-in a process of its own (the word succeed), until none is, and stop ends that
-wait too. An operator from before FIRST_OWN_NODE is replaced at once: its agents
-ran in the app's agent host, which ended them when the app closed, so it holds
-none and can start none.
+turn, on a card or writing its handoff note, running a background command, or
+waiting for the person's OK (its own word that nothing runs, quiet.json, when
+that is fresh). The replacement waits, in a process of its own (the word
+succeed), until none is, and stop ends that wait too. An operator from before
+FIRST_OWN_NODE is replaced at once: its agents ran in the app's agent host,
+which ended them when the app closed, so it holds none and can start none.
 
 On the Mac it also starts the agents of the board's projects by itself: each
 sealed answer to its poll names the projects where a card or a reminder waits

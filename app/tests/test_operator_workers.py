@@ -38,7 +38,8 @@ folder.
             project's handoffs folder: a nearly done worker's result is posted on
             its card before the doc is asked for, a stopped worker posts
             nothing, and the doc and the next conversation's first message name
-            its note
+            its note; a request for an OK in that turn is asked on an Omni
+            ticket and the turn waits
   restart   a restart while a worker runs tells the agent, on that worker's card,
             that the worker was ended
 
@@ -424,14 +425,16 @@ class Workers(unittest.TestCase):
                         self.rows(card))
 
     # -- handoff
-    def handing_off(self, name, **env):
+    def handing_off(self, name, wind=None, **env):
+        """A running agent whose handoff can go ahead; wind is how it answers the message about the workers
+        (FAKE_ACP_WIND), by default stopping beta."""
         for patch in (mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True), mock.patch.object(lanes, "HANDOFF_LISTEN", 1)):
             patch.start()
             self.addCleanup(patch.stop)
         self.usage.write_text(json.dumps({"used": 1000, "size": 200000}))
         mine, lane, folder = self.started(name, FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_TEXT=DOC,
-                                          FAKE_ACP_HANDOFF_NOTES="1", FAKE_ACP_WIND=json.dumps({"stop": ["beta"]}),
-                                          **env)
+                                          FAKE_ACP_HANDOFF_NOTES="1",
+                                          FAKE_ACP_WIND=json.dumps(wind or {"stop": ["beta"]}), **env)
         mine.handoff_skill = str(self.skill)
         return mine, lane, folder
 
@@ -469,6 +472,32 @@ class Workers(unittest.TestCase):
         order = self.prompts_seen()
         self.assertLess(max(i for i, p in enumerate(order) if "These workers are still running" in p),
                         min(i for i, p in enumerate(order) if ASKED in p))
+
+    def test_a_request_for_an_ok_in_the_wind_down_turn_is_asked_on_an_omni_ticket_and_the_turn_waits(self):
+        mine, lane, _ = self.handing_off("wind-asks", {"stop": ["beta"], "ask": True})
+        omni = cards.free_omni(mine._running[lane].api, lane)
+        self.assertIsNotNone(omni)
+        alpha, beta = self.due_with_workers(mine, lane)
+        closing = "\n\n" + cards.ASK_CLOSING
+        self.assertTrue(until(lambda: (self.board.card(omni).get("reply") or "").endswith(closing), 30),
+                        self.board.card(omni).get("reply"))
+        self.assertEqual(self.board.card(omni)["reply"], "The fake agent asks before going on: Stop the workers\n\n"
+                                                         "1. Allow\n2. Reject" + closing)
+        # the turn waits for the person: beta has no note yet, and nothing is stopped
+        time.sleep(2)
+        self.assertEqual(self.logged("permission"), [])
+        self.assertEqual(self.stage(lane), "winding")
+        note = next(line for line in self.logged("wind_down")[0].splitlines()
+                    if line.startswith("- beta, ")).split("note to ", 1)[1]
+        self.assertFalse(Path(note).exists())
+        # the person's number is passed on and the turn goes on: beta's note is written and beta stopped
+        self.board.say(omni, "1")
+        self.assertTrue(until(lambda: Path(note).is_file(), 40), mine.notes[-10:])
+        self.assertEqual(self.logged("permission"), [{"outcome": "selected", "optionId": "allow"}])
+        passed = cards.ANSWERED_NOTE % ("Stop the workers", 1, "Allow")
+        self.assertTrue(until(lambda: self.board.card(omni).get("reply") == "ECHO: " + passed, 40),
+                        self.board.card(omni).get("reply"))
+        self.assertEqual(self.stage(lane), "winding")
 
     def test_a_long_worker_writes_a_note_that_the_handoff_doc_names(self):
         mine, lane, folder = self.handing_off("long")

@@ -45,7 +45,8 @@ real process runs); its start again is a new Lanes on the same record.
             by the name it was recorded under, and the line a card handed over again
             ends with
   version   an operator of an earlier version is not replaced while one of its
-            agents is in the middle of a turn: a process waits, and replaces it
+            agents is in the middle of a turn, or writing its handoff note (the
+            record's handoff says writing): a process waits, and replaces it
             when none is; stopping ends the wait, and nothing is started after
 
     python3 -B -m unittest tests/test_operator_reload.py -v
@@ -733,10 +734,14 @@ class Version(unittest.TestCase):
             finally:
                 sys.stdout = old
 
-    def record_with(self, working):
+    def record_with(self, working, stage=None):
+        """The record the running operator keeps: one agent, with the turns open on cards (working) and,
+        when stage is given, its handoff at that stage."""
         entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": "busy-lane",
                  "folder": str(self.root), "cards": ["m1"], "working": working, "started": 1, "model": "Haiku",
                  "usage": None, "state": "running", "reason": None}
+        if stage is not None:
+            entry["handoff"] = {"stage": stage, "since": 1, "doc": None, "tries": 1}
         (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
 
     def old_operator(self, version=LATER_VERSION):
@@ -783,6 +788,25 @@ class Version(unittest.TestCase):
         log = (self.folder / "operator.log").read_text()
         self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
         self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
+
+    def test_it_waits_while_an_agent_writes_its_handoff_note_and_replaces_it_after(self):
+        old = self.old_operator()
+        self.record_with([], "writing")     # the card's turn ended: only the handoff turn is under way
+        self.assertEqual(self.quietly(agent_operator.start, self.rec, quiet=True), 0)
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec, "successor"), 10), "no replacement waits")
+        time.sleep(agent_operator.SUCCEED_POLL * 2 + 1)
+        self.assertEqual(agent_operator.holder(self.rec), old)            # still the old one, writing its note
+        self.assertTrue(agent_operator.outdated(self.rec, old))
+        # the note is kept
+        self.record_with([], "written")
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec) not in (None, old) and
+                              agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 40),
+                        "the operator of the earlier version was not replaced")
+        self.assertTrue(until(lambda: _gone(old), 10))
+        self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
+        log = (self.folder / "operator.log").read_text()
+        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) mid-turn" % old, log)
+        self.assertIn("replacing outdated operator (pid %d): no agent mid-turn" % old, log)
 
     def test_it_is_replaced_at_once_when_no_agent_is_in_the_middle_of_a_turn(self):
         old = self.old_operator()
