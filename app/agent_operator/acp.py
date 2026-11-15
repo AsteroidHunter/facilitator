@@ -155,7 +155,18 @@ in a process group of its own and talked to over the pipes the client opened, wh
 other process can reach. Ending it (close) takes everything it started: the
 processes below the program are read by parent process id before its input
 closes, since a shell an agent started in a session of its own is outside the
-program's group, and each is ended with it."""
+program's group, and each is ended with it.
+
+For the Claude agent a close first ends Claude Code, the adapter's own child
+with what it started, by TERM sent to those pids alone (close(program_first),
+end_program, _end_program), while the adapter's input is open and the adapter
+has had no signal; only then does the close go on as above. The adapter, as it
+shuts down, interrupts Claude Code, which takes that for a person's stop and
+marks every background worker stopped by the person, so Claude Code refuses
+later to carry one on; with Claude Code already gone nothing receives the
+interrupt, and Claude Code's own handling of TERM marks no worker. So a quit
+leaves its background workers able to carry on when the conversation is picked
+up again (lanes.py, Workers)."""
 
 import json
 import os
@@ -220,6 +231,11 @@ EXIT_SECONDS = 5            # how long the program's exit status is waited for o
 STDERR_SECONDS = 1          # and how long its last error words are waited for after it has exited
 TREE_LOOK = 0.25            # seconds between a close's looks for new processes below the program
 CLOSE_GRACE = 4.0           # seconds a close gives the program and what it started after SIGTERM, before SIGKILL
+PROGRAM_FIRST_GRACE = 3.0   # seconds an agent whose own program is ended before its adapter (end_program_first in
+                            # agents.py) gives that program after SIGTERM, before SIGKILL
+PROGRAM_KILL_WAIT = 1.0     # seconds that close then waits for what SIGKILL was sent to
+# the log line for an agent's own program that needed SIGKILL before its adapter was ended
+KILLED_FIRST = "an agent's own program did not end on TERM within %d seconds, so it was killed before its adapter was ended"
 SAME_START = 3.0            # seconds either way two reads of a process's start time may differ and still be one process
 
 
@@ -365,17 +381,103 @@ def still_running(tree):
     return [pid for pid, started in tree.items() if same_process(started, table.get(pid))]
 
 
-def end_leftover(pid, started, grace=CLOSE_GRACE):
+def _below(table, roots):
+    """The pids in table ({pid: (parent pid, ...)}) that are below any of
+    roots, found by parent pid, the roots themselves left out."""
+    children = {}
+    for pid, seen in table.items():
+        children.setdefault(seen[0], []).append(pid)
+    found, waiting, known = [], list(roots), set(roots)
+    while waiting:
+        for pid in children.get(waiting.pop(), []):
+            if pid not in known:
+                known.add(pid)
+                found.append(pid)
+                waiting.append(pid)
+    return found
+
+
+def _end_program(adapter, grace=None):
+    """The agent's own program (Claude Code, whose adapter is the process
+    adapter) ended before the adapter is touched: everything below the
+    adapter, read from one look at the process table, is sent TERM by its pid
+    (never the group, which holds the adapter; the adapter's input stays open
+    and it gets no signal); new processes that come below any of them
+    meanwhile are sent TERM too; whatever is left after grace seconds is sent
+    KILL and waited for, PROGRAM_KILL_WAIT seconds at most. Why: the adapter,
+    as it shuts down, sends Claude Code an interrupt, which Claude Code takes
+    for a person's stop and so marks each background worker stopped by the
+    person, and refuses to carry one on later (lanes.py, Workers); with
+    Claude Code already gone when the adapter's input ends, nothing receives
+    that interrupt, and Claude Code's own handling of TERM marks no worker.
+    Returns (whether anything was below the adapter, the pids that needed
+    KILL). grace is PROGRAM_FIRST_GRACE when not given."""
+    grace = PROGRAM_FIRST_GRACE if grace is None else grace
+    table = process_table()
+    if table is None:
+        return False, []
+    tree = {pid: table[pid][2] for pid in _below(table, [adapter]) if not table[pid][1].startswith("Z")}
+    if not tree:
+        return False, []
+    signal_pids(list(tree), signal.SIGTERM)
+    stop = time.monotonic() + grace
+    while time.monotonic() < stop:
+        time.sleep(TREE_LOOK)
+        table = process_table()
+        alive = [] if table is None else [pid for pid, started in tree.items() if same_process(started, table.get(pid))]
+        if not alive:
+            break
+        fresh = [pid for pid in _below(table, alive) if pid not in tree]
+        for pid in fresh:
+            tree[pid] = table[pid][2]
+        signal_pids(fresh, signal.SIGTERM)
+    left = still_running(tree)
+    if left:
+        signal_pids(left, signal.SIGKILL)
+        stop = time.monotonic() + PROGRAM_KILL_WAIT
+        while still_running({pid: tree[pid] for pid in left}) and time.monotonic() < stop:
+            time.sleep(0.05)
+    return True, left
+
+
+def end_program(pid, started, grace=None, note=None):
+    """The own program of the agent whose adapter is the process pid ended,
+    and nothing else touched: the first part of a close that ends the program
+    first (_end_program), for a stop that has to kill the operator while the
+    adapters' input is still held open. pid is the adapter's process id as the
+    record holds it, and started when it started (epoch seconds, as
+    Client.started_at gave it), so a pid the system gave another process since
+    is never touched. note, when given, is called with one line when KILL was
+    needed. True when a program was found below the adapter, False when there
+    was nothing there to end."""
+    table = process_table()
+    if table is None or not same_process(started, table.get(pid)):
+        return False
+    found, killed = _end_program(pid, grace)
+    if killed and note is not None:
+        note(KILLED_FIRST % (PROGRAM_FIRST_GRACE if grace is None else grace))
+    return found
+
+
+def end_leftover(pid, started, grace=CLOSE_GRACE, program_first=False):
     """End the program a dead operator left running, and everything below it:
     pid is the program's process id, which was started in a process group of its
     own, and started when it started (epoch seconds, as Client.started_at gave
     it), so a pid the system gave another process since is never touched. The
     group and each process below the program are sent TERM, and what is left
-    after the grace, KILL. True when it was found running and is gone, False
-    when there was nothing of it to end (not running, or another process now)."""
+    after the grace, KILL. program_first, for an agent whose entry says
+    end_program_first (Claude Code), ends the agent's own program before any of
+    that (_end_program), as a close does. True when it was found running and
+    is gone, False when there was nothing of it to end (not running, or
+    another process now)."""
     table = process_table()
     if table is None or not same_process(started, table.get(pid)):
         return False
+    if program_first:
+        _end_program(pid)
+        table = process_table()
+        if table is None or not same_process(started, table.get(pid)):
+            return True
     tree = {pid: table[pid][2]}
     for below, seen in (processes_below_any([pid]) or {}).items():
         tree[below] = seen[2]
@@ -914,6 +1016,7 @@ class Client:
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
         self.capabilities = {}
         self.pgid = None
+        self.program_killed = []            # the pids of the agent's own program a close had to KILL (program_first)
         self._proc = None
         self._lock = threading.RLock()      # the program's input, and the tables below
         self._next_id = 0
@@ -1838,17 +1941,24 @@ class Client:
         seen = (process_table() or {}).get(proc.pid) if proc is not None else None
         return seen[2] if seen is not None else None
 
-    def close(self, grace=CLOSE_GRACE):
+    def close(self, grace=CLOSE_GRACE, program_first=False):
         """End the program and everything below it: the processes below it are
         read by parent process id before its input closes (a shell an agent
         started in a session of its own is outside the program's group), then
         its input is closed and the group and each of them is sent TERM; new
         processes that come below the program or below any of them meanwhile
         are sent TERM too, and whatever is left after the grace gets KILL.
-        Reaps the program. Safe to call twice."""
+        Reaps the program. Safe to call twice.
+
+        program_first (an agent whose entry says end_program_first: Claude
+        Code) ends the agent's own program, which the adapter started, before
+        any of that, while the adapter's input is open and it has had no signal
+        (_end_program); the pids it had to KILL are kept in program_killed."""
         proc = self._proc
         if proc is None:
             return
+        if program_first and proc.poll() is None and self._walked():
+            self.program_killed = _end_program(proc.pid)[1]
         tree = {}
         if self._walked():
             self._tree(tree, proc.poll() is None)

@@ -3562,7 +3562,10 @@ class Orchestrator:
         with self._ask_ready:
             self._ask_ready.notify_all()
         if self.client is not None:
-            self.client.close()
+            # Claude Code first, then the adapter, so its workers can carry on (acp.py, Client.close)
+            self.client.close(program_first=bool((self.table.get(self.agent) or {}).get("end_program_first")))
+            if self.client.program_killed:
+                self.owner.note(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE)
         self.api.abort()
         if state is not None and self.failed is None:
             self.owner.record.update(self.lane, state=state, reason=None, working=[])
@@ -4068,7 +4071,8 @@ class Lanes:
                 mine = self._running.get(lane) or self._loading.get(lane)
             if mine is not None and mine.client is not None and mine.client.pgid == pid:
                 continue
-            if acp.end_leftover(pid, started):
+            first = bool((self.table.get(entry.get("agent")) or {}).get("end_program_first"))
+            if acp.end_leftover(pid, started, program_first=first):
                 ended += 1
                 self.note("ended the program of an agent a dead operator left running (%s, lane %s)"
                           % (entry.get("agent"), lane))

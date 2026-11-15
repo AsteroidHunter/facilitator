@@ -695,6 +695,103 @@ class Client(FakeAgent):
         self.assertTrue(until(lambda: _gone(child), 5))
         client.close()      # a second close does nothing
 
+    # -- the order of a close: the agent's own program first (program_first)
+    def order(self):
+        path = self.dir / "order.log"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def ordered(self, program_first, **env):
+        """A stand-in whose child records its end (FAKE_ACP_ORDER_LOG), closed as asked: (client, the log of
+        what happened to the child and to the stand-in itself once both ended)."""
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"), **env)
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        client.mark_ready()
+        client.close(program_first=program_first)
+        self.assertTrue(until(lambda: any("adapter" in e for e in self.order()), 10), self.order())
+        return client, self.order()
+
+    @staticmethod
+    def at(log, **match):
+        return next(e["at"] for e in log if all(e.get(k) == v for k, v in match.items()))
+
+    @staticmethod
+    def adapter_first(log):
+        """The first sign the stand-in itself was ended: its input ending or its TERM, whichever came first."""
+        return min((e for e in log if "adapter" in e), key=lambda e: e["at"])
+
+    def test_with_program_first_the_child_gets_term_and_is_gone_before_the_input_ends(self):
+        client, log = self.ordered(True)
+        ended = self.adapter_first(log)
+        self.assertFalse(ended["child_alive"], "the program's own child was still running when the adapter was ended")
+        self.assertGreaterEqual(ended["at"] - self.at(log, program="term"), 0.2,
+                                "the input ended at the same moment as the child's TERM, not after it")
+        self.assertEqual(client.program_killed, [], "TERM was enough: nothing was killed")
+        self.assertEqual(acp.PROGRAM_FIRST_GRACE, 3.0)
+
+    def test_a_child_that_ignores_term_is_killed_after_the_grace_and_still_before_the_input_ends(self):
+        with mock.patch.object(acp, "PROGRAM_FIRST_GRACE", 1.0):
+            began = time.monotonic()
+            client, log = self.ordered(True, FAKE_ACP_CHILD_STUBBORN="1")
+        self.assertGreaterEqual(time.monotonic() - began, 1.0, "it waited the grace out")
+        ended = self.adapter_first(log)
+        self.assertFalse(ended["child_alive"], "the stubborn child was left running when the adapter was ended")
+        self.assertEqual(len(client.program_killed), 1)
+        self.assertGreaterEqual(ended["at"] - self.at(log, program="term"), 1.0)
+        self.assertTrue(until(lambda: _ended(client.program_killed[0]), 5))
+
+    def test_without_program_first_the_input_ends_and_everything_is_sent_term_together(self):
+        client, log = self.ordered(False)
+        ended = self.adapter_first(log)
+        self.assertLess(abs(ended["at"] - self.at(log, program="term")), 0.2,
+                        "the child was ended in a stage of its own, as program_first does")
+        self.assertEqual(client.program_killed, [])
+
+    def test_end_program_ends_the_child_and_nothing_else_for_the_adapter_the_record_names(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        pid, started = client.pgid, client.started_at()
+        child = next(e["pid"] for e in self.order() if e.get("program") == "up")
+        notes = []
+        # a pid whose start time is not the record's is never touched
+        self.assertFalse(acp.end_program(pid, started - 5000, note=notes.append))
+        os.kill(child, 0)
+        self.assertTrue(acp.end_program(pid, started, note=notes.append))
+        self.assertTrue(until(lambda: _ended(child), 5), "the child was left running")
+        self.assertEqual(notes, [], "nothing was killed, so nothing is logged")
+        self.assertIsNone(client._proc.poll(), "the adapter was left alone")
+        self.assertFalse([e for e in self.order() if "adapter" in e], "its input stayed open and it got no signal")
+        # with nothing below it, there is nothing to end
+        self.assertFalse(acp.end_program(pid, started))
+
+    def test_end_program_kills_a_child_that_ignores_term_and_says_so_once(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"), FAKE_ACP_CHILD_STUBBORN="1")
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        child = next(e["pid"] for e in self.order() if e.get("program") == "up")
+        notes = []
+        self.assertTrue(acp.end_program(client.pgid, client.started_at(), grace=1.0, note=notes.append))
+        self.assertTrue(until(lambda: _ended(child), 5))
+        self.assertEqual(notes, [acp.KILLED_FIRST % 1.0])
+        self.assertIsNone(client._proc.poll())
+
+    def test_end_leftover_with_program_first_ends_the_child_before_the_adapter_and_never_a_reused_pid(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        pid, started = client.pgid, client.started_at()
+        self.assertFalse(acp.end_leftover(pid, started - 5000, program_first=True))
+        self.assertEqual([e for e in self.order() if "program" in e and e["program"] != "up"], [])
+        self.assertTrue(acp.end_leftover(pid, started, program_first=True))
+        log = self.order()
+        term = next(e for e in log if e.get("adapter") == "term")
+        self.assertFalse(term["child_alive"], "the adapter was sent TERM while its program still ran")
+        self.assertLess(self.at(log, program="term"), term["at"])
+        self.assertGreaterEqual(term["at"] - self.at(log, program="term"), 0.2)
+
+    def test_a_close_with_program_first_of_a_program_that_has_ended_is_safe(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        client.close()
+        client.close(program_first=True)
+        self.assertEqual(client.program_killed, [])
+
     def test_close_ends_a_process_the_program_started_in_a_session_of_its_own(self):
         """A shell an agent starts for a background command is outside the program's group, so the group's signal
         misses it: the processes below the program are read by parent pid before its input closes, and each is ended
@@ -764,6 +861,12 @@ def _gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+def _ended(pid):
+    """Whether pid is gone, a zombie its parent has not reaped yet counting as gone."""
+    seen = acp.process_table()
+    return seen is not None and (pid not in seen or seen[pid][1].startswith("Z"))
 
 
 class OneCard(unittest.TestCase):

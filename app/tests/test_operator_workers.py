@@ -123,9 +123,10 @@ class Workers(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def generation(self, **env):
+    def generation(self, entry=None, **env):
+        """A Lanes on the fake agent; entry adds fields to its table entry (end_program_first, say)."""
         table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
-                          "env": {**self.env, **env}, "background_subagents": True}}
+                          "env": {**self.env, **env}, "background_subagents": True, **(entry or {})}}
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append)
@@ -134,14 +135,15 @@ class Workers(unittest.TestCase):
         self.addCleanup(mine.close_all)
         return mine
 
-    def started(self, name, **env):
-        """A running agent on its own lane that answered one card. (Lanes, lane, folder)."""
+    def started(self, name, entry=None, **env):
+        """A running agent on its own lane that answered one card. (Lanes, lane, folder). entry adds fields
+        to its table entry (generation)."""
         folder = self.allowed / name
         folder.mkdir(exist_ok=True)
         status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
         self.assertEqual(status, 200, made)
         lane = made["id"]
-        mine = self.generation(**env)
+        mine = self.generation(entry, **env)
         with mock.patch.object(lanes, "now", lambda: FIXED):
             mine.start(lane, "fake", "", "haiku", str(folder), name)
         card = self.say(lane, "First", "words of the first card")
@@ -528,6 +530,28 @@ class Workers(unittest.TestCase):
                 thread.join(60)
         self.assertEqual(self.reply_of(card), "ECHO: words after the handoff", (len(threads), wanted, mine._ready()))
         self.assertIn(note, [p for p in self.prompts_seen() if "words after the handoff" in p][-1])
+
+    # -- quit order
+    def order_after_end(self, name, entry):
+        """The stand-in's own record (FAKE_ACP_ORDER_LOG) of how the operator ending ended it and its child."""
+        order = self.root / ("order-%s.log" % name)
+        mine, lane, _ = self.started(name, entry, FAKE_ACP_ORDER_LOG=str(order))
+        read = lambda: [json.loads(line) for line in order.read_text().splitlines()] if order.exists() else []
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in read()), 10))
+        mine.close_all()
+        self.assertTrue(until(lambda: any("adapter" in e for e in read()), 10), read())
+        log = read()
+        first = min((e for e in log if "adapter" in e), key=lambda e: e["at"])
+        return first, next(e["at"] for e in log if e.get("program") == "term")
+
+    def test_the_operator_ending_ends_the_program_before_the_adapter_for_an_entry_that_says_so(self):
+        first, term = self.order_after_end("order-first", {"end_program_first": True})
+        self.assertFalse(first["child_alive"], "the adapter was ended while its own program still ran")
+        self.assertGreaterEqual(first["at"] - term, 0.2)
+
+    def test_the_operator_ending_ends_the_adapter_and_its_program_together_for_any_other_entry(self):
+        first, term = self.order_after_end("order-together", None)
+        self.assertLess(abs(first["at"] - term), 0.2)
 
     # -- restart
     def test_a_restart_tells_the_agent_of_each_worker_it_ended(self):

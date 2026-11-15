@@ -57,6 +57,14 @@ gives in the program's table entry:
   FAKE_ACP_UNKNOWN_METHOD  send the client a request for a method it does not offer
   FAKE_ACP_CHILD           start a long sleep in the same process group, and put its pid in
                            the log as {"child": pid}
+  FAKE_ACP_ORDER_LOG       a file: it starts a child of its own, as the Claude agent starts Claude Code,
+                           that writes {"program": "up", "pid": pid} when it is running and {"program":
+                           "term", "at": epoch seconds} when it gets SIGTERM (it then ends, unless
+                           FAKE_ACP_CHILD_STUBBORN is "1", when it ignores SIGTERM and runs on, so only
+                           SIGKILL ends it); the stand-in itself writes {"adapter": "input ended", "at":
+                           ..., "child_alive": whether the child still runs} the moment its input ends, and
+                           {"adapter": "term", "at": ..., "child_alive": ...} when it gets SIGTERM and
+                           ends, so a test sees in which order a close ended them
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "model": the
                            model it was set to when the prompt came, "mode": its mode, "effort": its
                            effort}
@@ -250,6 +258,7 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -257,6 +266,24 @@ import time
 import urllib.parse
 import urllib.request
 
+# the child FAKE_ACP_ORDER_LOG starts: it says when it is up and when it gets SIGTERM, and ends on it or, when it is
+# stubborn (argument 2 is 1), runs on
+ORDER_CHILD = """
+import json, os, signal, sys, time
+log, stubborn = sys.argv[1], sys.argv[2] == "1"
+def write(entry):
+    with open(log, "a") as f:
+        f.write(json.dumps(entry) + "\\n")
+def term(*_):
+    write({"program": "term", "at": time.time()})
+    if not stubborn:
+        os._exit(0)
+signal.signal(signal.SIGTERM, term)
+write({"program": "up", "pid": os.getpid()})
+while True:
+    time.sleep(0.2)
+"""
+ORDER = {"child": None}     # the child FAKE_ACP_ORDER_LOG started
 BACKLOG = []            # messages read while a request waited, worked after it
 LINES = queue.Queue()   # the lines of standard input, as they come ("" once it has ended)
 TASKS = {}              # name -> {"call", "task", "run", "card", "kind"} of each task started (FAKE_ACP_WORKERS)
@@ -265,6 +292,7 @@ TASKS = {}              # name -> {"call", "task", "run", "card", "kind"} of eac
 def pump():
     for line in iter(sys.stdin.readline, ""):
         LINES.put(line)
+    order_entry("input ended")      # FAKE_ACP_ORDER_LOG: the moment it ended, whatever the main loop is doing
     LINES.put("")
 
 
@@ -844,8 +872,36 @@ def wind_down(ident, text):
             cycle(name, {"text": "Notes written for %s." % name})
 
 
+def order_entry(what):
+    """One line in FAKE_ACP_ORDER_LOG about this program: its input ended, or it got SIGTERM, and whether the
+    child it started still runs."""
+    path = os.environ.get("FAKE_ACP_ORDER_LOG")
+    if path:
+        child = ORDER["child"]
+        with open(path, "a") as f:
+            f.write(json.dumps({"adapter": what, "at": time.time(),
+                                "child_alive": child is not None and child.poll() is None}) + "\n")
+
+
+def start_order_child():
+    """FAKE_ACP_ORDER_LOG: the child, and the stand-in's own record of how it was ended."""
+    path = os.environ.get("FAKE_ACP_ORDER_LOG")
+    if not path:
+        return
+
+    def term(*_):
+        order_entry("term")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, term)
+    ORDER["child"] = subprocess.Popen([sys.executable, "-c", ORDER_CHILD, path,
+                                       "1" if os.environ.get("FAKE_ACP_CHILD_STUBBORN") == "1" else "0"],
+                                      stdin=subprocess.DEVNULL)
+
+
 def main():
     threading.Thread(target=pump, daemon=True).start()
+    start_order_child()
     env_file = os.environ.get("FAKE_ACP_ENV_FILE")
     if env_file:
         with open(env_file, "w") as f:
