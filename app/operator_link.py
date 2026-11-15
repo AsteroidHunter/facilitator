@@ -193,7 +193,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # with nothing posted (/release, by the card), as this Mac's does, says that
 # the agent is writing on the card it holds (/agent-typing, by the card), as
 # this Mac's does too, says its agent stopped unexpectedly on one of its lane's cards
-# (/crash, by the card), as this Mac's does,
+# (/crash, by the card), as this Mac's does, and keeps a card of its lane in Doing
+# that the person put away after writing to it (/doing, by the card),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -201,7 +202,7 @@ AGENT_ROUTES = {
     ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
     ("POST", "/reply"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
-    ("POST", "/park"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
+    ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
