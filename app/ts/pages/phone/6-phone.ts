@@ -71,6 +71,10 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the phone's audio is left to the browser ("auto") as the page starts: WebKit keeps the
+// last type set in the app's web process past a reload, and an earlier copy of this page
+// set "playback" as it loaded, under which a press's audio stops other apps' music
+try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes

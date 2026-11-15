@@ -4066,10 +4066,11 @@ test("a listening that never opened leaves the phone's own context at rest too",
 // whose audio starts under one of them stops the music. "auto" (where Safari plays the
 // page's Web Audio as ambient sound), "ambient" and "transient" mix with it.
 const EXCLUSIVE = new Set(["playback", "play-and-record", "transient-solo"]);
-// a stand-in for navigator.audioSession that writes down every type set on it
-function audioSessionStandIn() {
+// a stand-in for navigator.audioSession that writes down every type set on it, starting
+// on the type an earlier page left (from)
+function audioSessionStandIn(from = "auto") {
   const sets: string[] = [];
-  let type = "auto";
+  let type = from;
   return {
     sets,
     get type() { return type; },
@@ -4095,13 +4096,31 @@ function phoneMicSteps(session: { type: string }) {
   return make({ audioSession: session }, () => {});
 }
 
-test("the phone page sets the phone's audio session only in its steps around the microphone", () => {
+// the line that hands the phone's audio back to the browser as the phone page starts
+const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}';
+
+test("the phone page sets the phone's audio session only in its steps around the microphone, and to auto as it starts", () => {
   const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   const sets = html.match(/audioSession\.type\s*=/g) || [];
-  assert.equal(sets.length, 2, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
+  assert.equal(sets.length, 3, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
+  assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["auto", "play-and-record", "auto"],
+    "as the page starts it hands the phone's audio to the browser, and only the microphone's steps set more");
   const session = audioSessionStandIn();
   phoneMicSteps(session);
   assert.deepEqual(session.sets, [], "loading the steps sets nothing");
+});
+
+test("a phone page started where an earlier page left the phone's audio on playback hands it back as it starts", () => {
+  // WebKit keeps the last type set in the app's web process past a reload, so the type an
+  // earlier copy of the page set ("playback" as it loaded) still holds when the new one starts
+  const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const at = html.indexOf("\n" + LOAD_HAND_BACK + "\n");
+  assert.ok(at >= 0, "the page does not hand the phone's audio back as it starts");
+  assert.ok(at < html.indexOf("const phoneDictation"), "the hand back comes after the page's presses can start audio");
+  const session = audioSessionStandIn("playback");
+  new Function("navigator", LOAD_HAND_BACK)({ audioSession: session });
+  assert.deepEqual(session.sets, ["auto"]);
+  assert.equal(session.type, "auto");
 });
 
 test("a phone that only reads and types leaves other apps' music playing", async () => {
