@@ -3912,7 +3912,9 @@ class Lanes:
         ended = 0
         for entry in self.record.all():
             pid, started = entry.get("pid"), entry.get("pid_start")
-            if not (_whole(pid) and pid > 1 and (started is None or isinstance(started, (int, float)))):
+            # a program whose start time was not recorded cannot be told from another process by the pid alone, so it is
+            # never touched
+            if not (_whole(pid) and pid > 1 and _whole(started)):
                 continue
             lane = entry.get("lane")
             with self._lock:

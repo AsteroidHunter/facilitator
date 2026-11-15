@@ -730,7 +730,7 @@ def recorded_programs(rec):
         pid = entry.get("pid") if isinstance(entry, dict) else None
         started = entry.get("pid_start")
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 \
-                and (started is None or (isinstance(started, (int, float)) and not isinstance(started, bool))):
+                and isinstance(started, (int, float)) and not isinstance(started, bool):
             found.append((entry.get("lane"), pid, started))
     return found
 

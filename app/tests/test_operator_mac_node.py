@@ -434,10 +434,15 @@ class Mac(unittest.TestCase):
         other = subprocess.Popen(["sleep", "300"])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
+        unrecorded = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(unrecorded.wait)
+        self.addCleanup(unrecorded.kill)
         entries = [{"lane": lane, "state": "running", "agent": "fake", "pid": pid, "pid_start": round(started)},
                    # the pid is a live process that is not the one the record's start names: left alone
                    {"lane": "reused-pid", "state": "running", "agent": "fake", "pid": other.pid,
-                    "pid_start": round(time.time()) - 5000}]
+                    "pid_start": round(time.time()) - 5000},
+                   # no start time was recorded, so the pid alone cannot say it is the program: left alone
+                   {"lane": "no-start", "state": "running", "agent": "fake", "pid": unrecorded.pid}]
         (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": entries}))
         stamped_node(self.folder, logging_node(self.node_log))
         mine = self.operator()
@@ -446,6 +451,7 @@ class Mac(unittest.TestCase):
         for sleeper in sleepers:
             self.assertTrue(until(lambda sleeper=sleeper: gone(sleeper), 10), "what it started was left")
         self.assertIsNone(other.poll(), "a process that is not the recorded one was touched")
+        self.assertIsNone(unrecorded.poll(), "a process with no recorded start was touched")
         self.assertEqual(sum("a dead operator left running" in n for n in self.notes), 1, self.notes)
         self.assertEqual((self.entry(lane)["pid"], self.entry("reused-pid")["pid"]), (None, None),
                          "what the record held of them is cleared")
