@@ -37,7 +37,7 @@ interface FacilitatorStatus {
 // the next agent or for another run; signin-close slides it out, and the page says when it has
 // (signInClosed). keys, the new size, the button and the question's Yes go back through
 // signInWrite, signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip
-type SignInBox = { title: string; lines: string[]; button: string };
+type SignInBox = { title: string; lines: string[]; button: string; close?: string };
 type SignInAsk = { question: string; yes: string; no: string };
 type SetupMessage =
   | { type: "data"; text: string }

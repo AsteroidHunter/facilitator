@@ -349,6 +349,10 @@
       "output": "desktop/electron/src/setup/setup.js"
     },
     {
+      "source": "desktop/electron/ts/setup/sign-in-box.ts",
+      "output": "desktop/electron/src/setup/sign-in-box.js"
+    },
+    {
       "source": "desktop/electron/ts/shells.ts",
       "output": "desktop/electron/src/shells.js"
     },

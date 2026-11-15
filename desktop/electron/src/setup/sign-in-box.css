@@ -1,0 +1,44 @@
+/* the sign-in box, for the two pages that show it: the first-open screen (setup.html) and Settings on the
+   board's page, which has the app hand it this sheet and puts it into itself (sign-in-box.js). white, a 1px
+   edge, 12px corners and the terminal box's shadow, as the installer's box has them; a bar at its top holding
+   the title and, where the page can close the box, an x, which stays where it is while the output scrolls
+   under it; the terminal under the bar; and under the box the dark button. it names its own variables and
+   leans on nothing of either page's sheets. --sib-bar and --sib-fade are set on the box by sign-in-box.js,
+   from the app's SIGN_IN_LAYOUT (BAR_PX and FADE_UNDER_BAR_PX), so no copy of them is here */
+.sib-box, .sib-acts{
+  --sib-card:#FFFFFF; --sib-ink:#211D17; --sib-sub:#75695A; --sib-edge:rgba(33,29,23,.14);
+  --sib-inter:"Inter", -apple-system, sans-serif; --sib-mono:ui-monospace, "SF Mono", Menlo, monospace;
+  --sib-fs:17px; --sib-lh:26px}
+.sib-box{position:relative; box-sizing:border-box; display:flex; flex-direction:column; overflow:hidden;
+  background:var(--sib-card); border:1px solid var(--sib-edge); border-radius:12px; cursor:text;
+  box-shadow:0 1px 2px rgba(33,29,23,.05), 0 10px 28px rgba(33,29,23,.07)}
+.sib-bar{position:relative; z-index:1; flex:none; box-sizing:border-box; height:var(--sib-bar); padding:0 18px;
+  display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--sib-card)}
+/* the output fades out under the bar's foot, so a line going under it reads as scrolled, not cut */
+.sib-bar::after{content:""; position:absolute; left:0; right:0; top:100%; height:var(--sib-fade); pointer-events:none;
+  background:linear-gradient(var(--sib-card), rgba(255,255,255,0)); opacity:0; transition:opacity .12s}
+.sib-box.scrolled .sib-bar::after{opacity:1}
+/* the installer's section style: the title in bold with a rule under it as wide as the title */
+.sib-title{min-width:0; padding-bottom:7px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  border-bottom:1.5px solid var(--sib-ink); color:var(--sib-ink); font:700 var(--sib-fs)/var(--sib-lh) var(--sib-mono)}
+.sib-x{flex:none; display:flex; margin-right:-6px; padding:6px; border:0; border-radius:6px; background:none;
+  color:var(--sib-sub); cursor:pointer; outline:none}
+.sib-x:hover{color:var(--sib-ink); background:#F4F4F4}
+.sib-x svg{display:block}
+/* the terminal, under the bar, as tall as what the box has left */
+.sib-term{position:relative; flex:1 1 0; min-height:0; overflow:hidden}
+.sib-term .xterm{position:absolute; left:0; right:0; top:0; bottom:0; box-sizing:border-box}
+.sib-term .xterm-viewport{background:transparent !important; scrollbar-width:none}
+/* xterm draws its own scrollbar: none is shown, as on the mock; the wheel and trackpad still scroll */
+.sib-term .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
+/* under the box: the button that runs the sign-in again. its row keeps its height when it has nothing in it,
+   so nothing under the box moves. a button the page moves the focus to wears the page's black outline, never
+   the Mac's blue ring */
+.sib-acts{flex:none; display:flex; justify-content:center; gap:8px; margin-top:12px}
+.sib-acts[hidden]{display:none}
+.sib-acts.empty{visibility:hidden}
+.sib-btn{padding:9px 18px; border:0; border-radius:9px; background:var(--sib-ink); color:#fff; cursor:pointer;
+  font:600 13px var(--sib-inter); outline:none}
+.sib-btn:active{opacity:.85}
+.sib-btn:disabled{opacity:.5}
+.sib-btn:focus-visible, .sib-x:focus-visible{outline:2px solid var(--sib-ink); outline-offset:2px}

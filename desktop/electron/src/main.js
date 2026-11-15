@@ -1109,9 +1109,10 @@ function run() {
             } else if (op === "signin-type") {
               if (!setup.signIn || !setup.signIn.write(text)) throw new Error("no sign-in program is running");
             } else if (op === "signin-lines") {
-              return { t, lines: await page("window.signInLines ? window.signInLines() : []"), ...setup.facts() };
+              return { t, lines: await page("window.signInLines ? window.signInLines() : []"),
+                       title: await page('window.signInTitle ? window.signInTitle() : ""'), ...setup.facts() };
             } else if (op === "signin-press") {
-              await page('document.getElementById("signbutton").click()');
+              await page('document.querySelector("#signhost .sib-btn").click()');
             } else if (op === "signin-yes") {
               await page('document.getElementById("signyes").click()');
             } else if (op === "signin-no") {

@@ -33,6 +33,15 @@ const SIGN_IN_LAYOUT = {
   FADE_MS: 160,                            // the fade in place of the slide, with Reduce motion
   PAIR_MIN_BOX_PX: 420,                    // the narrowest box the two-box layout is shown with
   DONE_HOLD_MS: 1200,                      // how long the done line shows before the next agent or the slide out
+  // the box itself, which setup's page and Settings' row both draw (setup/sign-in-box.ts)
+  BAR_PX: 60,                              // the bar at its top that holds the title (and the x, in Settings)
+  BOX_PAD: { top: 6, side: 18, foot: 16 }, // the text block's room under the bar: above it, at the least at each side, below it
+  FADE_UNDER_BAR_PX: 12,                   // the white fade under the bar, once the output has scrolled
+  // the box in Settings' row (the Agents section, settings-sign-in.ts hands these over with the box's files)
+  ROW_GAP_PX: 16,                          // the space between the agent's line and the box
+  ROW_BOX_SHARE: 0.52,                     // the box's height as a share of the section's height
+  ROW_MIN_BOX_PX: 186,                     // the box is never shorter: the bar, 6 px, four rows of text and 16 px
+  SCROLL_MARGIN_PX: 14,                    // how far below the button the section scrolls to when the row opens
 };
 
 // every word the sign-in shows that the app writes, in one table so that a change is one edit;
@@ -46,7 +55,8 @@ const SIGN_IN_WORDS = {
   ready: "✦ Facilitator is ready!",
   starting: "Starting the board.",
   couldNotStart: "⚠ Facilitator could not start the sign-in.",
-  // at the top of the sign-in box
+  // at the top of the sign-in box, and the x in its bar (Settings'), which is read aloud
+  close: "Close the sign-in",   // a draft
   title: (label) => `Sign in to ${label}`,
   waiting: {
     claude: "Your browser opens a sign-in page. Sign in with your Claude account, then come back here.",
