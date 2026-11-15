@@ -8,8 +8,8 @@ answers to those pieces. The key never leaves the Mac except to the provider,
 and nothing heard is kept: no audio and no words are written anywhere, and a
 log line says only the provider, the card, how long, how many bytes and how a
 session ended. The one thing held at all is in the board's memory alone: the
-last words of a session the board ended because its audio stopped coming
-(STALL_KEEP seconds, then gone).
+words a page has not said it has (a stall's last words, and the words of an end
+whose answer may have been lost), for STALL_KEEP seconds, then gone.
 
 Audio is always 16 kHz, 16-bit little-endian, mono PCM (AUDIO_RATE), which
 every provider takes, so the pages make one format whatever the provider.
@@ -56,7 +56,10 @@ import urllib.request
 import ws_client
 
 AUDIO_RATE = 16000                  # samples a second, 16-bit, one channel
-HELD_MAX = 15 * AUDIO_RATE * 2      # bytes of audio held while the provider's connection is made
+HELD_AHEAD = 30 * AUDIO_RATE * 2    # bytes of audio a session holds ahead of a piece still on its way (the sessions, below)
+HELD_MAX = HELD_AHEAD + 15 * AUDIO_RATE * 2     # bytes a stream holds before the provider takes them: the
+                                    # audio held while its connection is made, and a backlog that comes at once
+                                    # when the piece it waited for does
 CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
 CHECK_TIMEOUT = 10.0                # seconds to check a key
 ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
@@ -533,29 +536,41 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # ---- the sessions ----------------------------------------------------------------------
 # One session is one hold of the space bar or the paperclip: one connection
 # to the provider, opened at /speech/start and closed after the last words.
-# The page numbers its pieces of audio (seq, from 0); a piece that comes ahead
-# of one still on its way is held, up to HELD_PIECES, and past that the
-# missing one is given up on. A session ends when the page says so (end), the
-# provider fails, no audio has come for IDLE_END (a page that went away, or
-# audio that stopped reaching the board), or it has run TOTAL_END in all (a key
-# held down that nobody let go of); and every one ends when the board stops.
+# The page numbers its pieces of audio (seq, from 0) and sends each again until
+# the board has answered it, so a link that freezes for seconds loses nothing: a
+# piece that comes ahead of one still on its way is held, up to HELD_AHEAD bytes
+# of audio, and past that the missing piece is given up on. A session ends when
+# the page says so (end), the provider fails, no audio has come for IDLE_END (a
+# page that went away for good), or it has run TOTAL_END in all (a key held down
+# that nobody let go of); and every one ends when the board stops. The end waits
+# up to GAP_WAIT for the pieces before it, then up to END_WAIT for the
+# provider's last words.
+#
+# A page that says which words it has (got, the highest word number it has
+# applied in unbroken order) is handed every word above it in each answer, so an
+# answer lost on the way loses no words: the page applies them by number and
+# ignores one it has. For such a page the words of an end are kept, in memory
+# only, for STALL_KEEP seconds, and an end or a piece sent again after the
+# session is gone is answered 410 {kind: ended, events, done: true} with the
+# events above its got. A page that does not say got is answered as it always
+# was.
 #
 # A session ended for want of audio is ended as a release ends it, so its
 # provider's last words are not lost with it: the provider is told no more audio
-# comes and its last words are waited for, up to END_WAIT, and the words the
-# page has not been handed (the whole phrase, in place of the faint words it
-# shows) are kept for STALL_KEEP seconds, in memory only. The page's next post
-# on that session, an audio piece or the end, whichever it makes first, is
-# answered 410 {kind: ended, words}, and so is every later one until the words
-# are let go, so a lost answer does not lose them.
+# comes and its last words are waited for, up to END_WAIT, and kept for
+# STALL_KEEP seconds, in memory only. The page's next post on that session, an
+# audio piece or the end, whichever it makes first, is answered 410 {kind: ended}
+# with them (for a page that says got, the events above its got; for one that
+# does not, the words the page has not been handed, the whole phrase in place of
+# the faint words it shows), and so is every later one until they are let go, so
+# a lost answer does not lose them.
 
 MOST_SESSIONS = 2        # at once: the Mac and the phone
-HELD_PIECES = 2          # pieces held while one before them is still on its way
-IDLE_END = 5.0           # seconds without audio before a session is ended
+IDLE_END = 30.0          # seconds without audio before a session is ended
 TOTAL_END = 310.0        # seconds a session may run in all: the pages stop at five minutes
-END_WAIT = 3.0           # seconds /speech/end waits for the last words
-GAP_WAIT = 1.0           # of those, the most spent waiting for pieces still on their way
-STALL_KEEP = 30.0        # seconds the last words of a session ended for want of audio are kept
+END_WAIT = 3.0           # seconds the provider is waited for at the end, for its last words
+GAP_WAIT = 8.0           # seconds /speech/end waits first for pieces still on their way
+STALL_KEEP = 30.0        # seconds the words a page may not have are kept
 REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 
@@ -567,18 +582,26 @@ class Session:
         self.started = self.heard = now
         self.bytes = 0
         self.count = 0                   # events handed out, which numbers them
+        self.got: int | None = None      # the highest word number the page says it has; None for a page that does not say
+        self.unacked: list[dict] = []    # events handed out past got, repeated until the page has them
         self.error: str | None = None
         self.ending = False
+        self.release: asyncio.Task | None = None    # the end, while it runs
         self.taken = asyncio.Event()     # set whenever pieces are taken in order
 
 
 class Stalled:
-    """What is kept of a session the board ended for want of audio: its
-    provider's last words, once the wait for them is over (done), until the
-    keep runs out."""
+    """What is kept of a session that is gone, for a page that may not have
+    all its words: the provider's last words of a session ended for want of
+    audio, once the wait for them is over (done), and for a page that says got
+    the events above it (events), of a session ended by the page's end as well
+    (released), until the keep runs out."""
 
     def __init__(self) -> None:
         self.words = ""
+        self.events: list[dict] = []
+        self.tracks = False              # the page said got: events, not words
+        self.released = False
         self.done = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.timer: asyncio.TimerHandle | None = None
@@ -609,16 +632,17 @@ class Sessions:
     **fields) writes a log line ("info" or "error"); refused(provider name,
     key mark) is told when a provider refuses a kept key mid-session."""
 
-    def __init__(self, note, refused, *, most: int = MOST_SESSIONS, held: int = HELD_PIECES,
+    def __init__(self, note, refused, *, most: int = MOST_SESSIONS, held_ahead: int = HELD_AHEAD,
                  idle: float = IDLE_END, total: float = TOTAL_END, end_wait: float = END_WAIT,
                  gap_wait: float = GAP_WAIT, reap_every: float = REAP_EVERY, keep: float = STALL_KEEP,
                  clock=time.monotonic) -> None:
         self.note, self.refused = note, refused
-        self.most, self.held_most, self.idle, self.total = most, held, idle, total
+        self.most, self.held_ahead, self.idle, self.total = most, held_ahead, idle, total
         self.end_wait, self.gap_wait, self.reap_every, self.clock = end_wait, gap_wait, reap_every, clock
         self.keep = keep
         self.open: dict[str, Session] = {}
         self.stalled: dict[str, Stalled] = {}
+        self._releases: set = set()
         self._reaper: asyncio.Task | None = None
         self._closing: set = set()
 
@@ -636,50 +660,36 @@ class Sessions:
             self._reaper = asyncio.ensure_future(self._reap())
         return sid, None
 
-    async def audio(self, sid: str, seq: int, pcm: bytes) -> tuple[int, dict]:
-        """One piece of audio, and the words heard since the last answer. For a
-        session the board ended for want of audio: 410 {kind: ended}, with the
-        provider's last words while they are kept (words), waited for if they
-        are still being asked for."""
+    async def audio(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
+        """One piece of audio, and the words heard since the last answer (got:
+        the highest word number the page has applied in unbroken order, when it
+        says; the answer then carries every word above it). For a session that is
+        gone: 410 {kind: ended}, with what is kept for the page (_gone)."""
         session = self.open.get(sid)
         if session is None:
-            return await self._gone(sid)
+            return await self._gone(sid, got)
         self._take(session, seq, pcm)
-        return 200, self._answer(session)
+        return 200, self._answer(session, got=got)
 
-    async def end(self, sid: str, seq: int, pcm: bytes) -> tuple[int, dict]:
+    async def end(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
         """The last piece (perhaps empty), then the provider's last words,
-        waited for up to END_WAIT, and the session closed."""
+        waited for up to END_WAIT after the pieces before it (up to GAP_WAIT),
+        and the session closed. An end sent again while the first is still being
+        answered waits for it and is then answered from what is kept (_gone)."""
         session = self.open.get(sid)
         if session is None:
-            return await self._gone(sid)
-        if session.ending:
-            return 410, {"kind": "ended"}
-        session.ending = True
-        self._take(session, seq, pcm)
-        began = self.clock()
-        ends = asyncio.get_running_loop().time() + self.end_wait
-        # pieces before this one still on their way get a moment to land
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(self.gap_wait):
-                while session.next <= seq and session.stream.failure is None:
-                    session.taken.clear()
-                    await session.taken.wait()
-        self._flush_held(session)
-        session.stream.finish()
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout_at(ends):
-                await session.stream.ended.wait()
-        # how long the provider took to send its last words after the
-        # release, or that it had not sent them all when the wait ran out
-        drained = session.stream.ended.is_set()
-        drain_ms = round((self.clock() - began) * 1000)
-        answer = self._answer(session, ending=True)
-        if self.open.get(sid) is session:
-            del self.open[sid]
-            await self._close(session, session.error or "released", drain_ms=drain_ms,
-                              drained=None if drained else False)
-        return 200, {**answer, "done": True}
+            return await self._gone(sid, got)
+        if session.release is not None:
+            # the page's own repeat of an end still running: its words are
+            # the first's, handed out again from what is kept
+            await asyncio.shield(session.release)
+            return await self._gone(sid, got)
+        # the end runs in a task of its own: a page that hangs up on its end
+        # (a frozen link) and sends it again must find it finished, not cut short
+        session.release = task = asyncio.ensure_future(self._release(session, seq, pcm, got))
+        self._releases.add(task)
+        task.add_done_callback(self._releases.discard)
+        return await asyncio.shield(task)
 
     async def close_provider(self, name: str, why: str) -> None:
         for session in [s for s in self.open.values() if s.provider == name]:
@@ -695,6 +705,10 @@ class Sessions:
             if kept.timer is not None:
                 kept.timer.cancel()
         self.stalled.clear()
+        for task in list(self._releases):
+            task.cancel()
+        if self._releases:
+            await asyncio.gather(*list(self._releases), return_exceptions=True)
         if self._reaper is not None:
             self._reaper.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -715,16 +729,54 @@ class Sessions:
 
     # -- inside --------------------------------------------------------------
 
+    async def _release(self, session: Session, seq: int, pcm: bytes, got: int | None) -> tuple[int, dict]:
+        """The end, run to its answer: the last piece taken, the pieces before it
+        waited for (GAP_WAIT), the provider told no more audio comes and its last
+        words waited for (END_WAIT), the session closed. For a page that says got
+        the events it was handed are kept, so an answer lost on the way can be
+        answered again (_gone)."""
+        session.ending = True
+        self._take(session, seq, pcm)
+        # pieces before this one still on their way get a moment to land
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self.gap_wait):
+                while session.next <= seq and session.stream.failure is None:
+                    session.taken.clear()
+                    await session.taken.wait()
+        self._flush_held(session)
+        began = self.clock()
+        ends = asyncio.get_running_loop().time() + self.end_wait
+        session.stream.finish()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout_at(ends):
+                await session.stream.ended.wait()
+        # how long the provider took to send its last words after the
+        # release, or that it had not sent them all when the wait ran out
+        drained = session.stream.ended.is_set()
+        drain_ms = round((self.clock() - began) * 1000)
+        answer = self._answer(session, ending=True, got=got)
+        if self.open.get(session.id) is session:
+            del self.open[session.id]
+            if session.got is not None:
+                kept = self.stalled[session.id] = Stalled()
+                kept.tracks = kept.released = True
+                kept.events = list(session.unacked)
+                self._keep(session, kept)
+                kept.done.set()
+            await self._close(session, session.error or "released", drain_ms=drain_ms,
+                              drained=None if drained else False)
+        return 200, {**answer, "done": True}
+
     def _take(self, session: Session, seq: int, pcm: bytes) -> None:
         session.heard = self.clock()
         if seq < session.next or seq in session.held:
             return      # a piece already taken, sent again
         session.held[seq] = pcm
-        if seq > session.next and len(session.held) <= self.held_most:
-            return
         if seq > session.next:
-            # more pieces ahead of the missing one than are held: it is not
-            # coming, and the session goes on without it
+            if sum(len(held) for held in session.held.values()) <= self.held_ahead:
+                return
+            # more audio is held ahead of the missing piece than is kept: it
+            # is not coming, and the session goes on without it
             session.next = min(session.held)
         self._flush(session)
 
@@ -734,15 +786,27 @@ class Sessions:
             session.next = min(session.held)
             self._flush(session)
 
-    async def _gone(self, sid: str) -> tuple[int, dict]:
+    async def _gone(self, sid: str, got: int | None = None) -> tuple[int, dict]:
         """The answer for a session that is not open: 410 {kind: ended}, and for
-        one ended for want of audio, with the last words its provider had while
-        they are kept."""
+        one whose words are kept, those it has for this page: for a page that
+        says got, the events above it (and done: true when the page's own end
+        closed the session, so its repeat is an end that was done, not a
+        connection that dropped); for one that does not, the last words its
+        provider had when the board ended the session for want of audio."""
         kept = self.stalled.get(sid)
         if kept is None:
             return 410, {"kind": "ended"}
         await kept.done.wait()
-        return 410, ({"kind": "ended", "words": kept.words} if kept.words else {"kind": "ended"})
+        out: dict = {"kind": "ended"}
+        if kept.tracks:
+            events = [e for e in kept.events if e["n"] > (got or 0)]
+            if events:
+                out["events"] = events
+            if kept.released:
+                out["done"] = True
+        elif kept.words:
+            out["words"] = kept.words
+        return 410, out
 
     def _stall(self, session: Session) -> None:
         """No audio has come for IDLE_END: the session ends as a release ends
@@ -765,14 +829,22 @@ class Sessions:
                 async with asyncio.timeout(self.end_wait):
                     await session.stream.ended.wait()
             drained = session.stream.ended.is_set()
-            kept.words = _words(self._answer(session, ending=True)["events"])
+            answer = self._answer(session, ending=True, got=session.got)
+            if session.got is None:
+                kept.words = _words(answer["events"])
+            else:
+                kept.tracks, kept.events = True, answer["events"]
         finally:
             # the words are kept from here, and let go after STALL_KEEP
-            if self.stalled.get(session.id) is kept:
-                kept.timer = asyncio.get_running_loop().call_later(self.keep, self._let_go, session.id, kept)
+            self._keep(session, kept)
             kept.done.set()
             await self._close(session, "idle", drain_ms=round((self.clock() - began) * 1000),
                               drained=None if drained else False)
+
+    def _keep(self, session: Session, kept: Stalled) -> None:
+        """Starts the keep of a session's words: they are let go after STALL_KEEP."""
+        if self.stalled.get(session.id) is kept:
+            kept.timer = asyncio.get_running_loop().call_later(self.keep, self._let_go, session.id, kept)
 
     def _let_go(self, sid: str, kept: Stalled) -> None:
         if self.stalled.get(sid) is kept:
@@ -787,7 +859,10 @@ class Sessions:
                 session.bytes += len(piece)
         session.taken.set()
 
-    def _answer(self, session: Session, ending: bool = False) -> dict:
+    def _drain(self, session: Session) -> list[dict]:
+        """The provider's new events, numbered in the order heard: each update
+        stands for the phrase so far, so one that follows another in this batch
+        replaces it."""
         events: list[dict] = []
         while True:
             try:
@@ -802,6 +877,19 @@ class Sessions:
                     continue
                 session.count += 1
                 events.append({"kind": kind, "text": text, "n": session.count})
+        return events
+
+    def _answer(self, session: Session, ending: bool = False, got: int | None = None) -> dict:
+        """The answer to a post: the new events, and for a page that says got,
+        every event above it (the ones handed out before and not yet had by
+        the page come again, and the page ignores a number it has). Events
+        are kept for such a page until its got passes them."""
+        events = self._drain(session)
+        if got is not None:
+            session.got = got if session.got is None else max(session.got, got)
+        if session.got is not None:
+            session.unacked = [e for e in session.unacked if e["n"] > session.got] + events
+            events = [e for e in session.unacked if e["n"] > (got if got is not None else session.got)]
         out: dict = {"events": events}
         if session.error:
             out["error"] = session.error

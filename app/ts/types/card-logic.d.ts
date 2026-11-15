@@ -137,6 +137,9 @@ interface SentItem {
   // the cards its words name by [[title]], as the page finds them before the board has it
   // (sentRefsFor)
   refs?: CardRefs;
+  // drawn at the press with the words as they stood while speech to text still had the last
+  // words to bring, and not yet tried (sentFill gives it its finished words)
+  held?: boolean;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -216,6 +219,10 @@ interface WordsLate {
   held: WordsHeld;
   words: string;
   place: string;
+  // the message as drawn at the press, which the words finish (the Mac's large card and
+  // small card), and the card list's move it may ask for once it lands (captureSentView)
+  item?: SentItem;
+  followView?: () => boolean;
 }
 
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)

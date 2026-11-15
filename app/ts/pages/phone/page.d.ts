@@ -131,15 +131,9 @@ interface PhoneOpBase {
   since?: number;
   refused?: boolean;
 }
-// what a send is asked to do (doSend): move on to the next card; for a send that waits for
-// the last spoken words, the step to take at the press (waits) and the one to take with
-// the operation once it is made, or with null when the store had no room for it (minted);
-// and, from that wait, the box and files the press took with the words that came
+// what a send is asked to do (doSend): move on to the next card
 interface PhoneSendOpts {
   advance?: boolean;
-  waits?: () => void;
-  minted?: (op: PhoneSendOp | null) => void;
-  late?: WordsLate;
 }
 // a send (doSend): its card, its words, whether it opens a done card again, and the card
 // list's move it may ask for once it lands (captureSentView). it names no project
@@ -158,6 +152,10 @@ interface PhoneSendOp extends PhoneOpBase {
   // the card was put in Done, Docked or Deferred while this send waited for the last spoken
   // words, so the board is told to leave it there (stay) and nothing reopens it
   stay?: boolean;
+  // made at the press while speech to text still had the last words to bring, with the words as
+  // they stood: not sent until they are in (doSend), and put down by a reload, which sends it
+  // as it stands (loadOps)
+  hold?: boolean;
   followView?: () => boolean;
   owner?: undefined;
 }
