@@ -64,8 +64,9 @@ hand the card back. So is a card a worker running in the background was started
 for (lanes.py, the record's workers). The agent is told so in a message with no
 card attached (workers_cut_off_text), which names each worker with its ID and says
 how to carry it on from where it stopped, or to start a new one on the same job
-where that is refused (below); a worker's card the lane still holds gets that in the
-same hand-over as the card itself (workers_paragraph).
+where that is refused (below), and, for a card whose own turn was cut off, to
+finish whatever the agent was still doing there itself; a worker's card the lane
+still holds gets that in the same hand-over as the card itself (workers_paragraph).
 When words wait on such a card the board hands it out on its own, and nothing is
 done.
 
@@ -218,6 +219,10 @@ CUT_OFF_END = ("End your turn once each worker is on its way. Nothing you write 
                "worker. Only if a job cannot go on at all, post on card %s yourself what happened and what is left, "
                "with the two calls the runbook gives for a reply.")
 CUT_OFF_CARD_END = "When a worker ends, what you write is posted on this card, as for any worker."
+# added for a card whose turn was still open at the quit (the agent had answered it itself and went on working)
+CUT_OFF_OWN_TURN = ("Your own turn on card %s was open when Facilitator quit, so it was cut off too. If you were still "
+                    "working on that card yourself, not only through a worker, finish that work in this turn as well, "
+                    "and post on the card what the person needs, with the two calls the runbook gives for a reply.")
 # the same, for a new conversation that cannot reach them: the one before could not be picked up again
 CUT_OFF_GONE = ("This message is from Facilitator's operator, not from a card. Facilitator quit while workers that "
                 "this project's earlier conversation started for card %s%s were running, which stopped them "
@@ -603,7 +608,7 @@ def _worker_rules(agent):
     return CUT_OFF_RULES[_kind(agent)] % (CARRY_ON, NEW_WORKER)
 
 
-def workers_cut_off_text(card, workers, agent, title=None, gone=False):
+def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False):
     """The message, with no card attached, telling the agent that Facilitator quit
     while workers it started for the card were running, which stopped them
     (workers: {name, id, call, path} of each, as the record keeps them; none
@@ -611,10 +616,12 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False):
     naming one). It says how to carry each on (the Claude agent's SendMessage to
     its agent ID, Codex's followup_task to its path), to leave one the agent or
     the person stopped alone, and to start a new worker on the same job where
-    that is refused. gone: the conversation that started them could not be
-    picked up again, so the agent cannot reach them: it is told only their
-    names and the card's title (when the board shows it), to check what each
-    left."""
+    that is refused. held_open: the agent's own turn on the card was still open
+    (it had answered the card itself), so it was cut off too, and the agent is
+    told to finish whatever it was still doing there itself (CUT_OFF_OWN_TURN).
+    gone: the conversation that started them could not be picked up again, so
+    the agent cannot reach them: it is told only their names and the card's
+    title (when the board shows it), to check what each left."""
     if gone:
         names = [str(one.get("name") if isinstance(one, dict) else one).strip() for one in workers or ()]
         listed = "\n".join(CUT_OFF_GONE_ITEM % name for name in names if name) or CUT_OFF_UNNAMED[_kind(agent)]
@@ -622,7 +629,10 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False):
         return CUT_OFF_GONE % (card, named, listed, card)
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
-    return "\n\n".join([CUT_OFF_OPEN % card, listed, _worker_rules(agent), CUT_OFF_END % card])
+    parts = [CUT_OFF_OPEN % card, listed, _worker_rules(agent), CUT_OFF_END % card]
+    if held_open:
+        parts.append(CUT_OFF_OWN_TURN % card)
+    return "\n\n".join(parts)
 
 
 def workers_paragraph(workers, agent):

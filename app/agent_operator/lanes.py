@@ -1623,8 +1623,9 @@ class Orchestrator:
         card workers in the background were started for (the record's
         cut_off_workers), it is told in a message with no card attached, its
         turn tied to the card, which names each worker with its ID and says how
-        to carry it on (cards.workers_cut_off_text); a worker it continues in
-        that turn is the card's. Workers an earlier conversation started, which
+        to carry it on (cards.workers_cut_off_text), and, for a card whose own
+        turn was open, to finish what it was still doing there itself; a worker
+        it continues in that turn is the card's. Workers an earlier conversation started, which
         this one cannot reach (the record marks them gone: it could not be picked
         up again), are told of as of work whose brief it does not have, in a
         message of their own, with the card's title. The record keeps
@@ -1669,22 +1670,24 @@ class Orchestrator:
                 self._carried[claim["box"]] = held
             self._hand_over(claim, text)
         for card in told + [c for c in by_card if c not in told]:
-            self._tell_workers_cut_off(card, by_card.get(card, []), titles.get(card), False)
+            self._tell_workers_cut_off(card, by_card.get(card, []), titles.get(card), False, card in told)
         for card, workers in gone.items():
             self._tell_workers_cut_off(card, workers, titles.get(card), True)
 
-    def _tell_workers_cut_off(self, card, workers, title, gone):
+    def _tell_workers_cut_off(self, card, workers, title, gone, held_open=False):
         """Tell the agent, with no card attached, that Facilitator quit while
         workers it started for this card were running (cards.workers_cut_off_text;
         workers is none for a card the agent answered itself and held its turn
-        open on for a worker). The lane holds no claim on the card (the agent's
+        open on for a worker). held_open: its own turn on the card was open,
+        and it is told to finish what it was still doing there itself too. The
+        lane holds no claim on the card (the agent's
         own reply let it go), so the operator posts nothing for this turn: the
         agent carries the workers on, or starts new ones, itself. The turn is
         open in the record until it ends, so a second restart tells the agent
         again; it is tied to the card, so a worker it continues or starts there
         is the card's. A conversation that is not told what it is yet gets that
         on top of the first message, as on its first card."""
-        text = cards.workers_cut_off_text(card, workers, self.agent, title, gone)
+        text = cards.workers_cut_off_text(card, workers, self.agent, title, gone, held_open)
         intro = self._intro
         lead, told_names = self._lead(intro) if intro else (None, None)
         hand = _Hand({"box": card}, None, lead + "\n\n" + text if lead else text)

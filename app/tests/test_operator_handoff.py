@@ -1686,7 +1686,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(again.running(), [lane], again.notes)
         # the new conversation, which started the worker, is the one told it ended; the old one is never resumed
         self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
-        self.assertTrue(until(lambda: self.prompts_seen()[-1] == lanes.cards.workers_cut_off_text(held, [], "fake"), 10))
+        told = lanes.cards.workers_cut_off_text(held, [], "fake", held_open=True)     # its own turn on the card too
+        self.assertTrue(until(lambda: self.prompts_seen()[-1] == told, 10))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
         self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
         time.sleep(1)

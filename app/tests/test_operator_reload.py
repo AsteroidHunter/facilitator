@@ -510,8 +510,11 @@ class Reload(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), second.notes)
         told = self.prompts_seen()[seen:]
         # the worker was not recorded (the agent holds its turn open for it, as a client that takes no background
-        # subagents does), so the message names no worker and says where its ID is
-        self.assertEqual(told, [cards.workers_cut_off_text(card, [], "fake")])
+        # subagents does), so the message names no worker and says where its ID is; the agent's own turn on the
+        # card was cut off too, and whatever it was still doing there itself it is told to finish, as before
+        self.assertIn("Your own turn on card %s was open when Facilitator quit, so it was cut off too. If you were "
+                      "still working on that card yourself" % card, told[0] if told else "")
+        self.assertEqual(told, [cards.workers_cut_off_text(card, [], "fake", held_open=True)])
         self.assertTrue(told[0].startswith("This message is from Facilitator's operator, not from a card. Facilitator "
                                            "quit while workers you started for card %s were running" % card), told[0])
         self.assertIn("the workers you started for it (each one's agent ID is in the result of the call that "
