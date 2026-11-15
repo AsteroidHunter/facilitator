@@ -14586,6 +14586,135 @@ def _folder_here(text: str) -> Path | None:
     return d if d.is_dir() and _inside(d, _home()) else None
 
 
+# ---- folder identity ---------------------------------------------------------------
+# A project keeps its folder as a path (its dir), and the person can rename the
+# folder in Finder with the board open or closed. So a project of this Mac also
+# keeps what the folder is, its folder_id: the file id (ino) and creation time
+# (born) of the folder, and the same pair for its .git entry (git, null when it
+# had none). A rename keeps a folder where it is in its parent, with its id and
+# its creation time. When the path is gone, the board looks in the old path's
+# parent, and only there, for the one real folder with that identity and the same
+# .git (_find_renamed), and follows it (the folder watch, below). It never
+# searches the disk: a file id alone is not stable across every file system or
+# every mount, so it is used only to recognise a folder in its own parent, always
+# with the creation time and the .git entry, and a changed id can only make the
+# board unsure, never make it attach another folder. Where the system reports no
+# creation time (a Linux board) there is no identity and nothing repairs itself.
+FOLDER_LOOK = 5          # seconds between the folder watch's looks at the projects' folders
+# what the board last found wrong with a lane's folder, in memory only: lane ->
+# {kind: gone | replaced | unsure, was: the stored path, now: the one folder it
+# may have been renamed to, when there is one}. A lane in it starts no agent
+_folder_trouble: dict = {}
+
+
+def _birth(st) -> float | None:
+    """The creation time a stat result carries, or None on a system that
+    reports none. One function, so a test can say there is none."""
+    return getattr(st, "st_birthtime", None)
+
+
+def _folder_identity(path: str) -> dict | None:
+    """{ino, born, git} for the real folder at path: its file id and creation
+    time, and the same two for its .git entry (a folder, or a file in a
+    worktree), or None when it has none. None for a link, a non-folder, a path
+    that is not there and a system that gives no creation time."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    born = _birth(st)
+    if not stat.S_ISDIR(st.st_mode) or born is None:
+        return None
+    git = None
+    try:
+        entry = os.lstat(os.path.join(path, ".git"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    else:
+        git_born = _birth(entry)
+        if git_born is None:
+            return None
+        git = {"ino": entry.st_ino, "born": git_born}
+    return {"ino": st.st_ino, "born": born, "git": git}
+
+
+def _same_folder(here: dict | None, identity: dict | None) -> bool:
+    return bool(here and identity and here.get("ino") == identity.get("ino") and here.get("born") == identity.get("born"))
+
+
+def _usable_folder(real: str, taken: dict, lane: str) -> bool:
+    """Whether a folder the board found may be a project's: its real path inside
+    the home folder with no hidden part, as the folder picker fences a folder,
+    and not the folder of any other lane (another project's, a run.config.json
+    lane's or the checkout's), which taken maps by lane."""
+    top = _home()
+    d = Path(real)
+    return _inside(d, top) and d != top and not _hidden_below(d, top) \
+        and real not in {os.path.realpath(v) for k, v in taken.items() if k != lane}
+
+
+def _find_renamed(lane: str, folder: str, identity: dict | None, taken: dict) -> tuple:
+    """What a project's folder is now, read from the disk (never under _lock):
+
+      ("ok", None)       the folder is at its path, or something is and nothing
+                         can tell it from the folder (no identity recorded, or no
+                         creation time to read)
+      ("moved", path)    exactly one real folder in the old path's parent has the
+                         stored identity, with the same .git, in a place a project
+                         may use: the folder was renamed, and path is its real path
+      ("replaced", None) another real folder is at the path, and the folder is
+                         nowhere in the parent
+      ("gone", None)     nothing is at the path, or no link or file is a folder,
+                         and the folder is nowhere in the parent
+      ("unsure", path)   one folder is the one, but it fails a check (its .git is
+                         not the one it had, its place is hidden or outside the
+                         home folder, or it is another lane's folder): path names it
+      ("unsure", None)   more than one folder could be it
+
+    taken maps every lane to its folder; this lane's own is not another's. The
+    parent is read with scandir, matching each entry's id first and confirming
+    with lstat, so a big folder costs one pass."""
+    try:
+        is_folder = stat.S_ISDIR(os.lstat(folder).st_mode)
+    except OSError:
+        is_folder = False
+    if is_folder:
+        here = _folder_identity(folder)
+        if identity is None or here is None or _same_folder(here, identity):
+            return "ok", None
+    if identity is None or not isinstance(identity.get("ino"), int):
+        return "gone", None
+    found = []
+    try:
+        with os.scandir(os.path.dirname(folder)) as entries:
+            for entry in entries:
+                try:
+                    if entry.inode() != identity["ino"] or not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                known = _folder_identity(entry.path)
+                if _same_folder(known, identity):
+                    found.append((entry.path, known))
+    except OSError:
+        return "gone", None
+    if len(found) > 1:
+        return "unsure", None
+    if not found:
+        return ("replaced" if is_folder else "gone"), None
+    path, known = found[0]
+    real = os.path.realpath(path)
+    had, has = identity.get("git"), known.get("git")
+    same_git = (had is None and has is None) or (isinstance(had, dict) and isinstance(has, dict)
+                                                 and had.get("ino") == has.get("ino")
+                                                 and had.get("born") == has.get("born"))
+    if not same_git or not _usable_folder(real, taken, lane):
+        return "unsure", real
+    return "moved", real
+
+
 def _trust_folder_of(q: Query, text: str):
     """(status, server id, real path) for the folder a trust request names: one
     of this Mac's, or with machine= one on the person's server, read there by its
