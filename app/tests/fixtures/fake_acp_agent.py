@@ -193,7 +193,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            "limit" sends a usage report whose plan limits show the five-hour window
                            used up, as the Claude agent sends them, and answers the prompt with
                            JSON-RPC's Internal error saying the plan's limit was reached, the program
-                           going on; "importance" asks permission ("Ask about the note's
+                           going on (words that are no usage-limit phrase of the Claude SDK: a near
+                           miss); "out" answers the prompt with the error the Claude agent gives when
+                           the plan has run out, as it comes to the client: code -32603, the message
+                           "Internal error: You've hit your limit \u00b7 resets 3pm" and the data
+                           {"errorKind": "rate_limit"}, the program going on; "out-partial" writes
+                           "PARTIAL" to the path first and then gives that same error;
+                           "importance" asks permission ("Ask about the note's
                            importance"), as the frontmatter skill says to ask the person, unless the
                            prompt says to make the choice itself (HANDOFF_DECIDE), then writes the doc;
                            "late" answers nothing until a session/cancel comes, then writes the doc and
@@ -630,6 +636,16 @@ def handoff_turn(ident, path, text=""):
         update({**usage(1234), "_meta": {"_claude/rateLimit": used_up}})
         send({"jsonrpc": "2.0", "id": ident,
               "error": {"code": -32603, "message": "Internal error: the plan's usage limit was reached"}})
+        return True
+    if how in ("out", "out-partial"):
+        # the Claude agent's answer when the plan's usage limit stopped the turn: its adapter's internalError
+        # (-32603) carrying the SDK's own words, which the person's plan limit begins with "You've hit your"
+        if how == "out-partial":
+            with open(path, "w") as f:
+                f.write("PARTIAL")
+        send({"jsonrpc": "2.0", "id": ident,
+              "error": {"code": -32603, "message": "Internal error: You've hit your limit \u00b7 resets 3pm",
+                        "data": {"errorKind": "rate_limit"}}})
         return True
     if how == "crash":
         update({"sessionUpdate": "agent_message_chunk", "messageId": "hc",

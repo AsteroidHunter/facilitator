@@ -45,6 +45,9 @@ An entry says:
                adds the model to its list (code.claude.com/docs/en/model-config)
   effort       the effort it is set to (its thought_level option), when the
                model offers it; otherwise the model's own default (optional)
+  limit_error  which agent's usage-limit error says its plan has run out, "claude"
+               or "codex" (acp.plan_used_up); an agent with none never says so
+  plan         the plan's name in words ("Claude", "ChatGPT"), as in "your Claude plan"
   mode         the mode every session is put in (MODE when left out)
   manual_mode  the mode a session is put in when the agent will not take mode,
                one that asks before every step that needs an OK (MANUAL_MODE
@@ -183,6 +186,8 @@ HERE = Path(__file__).resolve().parent
 KNOWN = {
     "claude": {
         "label": "Claude Code",
+        "limit_error": "claude",
+        "plan": "Claude",
         "node": 22,
         "package": "agents/claude",
         "program": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
@@ -203,6 +208,8 @@ KNOWN = {
     },
     "codex": {
         "label": "Codex",
+        "limit_error": "codex",
+        "plan": "ChatGPT",
         "node": 22,
         "package": "agents/codex",
         # the adapter runs the Codex that came with it (@openai/codex, its per-platform program an

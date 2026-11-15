@@ -168,7 +168,9 @@ FAKE_ACP_NEW_SESSION, FAKE_ACP_RESUME_TROUBLE and FAKE_ACP_CRASH):
             start-failure reply and nothing is deleted; one that fails on its
             first card counts a try and the mark stays
   limit     a handoff turn the plan's limit refuses rolls back, the agent going
-            on, and no turn starts while the limit is at 98 percent or more; one
+            on, also when the refusal is Claude Code's own usage-limit error
+            (guard: nothing but a switch reads that error, test_operator_acp.py),
+            and no turn starts while the limit is at 98 percent or more; one
             under way when the plan reaches 99 percent is stopped, no try counted;
             the plan's weekly Fable window counts for a conversation on Fable
             alone: one on Opus starts and finishes its handoff with the window
@@ -1815,6 +1817,21 @@ class Handoff(unittest.TestCase):
         time.sleep(2.5)
         self.assertEqual(len(self.handoff_prompts()), 1)
         self.assertEqual(self.posts(), {**before, card: 1, nxt: 1})
+
+    def test_a_handoff_turn_refused_with_the_sdks_usage_limit_error_rolls_back_as_any_refusal_does(self):
+        # guard: the error that tells a plan has run out (acp.plan_used_up) changes nothing for a threshold handoff
+        mine, lane, folder, handoffs, limits = self.claude("sdk-limit", FAKE_ACP_HANDOFF="out")
+        before = self.posts()
+        card = self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (its agent refused the "
+                                                      "turn" % lane), 20), mine.notes)
+        self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 1))
+        self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))     # not failed
+        self.assertEqual(list(handoffs.glob("handoff-*")), [])
+        nxt = self.say(lane, "Next", "words after the error")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words after the error")
+        self.assertEqual(self.posts(), {**before, card: 1, nxt: 1})
+        self.assertFalse(self.said(mine, "separate"))       # no other agent was started for it
 
     def test_a_handoff_turn_under_way_is_stopped_when_the_plan_reaches_99_percent_with_no_try_counted(self):
         mine, lane, folder, handoffs, limits = self.claude("limit-stop", FAKE_ACP_HANDOFF="late")

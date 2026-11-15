@@ -42,6 +42,14 @@ of the board on a free port in a /tmp folder, never 8877.
             names the runs it answered, the placeholders' with it, and one a
             prompt took over says so; a worker's request and blocked step name
             the worker; a client that does not take them keeps no cycle
+  limit     a refused request keeps the error's data and its own message
+            (AcpError.data, .said); only the plan's own usage-limit error is a
+            used-up plan (plan_used_up): Claude Code's, code -32603 whose message
+            starts "Internal error: " and one of the SDK's twelve usage-limit
+            phrases, and Codex's, code -32603 with usageLimitExceeded in the
+            error's data; a rate limit, a near-miss sentence, another code, a
+            closed program and an unknown agent are not, through the stand-ins'
+            real answers too
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -72,6 +80,7 @@ import cards  # noqa: E402
 from scratch_board import ScratchBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+FAKE_CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
 
 
 def fake_table(**env):
@@ -764,6 +773,168 @@ def _gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+# the twelve phrases the Claude SDK's usage-limit errors start with (USAGE_LIMIT_ERROR_PREFIXES, sdk.d.ts line
+# 10419 of claude-agent-sdk 0.3.321), as the pinned adapter passes them after "Internal error: "
+CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits",
+                   "Your org is out of usage \u00b7 add funds to continue",
+                   "Your org is out of usage \u00b7 contact your admin",
+                   "Your seat type doesn't include usage credits", "Your seat type doesn't include usage",
+                   "Your usage allocation has been disabled by your admin", "Your group's usage limit is set to $0",
+                   "Fable 5 requires usage credits", "You're out of extra usage",
+                   "Your seat type doesn't include extra usage")
+INTERNAL = "Internal error: "
+
+
+def refused(said, code=-32603, data=None):
+    """The AcpError a refused request gives, built as the client builds it."""
+    return acp.AcpError("the agent refused: %s" % said, code=code, data=data, said=said)
+
+
+class PlanLimit(FakeAgent):
+    """The signal that an agent's own plan has run out: its usage-limit error, and nothing else."""
+
+    def codex_client(self, **env):
+        argv, extra = agents.launch("fake", {"fake": {"label": "The fake Codex", "program": sys.executable,
+                                                     "args": [FAKE_CODEX], "env": env}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        return client
+
+    def handoff_error(self, client):
+        """The error the handoff turn (a prompt asking for the skill and a doc's path) was refused with."""
+        with self.assertRaises(acp.AcpError) as raised:
+            client.prompt("Run your handoff skill and write the doc to exactly this file:\n\n%s" % (self.dir / "doc.md"))
+        return raised.exception
+
+    def dispatched(self, error):
+        """The AcpError the client makes of this JSON-RPC error object, with no program running."""
+        client = acp.Client(["not-started"], self.dir)
+        waiter = acp._Waiter()
+        client._pending[7] = waiter
+        client._dispatch({"jsonrpc": "2.0", "id": 7, "error": error})
+        self.assertTrue(waiter.done.is_set())
+        return waiter.error
+
+    def test_a_refused_request_keeps_the_errors_data_and_its_own_message(self):
+        error = self.handoff_error(self.client(FAKE_ACP_HANDOFF="out"))
+        self.assertEqual(error.code, -32603)
+        self.assertEqual(error.said, "Internal error: You've hit your limit \u00b7 resets 3pm")
+        self.assertEqual(error.data, {"errorKind": "rate_limit"})
+        self.assertEqual(str(error), "the agent refused: Internal error: You've hit your limit \u00b7 resets 3pm")
+
+    def test_an_error_with_no_data_or_a_message_that_is_no_string_has_neither_and_reads_as_it_did(self):
+        error = self.dispatched({"code": -32603, "message": "Internal error"})
+        self.assertEqual((error.code, error.data, error.said), (-32603, None, "Internal error"))
+        error = self.dispatched({"code": -32603, "message": 7, "data": "a string"})
+        self.assertEqual((error.code, error.data, error.said, str(error)), (-32603, None, None, "the agent refused: 7"))
+        error = self.dispatched({"code": -32603, "data": {"a": 1}})
+        self.assertEqual((error.data, error.said, str(error)), ({"a": 1}, None, "the agent refused: -32603"))
+        error = self.dispatched({"code": "x", "message": "words"})
+        self.assertEqual((error.code, error.said, str(error)), (None, "words", "the agent refused: words"))
+
+    def test_a_plain_error_and_a_closed_program_carry_no_data_and_no_said(self):
+        for error in (acp.AcpError("a words"), acp.AcpClosed("the program ended")):
+            self.assertEqual((error.code, error.data, error.said), (None, None, None))
+
+    def test_the_twelve_phrases_are_the_sdks_exactly(self):
+        self.assertEqual(tuple(acp.CLAUDE_LIMIT_PREFIXES), CLAUDE_PREFIXES)
+        self.assertEqual(len(set(CLAUDE_PREFIXES)), 12)
+
+    def test_each_of_the_twelve_phrases_after_internal_error_is_a_used_up_claude_plan(self):
+        for phrase in CLAUDE_PREFIXES:
+            for rest in ("", " limit \u00b7 resets 3pm", ". Try again later."):
+                with self.subTest(phrase=phrase, rest=rest):
+                    self.assertIs(acp.plan_used_up("claude", refused(INTERNAL + phrase + rest, data={"errorKind": "rate_limit"})), True)
+                    self.assertIs(acp.plan_used_up("claude", refused(INTERNAL + phrase + rest)), True)
+
+    def test_a_claude_error_that_is_not_the_sdks_usage_limit_is_not_a_used_up_plan(self):
+        for said, code, data in (
+                (INTERNAL + "the plan's usage limit was reached", -32603, None),                 # the near miss
+                (INTERNAL + "API Error: 429", -32603, {"errorKind": "rate_limit"}),               # a passing 429
+                (INTERNAL + "", -32603, {"errorKind": "rate_limit"}),
+                (INTERNAL + "Overloaded", -32603, None),
+                ("Internal error", -32603, None),
+                ("You've hit your limit \u00b7 resets 3pm", -32603, None),                        # no "Internal error: "
+                ("internal error: You've hit your limit", -32603, None),                         # another case
+                (" " + INTERNAL + "You've hit your limit", -32603, None),
+                (INTERNAL + "Oh no. You've hit your limit", -32603, None),                       # not at its start
+                (INTERNAL + "you've hit your limit", -32603, None),
+                (INTERNAL + "You've hit your limit", -32602, None),                              # another code
+                (INTERNAL + "You've hit your limit", -32000, None),
+                (INTERNAL + "You've hit your limit", None, None),
+                (None, -32603, {"errorKind": "rate_limit"}),
+                (None, -32603, {"codexErrorInfo": "usageLimitExceeded"}),                        # Codex's shape is not Claude's
+        ):
+            with self.subTest(said=said, code=code):
+                self.assertIs(acp.plan_used_up("claude", refused(said, code=code, data=data) if said is not None
+                                               else acp.AcpError("the agent refused: x", code=code, data=data)), False)
+
+    def test_a_closed_program_is_never_a_used_up_plan_whatever_it_says(self):
+        for kind in ("claude", "codex"):
+            closed = acp.AcpClosed("the agent ended", code=-32603, data={"codexErrorInfo": "usageLimitExceeded"},
+                                   said=INTERNAL + "You've hit your limit")
+            self.assertIs(acp.plan_used_up(kind, closed), False)
+
+    def test_a_codex_usage_limit_is_a_used_up_plan_and_a_rate_limit_or_no_data_is_not(self):
+        data = {"message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data=data)), True)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={"codexErrorInfo": "usageLimitExceeded"})), True)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={**data, "codexErrorInfo": "rateLimitExceeded"})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={"message": "You've hit your usage limit."})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error")), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", code=-32602, data=data)), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", code=None, data=data)), False)
+        # Claude's words in Codex's error are not Codex's signal
+        self.assertIs(acp.plan_used_up("codex", refused(INTERNAL + "You've hit your limit")), False)
+
+    def test_no_kind_and_no_error_are_never_a_used_up_plan(self):
+        good = refused(INTERNAL + "You've hit your limit", data={"codexErrorInfo": "usageLimitExceeded"})
+        for kind in (None, "", "fake", "Claude", "CODEX", 7):
+            with self.subTest(kind=kind):
+                self.assertIs(acp.plan_used_up(kind, good), False)
+        for error in (None, "You've hit your limit", RuntimeError(INTERNAL + "You've hit your limit"), {"code": -32603}):
+            with self.subTest(error=error):
+                self.assertIs(acp.plan_used_up("claude", error), False)
+                self.assertIs(acp.plan_used_up("codex", error), False)
+
+    def test_the_claude_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_near_miss_is_not(self):
+        error = self.handoff_error(self.client(FAKE_ACP_HANDOFF="out"))
+        self.assertIs(acp.plan_used_up("claude", error), True)
+        self.assertIs(acp.plan_used_up("codex", error), False)
+        near = self.handoff_error(self.client(FAKE_ACP_HANDOFF="limit"))
+        self.assertEqual(near.said, "Internal error: the plan's usage limit was reached")
+        self.assertIs(acp.plan_used_up("claude", near), False)
+
+    def test_a_partial_doc_comes_with_the_same_error(self):
+        doc = self.dir / "doc.md"
+        client = self.client(FAKE_ACP_HANDOFF="out-partial")
+        error = self.handoff_error(client)
+        self.assertIs(acp.plan_used_up("claude", error), True)
+        self.assertEqual(doc.read_text(), "PARTIAL")
+        # the program goes on after the error, as it does at a plan's limit
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+
+    def test_the_codex_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_rate_limit_is_not(self):
+        client = self.codex_client(FAKE_CODEX_HANDOFF="out")
+        error = self.handoff_error(client)
+        self.assertEqual((error.code, error.said), (-32603, "Internal error"))
+        self.assertEqual(error.data, {"message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"})
+        self.assertIs(acp.plan_used_up("codex", error), True)
+        self.assertIs(acp.plan_used_up("claude", error), False)
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+        passing = self.handoff_error(self.codex_client(FAKE_CODEX_HANDOFF="ratelimit"))
+        self.assertEqual(passing.data["codexErrorInfo"], "rateLimitExceeded")
+        self.assertIs(acp.plan_used_up("codex", passing), False)
+
+    def test_the_codex_stand_ins_usage_limit_modes_answer_only_the_turn_asking_for_the_handoff_skill(self):
+        client = self.codex_client(FAKE_CODEX_HANDOFF="out")
+        self.assertEqual(client.prompt("an ordinary card").last_message(), "ECHO: an ordinary card")
 
 
 class OneCard(unittest.TestCase):

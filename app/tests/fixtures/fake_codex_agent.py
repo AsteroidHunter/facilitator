@@ -49,6 +49,14 @@ What it does besides is asked for with environment variables:
                            Rationale); with FAKE_CODEX_LIMIT "1" and three or more of them, the
                            turn then ends "cancelled" with no message, as Auto review's denial
                            limit ends it
+  FAKE_CODEX_HANDOFF       how it answers the operator's handoff turn (a prompt holding the words
+                           "Run your handoff skill"), the program going on: "out" is the error the
+                           adapter gives when the plan's usage limit stopped the turn, as it comes to
+                           the client (dist/index.js 37908, 38042): code -32603, the message "Internal
+                           error" and the data {"message": "You've hit your usage limit.",
+                           "codexErrorInfo": "usageLimitExceeded"}; "ratelimit" is the same with
+                           "rateLimitExceeded", a passing rate limit, which is no sign that the plan
+                           has run out. Any other value, and any other prompt, is answered as usual
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
@@ -87,6 +95,9 @@ PERMISSIONS = {
               {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}],
 }
 COUNT = [0]
+HANDOFF_ASKED = "Run your handoff skill"
+# FAKE_CODEX_HANDOFF's modes that end the handoff turn in an error, and the codexErrorInfo each gives
+HANDOFF_ERRORS = {"out": "usageLimitExceeded", "ratelimit": "rateLimitExceeded"}
 
 
 def send(message):
@@ -106,8 +117,9 @@ def reply(ident, result):
     send({"jsonrpc": "2.0", "id": ident, "result": result})
 
 
-def error(ident, code, message):
-    send({"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}})
+def error(ident, code, message, data=None):
+    send({"jsonrpc": "2.0", "id": ident,
+          "error": {"code": code, "message": message, **({"data": data} if data is not None else {})}})
 
 
 def update(body):
@@ -214,6 +226,10 @@ def prompt(ident, text, session):
     last = text.splitlines()[-1] if text.splitlines() else ""
     COUNT[0] += 1
     n = COUNT[0]
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") in HANDOFF_ERRORS:
+        error(ident, -32603, "Internal error", {"message": "You've hit your usage limit.",
+                                                "codexErrorInfo": HANDOFF_ERRORS[os.environ["FAKE_CODEX_HANDOFF"]]})
+        return
     if "say nothing" in last:
         reply(ident, {"stopReason": "end_turn"})
         return
