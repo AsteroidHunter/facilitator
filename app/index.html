@@ -13303,15 +13303,6 @@ function carouselRow(state){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
-}
-
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,

@@ -1468,15 +1468,6 @@ function carouselRow(state: PageState){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts: number){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
-}
-
 // the to-do box: same list as the rail's dots, earliest at the top, the ones
 // nearer the goal at the bottom; either side can add, edit, cycle, or remove
 function renderTodos(state: PageState){
