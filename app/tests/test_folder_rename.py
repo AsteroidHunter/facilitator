@@ -762,6 +762,71 @@ class Trouble(Base):
 
 
 @unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Agents(Rename):
+    """What the operator is told: no agent for a lane in question, and where each lane is."""
+
+    test_names = None
+
+    def answer(self):
+        return asyncio.run(S._wanted_answer())
+
+    def wanted_lanes(self):
+        return [w["lane"] for w in S._wanted_now()]
+
+    def test_a_lane_in_question_is_not_wanted_though_a_card_waits_on_it(self):
+        lane = self.add("atlaslibrary")
+        self.ask_in(lane)
+        self.assertEqual(self.wanted_lanes(), [lane])
+        shutil.rmtree(self.work / "atlaslibrary")
+        self.look()
+        self.assertEqual(self.wanted_lanes(), [], "the cards wait")
+        with S._lock:
+            self.assertEqual(S._wanted_lanes(), [])
+        # the folder coming back makes it wanted again
+        (self.work / "atlaslibrary").mkdir()
+        S._folder_trouble.clear()
+        with S._lock:
+            S._state["projects"][0]["folder_id"] = self.ident(self.work / "atlaslibrary")
+        self.assertEqual(self.wanted_lanes(), [lane])
+
+    def test_the_answer_names_each_lanes_folder_of_this_mac_that_is_not_in_question(self):
+        kept, gone = self.add("kept"), self.add("gone")
+        shutil.rmtree(self.work / "gone")
+        self.look()
+        with S._lock:
+            S._state["projects"].append({"id": "lab", "name": "lab", "dir": "/home/robin/lab", "server": "lab"})
+        folders = self.answer()["folders"]
+        self.assertEqual(folders[kept], str(self.work / "kept"))
+        self.assertNotIn(gone, folders, "a lane in question is named no folder")
+        self.assertNotIn("lab", folders, "a server's lane is not this Mac's")
+        self.assertEqual(folders["facilitator"], str(S.CLONE), "the checkout's own lane is named too")
+        with mock.patch.object(S, "_LANE_DIRS", {"configured": "/Users/x/config-lane"}):
+            self.assertEqual(self.answer()["folders"].get("configured"), "/Users/x/config-lane")
+
+    def test_the_answer_follows_a_rename_at_once(self):
+        lane = self.add("atlaslibrary")
+        (self.work / "atlaslibrary").rename(self.work / "atlasstacks")
+        self.look()
+        self.assertEqual(self.answer()["folders"][lane], str(self.work / "atlasstacks"))
+
+    def test_a_paired_servers_wanted_lanes_are_not_looked_at_or_skipped(self):
+        with S._lock:
+            S._state["projects"].append({"id": "lab", "name": "lab", "dir": "/home/robin/lab", "server": "lab"})
+            S._register_lane("lab")
+            for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+                S._state[field].setdefault("lab", empty)
+        self.ask_in("lab")
+        with mock.patch.object(S, "_folder_look") as look:
+            found = S._wanted_now("lab")
+        look.assert_not_called()
+        self.assertEqual([w["lane"] for w in found], ["lab"])
+
+
+for _name in [n for n in dir(Rename) if n.startswith("test_")]:
+    setattr(Agents, _name, None)     # the inherited tests are Rename's own, run once there
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
 class Closed(unittest.TestCase):
     """A scratch copy of the board, stopped and started again, never 8877."""
 

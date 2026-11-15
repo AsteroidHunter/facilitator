@@ -3505,6 +3505,8 @@ def _wanted_lanes(server: str = "") -> list:
     for lane in sorted(newest):
         if lane not in LANES or (_lane_server(lane) or "") != server or not folders.get(lane) or newest[lane] <= since:
             continue
+        if lane in _folder_trouble:
+            continue    # its folder is in question: no agent starts, and the cards wait (the folder watch)
         if _state["busy"].get(lane) is not None or _waiters.get(lane, 0) > 0:
             continue
         out.append({"lane": lane, "folder": str(folders[lane]), "project": str(names.get(lane) or lane),
@@ -15141,14 +15143,28 @@ class OperatorPollRoute:
                                        heard=remote.mac_heard)
 
 
+def _wanted_folders() -> dict:
+    """{lane: folder} for every lane of this Mac that is not in question (the
+    folder watch): the folder each lane's agent is to run in now. This Mac's
+    operator holds a running agent to it, and ends one whose lane is in it no
+    longer or names another folder (lanes.py, follow_folders). A paired server's
+    lanes are not here: the answer to a server's poll names none."""
+    with _lock:
+        return {lane: str(folder) for lane, folder in _lane_pwds().items()
+                if lane not in _folder_trouble and not _lane_server(lane)}
+
+
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
     model setting (_agent_model_now), the auto-handoff threshold (_handoff_now,
-    left out by a copy of the board without agent_names.py), and setup: "again"
-    once after the person asked for the downloads that failed to be tried again
-    (the downloads the agents wait on, below)."""
+    left out by a copy of the board without agent_names.py), the folder of each
+    of its lanes (_wanted_folders, read after the wanted lanes, whose look at
+    their folders may have followed a rename), and setup: "again" once after
+    the person asked for the downloads that failed to be tried again (the
+    downloads the agents wait on, below)."""
     answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    answer["folders"] = await run_in_threadpool(_wanted_folders)
     handoff = _handoff_now()
     if handoff is not None:
         answer["handoff"] = handoff
