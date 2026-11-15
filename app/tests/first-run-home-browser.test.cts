@@ -168,7 +168,7 @@ test("the example files name no lane and no card", async () => {
   assert.deepEqual(seed.items, []);
 });
 
-test("a fresh board holds no card and no project, and an ownerless wait still answers", async () => {
+test("a fresh board holds no card and no project, and an projectless wait still answers", async () => {
   const state = await (await fetch(boards.fresh.origin + "/state")).json();
   assert.deepEqual(state.boxes, []);
   assert.deepEqual(state.projects, []);

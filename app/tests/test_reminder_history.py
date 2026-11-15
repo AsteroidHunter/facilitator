@@ -277,7 +277,7 @@ class Save(Base):
 
 
 class Route(Base):
-    def test_box_owner_one_reminder_and_pages(self):
+    def test_box_project_one_reminder_and_pages(self):
         a = self.schedule({"text": "a", "every": "1 hour"})[1]["id"]
         b = self.schedule({"text": "b", "every": "2 hours"})[1]["id"]
         self.schedule({"text": "c", "every": "1 hour"}, box="m2")

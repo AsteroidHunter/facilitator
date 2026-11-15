@@ -128,9 +128,9 @@ function boardState(boxes: PhoneStartupBox[], rev = 7) {
     },
   };
 }
-function fixtureBox(id: string, title: string, owner: string, reply: string) {
+function fixtureBox(id: string, title: string, project: string, reply: string) {
   return {
-    id, title, project: owner, bucket: "now", ball: "you", state: "queued",
+    id, title, project: project, bucket: "now", ball: "you", state: "queued",
     context: "An invented card for the startup fixture.",
     reply, replies: reply ? 1 : 0, pending: [], pendingOps: [],
     agentTs: 0, seen: 0, turnTs: 0, writing: false, bg: false,

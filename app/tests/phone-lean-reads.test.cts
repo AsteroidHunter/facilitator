@@ -122,7 +122,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
-    validateOwners(){}, holdFlags: state => state, apply(){}, renderTickets(){ drawn++; }, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: state => state, apply(){}, renderTickets(){ drawn++; }, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
@@ -149,7 +149,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     },
   } satisfies PhoneLeanReadsSandbox);
   vm.runInContext(
-    `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
+    `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, opsStarted = true;\n${block}\n` +
     `globalThis.probe = { poll, settle: async () => { while (pollRun) await pollRun; },` +
     ` get lastState(){ return lastState; }, get lastRev(){ return lastRev; }, get pollFails(){ return pollFails; } };`,
@@ -247,7 +247,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
   });
   const three: string[] = [];
   await step("three new cards, two of them one after the other", async () => {
-    for (const owner of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?project=${owner}`, "")).id);
+    for (const project of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?project=${project}`, "")).id);
   }, got => {
     assert.deepEqual([...got.cards].sort(), [...three].sort());
     assert.equal(got.after![three[1]], three[0], "the second wiki card was not placed after the first");

@@ -1814,7 +1814,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   const ctx: MagicBoxUnitPhoneContext = {
     document: { getElementById: id => parts[id], createElement: () => notch, body: { classList: { add() {} }, append() {} } },
     getComputedStyle: el => el.style,
-    tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeOwner: "p", page: pageEl,
+    tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeProject: "p", page: pageEl,
     tikwin: { getAnimations: () => [], animate: animate("window"), style: { top: "0px" } }, cardPane, tikArrows: [],
     // the page's run machinery, as far as the swap uses it: a straight spring of
     // 100ms, the drawer's 300px travel, the card's drop (120px under the list,

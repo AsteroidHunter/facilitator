@@ -9,11 +9,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("zoom"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 const near = (a?, b?) => Math.abs(a - b) < 0.001;
@@ -86,7 +86,7 @@ test("View > Page view shows the page view, and View > Board brings the board ba
     await click(app, "page-view");
     await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
     const page = await h.waitFor(() => board.evaluate(() => ({
-      ready: typeof ownerReady !== "undefined" && ownerReady === true,
+      ready: typeof projectReady !== "undefined" && projectReady === true,
       docview: document.body.classList.contains("docview"),
       stage: !!document.getElementById("stage"),
       refused: !!document.getElementById("project-refused"),

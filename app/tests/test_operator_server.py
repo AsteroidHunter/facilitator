@@ -240,13 +240,13 @@ class Board(unittest.TestCase):
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo", "server": "lab"},
                                 {"id": "crops", "name": "Crops", "dir": "/home/you/crops", "server": "farm"},
                                 {"id": "mine", "name": "Mine", "dir": "/Users/you/mine"}]
-        for ow in ("demo", "crops", "mine"):
-            S._register_owner(ow)
+        for lane in ("demo", "crops", "mine"):
+            S._register_lane(lane)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
-                S._state[field].setdefault(ow, empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+                S._state[field].setdefault(lane, empty)
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._state["agents_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
         S._trust("lab", "/home/you/demo", "accepted")

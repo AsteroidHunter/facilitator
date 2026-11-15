@@ -37,7 +37,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") },
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: null, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: null, activeProject: "lane", lastSel: {},
     select: (id, opts) => calls.push(id),
     deselect: () => {},
   };

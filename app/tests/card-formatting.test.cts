@@ -411,7 +411,7 @@ test("index alternate thread call site uses shared safe Markdown", async () => {
     await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded" });
     const result = await page.evaluate(() => {
       globalThis.__alternatePwned = 0;
-      activeOwner = C3_LANE;
+      activeProject = C3_LANE;
       chatBuild();
       c3Out = [];
       c3Msgs = [{

@@ -465,7 +465,7 @@ test("the page's readings bring the cover up and down and reload it onto new fil
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
-    validateOwners(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, listMoving: () => false, stampText: () => "", speechWatch(){}, sentCatchUp(){},
     remoteFaded: () => false, showRemoteFade(){}, reportProblem(_kind: string, e: Error){ throw e; },
@@ -477,7 +477,7 @@ test("the page's readings bring the cover up and down and reload it onto new fil
     },
   });
   vm.runInContext(coverBlock() + "\n" +
-    "let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = \"facilitator\"," +
+    "let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = \"facilitator\"," +
     " selectedId = null, opsStarted = true;\n" + between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
     "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
   const poll = (ctx.probe as { poll(): Promise<void> }).poll;

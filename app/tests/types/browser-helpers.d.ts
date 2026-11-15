@@ -199,14 +199,14 @@ interface HotkeyPagesMacContext extends NodeJS.Dict<any> {
 // card, the cards the board walks, the lanes on the bar, a lane's page on show, the
 // small card's new card and step, where a card leaves to, and the two the keys only call
 interface HotkeyPagesMacFakes {
-  newCard: (owner: string) => unknown;
-  setTab: (owner: string) => unknown;
+  newCard: (project: string) => unknown;
+  setTab: (project: string) => unknown;
   nav: (dx: number) => unknown;
   boardAdvance: (id: string) => unknown;
   browse: (id: string) => unknown;
   viewPool: (state: { boxes: HotkeyPagesBox[] }) => HotkeyPagesBox[];
   rowsOf: () => string[];
-  curPage: (st: { pages?: Record<string, { id: string; kind: string }[]> }, owner: string) => { id: string; kind: string } | null;
+  curPage: (st: { pages?: Record<string, { id: string; kind: string }[]> }, project: string) => { id: string; kind: string } | null;
   miniCreate: () => unknown;
   miniStep: (dir: number) => unknown;
   cardDeparture: () => { order: string[]; section: string };
@@ -225,9 +225,9 @@ interface HotkeyPagesPhoneFakes {
   hideMenu: () => void;
   closeDrawer: () => void;
   createCard: () => void;
-  setTab: (owner: string) => unknown;
+  setTab: (project: string) => unknown;
   chooseRow: (row: HotkeyPagesNode) => unknown;
-  barOwners: () => string[];
+  barProjects: () => string[];
   stepCard: (dir: number) => unknown;
   phoneAdvance: (id: string) => unknown;
   navigationPool: (state: { boxes: HotkeyPagesBox[] }) => HotkeyPagesBox[];

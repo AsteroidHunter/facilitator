@@ -472,8 +472,8 @@ interface MacPhoneAdaptersCard {
 interface MacPhoneAdaptersPage {
   [name: string]: unknown;
   localStorage: { setItem: (key: string, value: string) => unknown };
-  setTicketViewOf(owner: string, section: string): void;
-  setTab(owner: string): void;
+  setTicketViewOf(project: string, section: string): void;
+  setTab(project: string): void;
   setHome(on: boolean): void;
   setBrowsing(on: boolean): void;
   select(id: string): void;
@@ -516,8 +516,8 @@ interface MacBrowserShortcutsPage {
   [name: string]: unknown;
   setTimeout(fn: () => void): number;
   clearTimeout: (id: number) => unknown;
-  newCard: (owner: string) => unknown;
-  setTab: (owner: string) => unknown;
+  newCard: (project: string) => unknown;
+  setTab: (project: string) => unknown;
   nav: (...args: unknown[]) => unknown;
   histStep: (...args: unknown[]) => unknown;
 }
@@ -686,7 +686,7 @@ interface MacProjectPillOptions {
   store?: Record<string, string>;
   LOCKED?: string;
   homeOpen?: boolean;
-  activeOwner?: string;
+  activeProject?: string;
 }
 // a request the bar made (fixture's fetch): its address, method and body
 // (mac-project-pill.test.cts)

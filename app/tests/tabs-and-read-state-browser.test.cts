@@ -164,11 +164,11 @@ before(async () => {
   // one answered card in each lane, so the read marks have something to mark.
   // the claim is taken and confirmed the way a real agent takes it, or the
   // message stays queued and the card never turns to the reader's turn
-  for (const [box, owner] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
+  for (const [box, project] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
     await post(`/send?box=${box}`, "a question");
-    const claim = await (await fetch(`${origin}/wait?project=${owner}&timeout=5`)).json();
+    const claim = await (await fetch(`${origin}/wait?project=${project}&timeout=5`)).json();
     assert.equal(claim.box, box);
-    await post(`/ack?project=${owner}&token=${claim.ack}`);
+    await post(`/ack?project=${project}&token=${claim.ack}`);
     await post(`/reply?box=${box}`, "the answer on " + box);
   }
 
@@ -215,7 +215,7 @@ test("a tab dragged along the bar is written back to the board", async () => {
       tabs.map(t => { const r = t.getBoundingClientRect(); return { project: t.dataset.project, x: r.x, y: r.y, w: r.width, h: r.height }; }));
     const [first, second] = boxes;
     await page.mouse.move(first.x + first.w / 2, first.y + first.h / 2);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-project="${ow}"]`)!.classList.contains("armed"), {}, first.project);
+    await page.waitForFunction(lane => document.querySelector(`#tabbar .ptab[data-project="${lane}"]`)!.classList.contains("armed"), {}, first.project);
     await page.mouse.down();
     // The visible cross at press latches the desktop's reorder gesture.
     for (let step = 1; step <= 8; step++) {
@@ -372,7 +372,7 @@ test("the phone's project list looks like nothing at rest, and a tap switches pr
       t => { const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await page.touchscreen.tap(spot.x, spot.y);
     await settle(400);
-    assert.equal(await page.evaluate(() => activeOwner), "pastureland");
+    assert.equal(await page.evaluate(() => activeProject), "pastureland");
     assert.deepEqual((await tabs()).order, ["facilitator", "pastureland"], "a tap moved the list");
     assert.deepEqual(await dressed(), [], "a row was left dressed after a tap");
     assert.deepEqual(problems, []);

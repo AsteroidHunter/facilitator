@@ -274,10 +274,10 @@ function structure(doc: string) {
       let keep = stack.length;
       while (keep && indent <= stack[keep - 1].markCol) keep--;
       stack.length = keep;
-      const owner = stack[stack.length - 1];
+      const project = stack[stack.length - 1];
       rec.kind = "cont";
       rec.carried = stack.slice();
-      rec.cont = { project: owner, lazy: indent < owner.contentCol, indent };
+      rec.cont = { project: project, lazy: indent < project.contentCol, indent };
       // a marker still waiting for its space is an empty item, not words
       openText = !BARE.test(body) && !ENDS_TEXT.test(body.trimStart());
       blankAbove = false;

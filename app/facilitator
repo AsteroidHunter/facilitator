@@ -247,7 +247,7 @@ CONFIG = DATA / "run.config.json"
 AGENT_KEY = DATA / "agent.key"
 AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-RETIRED_OWNERS = frozenset({"triage"})
+RETIRED_LANES = frozenset({"triage"})
 # the Mac app keeps its command line inside the bundle and off PATH
 TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 # the bridge's own dated file, beside the server's, worked out from this script's
@@ -409,18 +409,21 @@ def move_project_field(dry=False):
         import data_folder
     except ImportError:
         return 0
-    lanes = data_folder.move_project_field(DATA, write=not dry)[0]
+    lanes = data_folder.move_project_field(DATA, write=not dry, seed=False)[0]
     if lanes:
         print(f'{CONFIG.name}: {lanes} lane{"" if lanes == 1 else "s"} {"would now name" if dry else "now name"} '
               'their project "project" (was "owner").')
     return lanes if dry else 0
 
 
-def load_config(dry=False):
+def load_config(dry=None):
     """The parsed run.config.json; a broken one ends the command with one plain line.
     A lane that names its project `owner`, as older versions wrote it, is renamed
-    `project` in the file first; with dry the file is left as it is and read as it
-    would be after the move."""
+    `project` in the file first; on a --dry-run (dry, which is read from the
+    command line when not given) the file is left as it is and read as it would
+    be after the move."""
+    if dry is None:
+        dry = "--dry-run" in sys.argv[1:]
     if not CONFIG.exists():
         sys.exit(f"no {CONFIG.name} in {DATA}; run ./install.sh, or copy app/run.config.example.json "
                  "there and fill in real lanes")
@@ -452,7 +455,7 @@ def load_config(dry=False):
         import data_folder
         cfg["lanes"] = data_folder.project_named(cfg["lanes"])[0]
     retired = sorted({lane.get("project") for lane in cfg.get("lanes", [])
-                      if isinstance(lane, dict) and lane.get("project") in RETIRED_OWNERS})
+                      if isinstance(lane, dict) and lane.get("project") in RETIRED_LANES})
     if retired:
         names = ", ".join(repr(project) for project in retired)
         sys.exit(f"{CONFIG.name} requires project migration: retired project {names} is not allowed")
@@ -2140,9 +2143,9 @@ def cmd_run(args):
     the phone's link is pointed at the new pair with it. On a checkout with a
     phone password the link is then left on, silently when it is, and in one
     line when it cannot be."""
-    dry = "--dry-run" in args
-    cfg = load_config(dry)
+    cfg = load_config()
     check_lanes(cfg)
+    dry = "--dry-run" in args
     # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
     # onto APP_PYTHON before anything starts the board on it; one a running
     # board is on is left to restart
@@ -2247,9 +2250,9 @@ def cmd_restart(args):
     extra = [a for a in args[1:] if a != "--dry-run"]
     if extra:
         sys.exit("restart takes --dry-run and nothing else; got " + " ".join(extra))
-    dry = "--dry-run" in args
-    cfg = load_config(dry)
+    cfg = load_config()
     port = cfg["port"]
+    dry = "--dry-run" in args
 
     # on a Facilitator Uno board, the program is copied in from the cloned folder
     # before anything else, by that folder's own command; a copy that fails says so
@@ -2426,7 +2429,7 @@ def cmd_stop(args):
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
         sys.exit("stop takes --dry-run, --force and nothing else; got " + " ".join(extra))
-    cfg = load_config("--dry-run" in args)
+    cfg = load_config()
     # while the app runs, stop asks it to quit, which stops the board (with the
     # terminal's and the page's own questions, never the agents one); from the
     # app's own terminal that would end the very shell, so it says how instead
@@ -4023,7 +4026,7 @@ def cmd_app(args):
         app = desktop_app()
         if not app["installed"]:
             sys.exit(f"{APP_TITLE} is not installed for this folder; run facilitator app install first.")
-        bring_in_new_copy(app, int(load_config("--dry-run" in args)["port"]), "--dry-run" in args, always=True)
+        bring_in_new_copy(app, int(load_config()["port"]), "--dry-run" in args, always=True)
         return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)

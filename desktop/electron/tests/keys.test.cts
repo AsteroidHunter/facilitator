@@ -12,11 +12,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("keys"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 // E8's table, with the terminal's items: menu, item (role or label), accelerator. the
@@ -255,14 +255,14 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
     assert.ok(parked, "Control-Shift-\\ did not move the card to Deferred");
 
     // Command-2 switches to the second tab, Command-1 back
-    const owners = await pageValue(board, () => rowsOf(lastState));
+    const projects = await pageValue(board, () => rowsOf(lastState));
     await board.keyboard.press("Meta+2");
-    const second = await h.waitFor(() => pageValue(board, () => activeOwner), o => o === owners[1], 5000).catch(() => null);
+    const second = await h.waitFor(() => pageValue(board, () => activeProject), o => o === projects[1], 5000).catch(() => null);
     await board.keyboard.press("Meta+1");
-    const first = await h.waitFor(() => pageValue(board, () => activeOwner), o => o === owners[0], 5000).catch(() => null);
-    out.commandNumber = { ...(await sawKey(board, { key: "2", meta: true })), owners, second, first };
-    assert.equal(second, owners[1]);
-    assert.equal(first, owners[0]);
+    const first = await h.waitFor(() => pageValue(board, () => activeProject), o => o === projects[0], 5000).catch(() => null);
+    out.commandNumber = { ...(await sawKey(board, { key: "2", meta: true })), projects, second, first };
+    assert.equal(second, projects[1]);
+    assert.equal(first, projects[0]);
 
     // Control-S held scrolls the selected card's long response
     const long = await h.api(info, "POST", "/create?project=facilitator", "A long answer");
@@ -678,7 +678,7 @@ test("in the page view, Down and Up walk the sections; Option-Shift-Right reache
       }
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
       await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
-      await h.waitFor(() => pageValue(board, () => typeof ownerReady !== "undefined" && ownerReady &&
+      await h.waitFor(() => pageValue(board, () => typeof projectReady !== "undefined" && projectReady &&
         typeof docEls !== "undefined" && Object.keys(docEls).length >= 2), ok => ok, 15000);
       await h.probe(board, "keys-probe");
       await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });

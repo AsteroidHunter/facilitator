@@ -299,7 +299,7 @@ interface BoardSectionEls {
 // out of its box, the list it is in and that box
 interface ProjCarry {
   el: Element;
-  ow: string;
+  lane: string;
   x: number;
   y: number;
   lifted: boolean;
@@ -323,7 +323,7 @@ interface BoardDraft {
   picking: boolean;
 }
 
-// a page of a project, as the board's record holds it (state.pages[owner], _page_record):
+// a page of a project, as the board's record holds it (state.pages[project], _page_record):
 // its id, its kind ("board" or "blank") and when it was made; a page this browser has just
 // made and no reading names yet (pageRow) has no time
 interface BoardPage {

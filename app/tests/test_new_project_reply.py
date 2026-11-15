@@ -130,13 +130,13 @@ class NewProjectReply(unittest.TestCase):
         self.assertEqual(status, 200, answer)
         return answer["id"]
 
-    def board_lane(self, owner):
+    def board_lane(self, project):
         status, board = self.page("GET", "/state")
         self.assertEqual(status, 200)
-        return [b for b in board["boxes"] if b["project"] == owner]
+        return [b for b in board["boxes"] if b["project"] == project]
 
-    def saved_lane(self, owner):
-        return [b for b in json.loads(S.STATE_PATH.read_text())["boxes"] if b.get("project") == owner]
+    def saved_lane(self, project):
+        return [b for b in json.loads(S.STATE_PATH.read_text())["boxes"] if b.get("project") == project]
 
     def restart(self):
         S._load()

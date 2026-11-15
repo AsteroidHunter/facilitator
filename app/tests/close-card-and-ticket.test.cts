@@ -32,7 +32,7 @@ function page() {
     document: { getElementById: () => node(), createElement: node, body: node() },
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) },
     window: {}, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({}),
-    els: {}, activeOwner: "lane", selectedId: "b", polls: 0, drawn: [],
+    els: {}, activeProject: "lane", selectedId: "b", polls: 0, drawn: [],
     lastState: { boxes: [card("a", { agentTs: 1 }), card("b", { agentTs: 2 }), card("c", { agentTs: 3 })],
                  now: Date.now() / 1000, fetchedAt: Date.now() },
     fetch: url => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),

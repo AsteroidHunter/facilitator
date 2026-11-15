@@ -55,7 +55,7 @@ interface PageSection {
 // slides (startReorder) the bar's tabs, the held one's place, their resting boxes, the
 // bar's gap and the slot it would drop into
 interface TabDrag {
-  ow: string;
+  lane: string;
   x: number;
   y: number;
   mode: "reorder" | "tear" | null;
@@ -68,7 +68,7 @@ interface TabDrag {
   slot?: number;
 }
 // the plus tab while it chooses its folder (draft): its screen, the lane it was opened
-// from (activeOwner, null while the server names no lane), and whether the folder picker
+// from (activeProject, null while the server names no lane), and whether the folder picker
 // is open
 interface TabDraft {
   screen: string;
@@ -148,7 +148,7 @@ interface DocTask {
   boxes: string[];
 }
 // the store of the task headings (docTasks): each lane's key, and its list read and
-// written. the lane is the page's (activeOwner), which is null while the server names no
+// written. the lane is the page's (activeProject), which is null while the server names no
 // lane, and then the key names "null", which holds no headings
 interface DocTaskStore {
   key(lane: string | null): string;

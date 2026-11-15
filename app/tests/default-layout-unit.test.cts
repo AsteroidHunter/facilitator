@@ -176,8 +176,8 @@ const SOURCE = [
   line("const GRID = "), line("const onStar = "), line("const REGION_SEL = "),
   between("const DEFAULT_HIDDEN_REGIONS = new Set([", "]);"),
   fnSource("function regionId(el)"), fnSource("function layoutSource()"),
-  fnSource("function regionHidden(owner, id)"), fnSource("function applySavedLayout()"),
-  "this.apply = owner => { activeOwner = owner; applySavedLayout(); };",
+  fnSource("function regionHidden(project, id)"), fnSource("function applySavedLayout()"),
+  "this.apply = project => { activeProject = project; applySavedLayout(); };",
 ].join("\n");
 
 // the board's real settings store over an empty or planted seed, as a page gets it
@@ -195,7 +195,7 @@ function board(values: Record<string, string>): DefaultLayoutPage {
     settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, seatPagePill() {},
   };
   vm.createContext(sandbox);
-  vm.runInContext("let ownerReady = true, editMode = false, dragEnabled = true, activeOwner = '';\n" + SOURCE, sandbox);
+  vm.runInContext("let projectReady = true, editMode = false, dragEnabled = true, activeProject = '';\n" + SOURCE, sandbox);
   return { sandbox, els, off, byId: id => els[IDS.indexOf(id)], store };
 }
 function shownIds(off: Record<string, boolean>) { return IDS.filter(id => off[id] === false); }

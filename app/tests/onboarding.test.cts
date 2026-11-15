@@ -975,7 +975,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
 });
 
 test("the board lays the onboarding over itself while the server says so, and takes it away when it ends", () => {
-  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showOwnerRefusal"));
+  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showProjectRefusal"));
   assert.ok(gate.startsWith("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), "the board never asks");
   assert.ok(gate.includes('frame.src = "/onboarding";'));
   assert.ok(gate.includes("document.documentElement.appendChild(frame);\n  document.body.inert = true;"),
@@ -1018,7 +1018,7 @@ function gate({ flag = false, homeOpen = false, LOCKED = null }: { flag?: boolea
     // the way out under the startup globe (first-run-intro.test.cjs), here at once
     leaveOnboarding: open => open(),
   } satisfies OnboardingTestGateWindow);
-  const block = MAC.slice(MAC.indexOf("const onboard = {"), MAC.indexOf("\nfunction showOwnerRefusal"));
+  const block = MAC.slice(MAC.indexOf("const onboard = {"), MAC.indexOf("\nfunction showProjectRefusal"));
   vm.runInContext(block, context);
   return {
     frames, moves, listeners, document,

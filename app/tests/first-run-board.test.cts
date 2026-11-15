@@ -99,7 +99,7 @@ after(async () => {
   if (baseDir) await rm(baseDir, { recursive: true, force: true });
 });
 
-const OWNER_MAPS = ["pwds", "busy", "workspaces", "pages", "listening", "listenerGap", "agents"] as const;
+const PROJECT_MAPS = ["pwds", "busy", "workspaces", "pages", "listening", "listenerGap", "agents"] as const;
 
 test("saved cards keep lanes that no config or project names", async () => {
   const invented = ["orchard", "almanac", "beacon"];
@@ -124,25 +124,25 @@ test("saved cards keep lanes that no config or project names", async () => {
   try {
     const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
-    for (const ow of invented)
-      for (const field of OWNER_MAPS)
-        assert.ok(Object.hasOwn(st.body[field], ow), `${field} lacks the saved lane ${ow}`);
+    for (const lane of invented)
+      for (const field of PROJECT_MAPS)
+        assert.ok(Object.hasOwn(st.body[field], lane), `${field} lacks the saved lane ${lane}`);
 
-    for (const ow of invented) {
-      assert.equal((await api(server.origin, `/worktrees?project=${ow}`)).status, 200,
-        `/worktrees refused the saved lane ${ow}`);
-      assert.equal((await api(server.origin, `/unread?project=${ow}`)).status, 200,
-        `/unread refused the saved lane ${ow}`);
-      const created = await api(server.origin, `/create?project=${ow}`, { method: "POST", body: "New card" });
-      assert.equal(created.status, 200, `/create refused the saved lane ${ow}`);
+    for (const lane of invented) {
+      assert.equal((await api(server.origin, `/worktrees?project=${lane}`)).status, 200,
+        `/worktrees refused the saved lane ${lane}`);
+      assert.equal((await api(server.origin, `/unread?project=${lane}`)).status, 200,
+        `/unread refused the saved lane ${lane}`);
+      const created = await api(server.origin, `/create?project=${lane}`, { method: "POST", body: "New card" });
+      assert.equal(created.status, 200, `/create refused the saved lane ${lane}`);
     }
 
     const delivery = await api(server.origin, "/wait?project=almanac&timeout=1&agent=test");
     assert.equal(delivery.status, 200);
     assert.equal(delivery.body.box, "m11", "the queued card did not route on its own lane");
 
-    const owners = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.project));
-    for (const ow of invented) assert.ok(owners.has(ow), `a saved card lost its lane ${ow}`);
+    const projects = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.project));
+    for (const lane of invented) assert.ok(projects.has(lane), `a saved card lost its lane ${lane}`);
   } finally {
     await server.stop();
   }
@@ -218,9 +218,9 @@ test("a fresh start shows only facilitator and any config lane", async () => {
     assert.equal(st.status, 200);
     assert.deepEqual(Object.keys(st.body.pwds).sort(), ["example", "facilitator"],
       "a fresh board exposed a lane the seed and config did not name");
-    for (const ow of ["pastureland", "qchat", "triage"])
-      assert.ok(!Object.hasOwn(st.body.pwds, ow), `a fresh board exposed the lane ${ow}`);
-    for (const field of OWNER_MAPS)
+    for (const lane of ["pastureland", "qchat", "triage"])
+      assert.ok(!Object.hasOwn(st.body.pwds, lane), `a fresh board exposed the lane ${lane}`);
+    for (const field of PROJECT_MAPS)
       assert.ok(Object.hasOwn(st.body[field], "example"), `${field} lacks the config lane example`);
     assert.equal(
       (await api(server.origin, "/create?project=example", { method: "POST", body: "Card" })).status,

@@ -17,11 +17,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("visibility"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 const DRAFT = "A draft kept across Close and reopen";

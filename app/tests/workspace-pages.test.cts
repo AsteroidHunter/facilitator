@@ -47,8 +47,8 @@ async function state(): Promise<WorkspacePagesState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pagesOf(owner: string) {
-  return (await state()).pages[owner];
+async function pagesOf(project: string) {
+  return (await state()).pages[project];
 }
 
 async function persisted() {
@@ -118,10 +118,10 @@ after(async () => {
 
 test("every project is migrated onto one board page and nothing else", async () => {
   const pages = (await state()).pages;
-  for (const owner of ["facilitator", "pastureland", "qchat"]) {
-    assert.deepEqual(pages[owner].map(p => p.kind), ["board"], `${owner} did not open on one board page`);
-    assert.equal(pages[owner][0].id, "pg1");
-    assert.equal(typeof pages[owner][0].created, "number");
+  for (const project of ["facilitator", "pastureland", "qchat"]) {
+    assert.deepEqual(pages[project].map(p => p.kind), ["board"], `${project} did not open on one board page`);
+    assert.equal(pages[project][0].id, "pg1");
+    assert.equal(typeof pages[project][0].created, "number");
   }
 });
 
@@ -236,8 +236,8 @@ test("an emptied project stays empty over a restart; only an unmigrated one is g
   await writeFile(path.join(dataOf(fixtureDir), "state.json"), JSON.stringify(saved));
   await startServer();
   const pages = (await state()).pages;
-  for (const owner of ["facilitator", "pastureland", "qchat"])
-    assert.deepEqual(pages[owner].map(p => p.kind), ["board"], `${owner} was not migrated`);
+  for (const project of ["facilitator", "pastureland", "qchat"])
+    assert.deepEqual(pages[project].map(p => p.kind), ["board"], `${project} was not migrated`);
 });
 
 test("a page added to a project outlives the restart, in the order it was added", async () => {

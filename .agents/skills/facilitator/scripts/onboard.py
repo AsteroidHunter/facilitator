@@ -243,31 +243,31 @@ def resolve_path(state, requested):
     # which on this Mac is some other folder or none
     elsewhere = {p.get("id") for p in state.get("projects", []) if isinstance(p, dict) and p.get("server")}
     roots = []
-    for owner, raw in state["pwds"].items():
-        if isinstance(owner, str) and isinstance(raw, str) and owner in state["busy"] and owner not in elsewhere:
-            roots.append((owner, Path(raw).expanduser().resolve()))
-    containing = [(owner, root) for owner, root in roots if path == root or root in path.parents]
+    for project, raw in state["pwds"].items():
+        if isinstance(project, str) and isinstance(raw, str) and project in state["busy"] and project not in elsewhere:
+            roots.append((project, Path(raw).expanduser().resolve()))
+    containing = [(project, root) for project, root in roots if path == root or root in path.parents]
     if containing:
         depth = max(len(root.parts) for _, root in containing)
-        return sorted(owner for owner, root in containing if len(root.parts) == depth), None
+        return sorted(project for project, root in containing if len(root.parts) == depth), None
     source_git = common_git_dir(path)
     if source_git is not None:
-        matches = [owner for owner, root in roots if common_git_dir(root) == source_git]
+        matches = [project for project, root in roots if common_git_dir(root) == source_git]
         if matches:
             return sorted(matches), None
     return [], "project_unknown"
 
 
 def resolve_board(state, name):
-    owners = list(state["busy"])
-    exact = [owner for owner in owners if owner == name]
+    lanes = list(state["busy"])
+    exact = [lane for lane in lanes if lane == name]
     if exact:
         return exact
-    matches = [owner for owner in owners if owner.casefold() == name.casefold()]
+    matches = [lane for lane in lanes if lane.casefold() == name.casefold()]
     matches.extend(
         project["id"] for project in state.get("projects", [])
         if isinstance(project, dict) and isinstance(project.get("id"), str)
-        and isinstance(project.get("name"), str) and project["id"] in owners
+        and isinstance(project.get("name"), str) and project["id"] in lanes
         and project["name"].casefold() == name.casefold()
     )
     return sorted(set(matches))
@@ -300,21 +300,21 @@ def operator_lane(rec):
     """inspect on a server: the lane's curl config the operator keeps, never a
     call of its own. Answers what inspect prints."""
     common = {"remote": True, "server": rec.get("name", "")}
-    owner = os.environ.get(OPERATOR_LANE, "")
-    if not LANE_ID.fullmatch(owner):
+    project = os.environ.get(OPERATOR_LANE, "")
+    if not LANE_ID.fullmatch(project):
         return result("project_unknown", detail="the operator that started this agent named no lane", **common)
     room = Path(rec["home"]) / "operator" / "lanes"
-    config = room / (owner + ".curl")
+    config = room / (project + ".curl")
     if not config.is_file():
-        return result("key_refused", project=owner, detail="the operator holds no key for this lane yet: "
+        return result("key_refused", project=project, detail="the operator holds no key for this lane yet: "
                                                          "try again in a minute", **common)
     try:
-        said = json.loads((room / (owner + ".json")).read_text())
+        said = json.loads((room / (project + ".json")).read_text())
     except (OSError, ValueError):
         said = None
     name = first_name(said.get("name")) if isinstance(said, dict) else None
     named = {"name": name} if name else {}
-    return result("ready", project=owner, curl=f"-K {config}", base=remote_base(rec), runbook=str(RUNBOOK),
+    return result("ready", project=project, curl=f"-K {config}", base=remote_base(rec), runbook=str(RUNBOOK),
                   **named, **common)
 
 
@@ -340,8 +340,8 @@ def inspect(args):
         output("ambiguous" if matches else problem, matches=matches,
                available=sorted(state["busy"]))
         return
-    owner = matches[0]
-    common = {"project": owner, "port": port(), "runbook": str(RUNBOOK)}
+    project = matches[0]
+    common = {"project": project, "port": port(), "runbook": str(RUNBOOK)}
     # the key file goes with the runbook once the board has made it: a board
     # older than the key, still running after an update, makes none and asks
     # for none, and curl -K on a missing file stops before it calls

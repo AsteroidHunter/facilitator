@@ -64,10 +64,10 @@ async function post(route: string, body = ""){
   return answer;
 }
 // the lane's agent takes the card and confirms it has the messages: Read
-async function agentReads(owner: string, box: string){
-  const got = await (await fetch(`${board.origin}/wait?project=${owner}&timeout=3&agent=catchup`)).json();
+async function agentReads(project: string, box: string){
+  const got = await (await fetch(`${board.origin}/wait?project=${project}&timeout=3&agent=catchup`)).json();
   assert.equal(got.box, box, `the agent took another card: ${JSON.stringify(got)}`);
-  await post(`/ack?project=${owner}&token=${got.ack}`);
+  await post(`/ack?project=${project}&token=${got.ack}`);
 }
 
 // the page: readings, sends and receipts as m.html has them, and the pass over
@@ -92,7 +92,7 @@ function page(): PhoneSentCatchUpPage{
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
-    validateOwners(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,
@@ -115,7 +115,7 @@ function page(): PhoneSentCatchUpPage{
     },
   } satisfies PhoneSentCatchUpContext);
   vm.runInContext(
-    `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
+    `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, hist = null, browsing = false;\nconst els = {}, histCache = {};\n` +
     // the page's own apply draws every built card from the reading; that is the part this needs
     `function apply(state){ for (const b of state.boxes) if (els[b.id]) drawCard(els[b.id], b, state); }\n` +

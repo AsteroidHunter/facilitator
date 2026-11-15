@@ -242,7 +242,7 @@ class Lanes(Case):
         rows = [json.loads(row) for row in S.TRANSCRIPT_PATH.read_text().splitlines()]
         self.assertEqual(rows[0]["box"], slug, "the transcript row lost the lane it belongs to")
         self.assertEqual(rows[1]["project"], slug)
-        self.assertEqual(S._owner_word("facilitator"), "facilitator")
+        self.assertEqual(S._lane_word("facilitator"), "facilitator")
 
 
 class Magic(Case):

@@ -294,7 +294,7 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
     const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
+      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},

@@ -25,9 +25,9 @@ function fixture() {
   const context = vm.createContext({
     Date, setTimeout, clearTimeout, els,
     FOCUS: true, homeOpen: false, pageWarn: null, pageMenu: null, setOpen: false,
-    LOCKED: null, ownerReady: true, draft: false, tabDrag: null, hist: null,
-    activeOwner: "alpha", selectedId: null, shownId: null, browsing: false,
-    lastSel: {}, validActiveOwnerIds: new Set(["alpha", "beta", "gamma"]),
+    LOCKED: null, projectReady: true, draft: false, tabDrag: null, hist: null,
+    activeProject: "alpha", selectedId: null, shownId: null, browsing: false,
+    lastSel: {}, validActiveProjectIds: new Set(["alpha", "beta", "gamma"]),
     lastState: { boxes: [
       { id: "a1", project: "alpha" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
       { id: "b1", project: "beta" }, { id: "b2", project: "beta" }, { id: "c1", project: "gamma" }],
@@ -48,22 +48,22 @@ function fixture() {
   });
   const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(logic);
-  run(between("function setTab(owner){", "// clear the selection entirely:"));
-  run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
+  run(between("function setTab(project){", "// clear the selection entirely:"));
+  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
   run(between("function select(id, opts){", "// the arrow keys and a tab switch:"));
   run(between("function browse(id){", "// the browsed card on screen becomes"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("function onBoardPage(state){", "async function addPage(){"));
   run(between("const boardShortcutTyping =", "// releases, other keys"));
-  run(between("function chooseProject(ow){", "function projOpen(){"));
+  run(between("function chooseProject(lane){", "function projOpen(){"));
   return {
     context,
     // the card on screen because the reader chose or browsed it
-    visitBySelect(owner: string, id: string) { context.setTab(owner); context.select(id, { browse: true }); },
+    visitBySelect(project: string, id: string) { context.setTab(project); context.select(id, { browse: true }); },
     // the card on screen with select() never run for it: the saved selection
     // after a load, or the pick applySelection makes
-    visitUnrecorded(owner: string, id: string) { context.setTab(owner); context.selectedId = id; context.shownId = id; },
-    click(owner: string) { context.chooseProject(owner); },
+    visitUnrecorded(project: string, id: string) { context.setTab(project); context.selectedId = id; context.shownId = id; },
+    click(project: string) { context.chooseProject(project); },
     key(number: number) {
       const e = { key: String(number), metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: { closest: () => null }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
@@ -74,16 +74,16 @@ function fixture() {
 }
 
 const visits: Record<string, "visitBySelect" | "visitUnrecorded"> = { "select()": "visitBySelect", "a card put on screen without select()": "visitUnrecorded" };
-const returns = { "its number": (f: ReturnType<typeof fixture>, owner: string) => f.key(1), "a click": (f: ReturnType<typeof fixture>, owner: string) => f.click(owner) };
+const returns = { "its number": (f: ReturnType<typeof fixture>, project: string) => f.key(1), "a click": (f: ReturnType<typeof fixture>, project: string) => f.click(project) };
 for (const [how, visit] of Object.entries(visits)) {
   for (const [back, go] of Object.entries(returns)) {
     test(`project A on card a3 (by ${how}), away to B, back by ${back}, lands on a3`, () => {
       const f = fixture();
       f[visit]("alpha", "a3");
       f.key(2);
-      assert.equal(f.context.activeOwner, "beta");
+      assert.equal(f.context.activeProject, "beta");
       go(f, "alpha");
-      assert.equal(f.context.activeOwner, "alpha");
+      assert.equal(f.context.activeProject, "alpha");
       assert.equal(f.context.selectedId, "a3");
     });
   }

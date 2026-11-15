@@ -217,14 +217,14 @@ function desktop(): BrowseAndReadDesktop<Node> {
     // the formatter's plain face: the field is the textarea itself
     ComposeFormat: { focused: ta => doc.activeElement === ta },
     els, lastState: state, lastSel: {}, selectedId: null, shownId: null, browsing: false,
-    FOCUS: true, activeOwner: "lane", draft: null, DRAFT: "__draft__", editMode: false, setEditMode: noop,
+    FOCUS: true, activeProject: "lane", draft: null, DRAFT: "__draft__", editMode: false, setEditMode: noop,
     miniFocused: false, p3Zoom: null,
     // what the board's own boardKeysLive asks, beside the home page's homeOpen
     pageWarn: null, pageMenu: null, qnOpen: false, setOpen: false, onBoardPage: () => true,
     cancelAutoNext: noop, histExit: noop, syncDesktopHistoryAvailability: noop, updatePwd: noop,
     snapCard: noop, renderTabs: noop, rowsOf: () => ["lane"], magicSync: noop,
     // what setTab asks of the rest of the board
-    ownerReady: true, validActiveOwnerIds: new Set(["lane", "other"]), LOCKED: null, endDraft: noop,
+    projectReady: true, validActiveProjectIds: new Set(["lane", "other"]), LOCKED: null, endDraft: noop,
     applySavedLayout: noop, panelPoll: noop, chatPoll: noop, fileNavPoll: noop, apply: noop,
     // the crossfade between projects has no page to stand on here
     boardFadeTake: () => null, boardFadeLand: noop, boardFadeStop: noop,
@@ -233,7 +233,7 @@ function desktop(): BrowseAndReadDesktop<Node> {
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
   // the board narrows the lane to the chosen workspace; here the lane is whole
-  vm.runInContext("viewPool = state => state.boxes.filter(b => b.project === activeOwner && !b.done && !b.parked);", sandbox);
+  vm.runInContext("viewPool = state => state.boxes.filter(b => b.project === activeProject && !b.done && !b.parked);", sandbox);
   const html = HTML.desktop;
   const parts = [
     // the home page, the board's key guard and the board's key listener
@@ -243,7 +243,7 @@ function desktop(): BrowseAndReadDesktop<Node> {
     between(html, "function setBrowsing(on){", "\nfunction updatePwd("),
     between(html, "function nav(dx, dy, opts){", "\n// keep a valid selection"),
     between(html, "function applySelection(state){", "\nfunction statusOf("),
-    block(html, "function setTab(owner){"),
+    block(html, "function setTab(project){"),
     block(html, "function deselect(){"),
     between(html, "function boardResponseCard(){", "\n// the grid compass") +
       between(html, "const boardShortcutTyping = cardShortcutEditing;", "\naddEventListener(\"keydown\", e => {\n  if (!FOCUS) return;"),
@@ -599,10 +599,10 @@ test("a double click on the ticket list, a gap in it or a ticket does not lower 
 
 // a click on a project's row in the Mac pill's list, or on its faint name
 // beside the pill: the page's own chooseProject, with the list's shutting stubbed
-function chooser(d: BrowseAndReadDesktop<Node>): (ow: string) => unknown {
-  vm.runInContext(between(HTML.desktop, "function chooseProject(ow){", "function projOpen(){") +
+function chooser(d: BrowseAndReadDesktop<Node>): (lane: string) => unknown {
+  vm.runInContext(between(HTML.desktop, "function chooseProject(lane){", "function projOpen(){") +
     "\ncloseProjMenu = () => {};", d.sandbox);
-  return ow => vm.runInContext("chooseProject", d.sandbox)(ow);
+  return lane => vm.runInContext("chooseProject", d.sandbox)(lane);
 }
 
 test("a click on the open project's row unselects the card on screen; another project, or home, switches", () => {
@@ -610,7 +610,7 @@ test("a click on the open project's row unselects the card on screen; another pr
   const choose = chooser(d);
   const handler = () => choose("lane");
   const tabs: string[] = [];
-  vm.runInContext("setTab = owner => { tabsSet.push(owner); }", Object.assign(d.sandbox, { tabsSet: tabs }));
+  vm.runInContext("setTab = project => { tabsSet.push(project); }", Object.assign(d.sandbox, { tabsSet: tabs }));
   d.press("Enter");
   assert.equal(d.browsing(), false);
   handler();

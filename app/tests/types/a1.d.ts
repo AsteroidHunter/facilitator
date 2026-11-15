@@ -811,7 +811,7 @@ interface EditHiddenRegionsTrack {
 interface EditHiddenRegionsRegions {
   regionHidden(o: string, id: string): boolean;
   toggle(id: string): void;
-  setOwner(o: string): void;
+  setProject(o: string): void;
   setMounts(m: Record<string, { box: string }>): void;
   get(k: string): string | null;
   writes(): [string, string][];

@@ -17,8 +17,9 @@ driven through the board's own application with its files in a temporary folder.
             and check_lanes passes; a dry run leaves the file as it was and
             reads the lanes as they would be after the move; a lane with no
             project and a retired one are refused in words that say project
-  sweep     no product file still names the field, the query or the page's
-            variable by the old word, but the code that moves or refuses it
+  sweep     no product file still names the field, the query, the page's
+            variable or the server's list of projects by the old word, but
+            the code that moves or refuses the old name
 
     python3 -m unittest tests/test_project_field.py
 """
@@ -368,7 +369,8 @@ MOVES = {("app/data_folder.py", "project_named"), ("app/data_folder.py", "move_p
          ("app/server.py", "_move_card_project_field"), ("app/server.py", "__call__"),
          ("app/server.py", "_renamed_field_words"), ("app/operator_link.py", "__call__"),
          ("app/facilitator", "move_project_field"), ("app/ts/pages/phone/6-phone.ts", "loadOps")}
-OLD = [re.compile(p) for p in (r"""["']owner["']""", r"""[?&"'`]owner=""", r"\bdata-owner\b", r"\bowner-refused\b")]
+OLD = [re.compile(p) for p in (r"""["']owner["']""", r"""[?&"'`]owner=""", r"\bdata-owner\b", r"\bowner-refused\b",
+                              r"\bactiveOwner\b", r"\bOWNERS\b")]
 OLD_TS = re.compile(r"\.owner\b")
 
 

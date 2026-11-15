@@ -328,7 +328,7 @@ export function loadLogic({ clock, board }: { clock: SnoozeFixtureClock; board: 
     AbortSignal: { timeout: ms => ({ deadlineAt: clock.ms + ms }) },
     CardMarkdown: { render: t => String(t || "") },
     // what a page declares for itself
-    els: {}, lastState: null, selectedId: null, activeOwner: "facilitator", lastSel: {},
+    els: {}, lastState: null, selectedId: null, activeProject: "facilitator", lastSel: {},
     poll(){}, select(){}, growPend(){}, apply(){}, reportProblem: null,
   };
   const ctx = createContext(sandbox) as SnoozeFixtureContext;

@@ -55,7 +55,7 @@ async function openBoard(route: string) {
   const page = await browser.newPage();
   await page.goto(origin + route, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() =>
-    ownerReady && activeOwner === "facilitator" && lastState !== null,
+    projectReady && activeProject === "facilitator" && lastState !== null,
   { timeout: 5000 });
   return page;
 }

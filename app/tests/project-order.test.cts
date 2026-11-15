@@ -24,9 +24,9 @@ interface OrderBoard {
   tabs?: { order: string[]; closed: string[] };
 }
 interface OrderLogic {
-  projectOrder(state: OrderBoard, owners: string[], lead: string | null): string[];
+  projectOrder(state: OrderBoard, projects: string[], lead: string | null): string[];
   allRowsOf(state: OrderBoard): string[];
-  tabShut(state: OrderBoard, ow: string): boolean;
+  tabShut(state: OrderBoard, lane: string): boolean;
 }
 
 function logic(): OrderLogic {
@@ -81,7 +81,7 @@ test("a message moves its project at once, an agent's or the reader's, and a car
 test("a board from before keeps loading: a saved order and stale ids in it set nothing, and the closed projects stay closed", () => {
   const c = logic(), st = board();
   st.tabs = { order: ["gone", "elm", "cedar", "nowhere"], closed: ["birch"] };
-  const open = c.allRowsOf(st).filter(ow => !c.tabShut(st, ow));
+  const open = c.allRowsOf(st).filter(lane => !c.tabShut(st, lane));
   assert.deepEqual([...open], ["ash", "cedar", "dune", "elm"]);
   assert.deepEqual([...c.projectOrder(st, open, "dune")], ["dune", "ash", "cedar", "elm"]);
   // a record of the wrong shape, as an old or hand-edited state may hold, reads as none

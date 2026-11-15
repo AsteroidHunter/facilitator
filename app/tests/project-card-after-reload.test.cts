@@ -28,19 +28,19 @@ const boxes = [
   { id: "a1", project: "alpha", state: "yours" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
   { id: "b1", project: "beta", state: "yours" }, { id: "b2", project: "beta" }, { id: "c1", project: "gamma" },
 ].map(b => ({ replies: 0, ...b }));
-const owners = ["alpha", "beta", "gamma"];
+const projects = ["alpha", "beta", "gamma"];
 
 // one load of the page: the store is the browser's localStorage, which outlives it
-function load(kind: string, store: Map<string, string>, owner = "alpha") {
+function load(kind: string, store: Map<string, string>, project = "alpha") {
   const html = pages[kind];
   const classList = { toggle() {}, remove() {}, add() {}, contains() { return false; } };
   const els: Record<string, object> = {};
   for (const b of boxes) els[b.id] = { box: { classList }, toc: { classList }, tick() {} };
   const context = vm.createContext({
     Date, setTimeout, clearTimeout, els,
-    activeOwner: owner, selectedId: store.get("selbox") ?? null, shownId: null, browsing: false,
+    activeProject: project, selectedId: store.get("selbox") ?? null, shownId: null, browsing: false,
     homeOpen: false, hist: null,
-    lastState: { boxes, projects: [], tabs: { order: owners, closed: [] } },
+    lastState: { boxes, projects: [], tabs: { order: projects, closed: [] } },
     localStorage: {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => { store.set(key, String(value)); },
@@ -55,22 +55,22 @@ function load(kind: string, store: Map<string, string>, owner = "alpha") {
   run(logic);
   if (kind === "board") {
     Object.assign(context, {
-      LOCKED: null, ownerReady: true, draft: false, projLeft: "", validActiveOwnerIds: new Set(owners),
+      LOCKED: null, projectReady: true, draft: false, projLeft: "", validActiveProjectIds: new Set(projects),
       setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
       boardFadeTake() { return null; }, boardFadeLand() {},
       wearShownEditor() {}, syncDesktopHistoryAvailability() {}, updatePwd() {},
       scrollTo() {}, snapCard() {}, requestAnimationFrame() {}, magicSync() {},
     });
-    run(between(html, "function setTab(owner){", "// clear the selection entirely:"));
+    run(between(html, "function setTab(project){", "// clear the selection entirely:"));
     run(between(html, "function select(id, opts){", "// the arrow keys and a tab switch:"));
   } else {
     Object.assign(context, {
-      macHost: null, validOwners: new Set(owners), paneFadeGiven: undefined,
+      macHost: null, validProjects: new Set(projects), paneFadeGiven: undefined,
       paneFadeTake() { return null; }, paneFadeLand() {}, tracePhone() {}, endPhoneTrace() {},
       ensureCard: (id: string) => els[id], syncPhoneHistory() {}, wearEditor() {}, seatScroll() {}, reachLater() {},
     });
-    run(between(html, "function setTab(owner){", "// the board's tabs, without the ones the board has"));
+    run(between(html, "function setTab(project){", "// the board's tabs, without the ones the board has"));
     run(between(html, "function select(id, opts){", "// a swipe, the keys and a tab:"));
   }
   run(between(html, "function browse(id){", "// the browsed card on screen becomes"));

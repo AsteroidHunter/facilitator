@@ -31,7 +31,7 @@ type ProbeNavHost = HTMLElement & { _filenav?: { list: HTMLElement } };
 
 declare var lastState: ProbeState | null;
 declare var els: Record<string, ProbeCardParts>;
-declare var activeOwner: string;
+declare var activeProject: string;
 declare var selectedId: string | null;
 declare var stageScale: number;
 declare var stageTx: number;

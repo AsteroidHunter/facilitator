@@ -183,7 +183,7 @@ class LocalNetworkErrors(unittest.TestCase):
 class NoListen(unittest.TestCase):
     def test_the_helper_has_inspect_and_no_listen_or_reply_command(self):
         self.assertFalse(hasattr(onboard, "wait"))
-        for words in (["wait", "--owner", "demo"], ["wait", "--reply", "m1", "--owner", "demo"]):
+        for words in (["wait", "--project", "demo"], ["wait", "--reply", "m1", "--project", "demo"]):
             with self.subTest(words=words):
                 with patch.object(onboard.sys, "argv", ["onboard.py", *words]), \
                         contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:

@@ -27,7 +27,7 @@ const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require(
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const { PROJECT }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 let info = null;
 let hidden = null;    // the fixture's environment, with every copy starting without a window
@@ -110,7 +110,7 @@ before(async () => {
   hidden = envWith(info, "env-hidden.json", { FACILITATOR_APP_AS_LOGIN: "1" });
   folder = path.join(PROJECT, "out", "swap", path.basename(info.fixture));
   build(["test"]);
-  build(["owner", "--checkout", info.board, "--install", folder]);
+  build(["project", "--checkout", info.board, "--install", folder]);
   bundle = path.join(folder, "Facilitator.app");
   const hook = await hookModule;
   hook.launch({ bundle, envFile: hidden, profile: info.profile });
@@ -133,7 +133,7 @@ after(async () => {
   h.copyEvidence(info, "swap");
   fs.rmSync(folder, { recursive: true, force: true });
   removeFixture(info);
-  owner.check();
+  project.check();
   assert.deepEqual(found.leftAfterStop, [], "a process of the run is still running");
 });
 

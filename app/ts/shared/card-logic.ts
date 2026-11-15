@@ -2,7 +2,7 @@
 // page (m.html) do to a card in common, kept once, as plain global functions.
 // Each page loads it after card-markdown.js and before its own script. The
 // functions here read the names each page declares itself: els (box id to the
-// card's parts), lastState, selectedId, activeOwner, lastSel, and the page's own
+// card's parts), lastState, selectedId, activeProject, lastSel, and the page's own
 // poll, select, boxBand and boxHasSelection. The chosen list view is the other way round: it is
 // held here, one per project, and each page reads it through curView(). Nothing
 // here runs on load.
@@ -1664,7 +1664,7 @@ function responseScrollFrame(at: number){
 }
 
 // The chord's keydown. find is the page's word on which card may be scrolled
-// now: { id, owner, el }, or null while a menu, panel, overlay or swipe stands
+// now: { id, project, el }, or null while a menu, panel, overlay or swipe stands
 // over the card. It is asked on every press and on every frame, so motion stops
 // on a card the reader has left. True means the chord was taken from the
 // editor and the browser.
@@ -2186,10 +2186,10 @@ function omniEntry(text: string | null | undefined){
 // the server counts it: the highest canonical number already there, plus one.
 // the card shows it the moment the word is committed, and the next reading of
 // the board writes the server's own number over it should the two differ
-function omniNextNumber(boxes: HostBox[] | null | undefined, owner: string){
+function omniNextNumber(boxes: HostBox[] | null | undefined, project: string){
   let top = 0;
   for (const b of boxes || []){
-    if ((b.project || "facilitator") !== owner) continue;
+    if ((b.project || "facilitator") !== project) continue;
     const info = omniTicket(b.title);
     if (info && info.number > top) top = info.number;
   }
@@ -2515,7 +2515,7 @@ function ticketPageOf(view: string){ return view === "deferred" || view === "don
 function adjacentTicketView(view: string, step: number){
   return TICKET_VIEWS[TICKET_VIEWS.indexOf(view) + step] || null;
 }
-let tikNamesOwner: string | null = null, tikNamesView: string | null = null, tikNamesPage = 0, tikNamesReturn: number | null = null;
+let tikNamesProject: string | null = null, tikNamesView: string | null = null, tikNamesPage = 0, tikNamesReturn: number | null = null;
 function cancelTicketNamesReturn(){
   clearTimeout(tikNamesReturn);
   tikNamesReturn = null;
@@ -2523,7 +2523,7 @@ function cancelTicketNamesReturn(){
 // A name selection commits a list. Paging the names never does.
 function chooseTicketNames(view: string){
   cancelTicketNamesReturn();
-  tikNamesOwner = activeOwner;
+  tikNamesProject = activeProject;
   tikNamesView = view;
   tikNamesPage = ticketPageOf(view);
 }
@@ -2535,10 +2535,10 @@ function slideTicketNames(page: number){
   tikNamesPage = page;
   paintViewTabs();
   if (tikNamesPage === 1){
-    const owner = activeOwner;
+    const project = activeProject;
     tikNamesReturn = setTimeout(() => {
       tikNamesReturn = null;
-      if (activeOwner !== owner) return;
+      if (activeProject !== project) return;
       tikNamesPage = 0;
       paintViewTabs();
     }, 30000);
@@ -2547,34 +2547,34 @@ function slideTicketNames(page: number){
 const TICKET_VIEW_KEY = "tikview.";   // + the lane's own id, which is never parsed back out
 const ticketViews: Record<string, string> = {};               // lane id -> the view chosen for it
 let ticketViewRevision = 0;           // an explicit list choice cancels a send's pending follow
-function ticketViewOf(owner: string | null){
-  if (!owner) return TICKET_VIEWS[0];
-  let view: string | null = ticketViews[owner];
+function ticketViewOf(project: string | null){
+  if (!project) return TICKET_VIEWS[0];
+  let view: string | null = ticketViews[project];
   if (!TICKET_VIEWS.includes(view)){
-    try { view = localStorage.getItem(TICKET_VIEW_KEY + owner); } catch (err) { view = null; }
+    try { view = localStorage.getItem(TICKET_VIEW_KEY + project); } catch (err) { view = null; }
     view = TICKET_VIEWS.includes(view!) ? view! : TICKET_VIEWS[0];
-    ticketViews[owner] = view;
+    ticketViews[project] = view;
   }
   return view;
 }
 // one lane's choice, refused unless it is one of the four views
-function setTicketViewOf(owner: string | null, view: string){
-  if (!owner || !TICKET_VIEWS.includes(view)) return false;
+function setTicketViewOf(project: string | null, view: string){
+  if (!project || !TICKET_VIEWS.includes(view)) return false;
   ticketViewRevision++;
-  ticketViews[owner] = view;
-  try { localStorage.setItem(TICKET_VIEW_KEY + owner, view); } catch (err) {}
+  ticketViews[project] = view;
+  try { localStorage.setItem(TICKET_VIEW_KEY + project, view); } catch (err) {}
   return true;
 }
 // the view of the project being looked at. everything that draws or walks the
 // list reads it here, so a tab switch needs nothing carried across: the answer
 // changes with the lane on its own
-function curView(){ return ticketViewOf(activeOwner); }
+function curView(){ return ticketViewOf(activeProject); }
 // Polls keep the independently paged names where they are. A different project
 // or list reveals its selected name; only a name click cancels an idle return
 // when the same list was already selected.
 function paintViewTabs(){
   const view = curView();
-  if (tikNamesOwner !== activeOwner || tikNamesView !== view) chooseTicketNames(view);
+  if (tikNamesProject !== activeProject || tikNamesView !== view) chooseTicketNames(view);
   const page = tikNamesPage;
   for (const name of TICKET_VIEWS){
     const b = document.getElementById("tv-" + name);
@@ -2744,15 +2744,15 @@ function viewPool(state: HostState, real = false){ return viewPoolFor(state, cur
 let sentViewFollow: { id: string; project: string; revision: number } | null = null;
 function captureSentView(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
-  const owner = activeOwner, revision = ticketViewRevision;
-  const eligible = selectedId === id && b?.project === owner &&
+  const project = activeProject, revision = ticketViewRevision;
+  const eligible = selectedId === id && b?.project === project &&
     curView() === "docked" && cardSection(b) === "docked";
   // This callback is transient, including on a phone operation: JSON storage
   // omits functions, so a receipt after a reload cannot revive a view change.
   return () => {
-    if (eligible && selectedId === id && activeOwner === owner &&
+    if (eligible && selectedId === id && activeProject === project &&
         ticketViewRevision === revision){
-      sentViewFollow = { id, project: owner, revision };
+      sentViewFollow = { id, project, revision };
       // A reading can beat its send's acknowledgement. Ask the page to draw
       // that already-known move now instead of waiting for another poll.
       const current = lastState?.boxes.find(x => x.id === id);
@@ -2765,7 +2765,7 @@ function syncSentView(state: HostState){
   const follow = sentViewFollow;
   if (!follow) return null;
   const b = state.boxes.find(x => x.id === follow.id);
-  if (selectedId !== follow.id || activeOwner !== follow.project ||
+  if (selectedId !== follow.id || activeProject !== follow.project ||
       ticketViewRevision !== follow.revision || !b || b.project !== follow.project){
     sentViewFollow = null;
     return null;
@@ -2825,7 +2825,7 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
   const stamp: Record<number, "dockedTs" | "parkedTs" | "doneTs"> = { 1: "dockedTs", 2: "parkedTs", 3: "doneTs" };
   const newest = !!waitNewestFirst();
   return state.boxes.filter(b =>
-    b.project === activeOwner && b.id !== "q" && (!keep || keep(b)))
+    b.project === activeProject && b.id !== "q" && (!keep || keep(b)))
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
@@ -2861,18 +2861,18 @@ let heldOrderRedraw: (() => void) | null = null;
 // the cards held where they were sent on, for the project on screen, or none
 function heldCards(){
   const held = heldOrder;
-  if (!held || held.project !== activeOwner) return null;
+  if (!held || held.project !== activeProject) return null;
   if (held.newest !== !!waitNewestFirst()){ heldOrder = null; return null; }
   return held.cards;
 }
 // at a send: the card is held as it is now, before the board has the message
 function holdListOrder(id: string){
-  if (!lastState || !activeOwner) return;
+  if (!lastState || !activeProject) return;
   const b = lastState.boxes.find(x => x.id === id);
-  if (!b || b.project !== activeOwner) return;
+  if (!b || b.project !== activeProject) return;
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
-  if (!heldOrder || heldOrder.project !== activeOwner)
-    heldOrder = { project: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
+  if (!heldOrder || heldOrder.project !== activeProject)
+    heldOrder = { project: activeProject, newest: !!waitNewestFirst(), cards: new Map() };
   if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
 }
 // the card takes its real place, drawn at once
@@ -2894,21 +2894,21 @@ function installHeldOrder(list: Element | null, redraw: () => void){
 // server.py): kept on the board but never one of the projects. it has no row
 // here, so the home page's list, the bar's pill, its list and faint names and
 // the phone's list all go without it, and the pages never open it
-function sampleLane(state: HostState | null, owner: string | null){
-  return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
+function sampleLane(state: HostState | null, project: string | null){
+  return ((state && state.projects) || []).some(p => p && p.id === project && p.sample);
 }
 // project rows in fixed order: tool meta on top, the rest as the board lists them.
 // the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state: HostState){
-  let owners: string[] = [];
+  let projects: string[] = [];
   for (const b of state.boxes)
-    if (b.project !== "qchat" && !owners.includes(b.project!)) owners.push(b.project!);   // the quick chat lane never gets a tab
+    if (b.project !== "qchat" && !projects.includes(b.project!)) projects.push(b.project!);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
   for (const p of (state.projects || []))
-    if (!owners.includes(p.id)) owners.push(p.id);
-  owners = owners.filter(ow => !sampleLane(state, ow));
-  owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  return owners;
+    if (!projects.includes(p.id)) projects.push(p.id);
+  projects = projects.filter(lane => !sampleLane(state, lane));
+  projects.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
+  return projects;
 }
 // the one order of every list of projects: the Mac's pill list, its home
 // page's list and its faint names, and the phone's list, whose numbers are
@@ -2926,10 +2926,10 @@ function laneMessageTimes(state: HostState){
   }
   return at;
 }
-function projectOrder(state: HostState, owners: string[], lead: string | null){
+function projectOrder(state: HostState, projects: string[], lead: string | null){
   const at = laneMessageTimes(state);
-  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
-  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
+  const rest = projects.filter(lane => lane !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && projects.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
@@ -2953,7 +2953,7 @@ function tabRecord(state: HostState | null){
       JSON.stringify(now) !== JSON.stringify(tabsHeld.rec)) return tabsHeld.rec;
   return now;
 }
-function tabShut(state: HostState | null, ow: string){ return tabRecord(state).closed.includes(ow); }
+function tabShut(state: HostState | null, lane: string){ return tabRecord(state).closed.includes(lane); }
 // one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec: Partial<BoardTabs>){
@@ -2964,9 +2964,9 @@ function writeTabs(rec: Partial<BoardTabs>){
     .then(r => { if (r && r.tabs) tabsHeld = { rec: r.tabs, until: Date.now() + TAB_HOLD }; })
     .catch(() => {});
 }
-function labelOf(state: HostState, owner: string){
-  const dir = (state.pwds || {})[owner] || "";
-  return dir.split("/").filter(Boolean).pop() || owner;
+function labelOf(state: HostState, project: string){
+  const dir = (state.pwds || {})[project] || "";
+  return dir.split("/").filter(Boolean).pop() || project;
 }
 
 // ---- "Open a new folder" ------------------------------------------------------------
@@ -3017,7 +3017,7 @@ function projectRefusal(pr: ProjectAnswer | null, st: HostState | null, name: st
               "empty name": "that folder has no usable name" }[pr?.error as string]
           || "could not create that project";
   if (pr?.error === "duplicate project"){
-    const named = st && allRowsOf(st).some(ow => labelOf(st, ow) === name);
+    const named = st && allRowsOf(st).some(lane => labelOf(st, lane) === name);
     msg = named ? "a project named " + name + " is already open"
                 : "that name is reserved right now, the folder can be added after the next server restart";
   }
@@ -3102,9 +3102,9 @@ function readOnArrival(el: Partial<CardParts>, b: HostBox, inUse: boolean){
 // the reader, nothing of the reader's is still queued behind it, and the reader has not opened the
 // card since that answer landed. cardState keeps done and deferred cards out,
 // so a lane the reader has finished with never asks again
-function laneUnread(state: HostState | null, owner: string){
+function laneUnread(state: HostState | null, project: string){
   return !!state && state.boxes.some(b =>
-    b.project === owner && b.id !== "q" && cardState(b) === "yours" &&
+    b.project === project && b.id !== "q" && cardState(b) === "yours" &&
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
@@ -3121,24 +3121,24 @@ function keptLastCards(): Record<string, string>{
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(LAST_CARDS_KEY) || "{}");
     if (saved && typeof saved === "object")
-      for (const [owner, id] of Object.entries(saved)) if (typeof id === "string") kept[owner] = id;
+      for (const [project, id] of Object.entries(saved)) if (typeof id === "string") kept[project] = id;
   } catch (_) {}
   return kept;
 }
-function keepLastCard(owner: string, id: string){
-  lastSel[owner] = id;
+function keepLastCard(project: string, id: string){
+  lastSel[project] = id;
   const kept = keptLastCards();
-  if (kept[owner] === id) return;
-  kept[owner] = id;
+  if (kept[project] === id) return;
+  kept[project] = id;
   try { localStorage.setItem(LAST_CARDS_KEY, JSON.stringify(kept)); } catch (_) {}
 }
 
 // the card a project opens on: the one it was left on, else the first card in
 // its row waiting on the reader, else its first card
-function pickInRow(state: HostState, owner: string){
-  const row = state.boxes.filter(b => b.project === owner && b.id !== "q");
+function pickInRow(state: HostState, project: string){
+  const row = state.boxes.filter(b => b.project === project && b.id !== "q");
   if (!row.length) return null;
-  return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
+  return (lastSel[project] && row.find(b => b.id === lastSel[project]))
       || row.find(awaitsYou)
       || row[0];
 }
@@ -8212,7 +8212,7 @@ function selectNextCard(id: string, order: string[], section = "todo"){
       if (next) break;
     }
   }
-  if (next){ setTicketViewOf(activeOwner, view); select(next, { hop: true }); }
+  if (next){ setTicketViewOf(activeProject, view); select(next, { hop: true }); }
   else deselect();
 }
 
@@ -8331,7 +8331,7 @@ function setFlag(id: string, kind: string, want: boolean){
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
     typeof curView === "function" && curView() === section &&
-    current && current.project === activeOwner &&
+    current && current.project === activeProject &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
   // A destination replaces an earlier destination, including a request still
@@ -11859,14 +11859,14 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
 // no longer knows has no link at all and fades at once. a server whose operator
 // is too old to start its projects' agents (remote.servers[id].outdated, only
 // ever true) fades nothing, and its projects say to pair it again
-function remoteServerOf(state: HostState | null, owner: string){
-  const p = ((state && state.projects) || []).find(x => x && x.id === owner);
+function remoteServerOf(state: HostState | null, project: string){
+  const p = ((state && state.projects) || []).find(x => x && x.id === project);
   return p && p.server ? p.server : "";
 }
 // {server, name} while the project's server is faded, {server, name, outdated:
 // true} while it is connected but to be paired again, null otherwise
-function remoteFaded(state: HostState, owner: string): RemoteFade | null {
-  const sid = remoteServerOf(state, owner);
+function remoteFaded(state: HostState, project: string): RemoteFade | null {
+  const sid = remoteServerOf(state, project);
   if (!sid) return null;
   const s = ((state.remote || {}).servers || {})[sid];
   if (s && !s.faded) return s.outdated ? { server: sid, name: s.name || sid, outdated: true } : null;
@@ -11882,35 +11882,35 @@ function remotePairWord(name: string){
 function folderProject(state: HostState | null, folder: ChosenFolder | null){
   if (!state || !folder) return null;
   const sid = folder.machine && folder.machine !== "this" ? folder.machine : "";
-  return allRowsOf(state).find(ow => (state.pwds || {})[ow] === folder.path && remoteServerOf(state, ow) === sid) || null;
+  return allRowsOf(state).find(lane => (state.pwds || {})[lane] === folder.path && remoteServerOf(state, lane) === sid) || null;
 }
 // the folder a project's board stands on, named as the picker names a chosen one,
 // or null for a lane with no folder (the draft tab, the sandbox)
-function ownerFolder(state: HostState | null, ow: string): ChosenFolder | null {
-  const path = state && (state.pwds || {})[ow];
+function projectFolder(state: HostState | null, lane: string): ChosenFolder | null {
+  const path = state && (state.pwds || {})[lane];
   if (!path) return null;
-  const sid = remoteServerOf(state, ow);
-  return { machine: sid || "this", path, name: labelOf(state, ow), short: path };
+  const sid = remoteServerOf(state, lane);
+  return { machine: sid || "this", path, name: labelOf(state, lane), short: path };
 }
 // the projects whose folder the board trusts, as far as this page has been told,
 // and the ones being asked about now. a project can reach the board without the
 // picker's question (a page that opened the old picker before a restart, an agent
 // through /project), so opening its board asks it, in the picker's own box
-const trustedOwners = new Set<string>();
+const trustedProjects = new Set<string>();
 const trustAsking = new Set<string>();
 // holds the opening of a project's board until its folder is trusted. answers
 // true when the opening waits: go runs once the question is said yes to, and no,
 // if given, runs when it is said no to, the cross or Escape. answers false when
 // the board may open at once
-function trustHold(state: HostState | null, ow: string, go: () => void, no?: (() => void) | null, opts?: FolderPickerOptions){
-  if (trustedOwners.has(ow)) return false;
-  const folder = ownerFolder(state, ow);
+function trustHold(state: HostState | null, lane: string, go: () => void, no?: (() => void) | null, opts?: FolderPickerOptions){
+  if (trustedProjects.has(lane)) return false;
+  const folder = projectFolder(state, lane);
   if (!folder) return false;
-  if (trustAsking.has(ow)) return true;
-  trustAsking.add(ow);
+  if (trustAsking.has(lane)) return true;
+  trustAsking.add(lane);
   folderPickerBundle().then(loaded => loaded ? FolderPicker!.ask(folder, opts || {}) : true).catch(() => true).then(yes => {
-    trustAsking.delete(ow);
-    if (yes){ trustedOwners.add(ow); go(); }
+    trustAsking.delete(lane);
+    if (yes){ trustedProjects.add(lane); go(); }
     else if (no) no();
   });
   return true;
@@ -11931,9 +11931,9 @@ function folderRefusal(pr: ProjectAnswer | null, state: HostState | null, folder
 }
 // the folder a project row shows: a server's project as the server's name and
 // its path there, name:/path
-function lanePlace(state: HostState, owner: string){
-  const dir = (state.pwds || {})[owner] || "";
-  const sid = remoteServerOf(state, owner);
+function lanePlace(state: HostState, project: string){
+  const dir = (state.pwds || {})[project] || "";
+  const sid = remoteServerOf(state, project);
   if (!sid) return dir;
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;

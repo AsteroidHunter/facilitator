@@ -287,22 +287,22 @@ function macPage({ page = "board" }: { page?: string } = {}): HotkeyPagesMac {
   const pages = { one: [page === "blank" ? { id: "p2", kind: "blank" } : { id: "p1", kind: "board" }] };
   const ctx: HotkeyPagesMacContext = base(doc, calls, {
     FOCUS: true, homeOpen: false, pageWarn: null, pageMenu: null, setOpen: false, draft: null, DRAFT: "__new__",
-    ownerReady: true, LOCKED: null, p3Zoom: null, browsing: false,
-    activeOwner: page === "new project" ? "__new__" : "one", selectedId: "c1",
+    projectReady: true, LOCKED: null, p3Zoom: null, browsing: false,
+    activeProject: page === "new project" ? "__new__" : "one", selectedId: "c1",
     lastState: { boxes, pages },
     els: { c1: a.el, c2: b.el }, miniFocused: false, miniId: "m1",
     miniEls: { m1: { box: mbox, title: mtitle, ta: mta, sun: msun, dock: mdock } },
   });
   if (page === "new project") ctx.draft = { screen: "home", from: "one" };
   Object.assign(ctx, {
-    newCard: owner => calls.push(["create", owner]),
-    setTab: owner => calls.push(["tab", owner]),
+    newCard: project => calls.push(["create", project]),
+    setTab: project => calls.push(["tab", project]),
     nav: dx => calls.push(["navigate", dx]),
     boardAdvance: id => calls.push(["advance", id]),
     browse: id => calls.push(["random", id]),
     viewPool: state => state.boxes,
     rowsOf: () => ["one", "two", "three"],
-    curPage: (st, owner) => (st.pages && st.pages[owner] || [])[0] || null,
+    curPage: (st, project) => (st.pages && st.pages[project] || [])[0] || null,
     miniCreate: () => calls.push(["small create"]),
     miniStep: dir => calls.push(["small step", dir]),
     cardDeparture: () => ({ order: [], section: "todo" }), selectNextCard() {},
@@ -386,7 +386,7 @@ function phonePage(): HotkeyPagesPhone {
   const state: { menu: HotkeyPagesNode | null } = { menu: null };
   doc.document.querySelector = s => (/data-view="todo"/.test(s) ? todo : null);
   const ctx = base(doc, calls, {
-    homeOpen: false, phoneDeveloperMode: false, activeOwner: "one", selectedId: "c1", browsing: false,
+    homeOpen: false, phoneDeveloperMode: false, activeProject: "one", selectedId: "c1", browsing: false,
     lastState: { boxes: [{ id: "c1", project: "one", bucket: "meta", testing: true, state: "yours" },
       { id: "c2", project: "one", bucket: "meta", state: "yours" }] },
     els: { c1: a.el, c2: b.el }, tickets, settings,
@@ -397,9 +397,9 @@ function phonePage(): HotkeyPagesPhone {
     hideMenu: () => { state.menu = null; doc.body.classList.remove("menuout"); calls.push(["hide"]); },
     closeDrawer: () => { state.menu = null; doc.body.classList.remove("menuout"); },
     createCard: () => { ctx.closeDrawer(); calls.push(["create"]); },
-    setTab: owner => calls.push(["tab", owner]),
+    setTab: project => calls.push(["tab", project]),
     chooseRow: row => calls.push(["tab", row.dataset.project]),
-    barOwners: () => ["one", "two", "three"],
+    barProjects: () => ["one", "two", "three"],
     stepCard: dir => calls.push(["navigate", dir]),
     phoneAdvance: id => calls.push(["advance", id]),
     navigationPool: state => state.boxes,

@@ -27,7 +27,7 @@ test("the new tab's builder serves the new tab alone, and home's list is painted
   assert.equal(HTML.match(/id="nprows"/g)!.length, 1, "one set of markup");
   assert.doesNotMatch(HTML, /body\.focus\.home #newproj/, "the new tab's picker is not on home");
   assert.match(HTML, /if \(draft && draft\.screen === "home"\) renderHome\(state\);/);
-  assert.match(HTML, /renderProjList\(st, owners\);\n  renderHomeList\(st, owners\);/, "both lists from the same projects in one paint");
+  assert.match(HTML, /renderProjList\(st, projects\);\n  renderHomeList\(st, projects\);/, "both lists from the same projects in one paint");
   assert.doesNotMatch(HTML, /id="homeline"|#homeline/, "no line between the parts");
 });
 
@@ -158,7 +158,7 @@ async function clickHomeRow(page: import("puppeteer-core").Page, label: string) 
   await row.click({ delay: 10 });
 }
 const where = (page: import("puppeteer-core").Page, id: string) => page.evaluate(i => ({ home: document.body.classList.contains("home"), choosing: document.body.classList.contains("choosing"),
-  project: activeOwner, draft: !!draft, saved: localStorage.getItem("activeproj"),
+  project: activeProject, draft: !!draft, saved: localStorage.getItem("activeproj"),
   closed: tabClosed(i, lastState), note: document.getElementById("projnote")!.textContent,
   tabs: [...document.querySelectorAll("#tabbar .ptab")].map(t => t.dataset.project + (t.classList.contains("on") ? "*" : "")) }), id);
 
@@ -251,7 +251,7 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     fs.mkdirSync(fresh, { recursive: true });
     await pick(page, fresh);
     await page.waitForFunction(() => !document.body.classList.contains("home"));
-    await page.waitForFunction(() => activeOwner === "fresh-folder");
+    await page.waitForFunction(() => activeProject === "fresh-folder");
     at = await where(page, "fresh-folder");
     assert.equal(at.project, "fresh-folder");
     assert.equal(at.saved, "fresh-folder");
@@ -423,7 +423,7 @@ test("the house on an unfinished new tab drops it, back on the tab it came from,
   const { context, page } = await openPage(SIZES[0]);
   try {
     await page.evaluate(i => setTab(i), ids[1]);
-    await page.waitForFunction(i => activeOwner === i, {}, ids[1]);
+    await page.waitForFunction(i => activeProject === i, {}, ids[1]);
     await goPlus(page);
     await page.click("#homeico", { delay: 10 });
     await page.waitForFunction(() => document.body.classList.contains("home"));

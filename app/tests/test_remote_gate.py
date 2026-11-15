@@ -169,7 +169,7 @@ class Gate(unittest.TestCase):
             "ack": {},
         }
         for lane in ("demo", "notes", "crops", "mine"):
-            server._register_owner(lane)
+            server._register_lane(lane)
             server._waiters[lane] = 0
             server._last_wait[lane] = 0.0
         self.outer = Seen("guards")
@@ -196,7 +196,7 @@ class Gate(unittest.TestCase):
         self.assertEqual((self.routes.scopes, self.outer.scopes), ([], []))
 
     # -- keys
-    def test_a_key_works_its_own_lane_by_owner(self):
+    def test_a_key_works_its_own_lane_by_project(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"),
                              ("GET", "/unread"), ("POST", "/create")):
             with self.subTest(route=path):

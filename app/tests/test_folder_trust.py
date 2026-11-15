@@ -291,7 +291,7 @@ class FolderTrust(unittest.TestCase):
         with S._lock:
             S._state["projects"] = [{"id": n, "name": n.title(), "dir": str(self.home / n)} for n in ("kept", "fresh", "cc")]
             for n in ("kept", "fresh", "cc"):
-                S._register_owner(n)
+                S._register_lane(n)
                 for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
                     S._state[field].setdefault(n, empty)
             S._trust("", str(self.home / "kept"), "accepted")

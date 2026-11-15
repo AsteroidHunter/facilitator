@@ -34,7 +34,7 @@ const flush = () => new Promise(r => setImmediate(r));
 function build() {
   const preamble = `
     let fileNavGen = 0, fileNavData = null, fileNavSig = "", fileNavOpen = null, fileNavShown = null,
-        fileNavClean = "", fileNavFor = null, fileNavKind = "internal", activeOwner = null;
+        fileNavClean = "", fileNavFor = null, fileNavKind = "internal", activeProject = null;
     let __browse = { dir: "", selected: "", scroll: 0 };
     const __els = [], __fetches = [], __notes = [], __info = [], __go = [], __mount = [];
     const FILENAV_KINDS = ["internal", "wiki"];
@@ -83,7 +83,7 @@ function build() {
       else if (k === "fileNavSig") fileNavSig = o.fileNavSig; else if (k === "fileNavOpen") fileNavOpen = o.fileNavOpen;
       else if (k === "fileNavShown") fileNavShown = o.fileNavShown; else if (k === "fileNavClean") fileNavClean = o.fileNavClean;
       else if (k === "fileNavFor") fileNavFor = o.fileNavFor; else if (k === "fileNavKind") fileNavKind = o.fileNavKind;
-      else if (k === "activeOwner") activeOwner = o.activeOwner; } };
+      else if (k === "activeProject") activeProject = o.activeProject; } };
     ctl.setDir = (d) => { __browse.dir = d; };
     ctl.bump = () => fileNavBump();
     ctl.gen = () => fileNavGen;
@@ -117,7 +117,7 @@ function listing(kind: string, root: string, dir: string, entries: object[]) {
 
 test("an old Internal listing that lands after a Wiki switch is dropped", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
   m.callList();                       // Internal, gen 1, fetch[0]
   m.set({ fileNavKind: "wiki" }); m.bump(); // tab switch to Wiki, gen 2
   m.callList();                       // Wiki, gen 2, fetch[1]
@@ -132,7 +132,7 @@ test("an old Internal listing that lands after a Wiki switch is dropped", async 
 
 test("an old folder listing that lands after navigation is dropped", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
   m.setDir("A"); m.callList();        // folder A, gen 1, fetch[0]
   m.setDir("B"); m.bump(); m.callList(); // navigate to B, gen 2, fetch[1]
   m.resolveFetch(1, 200, true, listing("internal", "i", "B", [{ name: "inB.md", type: "file", avail: true }]));
@@ -144,7 +144,7 @@ test("an old folder listing that lands after navigation is dropped", async () =>
 
 test("clicking a stale row while a newer listing is pending does nothing", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 5 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 5 });
   const staleCtx = { lane: "lane1", root: "i", kind: "internal", dir: "guides", gen: 5 };
   m.bump();   // a navigation happened; the rendered rows are now stale (gen 6)
   m.callActivate({ type: "file", name: "intro.md", ext: "md", avail: true }, staleCtx);
@@ -155,7 +155,7 @@ test("clicking a stale row while a newer listing is pending does nothing", async
 
 test("a current row opens under its own captured context", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 3 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 3 });
   const ctx = { lane: "lane1", root: "i", kind: "internal", dir: "guides", gen: 3 };
   m.callActivate({ type: "file", name: "intro.md", ext: "md", avail: true }, ctx);
   await flush();
@@ -168,7 +168,7 @@ test("a current row opens under its own captured context", async () => {
 
 test("a delayed earlier text open does not replace a newer open", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
   m.bump();                                   // gen 2 for open A
   m.callOpenFile("i", "a.md", {}, 2);
   await flush();                              // A past bundle, fetch[0] registered
@@ -185,7 +185,7 @@ test("a delayed earlier text open does not replace a newer open", async () => {
 
 test("a stale image error does not paint over newer content", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
   m.bump();                                   // gen 2 for image A
   m.callOpenImage("i", "pic.png", { size: 10, mtime: "1" }, 2);
   assert.equal(m.state().fileNavShown.rel, "pic.png");
@@ -201,7 +201,7 @@ test("a stale image error does not paint over newer content", async () => {
 
 test("a current image error shows the fallback for that image", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1 });
   m.bump();
   m.callOpenImage("i", "pic.png", { size: 10, mtime: "1" }, 2);
   const img = m.imgEl();
@@ -212,7 +212,7 @@ test("a current image error shows the fallback for that image", async () => {
 
 test("an old {roots:[...files]} response shows the restart message, not a blank panel", async () => {
   const m = build();
-  m.set({ activeOwner: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1, fileNavData: null,
+  m.set({ activeProject: "lane1", fileNavFor: "lane1", fileNavKind: "internal", fileNavGen: 1, fileNavData: null,
           fileNavOpen: { rel: "draft.md" } });   // pretend an editor holds unsaved work
   m.callList();
   // a running server still on the pre-navigator shape: valid JSON, roots+files,

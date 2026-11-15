@@ -437,7 +437,7 @@ async function codeMirrorFixture(source: string) {
     // before that lane can own one, the same order the board's own poll uses.
     // without this FILENAV_MOUNTS.pastureland is undefined and fileNavBuild has no box.
     fileNavMounts(["website", "pastureland"]);
-    activeOwner = "pastureland";
+    activeProject = "pastureland";
     fileNavBoxes();
     const host = fileNavBuild(FILENAV_MOUNTS.pastureland);
     host.style.left = "32px";
@@ -526,12 +526,12 @@ test("a new card's empty title matches the placeholder's first letter", async ()
       await document.fonts.ready;
       // seed the active lane and read/tab marks the way the poll does before its
       // first build, or the created card never becomes the selected one
-      validateActiveOwner(first); seedTabsOnce(first); seedSeenOnce(first);
+      validateActiveProject(first); seedTabsOnce(first); seedSeenOnce(first);
       build(first); apply(first); lastState = first;
       // the create flow: the server grows a nameless box, focusbox remembers
       // it, and the next poll's apply() lands the cursor in its title
       localStorage.setItem("focusbox", "m2");
-      validateActiveOwner(both); seedTabsOnce(both); seedSeenOnce(both);
+      validateActiveProject(both); seedTabsOnce(both); seedSeenOnce(both);
       apply(both); lastState = both;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const t = els.m2.titleEl;
@@ -621,7 +621,7 @@ test("focus composer keeps fractional wrap geometry", async () => {
       // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
-      validateActiveOwner(state); seedTabsOnce(state); seedSeenOnce(state);
+      validateActiveProject(state); seedTabsOnce(state); seedSeenOnce(state);
       build(state); apply(state); lastState = state; select("m1");
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, boardState([boardCard("m1", "fixture")]));
@@ -725,7 +725,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
       // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
-      validateActiveOwner(state); seedTabsOnce(state); seedSeenOnce(state);
+      validateActiveProject(state); seedTabsOnce(state); seedSeenOnce(state);
       build(state); apply(state); lastState = state; select("m1");
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, boardState([boardCard("m1", "fixture")]));

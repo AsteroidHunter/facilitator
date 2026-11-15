@@ -236,9 +236,9 @@ class Board(unittest.TestCase):
         patches.start()
         self.addCleanup(patches.stop)
         S._load()
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         with S._lock:
             S._board_tick()   # the mark as the board clock would have it
@@ -470,8 +470,8 @@ class Fields(Board):
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
         self.assertEqual(phone["live"]["agentTyping"], quiet["agentTyping"])
-        for ow, agent in phone["live"]["agents"].items():
-            self.assertEqual(agent, {k: quiet["agents"][ow][k] for k in agent}, ow)
+        for lane, agent in phone["live"]["agents"].items():
+            self.assertEqual(agent, {k: quiet["agents"][lane][k] for k in agent}, lane)
 
     def test_each_marked_field_moves_the_mark(self):
         movers = {

@@ -183,7 +183,7 @@ class Base(unittest.TestCase):
         self.hold.start()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
         S._save()
@@ -253,12 +253,12 @@ class Base(unittest.TestCase):
         """Each of those as the agent reads it: the board's line, then the words."""
         return [m["line"] + "\n\n" + m["text"] for m in S._box(bid).get("reminder_pending") or []]
 
-    def answer(self, bid="m1", owner="facilitator"):
+    def answer(self, bid="m1", project="facilitator"):
         """The lane's agent takes the card and replies, which is what takes a
         reminder's post out of the card's reminder queue."""
-        status, got = self.wait(f"project={owner}&timeout=2&agent=claude")
+        status, got = self.wait(f"project={project}&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, bid), got)
-        self.assertEqual(self.agent("POST", "/ack", f"project={owner}&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", f"project={project}&token={got['ack']}")[0], 200)
         status, said = self.agent("POST", "/reply", f"box={bid}", b"Done.")
         self.assertEqual(status, 200, said)
         self.assertEqual((S._box(bid)["pending"], S._box(bid).get("reminder_pending")), ([], None))
@@ -1462,10 +1462,10 @@ class DoneCards(Base):
         rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]
         return [r["kind"] for r in rows if r.get("box") == bid and r["kind"] in ("undone", "undock", "unpark")]
 
-    def reply(self, bid, owner="facilitator"):
-        status, got = self.wait(f"project={owner}&timeout=2&agent=claude")
+    def reply(self, bid, project="facilitator"):
+        status, got = self.wait(f"project={project}&timeout=2&agent=claude")
         self.assertEqual(got["box"], bid)
-        self.agent("POST", "/ack", f"project={owner}&token={got['ack']}")
+        self.agent("POST", "/ack", f"project={project}&token={got['ack']}")
         self.assertEqual(self.agent("POST", "/reply", f"box={bid}", b"Handled it.")[0], 200)
         return got
 

@@ -454,7 +454,7 @@ test("chat stages mixed files and retries only incomplete uploads before sending
   const page = await openPage("/");
   try {
     await page.evaluate(() => {
-      activeOwner = C3_LANE;
+      activeProject = C3_LANE;
       // the thread's box is empty on this board, so its sends and reads are
       // pointed at the fixture's chat card here, in the page only
       const real = window.fetch.bind(window);
@@ -562,7 +562,7 @@ test("a reloaded chat cannot silently send a file set that never finished upload
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => lastState !== null);
     const result = await page.evaluate(async () => {
-      activeOwner = C3_LANE; chatBuild();
+      activeProject = C3_LANE; chatBuild();
       const realFetch = window.fetch;
       let sent = false;
       window.fetch = async (...args) => { if (String(args[0]).startsWith("/send")) sent = true; return realFetch(...args); };

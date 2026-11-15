@@ -126,8 +126,8 @@ function assertRects(actual: Record<string, Record<string, number>>, expected: R
 async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);
   const details = await page.evaluate(() => ({
-    classes:document.body.className, project:activeOwner,
-    page:localStorage.getItem("activepage." + activeOwner),
+    classes:document.body.className, project:activeProject,
+    page:localStorage.getItem("activepage." + activeProject),
     stage:getComputedStyle(document.getElementById("stage")!).visibility,
   }));
   assert.deepEqual(actual, expected, JSON.stringify(details));
@@ -135,7 +135,7 @@ async function assertVisible(page: import("puppeteer-core").Page, expected: stri
 async function selectProject(page: import("puppeteer-core").Page, id: string){
   await page.waitForSelector(`#tabbar .ptab[data-project="${id}"]`);
   await page.click(`#tabbar .ptab[data-project="${id}"]`);
-  await page.waitForFunction(owner => activeOwner === owner, {}, id);
+  await page.waitForFunction(project => activeProject === project, {}, id);
 }
 
 before(async () => {
@@ -195,8 +195,8 @@ test("fresh and newly opened projects show three regions; a restored region pers
     // not resurrected as a faint ghost, and the in-canvas restore cross was
     // removed along with the ghosts. A reveal is exercised through the same
     // persisted show key the board writes.
-    await page.evaluate(owner => {
-      settingsStore.setItem("show." + owner + ".magic2", "1");
+    await page.evaluate(project => {
+      settingsStore.setItem("show." + project + ".magic2", "1");
       applySavedLayout();
     }, firstProject);
     await assertVisible(page, ["clockbox", "tickets", "magic2", "main"]);
@@ -269,8 +269,8 @@ test("existing browser keeps visible regions while its future project gets the n
     await page.screenshot({ path:path.join(SHOTS, "legacy-board.png") });
     await selectProject(page, firstProject);
     await assertVisible(page, THREE);
-    const laterOwner = await makeProject("Later Project");
-    await selectProject(page, laterOwner);
+    const laterProject = await makeProject("Later Project");
+    await selectProject(page, laterProject);
     await assertVisible(page, THREE);
     assertRects(await stageRects(page), DEFAULT_RECTS, "legacy browser, new project");
     await page.screenshot({ path:path.join(SHOTS, "legacy-new-project.png") });

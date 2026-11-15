@@ -50,8 +50,8 @@ async function post(route: string) {
   return { status: response.status, body: await response.json() };
 }
 
-async function pagesOf(owner: string) {
-  return (await (await fetch(origin + "/state")).json()).pages[owner];
+async function pagesOf(project: string) {
+  return (await (await fetch(origin + "/state")).json()).pages[project];
 }
 
 async function until(check: () => Promise<unknown>, ms = 4000) {
@@ -232,9 +232,9 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  for (const [owner, list] of Object.entries<{ id: string }[]>(
+  for (const [project, list] of Object.entries<{ id: string }[]>(
     (await (await fetch(origin + "/state")).json()).pages)) {
-    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?project=${owner}&id=${p.id}`);
+    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?project=${project}&id=${p.id}`);
   }
 });
 

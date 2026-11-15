@@ -326,7 +326,7 @@ test("the way out: the globe comes over the last card, the frame goes and home o
 });
 
 test("the frame's done goes through the way out, and the sheet puts the curtain over the frame", () => {
-  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showOwnerRefusal"));
+  const gate = MAC.slice(MAC.indexOf("if (globalThis.BOARD_ONBOARDING) openOnboarding();"), MAC.indexOf("\nfunction showProjectRefusal"));
   assert.match(gate, /leaveOnboarding\(\(\) => \{\s*if \(FOCUS && !LOCKED && !homeOpen\) setHome\(true\);\s*away\(\);\s*\}\);/);
   assert.ok(MAC.includes("#loading.over{z-index:2147483647}"));
   assert.ok(MAC.includes("#onboard.under{z-index:2147483646}"));

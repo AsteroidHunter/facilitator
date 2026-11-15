@@ -58,7 +58,7 @@ interface TrailWindow {
   canBack: () => boolean;
   canForward: () => boolean;
   trail: () => { steps: string[]; at: number };
-  cards: (ids: string[], owner?: string) => void;
+  cards: (ids: string[], project?: string) => void;
 }
 
 // every look waits for the work of the moment to end; this lets it run
@@ -107,8 +107,8 @@ function windowOn(session: FakeStorage, ids: string[] = ["a", "b", "c", "d", "e"
     canBack: () => sandbox.cardTrailCanBack(),
     canForward: () => sandbox.cardTrailCanForward(),
     trail: () => JSON.parse(JSON.stringify(vm.runInContext("cardTrailRead()", sandbox))),
-    cards(list, owner = "facilitator") {
-      sandbox.lastState = { boxes: list.map(id => ({ id, title: "Card " + id, project: owner })) };
+    cards(list, project = "facilitator") {
+      sandbox.lastState = { boxes: list.map(id => ({ id, title: "Card " + id, project: project })) };
     },
   };
   win.cards(ids);

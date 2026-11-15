@@ -194,13 +194,13 @@ class Wanted(unittest.TestCase):
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo"},
                                 {"id": "other", "name": "Other", "dir": "/home/you/other"},
                                 {"id": "lab", "name": "Lab", "dir": "/home/me/lab", "server": "lab"}]
-        for ow in ("demo", "other", "lab"):
-            S._register_owner(ow)
+        for lane in ("demo", "other", "lab"):
+            S._register_lane(lane)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
-                S._state[field].setdefault(ow, empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+                S._state[field].setdefault(lane, empty)
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._state["agents_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
         for folder in ("/home/you/demo", "/home/you/other"):     # trusted in the folder picker
@@ -405,7 +405,7 @@ class Wanted(unittest.TestCase):
         names = ["lane-%d" % i for i in range(12)]
         S._state["projects"] += [{"id": n, "name": n, "dir": "/home/you/" + n} for n in names]
         for n in names:
-            S._register_owner(n)
+            S._register_lane(n)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
                 S._state[field].setdefault(n, empty)
 

@@ -33,7 +33,7 @@ async function freePort() {
   return port;
 }
 
-async function api(route: string, options: RequestInit = {}): Promise<{ status: number; body: PasturelandOwnerAnswer }> {
+async function api(route: string, options: RequestInit = {}): Promise<{ status: number; body: PasturelandProjectAnswer }> {
   const response = await fetch(origin + route, options);
   return { status: response.status, body: await response.json() };
 }
@@ -71,7 +71,7 @@ before(async () => {
     title: "lane hard cut",
     items: [
       { id: "0", bucket: "meta", project: "facilitator", title: "Tool standing" },
-      { id: "p1", bucket: "now", title: "Ownerless card" },
+      { id: "p1", bucket: "now", title: "Projectless card" },
       { id: "c1", bucket: "now", project: PROJECT, title: "Project card" },
     ],
   }));
@@ -112,7 +112,7 @@ test("a configured lane is accepted and an unnamed lane is refused", async () =>
   let result = await api("/state");
   assert.equal(result.status, 200);
   assert.equal(result.body.boxes!.find(box => box.id === "p1")!.project, "facilitator",
-    "an ownerless seed item did not default to the tool lane");
+    "an projectless seed item did not default to the tool lane");
   assert.equal(result.body.boxes!.find(box => box.id === "c1")!.project, PROJECT);
 
   for (const field of ["busy", "pwds", "agents", "workspaces", "listening", "listenerGap"]) {
@@ -154,16 +154,16 @@ test("a configured lane is accepted and an unnamed lane is refused", async () =>
   result = await api("/reply?box=c1", { method: "POST", body: "Answered" });
   assert.equal(result.status, 200);
 
-  // an ownerless call is the tool lane's, never a project's
+  // an projectless call is the tool lane's, never a project's
   result = await api("/send?box=p1", { method: "POST", body: "Default route" });
   assert.equal(result.status, 200);
   delivery = await api("/wait?timeout=1&agent=test");
   assert.equal(delivery.status, 200);
-  assert.equal(delivery.body.box, "p1", "ownerless /wait did not default to facilitator");
+  assert.equal(delivery.body.box, "p1", "projectless /wait did not default to facilitator");
   result = await api("/unread");
-  assert.deepEqual(result.body, { queued: 0, claimed: 1 }, "ownerless /unread did not default to facilitator");
+  assert.deepEqual(result.body, { queued: 0, claimed: 1 }, "projectless /unread did not default to facilitator");
   result = await api("/fresh");
-  assert.equal(result.body.box, "p1", "ownerless /fresh did not default to facilitator");
+  assert.equal(result.body.box, "p1", "projectless /fresh did not default to facilitator");
   result = await api("/ack?token=" + delivery.body.ack, { method: "POST" });
   assert.equal(result.status, 200);
   result = await api("/reply?box=p1", { method: "POST", body: "Default route worked" });
@@ -184,7 +184,7 @@ test("navigator routes mount the configured lane and fence others out", async ()
   assert.deepEqual(result.body.entries!.map(entry => [entry.name, entry.type]), [["fixture.md", "file"]]);
 
   // facilitator is a known lane but is not a navigator lane, so it has no folders
-  const bare: (body: PasturelandOwnerAnswer) => unknown[] = body => [body.roots, body.entries, body.exists];
+  const bare: (body: PasturelandProjectAnswer) => unknown[] = body => [body.roots, body.entries, body.exists];
   result = await api("/navfiles?lane=facilitator");
   assert.deepEqual(bare(result.body), [[], [], false], "a lane off the navigator list still has folders");
   const unknown = await api("/navfiles?lane=" + STRANGER);
@@ -213,9 +213,9 @@ test("navigator routes mount the configured lane and fence others out", async ()
 
 test("shipped source and examples carry no built-in project lane", async () => {
   const server = await readFile(path.join(ROOT, "server.py"), "utf8");
-  assert.match(server, /BUILTIN_OWNERS = \("facilitator",\)/);
+  assert.match(server, /BUILTIN_LANES = \("facilitator",\)/);
   assert.match(server, /NAV_LANES = _navigator_lanes\(\)/);
-  assert.doesNotMatch(server, /RETIRED_OWNERS/);
+  assert.doesNotMatch(server, /RETIRED_LANES/);
   assert.doesNotMatch(server, /OwnerMigrationRequired/);
   assert.doesNotMatch(server, /pastureland|qchat/);
 

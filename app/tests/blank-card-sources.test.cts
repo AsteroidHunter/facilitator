@@ -43,7 +43,7 @@ interface PhoneOps {
   state: string; kind: string; id: string; fresh?: boolean; why?: string;
 }
 interface PhoneCtx {
-  activeOwner: string;
+  activeProject: string;
   homeOpen: boolean;
   mintOp(kind: string, fields: object): PhoneOps;
   runOps(lane: string): void;
@@ -80,7 +80,7 @@ function phone(kept: KeptOp[] = []) {
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {},
     lastRev: null, poll() {},
     els: { 1: { sentItems: [] } },
-    homeOpen: false, activeOwner: "facilitator",
+    homeOpen: false, activeProject: "facilitator",
   };
   const ctx = vm.createContext(sandbox) as PhoneCtx & import("node:vm").Context;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
@@ -161,7 +161,7 @@ test("a new card's request is not sent again once the press is over 15 seconds o
 });
 
 for (const [name, leave] of [
-  ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeOwner = "other"; }],
+  ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeProject = "other"; }],
   ["the home page opens", (p: ReturnType<typeof phone>) => { p.ctx.homeOpen = true; }],
 ] as const) {
   test(`a new card's request is not sent again after ${name}, and nothing is said about it`, async () => {
@@ -213,7 +213,7 @@ test("a card that did land after all is shown from the board's receipt, not made
 test("a message keeps its retries: after a reload, in another project, with home open, ten minutes on", async () => {
   const p = phone([{ id: "kept-send", kind: "send", box: "1", text: "Typed with the network cut",
     ts: 1_800_000_000_000 - 10 * MINUTE, tries: 6, waiting: true, asked: 0, state: "pending" }]);
-  p.ctx.activeOwner = "other";
+  p.ctx.activeProject = "other";
   p.ctx.homeOpen = true;
   p.ctx.loadOps();
   p.ctx.wakeOps();

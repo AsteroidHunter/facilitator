@@ -75,7 +75,7 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
     getComputedStyle: () => ({ transform: 'matrix(1, 0, 0, 1, 0, 0)' }),
     fetch: () => new Promise(() => {}), poll() {},
     tickets: nodes.tickets, homeOpen: false, phoneDeveloperMode: false,
-    activeOwner: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title } }, lastState: { boxes: [] },
+    activeProject: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title } }, lastState: { boxes: [] },
     drawerOpen: () => state.drawer, menuOut: () => state.menu,
     addEventListener: (type, fn) => { if (type === 'keydown') listeners.push(fn); },
   } satisfies PhonePageVmSandbox);

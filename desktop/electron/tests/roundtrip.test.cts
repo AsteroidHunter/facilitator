@@ -11,11 +11,11 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("roundtrip"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 const TITLE = "Round trip card";

@@ -2717,8 +2717,8 @@ let pollFails = 0;
 let selectedId = localStorage.getItem("selbox") || null;
 let shownId = null;             // the card the page is actually showing, so a selection that changed without a tap can be noticed
 let browsing = false;           // the card on screen is only browsed to, not selected: see setBrowsing
-let activeOwner = localStorage.getItem("activeproj") || "facilitator";
-let validOwners = new Set();
+let activeProject = localStorage.getItem("activeproj") || "facilitator";
+let validProjects = new Set();
 // the drawer's tab (doing, docked, deferred, done) is one choice per project and lives
 // in card-logic.js; curView() answers with the open project's own
 const lastSel = keptLastCards(); // lane -> the card that was open when that tab was left, kept across loads
@@ -3470,7 +3470,7 @@ const ENTER_AGAIN_MS = 700;
 let phoneEnterAgain = null;   // transient by design; a reload never revives a move
 function phoneEnterViewKey(id){
   const anchor = lastState && lastState.boxes.find(b => b.id === id);
-  return [id, activeOwner, curView(), anchor && anchor.ws ? anchor.ws : ""].join("|");
+  return [id, activeProject, curView(), anchor && anchor.ws ? anchor.ws : ""].join("|");
 }
 function clearPhoneEnterAgain(intent = phoneEnterAgain){
   if (!intent) return;
@@ -3513,7 +3513,7 @@ function schedulePhoneAdvance(op, intent = null){
 function phoneOpenDrawer(id){
   if (selectedId !== id) return;
   if (curView() !== "todo"){
-    setTicketViewOf(activeOwner, "todo");
+    setTicketViewOf(activeProject, "todo");
     chooseTicketNames("todo");
     paintViewTabs();
     if (lastState) renderTickets(lastState);
@@ -3627,7 +3627,7 @@ const OP_ASK_MAX = 32;                       // receipts one reading may ask aft
 const CREATE_RESEND_MS = 15 * 1000;
 const CREATE_MOVED_ON = "the reader moved on before the card was made";
 function createPressOver(op){
-  if (op.fresh === false || homeOpen || activeOwner !== op.project) return CREATE_MOVED_ON;
+  if (op.fresh === false || homeOpen || activeProject !== op.project) return CREATE_MOVED_ON;
   return Date.now() - op.ts > CREATE_RESEND_MS ? "no answer from the board for a few seconds" : "";
 }
 // pending: being sent and resent. unsure: no more sends, the outcome unknown,
@@ -3651,9 +3651,9 @@ function loadOps(){
     op.fresh = false; op.advance = false;   // a reload never steals the card after an old receipt arrives
     // a create kept by an earlier page names its project as owner: it is kept as project, once
     const earlier = op;
-    if (op.kind === "create" && typeof earlier.owner === "string" && earlier.project === undefined){
-      earlier.project = earlier.owner;
-      delete earlier.owner;
+    if (op.kind === "create" && typeof earlier["owner"] === "string" && earlier["project"] === undefined){
+      earlier["project"] = earlier["owner"];
+      delete earlier["owner"];
       renamed = true;
     }
     // only the board can call a send not sent. a record marked failed for any
@@ -4099,11 +4099,11 @@ window.addEventListener("pageshow", e => { if (e.persisted) woken("resume"); });
 function createSource(op){
   const made = op.src || "phone";
   if (op.tries <= 1 && op.fresh !== false) return made;
-  const lane = (owner) => owner === "facilitator" ? owner : "project";
-  const here = homeOpen ? "home" : lane(activeOwner);
+  const lane = (project) => project === "facilitator" ? project : "project";
+  const here = homeOpen ? "home" : lane(activeProject);
   const why = op.fresh === false ? "reload" : Date.now() - opWokeAt < 3000 && opWoke || "retry";
   return made + ",resent=" + why + ",after=" + Math.round((Date.now() - op.ts) / 1000) + "s,pressed=" + lane(op.project) +
-    ",on=" + here + ",moved=" + (!homeOpen && activeOwner === op.project ? 0 : 1);
+    ",on=" + here + ",moved=" + (!homeOpen && activeProject === op.project ? 0 : 1);
 }
 // the Mac board puts the caret in a new card's name (editTitle, in card-logic.js).
 // the phone runs the same editTitle, but only once the board has answered, and the
@@ -4136,9 +4136,9 @@ function handOffTitleCatch(el){
 // press, the key and any click on the switched off plus make nothing
 function createCard(e){
   const trace = tracePhone("begin", "create");
-  if (homeOpen || !validOwners.has(activeOwner)){ endPhoneTrace(trace); return; }
+  if (homeOpen || !validProjects.has(activeProject)){ endPhoneTrace(trace); return; }
   if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
-  const op = mintOp("create", { project: activeOwner, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
+  const op = mintOp("create", { project: activeProject, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
   catchTitle();   // still inside the tap: the card's name does not exist until the board answers
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });
@@ -4423,11 +4423,11 @@ function paneFadeTake(){
   ghost.inert = true;
   ghost.setAttribute("aria-hidden", "true");
   ghost.appendChild(still.copy);
-  return { ...still, ghost, project: activeOwner };
+  return { ...still, ghost, project: activeProject };
 }
 // the new project is drawn: the copy goes up and the two fades start together
 function paneFadeLand(fade){
-  if (!fade || activeOwner === fade.project || homeOpen) return;
+  if (!fade || activeProject === fade.project || homeOpen) return;
   const cards = document.getElementById("cards");
   // a switch that lands during a fade takes the copy before it down first,
   // and the pane's fade begins again
@@ -4449,11 +4449,11 @@ function paneFadeStop(){
 // the copy chooseRow takes before it leaves home, so a project chosen from
 // home has none (home has no card on show). left undefined, setTab takes its own
 let paneFadeGiven;
-function setTab(owner){
-  if (macHost && parent.macPhoneProject && owner !== parent.macPhoneProject) return;
-  if (!validOwners.has(owner)) return;
-  if (trustHold(lastState, owner, () => setTab(owner), null, trustPlace())) return;
-  const fade = paneFadeGiven !== undefined ? paneFadeGiven : owner !== activeOwner ? paneFadeTake() : null;
+function setTab(project){
+  if (macHost && parent.macPhoneProject && project !== parent.macPhoneProject) return;
+  if (!validProjects.has(project)) return;
+  if (trustHold(lastState, project, () => setTab(project), null, trustPlace())) return;
+  const fade = paneFadeGiven !== undefined ? paneFadeGiven : project !== activeProject ? paneFadeTake() : null;
   paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one kept from the
@@ -4461,10 +4461,10 @@ function setTab(owner){
   // to the same project
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.project === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
+    if (shown && shown.project === activeProject && shown.id !== "q") keepLastCard(activeProject, shown.id);
   }
-  activeOwner = owner; localStorage.setItem("activeproj", owner);
-  const pick = lastState && pickInRow(lastState, owner);
+  activeProject = project; localStorage.setItem("activeproj", project);
+  const pick = lastState && pickInRow(lastState, project);
   if (pick) browse(pick.id); else deselect();
   if (lastState){
     const trace = tracePhone("begin", "phase", { action: "project", part: "apply" });
@@ -4480,11 +4480,11 @@ function setTab(owner){
 // bridge, so its list shows exactly those; a board that has closed every lane
 // leaves the list whole rather than empty. the keys that jump to a tab count
 // along this same list, so a number is the project in that place in the list
-function barOwners(st){
+function barProjects(st){
   const all = allRowsOf(st);
-  if (macHost && parent.macPhoneProject) return all.filter(ow => ow === parent.macPhoneProject);
-  const open = all.filter(ow => !tabShut(st, ow));
-  return projectOrder(st, open.length ? open : all, homeOpen ? null : activeOwner);
+  if (macHost && parent.macPhoneProject) return all.filter(lane => lane === parent.macPhoneProject);
+  const open = all.filter(lane => !tabShut(st, lane));
+  return projectOrder(st, open.length ? open : all, homeOpen ? null : activeProject);
 }
 
 // ---- the project's capsule and its list ------------------------------------------
@@ -4500,23 +4500,23 @@ const projList = document.getElementById("projlist");
 const PROJ_CHECK = '<svg class="pcheck" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg>';
 function renderTabs(st){
-  const owners = barOwners(st);
+  const projects = barProjects(st);
   // the current tab closed on the other device: step to the first one left,
   // the way the board does. setTab repaints, and the paint below is the same
   // paint either way, so this falls through rather than returning
-  if (owners.length && !owners.includes(activeOwner)) setTab(owners[0]);
-  const sig = owners.map(ow => ow + ":" + labelOf(st, ow)).join(",");
+  if (projects.length && !projects.includes(activeProject)) setTab(projects[0]);
+  const sig = projects.map(lane => lane + ":" + labelOf(st, lane)).join(",");
   if (projList.dataset.sig !== sig){
     // a list emptied is a list scrolled to nothing, so a long one scrolled by
     // hand has its place read before and written back after
     const at = projMenu.scrollTop;
     projList.dataset.sig = sig;
     projList.textContent = "";
-    for (const ow of owners){
+    for (const lane of projects){
       const row = h("button", "projrow");
       row.type = "button";
-      row.dataset.project = ow;
-      row.appendChild(h("span", "pname", labelOf(st, ow)));
+      row.dataset.project = lane;
+      row.appendChild(h("span", "pname", labelOf(st, lane)));
       row.insertAdjacentHTML("beforeend", PROJ_CHECK);
       projList.appendChild(row);
     }
@@ -4525,7 +4525,7 @@ function renderTabs(st){
   // no project is checked while home is up: the house is
   let others = false;
   for (const row of projList.querySelectorAll(".projrow")){
-    const ow = row.dataset.project, on = ow === activeOwner && !homeOpen, unread = laneUnread(st, ow);
+    const lane = row.dataset.project, on = lane === activeProject && !homeOpen, unread = laneUnread(st, lane);
     row.classList.toggle("on", on);
     row.setAttribute("aria-pressed", String(on));
     row.classList.toggle("unread", unread);
@@ -4533,7 +4533,7 @@ function renderTabs(st){
   }
   // a project's own window on the Mac shows that project alone and opens no folder
   document.body.classList.toggle("oneproject", !!(macHost && parent.macPhoneProject));
-  const name = homeOpen ? "Home" : labelOf(st, activeOwner);
+  const name = homeOpen ? "Home" : labelOf(st, activeProject);
   const label = document.getElementById("projname");
   if (label.textContent !== name) label.textContent = name;
   projBtn.setAttribute("aria-label", name + (others ? ", unread replies elsewhere" : "") + ", choose a project");
@@ -4575,15 +4575,15 @@ function closeProjects(){
 // the house is its own press
 function chooseRow(row){
   closeProjects();
-  const ow = row.dataset.project;
-  if (!ow) return;
+  const lane = row.dataset.project;
+  if (!lane) return;
   // the question first when the project's folder is not trusted yet; the list shuts as it asks
-  if (trustHold(lastState, ow, () => chooseRow(row), null, trustPlace())) return;
+  if (trustHold(lastState, lane, () => chooseRow(row), null, trustPlace())) return;
   // the card being left, for the crossfade, taken before home goes
-  paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
-  if (ow === activeOwner && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
+  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
+  if (lane === activeProject && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
   if (homeOpen) setHome(false);   // a project leaves home for its board
-  setTab(ow);
+  setTab(lane);
   paneFadeGiven = undefined;
 }
 // the list's own taps. the house's press opens home through its own listener
@@ -4629,10 +4629,10 @@ async function addFolderProject(folder){
   // the same folder on the same machine: a server's or this Mac's
   const open = folderProject(st, folder);
   if (open){
-    trustedOwners.add(open);   // the picker asked its question of this folder before it chose it
+    trustedProjects.add(open);   // the picker asked its question of this folder before it chose it
     if (!tabShut(st, open)) return "that folder is already open as " + labelOf(st, open);
     const rec = tabRecord(st);
-    await writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st), closed: rec.closed.filter(ow => ow !== open) });
+    await writeTabs({ order: rec.order.length ? rec.order : allRowsOf(st), closed: rec.closed.filter(lane => lane !== open) });
     await poll();
     landOnProject(open);
     return null;
@@ -4641,16 +4641,16 @@ async function addFolderProject(folder){
   const pr = px ? await px.json().catch(() => null) : null;
   if (!px) return "could not reach the board";
   if (!px.ok || !pr?.id) return folderRefusal(pr, st, folder);
-  trustedOwners.add(pr.id);
+  trustedProjects.add(pr.id);
   await poll();   // the new lane arrives with its tab label and folder
   landOnProject(pr.id);
   return null;
 }
-function landOnProject(ow){
-  if (trustHold(lastState, ow, () => landOnProject(ow), null, trustPlace())) return;
-  paneFadeGiven = ow !== activeOwner ? paneFadeTake() : undefined;
+function landOnProject(lane){
+  if (trustHold(lastState, lane, () => landOnProject(lane), null, trustPlace())) return;
+  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
-  setTab(ow);
+  setTab(lane);
   paneFadeGiven = undefined;
 }
 document.getElementById("projshade").addEventListener("click", closeProjects);
@@ -4717,7 +4717,7 @@ document.addEventListener("visibilitychange", () => {
 projBtn.addEventListener("click", () => { if (projOpen()) closeProjects(); else openProjects(); });
 
 function applySelection(state){
-  const pool = state.boxes.filter(b => b.project === activeOwner && b.id !== "q");
+  const pool = state.boxes.filter(b => b.project === activeProject && b.id !== "q");
   if (!pool.length){ deselect(); return; }
   if (!selectedId || !pool.some(b => b.id === selectedId)){
     const inView = viewPool(state);
@@ -5030,10 +5030,10 @@ let lastTicketTap = null;
 function pickTicket(id){
   const at = performance.now(), last = lastTicketTap;
   const twice = drawerOpen() && last && last.id === id && selectedId === id &&
-    last.project === activeOwner && last.view === curView() && at - last.at < TICKET_TAP_MS;
+    last.project === activeProject && last.view === curView() && at - last.at < TICKET_TAP_MS;
   if (homeOpen) setHome(false);   // a card picked from home is shown on its board
   select(id);                   // the first tap selects immediately, with no double-tap wait
-  lastTicketTap = drawerOpen() && !twice ? { id, project: activeOwner, view: curView(), at } : null;
+  lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
 function phoneRow(b, marks, age, eng){
@@ -5098,7 +5098,7 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
 // another project keeps whatever view was chosen for it, and one that has never
 // been given a view opens on doing
 function setView(v){
-  if (!setTicketViewOf(activeOwner, v)) return;
+  if (!setTicketViewOf(activeProject, v)) return;
   chooseTicketNames(v);
   lastTicketTap = null;
   dropResponseScroll();
@@ -6417,18 +6417,18 @@ function apply(state){
   // and so does its kept draft, after the row's last word on the way out
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded
-  showRemoteFade(remoteFaded(state, activeOwner));
+  showRemoteFade(remoteFaded(state, activeProject));
   // only the cards built are drawn, with the card on show and one just made
   // built first if they are not (reachCards builds the cards around it). any
   // other card is drawn from this reading when it is built
   for (const id of [selectedId, pendingFocus]){
     const b = id && id !== "q" && !els[id] && state.boxes.find(x => x.id === id);
-    if (b && (id === pendingFocus || b.project === activeOwner)) makeBox(b);
+    if (b && (id === pendingFocus || b.project === activeProject)) makeBox(b);
   }
   for (const b of state.boxes){
     if (els[b.id]) drawCard(els[b.id], b, state);
   }
-  if (selectedId && !state.boxes.some(b => b.id === selectedId && b.project === activeOwner)) deselect();
+  if (selectedId && !state.boxes.some(b => b.id === selectedId && b.project === activeProject)) deselect();
   applySelection(state);
   handMadeMoved();   // the selection may have moved on its own: a card that landed in another project
   syncSelectedHistory();
@@ -6464,19 +6464,19 @@ function trustPlace() {
   return { kind: "drop", anchor: projBtn, back: projBtn, span: [document.getElementById("tikbtn"), document.getElementById("setbtn")] };
 }
 let trustOnLoad = true;
-function validateOwners(state){
+function validateProjects(state){
   // the onboarding's sample project is never opened (sampleLane in card-logic.js)
-  validOwners = new Set(Object.keys(state.pwds || {}).filter(ow => ow !== "qchat" && !sampleLane(state, ow)));
-  if (!validOwners.has(activeOwner)){
+  validProjects = new Set(Object.keys(state.pwds || {}).filter(lane => lane !== "qchat" && !sampleLane(state, lane)));
+  if (!validProjects.has(activeProject)){
     localStorage.removeItem("activeproj");
-    activeOwner = validOwners.has("facilitator") ? "facilitator" : ([...validOwners][0] || "facilitator");
+    activeProject = validProjects.has("facilitator") ? "facilitator" : ([...validProjects][0] || "facilitator");
   }
   // a page that opens on a project, as the last visit left it, asks the trust question
   // first; on no it goes to the home page
   if (trustOnLoad && !wantBox){
     trustOnLoad = false;
-    if (!localStorage.getItem(HOME_KEY) && !(macHost && parent.macPhoneProject && activeOwner !== parent.macPhoneProject))
-      trustHold(state, activeOwner, () => {}, () => setHome(true), trustPlace());
+    if (!localStorage.getItem(HOME_KEY) && !(macHost && parent.macPhoneProject && activeProject !== parent.macPhoneProject))
+      trustHold(state, activeProject, () => {}, () => setHome(true), trustPlace());
   }
 }
 // a card asked for by a notification: its tab first, then the card itself
@@ -6485,8 +6485,8 @@ function goToBox(id){
   if (!lastState) { wantBox = id; return; }
   const b = lastState.boxes.find(x => x.id === id);
   if (!b) { wantBox = id; lastRev = null; return; }
-  if (b.project !== activeOwner && validOwners.has(b.project)){
-    activeOwner = b.project; localStorage.setItem("activeproj", b.project);
+  if (b.project !== activeProject && validProjects.has(b.project)){
+    activeProject = b.project; localStorage.setItem("activeproj", b.project);
   }
   wantBox = null;
   browse(id);
@@ -6497,10 +6497,10 @@ function goToBox(id){
 // view does not show is not opened. the list under [[ offers the cards of the projects open here
 function openCardLink(id){
   const b = lastState?.boxes.find(x => x.id === id);
-  if (!b || !validOwners.has(b.project) || (macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject)) return false;
+  if (!b || !validProjects.has(b.project) || (macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject)) return false;
   if (homeOpen) setHome(false);
-  if (b.project !== activeOwner) setTab(b.project);
-  if (activeOwner !== b.project) return false;
+  if (b.project !== activeProject) setTab(b.project);
+  if (activeProject !== b.project) return false;
   const section = cardSection(b);
   if (section && section !== curView()) setView(section);
   select(id);
@@ -6510,7 +6510,7 @@ cardLinkOpen = openCardLink;
 // back and forward step through the cards this page has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
-  validOwners.has(b.project) && !(macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject));
+  validProjects.has(b.project) && !(macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject));
 // what the log is told of a notification tap, from the card reaching this page
 // (notifyarrive) to where it stands once drawn, or two seconds on (notifyresult).
 // the worker's own line (notifytap) shares the tap id. only fixed words, yes and
@@ -6993,7 +6993,7 @@ async function readBoard(){
           delete state.live; delete state.ops;
           // and the reading's own bookkeeping, which is no part of the board
           delete state.epoch; delete state.delta; delete state.gone; delete state.after; delete state.ids; delete state.count;
-          validateOwners(state);
+          validateProjects(state);
           // A REVISION IS ONLY HELD ONCE IT HAS BEEN DRAWN.
           //
           // The reading is put in place before the pass over the cards, because
@@ -7016,7 +7016,7 @@ async function readBoard(){
           if (wantBox){
             const want = wantBox;
             const b = state.boxes.find(x => x.id === want);
-            if (b && validOwners.has(b.project)){ wantBox = null; activeOwner = b.project; localStorage.setItem("activeproj", b.project); selectedId = want; }
+            if (b && validProjects.has(b.project)){ wantBox = null; activeProject = b.project; localStorage.setItem("activeproj", b.project); selectedId = want; }
           }
           try {
             const applyTrace = tracePhone("begin", "phase", { action: "state", part: "apply" });
@@ -7051,7 +7051,7 @@ async function readBoard(){
           if (JSON.stringify(lastState.agentTyping || null) !== typingWas)
             for (const b of lastState.boxes) if (els[b.id]) sentTyping(els[b.id], agentTypingOn(lastState, b), b);
           // a server's link moves without the revision too, and fades its projects
-          showRemoteFade(remoteFaded(lastState, activeOwner));
+          showRemoteFade(remoteFaded(lastState, activeProject));
           syncSelectedHistory();
           endPhoneTrace(rendering, { rev: lastRev }, null, true);
         } else {
@@ -8077,7 +8077,7 @@ function phoneResponseCard(){
   const cls = document.body.classList;
   const el = selectedId && els[selectedId];
   if (cls.contains("menuout") || cls.contains("carddrag") || !el) return null;
-  return { id: selectedId, project: activeOwner, el };
+  return { id: selectedId, project: activeProject, el };
 }
 
 // the section keys' one path: a meta card moved the way its own chip would
@@ -8141,11 +8141,11 @@ const phoneShortcutActions = {
   },
   tab(e, shortcut){
     if (!lastState || (homeOpen && menuOut())) return;
-    const ow = barOwners(lastState)[shortcut.value];
-    if (ow){
+    const lane = barProjects(lastState)[shortcut.value];
+    if (lane){
       e.preventDefault();
-      if (homeOpen) chooseRow({ dataset: { project: ow } });
-      else setTab(ow);
+      if (homeOpen) chooseRow({ dataset: { project: lane } });
+      else setTab(lane);
     }
   },
   // the first Escape leaves the reply box; the next one unselects the card,
@@ -8239,7 +8239,7 @@ function phoneDrawerScrollCard(){
   const pane = boxed ? (PB.id === null ? null : PB.view.body) : drawerPane();
   if (!pane) return null;
   if (!drawerScrollers.has(pane)) drawerScrollers.set(pane, { replyview: pane });
-  return { id: boxed ? "magic:" + PB.id : curView(), project: activeOwner, el: drawerScrollers.get(pane) };
+  return { id: boxed ? "magic:" + PB.id : curView(), project: activeProject, el: drawerScrollers.get(pane) };
 }
 
 // while a drawer is out these are its own keys. with the card list out a chord
@@ -8250,10 +8250,10 @@ const menuShortcutActions = {
   cardsDrawer: phoneShortcutActions.cardsDrawer,
   tab(e, shortcut){
     if (!drawerOpen() || !lastState) return;
-    const ow = barOwners(lastState)[shortcut.value];
+    const lane = barProjects(lastState)[shortcut.value];
     // Match the pill, including a press on the current project, while the
     // ticket list stays out. Settings keep project keys switched off.
-    if (ow){ e.preventDefault(); chooseRow({ dataset: { project: ow } }); }
+    if (lane){ e.preventDefault(); chooseRow({ dataset: { project: lane } }); }
   },
   responseScroll(e){
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
@@ -9074,7 +9074,7 @@ if (macHost) {
   document.addEventListener("compositionstart", () => { composing = true; }, true);
   document.addEventListener("compositionend", () => { composing = false; macHost.refresh(); }, true);
   const adapter = {
-    capture: () => ({ project: activeOwner, id: selectedId, browsing, home: homeOpen,
+    capture: () => ({ project: activeProject, id: selectedId, browsing, home: homeOpen,
       rev: lastState?.rev, view: curView(), lastSel: { ...lastSel },
       drafts: view.readDrafts(els, shelf) }),
     ready: state => !!lastState &&
@@ -9099,9 +9099,9 @@ if (macHost) {
     restore(state) {
       Object.assign(lastSel, state.lastSel);
       const locked = parent.macPhoneProject;
-      if (validOwners.has(state.project) && (!locked || state.project === locked)) activeOwner = state.project;
-      localStorage.setItem("activeproj", activeOwner);
-      setTicketViewOf(activeOwner, state.view);
+      if (validProjects.has(state.project) && (!locked || state.project === locked)) activeProject = state.project;
+      localStorage.setItem("activeproj", activeProject);
+      setTicketViewOf(activeProject, state.view);
       // Shelf also holds empty drafts: an empty source must clear words that
       // the hidden destination kept from an earlier visit.
       for (const [id, saved] of Object.entries(state.drafts)) {
@@ -9109,7 +9109,7 @@ if (macHost) {
         else shelf[id] = { ...saved, top: saved.replyTop || 0 };
       }
       setHome(state.home);
-      if (state.id && lastState.boxes.some(b => b.id === state.id && b.project === activeOwner)) {
+      if (state.id && lastState.boxes.some(b => b.id === state.id && b.project === activeProject)) {
         select(state.id, { browse: true }); setBrowsing(state.browsing);
       } else deselect();
       apply(lastState);
@@ -9167,7 +9167,7 @@ handMadeView = {
   shown: () => {
     const on = [];
     if (homeOpen) return on;
-    const here = (id) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.project === activeOwner; };
+    const here = (id) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.project === activeProject; };
     if (shownId && here(shownId)) on.push(shownId);
     if (pendingFocus && here(pendingFocus)) on.push(pendingFocus);
     return on;
@@ -9287,7 +9287,7 @@ PB_GROW.addEventListener("click", e => {
 function phoneMagicCard(){
   if (homeOpen || !lastState || !shownId) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
-  return b && b.project === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+  return b && b.project === activeProject && !b.done && b.magic && b.magic.open ? b : null;
 }
 // which face the drawer comes out with: the card list from the left, or the
 // magic box from the right. chosen as it starts out, never while it is out or
@@ -9396,7 +9396,7 @@ function phoneMagicAhead(){
   const { build, keep } = nearbyCards();
   const open = id => {
     const b = lastState.boxes.find(x => x.id === id);
-    return b && b.project === activeOwner && !b.done && b.magic && b.magic.open ? b : null;
+    return b && b.project === activeProject && !b.done && b.magic && b.magic.open ? b : null;
   };
   const first = PB.id !== null && PB.bodies.get(PB.id);
   if (first && !first.box){

@@ -218,7 +218,7 @@ test('the wrapper the skill names runs the helper through the linked skill folde
     assert.equal(said.project, 'garden');
     assert.deepEqual(said, await f.run(f.project, 'inspect'), 'the same answer as the helper itself');
     // the helper has no listen and no reply command, through the wrapper or not
-    for (const words of [['wait', '--owner', 'garden', '--timeout', '1'], ['wait', '--reply', 'm1', '--owner', 'garden']]) {
+    for (const words of [['wait', '--project', 'garden', '--timeout', '1'], ['wait', '--reply', 'm1', '--project', 'garden']]) {
       await assert.rejects(exec(wrapper, words, { cwd: f.project, env: f.env, timeout: 30000 }),
         (error: any) => error.code === 2, words.join(' '));
     }

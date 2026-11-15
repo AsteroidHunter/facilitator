@@ -95,7 +95,7 @@ function pageRendererFrom(html: string, clock: { now: number }) {
   const renderCarousel = new Function(
     "document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
     "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
-    "SPIN_FRAMES", "spinFrame", "activeOwner", "curView", "paintViewTabs",
+    "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     `${source}; return renderCarousel;`,
   )(

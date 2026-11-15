@@ -12,11 +12,11 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("errors-log"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 // the test build's runs of 5.1 to 5.9 (a development run's folder ends in -dev)

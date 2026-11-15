@@ -93,7 +93,7 @@ async function context() {
       requests.push({ url: String(url), method: init.method || "GET" });
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
     },
-    els: {}, lastState: null, selectedId: null, activeOwner: "facilitator", lastSel: {},
+    els: {}, lastState: null, selectedId: null, activeProject: "facilitator", lastSel: {},
     poll() {}, select() {}, deselect() {}, growPend() {}, apply() {}, editTitle() {}, pasteIntoTitle() {},
   };
   const ctx = vm.createContext(sandbox);
@@ -526,7 +526,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["phone card",
     // it closes a card. both read the same view the page is showing
     const inDeferredView = async () => {
       const surface = await make();
-      surface.env.ctx.setTicketViewOf(surface.env.ctx.activeOwner, "deferred");
+      surface.env.ctx.setTicketViewOf(surface.env.ctx.activeProject, "deferred");
       assert.equal(surface.env.ctx.curView(), "deferred");
       return surface;
     };

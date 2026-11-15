@@ -106,8 +106,8 @@ async function open({ armed = true, prep, storage = null, viewport = VIEW }: Rep
   return { context, page, problems };
 }
 
-async function create(owner: string): Promise<string> {
-  return (await fx.post("/create?project=" + encodeURIComponent(owner), `Chime card ${++made}`)).id;
+async function create(project: string): Promise<string> {
+  return (await fx.post("/create?project=" + encodeURIComponent(project), `Chime card ${++made}`)).id;
 }
 
 const turnOf = (page: import("puppeteer-core").Page, id: string) => page.evaluate(
@@ -123,9 +123,9 @@ async function answer(page: import("puppeteer-core").Page, ids: string[]) {
   }), { timeout: 8000 }, ids, before);
 }
 
-async function replies(page: import("puppeteer-core").Page, owner: string, n = 1) {
+async function replies(page: import("puppeteer-core").Page, project: string, n = 1) {
   const ids: string[] = [];
-  for (let i = 0; i < n; i++) ids.push(await create(owner));
+  for (let i = 0; i < n; i++) ids.push(await create(project));
   await answer(page, ids);
   return ids;
 }
@@ -138,9 +138,9 @@ const front = (page: import("puppeteer-core").Page, focus: boolean, visible = tr
 }, focus, visible);
 const touch: (page: import("puppeteer-core").Page) => Promise<void> = page => page.mouse.click(VIEW.width / 2, 18);   // empty bar: a click and nothing else
 
-async function show(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-project="${owner}"]`);
-  await page.waitForFunction(o => activeOwner === o, {}, owner);
+async function show(page: import("puppeteer-core").Page, project: string) {
+  await page.click(`#tabbar .ptab[data-project="${project}"]`);
+  await page.waitForFunction(o => activeProject === o, {}, project);
 }
 
 async function beside(page: import("puppeteer-core").Page) {
@@ -280,8 +280,8 @@ test("the sound is the chosen one: two sine notes, C5 then G5, at 60 percent", a
 });
 
 test("nothing rings at first load, however many replies were already waiting", async () => {
-  for (const owner of ["facilitator", garden, orchard]) {
-    const id = await create(owner);
+  for (const project of ["facilitator", garden, orchard]) {
+    const id = await create(project);
     await fx.post(`/reply?box=${id}`, "An answer left waiting.");
   }
   const { context, page, problems } = await open();   // armed: the context would play

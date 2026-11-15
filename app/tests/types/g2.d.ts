@@ -371,7 +371,7 @@ interface CardSearchPanelElement {
 interface CardSearchPanelPageOptions {
   state?: { pwds: Record<string, string>; boxes: { id: string; project: string; [field: string]: unknown }[] };
   LOCKED?: string;
-  activeOwner?: string;
+  activeProject?: string;
   homeOpen?: boolean;
   closed?: string[];
 }
@@ -390,9 +390,9 @@ interface CardSearchPanelContext {
   addEventListener(type: string, fn: (e: any) => void): void;
   fetch(url: string, opts?: { signal?: AbortSignal }): Promise<{ status: number; json(): Promise<unknown> }>;
   miniHold(inside: boolean): void;
-  tabClosed(ow: string): boolean;
-  setTab(ow: string): void;
-  reopenTab(ow: string): void;
+  tabClosed(lane: string): boolean;
+  setTab(lane: string): void;
+  reopenTab(lane: string): void;
   setView(v: string): void;
   select(id: string): void;
   chromeShortcutBlocked(e: { key: string; metaKey?: boolean }): boolean;

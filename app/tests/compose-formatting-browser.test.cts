@@ -425,8 +425,8 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     const before = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.setSelectionRange(5, 16);
-      return { project: activeOwner, view: curView(), card: selectedId,
-               page: curPage(lastState, activeOwner)?.id || null,
+      return { project: activeProject, view: curView(), card: selectedId,
+               page: curPage(lastState, activeProject)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
     });
@@ -435,8 +435,8 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await settle(200);
     const after = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
-      return { project: activeOwner, view: curView(), card: selectedId,
-               page: curPage(lastState, activeOwner)?.id || null,
+      return { project: activeProject, view: curView(), card: selectedId,
+               page: curPage(lastState, activeProject)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
     });
@@ -636,7 +636,7 @@ test("the small card beside the big one formats and sends the same way", async (
     await page.waitForFunction(() => miniOrder.length > 0, { timeout: 10000 });
     // the small card is put away until the reader shows it
     await page.evaluate(() => {
-      settingsStore.setItem("show." + activeOwner + ".magic2", "1");
+      settingsStore.setItem("show." + activeProject + ".magic2", "1");
       applySavedLayout();
     });
     await page.evaluate(cardId => { miniGo(cardId); renderMiniCards(lastState); }, id);

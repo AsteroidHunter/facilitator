@@ -1150,7 +1150,7 @@ test("the project list stays where the reader scrolled it, across a poll and a r
     });
     await settle(300);
     const afterTap = await page.evaluate(() => ({
-      project: activeOwner,
+      project: activeProject,
       on: document.querySelector<HTMLElement>("#projlist .projrow.on")!.dataset.project,
       open: document.body.classList.contains("projopen"),
     }));

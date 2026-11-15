@@ -322,19 +322,19 @@ test("a warm notification target survives stale state and switches projects when
 
     await heldRequest.respond({ status: 200, contentType: "application/json", body: JSON.stringify(stale) });
     heldRequest = null;
-    await page.waitForFunction(id => selectedId === id && activeOwner === "pastureland" && wantBox === null,
+    await page.waitForFunction(id => selectedId === id && activeProject === "pastureland" && wantBox === null,
       { timeout: 5000 }, target);
     const result = await page.evaluate(id => {
       wantBox = "older-pending-target";
       goToBox(id);
-      return { selectedId, activeOwner, storedOwner: localStorage.getItem("activeproj"), wantBox };
+      return { selectedId, activeProject, storedProject: localStorage.getItem("activeproj"), wantBox };
     }, target);
     assert.deepEqual(result, {
-      selectedId: target, activeOwner: "pastureland", storedOwner: "pastureland", wantBox: null,
+      selectedId: target, activeProject: "pastureland", storedProject: "pastureland", wantBox: null,
     });
     await page.evaluate(() => {
-      activeOwner = "facilitator";
-      localStorage.setItem("activeproj", activeOwner);
+      activeProject = "facilitator";
+      localStorage.setItem("activeproj", activeProject);
     });
     assert.deepEqual(problems, []);
   } finally {
@@ -457,7 +457,7 @@ test("phone navigation waits for send confirmation, respects manual moves, and s
         card("nav-e", "Equal tie", "ws-a", "yours", "you", 100, 90),
       ]);
       // the view is one choice per project, so this lane is put on doing by name
-      activeOwner = "facilitator"; setTicketViewOf(activeOwner, "todo");
+      activeProject = "facilitator"; setTicketViewOf(activeProject, "todo");
       apply(lastState); select("nav-a");
       return { drawer: viewPool(lastState).map(box => box.id), navigation: navigationPool(lastState).map(box => box.id) };
     });
@@ -821,7 +821,7 @@ test("the defer chip parks, the history steps back, the plus makes a card to nam
     // the view is one choice per project and the phone keeps it between pages, so
     // the tests before this one may have left it on done; this lane is put on
     // doing by name, which is where a park moves the screen on
-    await page.evaluate(() => setTicketViewOf(activeOwner, "todo"));
+    await page.evaluate(() => setTicketViewOf(activeProject, "todo"));
     await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .histbtn.older")!.click());
     await page.waitForFunction(() => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2", { timeout: 3000 });
     const older = await page.evaluate(() => ({

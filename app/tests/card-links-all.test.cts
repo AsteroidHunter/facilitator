@@ -33,7 +33,7 @@ async function get<T = any>(route: string): Promise<T> {
 const statePath = () => path.join(board.data, "state.json");
 const transcriptPath = () => path.join(board.data, "transcript.jsonl");
 const saved: () => Promise<CardLinksState> = async () => JSON.parse(await readFile(statePath(), "utf8"));
-const make = async (title: string, owner = "facilitator"): Promise<string> => (await post(`/create?project=${owner}`, title)).id;
+const make = async (title: string, project = "facilitator"): Promise<string> => (await post(`/create?project=${project}`, title)).id;
 const all: () => Promise<AllLinksAnswer> = () => get("/links/all");
 const pairs: (list: AllLinksAnswer["links"]) => string[][] = list => list.map(l => [l.from, l.to]);
 const ids: (list: { id: string }[]) => string[] = list => list.map(c => c.id);

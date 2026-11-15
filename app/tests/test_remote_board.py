@@ -344,9 +344,9 @@ class ServerEndToEnd(unittest.TestCase):
             return hit and hit[0]["up"] == want
         return until(check, seconds)
 
-    def card(self, owner):
+    def card(self, project):
         _, st = self.get("/state")
-        return next(b for b in st["boxes"] if b["project"] == owner)
+        return next(b for b in st["boxes"] if b["project"] == project)
 
     def mode(self, path):
         return stat.S_IMODE(os.lstat(path).st_mode)

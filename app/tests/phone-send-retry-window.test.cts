@@ -264,7 +264,7 @@ test("a create kept under owner by an earlier page loads as project and is kept 
 test("after a reload stops a new card's old request, the next press on the plus makes a card", async () => {
   const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus", box: "",
     text: "", ts: 1_800_000_000_000 - 2 * MINUTE, tries: 1, waiting: true, asked: 0, state: "pending" }]);
-  Object.assign(p.ctx, { homeOpen: false, activeOwner: "facilitator", createSource: () => "phone-plus" });
+  Object.assign(p.ctx, { homeOpen: false, activeProject: "facilitator", createSource: () => "phone-plus" });
   const made: string[] = [];
   p.ctx.landCreate = (op: { id: string }) => made.push(op.id);
   p.ctx.loadOps();

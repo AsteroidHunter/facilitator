@@ -18,11 +18,11 @@ const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts
 const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("ownership"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 const STOP_WAIT_MS = 10000;          // root S3: STOP_WAIT

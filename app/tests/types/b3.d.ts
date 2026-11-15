@@ -56,7 +56,7 @@ type BoardCopyHttpServer = import("node:http").Server;
 // an http server a browser test binds to a loopback port and then reads the port of
 // (freePort in page-switcher-row, page-switcher-seat, page-error-reports-browser,
 // project-list-view-browser, read-mark-fades-on-reply, reply-slide-stop and
-// pwa-colors-browser, and the server pastureland-owner-browser-hard-cut serves the
+// pwa-colors-browser, and the server pastureland-project-browser-hard-cut serves the
 // pages from): bound to a port, its address is the port's, never a pipe's name
 interface BoardCopyPortProbe extends BoardCopyHttpServer {
   address(): import("node:net").AddressInfo;

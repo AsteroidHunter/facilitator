@@ -35,21 +35,21 @@ async function api(route: string, body = "") {
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title: string, owner = "facilitator") {
-  const result = await api("/create?project=" + encodeURIComponent(owner), title);
+async function create(title: string, project = "facilitator") {
+  const result = await api("/create?project=" + encodeURIComponent(project), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
 
 // the card a test before left held by the agent is answered, so the lane is free
 // to claim again, and every card it left is put out of the doing view
-async function clearLane(owner = "facilitator") {
-  const held = ((await (await fetch(origin + "/state")).json()).busy || {})[owner];
+async function clearLane(project = "facilitator") {
+  const held = ((await (await fetch(origin + "/state")).json()).busy || {})[project];
   if (held) await api(`/reply?box=${held}`, "Released.");
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.project === owner && box.bg) await api(`/working?box=${box.id}&v=0`);
-    if (box.project === owner && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === project && box.bg) await api(`/working?box=${box.id}&v=0`);
+    if (box.project === project && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 

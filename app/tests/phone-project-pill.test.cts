@@ -143,7 +143,7 @@ test("while Home is up the capsule reads Home with the board's house before the 
   // the capsule's text size and padding are as they were
   assert.match(between("#dock #projbtn{", "}"), /font:500 calc\(15 \* var\(--u\)\)\/1\.2 var\(--sans\)/);
   // and the name it reads while Home is up is still Home
-  assert.match(PHONE, /const name = homeOpen \? "Home" : labelOf\(st, activeOwner\);/);
+  assert.match(PHONE, /const name = homeOpen \? "Home" : labelOf\(st, activeProject\);/);
 });
 
 // ---- "Open a new folder" on the phone ------------------------------------------
@@ -171,7 +171,7 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
   };
   const context: PhoneProjectPillNewFolderContext = {
     Date, JSON, Promise, Math, setTimeout, clearTimeout, encodeURIComponent,
-    console, lastState: state, homeOpen: true, activeOwner: "orchard",
+    console, lastState: state, homeOpen: true, activeProject: "orchard",
     house: el("homeico"), projBtn: el("projbtn"),
     projMenu: el("projmenu"),
     document: { getElementById: id => ids[id], addEventListener() {} },
@@ -181,7 +181,7 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
     FolderPicker: { open: async opts => { opened.push(opts); return null; } },
     poll: async () => { calls.push("poll"); if (over.made) { state.pwds[over.made] = "/home/robin/" + over.made; state.tabs.order.push(over.made); } },
     setHome: on => { context.homeOpen = on; calls.push("home " + on); },
-    setTab: ow => calls.push("tab " + ow),
+    setTab: lane => calls.push("tab " + lane),
     paneFadeTake: () => null,
     // where the folder question would stand (landOnProject's trustHold): the
     // folder was chosen in the picker, which asked it already

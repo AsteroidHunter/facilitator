@@ -1021,10 +1021,10 @@ test("the board's markup, sheet and routes carry the home page", () => {
   // every project leaves home, a new folder does too, no project is checked in
   // the pill's list while it is up, and the board's keys are off
   const setTab = HTML.slice(HTML.indexOf("function setTab("), HTML.indexOf("\n}\n", HTML.indexOf("function setTab(")));
-  assert.match(setTab, /if \(LOCKED && owner !== LOCKED\) return;\n  if \(homeOpen\) setHome\(false\);/);
+  assert.match(setTab, /if \(LOCKED && project !== LOCKED\) return;\n  if \(homeOpen\) setHome\(false\);/);
   const pick = HTML.slice(HTML.indexOf("async function pickFolder("), HTML.indexOf("\n}\n", HTML.indexOf("async function pickFolder(")));
   assert.match(pick, /if \(\(slot === homePick \|\| slot === menuPick\) && homeOpen\) setHome\(false\);/);
-  assert.match(HTML, /const ow = row\.dataset\.owner, on = ow === activeOwner && !homeOpen && !draft;\n    row\.classList\.toggle\("on", on\);/);
+  assert.match(HTML, /const lane = row\.dataset\.project, on = lane === activeProject && !homeOpen && !draft;\n    row\.classList\.toggle\("on", on\);/);
   assert.match(HTML, /function boardKeysLive\(\)\{ return [^}]*!homeOpen && onBoardPage\(\); \}/);
   // the server hands out both files and the counts
   for (const route of ["/home-widgets.js", "/home-widgets.css", "/tokens/daily"])

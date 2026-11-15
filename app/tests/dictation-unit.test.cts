@@ -3196,7 +3196,7 @@ function phoneArrow(box: any, page: any, compose: any) {
   const phone = phoneSender(box, page, compose);
   const moves: string[] = [];
   const ctx: any = vm.createContext({
-    ...phone.ctx, ops: phone.ops, lastState: { boxes: [{ id: "b1" }] }, activeOwner: "facilitator", curView: () => "todo", autoNext: null,
+    ...phone.ctx, ops: phone.ops, lastState: { boxes: [{ id: "b1" }] }, activeProject: "facilitator", curView: () => "todo", autoNext: null,
     Date: { now: () => page.clock.now() },
     setTimeout: (fn: () => void, ms: number) => page.clock.wait(ms, fn), clearTimeout: (id: number) => page.clock.cancel(id),
     schedulePhoneAdvance: (op: any) => moves.push("move after " + op.id),

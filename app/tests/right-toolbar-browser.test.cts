@@ -84,7 +84,7 @@ describe("the right toolbar", { skip: "feature hidden for v0" }, () => {
       };
       const first = await check("facilitator tab");
       await page.click(`#tabbar .ptab[data-project="${projectId}"]`);
-      await page.waitForFunction(o => activeOwner === o, {}, projectId);
+      await page.waitForFunction(o => activeProject === o, {}, projectId);
       await settled(page);
       const project = await check("project tab");
       await page.click("#homeico");

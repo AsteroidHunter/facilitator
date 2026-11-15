@@ -24,13 +24,13 @@ const { makeReleaseFixture, makeUnoFixture, removeFixture }: import("./helpers/f
 const { STEP_ASIDE, NOT_SET_UP } = require("../src/pure/uno");
 const { socketFor } = require("../src/agent-host");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 // the account's own Uno folder, which no run may make or remove (os.userInfo, unlike
 // os.homedir, ignores HOME)
 const ACCOUNT_UNO = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator Uno");
 const unoBefore = fs.existsSync(ACCOUNT_UNO);
 after(() => {
-  owner.check();
+  project.check();
   if (fs.existsSync(ACCOUNT_UNO) !== unoBefore) throw new Error(`the account's Facilitator Uno folder changed: ${ACCOUNT_UNO}`);
 });
 

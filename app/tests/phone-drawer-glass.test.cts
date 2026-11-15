@@ -91,7 +91,7 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     ResizeObserver: class { constructor(fn: PhoneDrawerGlassResizer["fn"]) { (this as any).fn = fn; } observe(this: Pick<PhoneDrawerGlassResizer, "fn">, target: unknown) { resize.push({ fn: this.fn, target }); } },
     addEventListener(type: string, fn: PhoneDrawerGlassKeyListener) { (windowEvents[type] ||= []).push(fn); },
     homeOpen: false, selectedId: selected, shownId: selected, browsing: true, els, lastSel: {}, hist: null,
-    activeOwner: "project", lastState: { boxes: pane.rows.map(r => ({ id: r.dataset.id, project: "project" })) },
+    activeProject: "project", lastState: { boxes: pane.rows.map(r => ({ id: r.dataset.id, project: "project" })) },
     localStorage: { setItem: (k, v) => store.set(k, v) },
     curView: () => view, drawerOpen: () => tickets.classList.contains("open"),
     menuOut: () => tickets.classList.contains("open") ? tickets : null,

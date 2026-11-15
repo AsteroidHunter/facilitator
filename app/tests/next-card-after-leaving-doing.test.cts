@@ -92,7 +92,7 @@ const SURFACES: Record<string, NextCardLeavingSurface> = {
       const page = await context.newPage();
       await page.setViewport(this.viewport);
       await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
-      await page.waitForFunction(() => typeof ownerReady !== "undefined" && ownerReady && activeOwner === "facilitator" && lastState !== null, { timeout: 8000 });
+      await page.waitForFunction(() => typeof projectReady !== "undefined" && projectReady && activeProject === "facilitator" && lastState !== null, { timeout: 8000 });
       await pause(600);
       await page.evaluate((cardId, how) => { if (how === "selected") select(cardId); else browse(cardId); }, id, mode);
       await pause(300);

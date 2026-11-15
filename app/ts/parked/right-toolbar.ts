@@ -281,7 +281,7 @@ function npChip(chip: HTMLButtonElement, card: string | null | undefined){
 function npGoCard(id: string | null | undefined){
   const b = npCardOf(id);
   if (!b) return;
-  if (b.project !== activeOwner) setTab(b.project);
+  if (b.project !== activeProject) setTab(b.project);
   else if (homeOpen) setHome(false);
   select(b.id);
 }

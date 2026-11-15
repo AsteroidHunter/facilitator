@@ -75,7 +75,7 @@ PB_GROW.addEventListener("click", e => {
 function phoneMagicCard(){
   if (homeOpen || !lastState || !shownId) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
-  return b && b.project === activeOwner && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
+  return b && b.project === activeProject && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
 }
 // which face the drawer comes out with: the card list from the left, or the
 // magic box from the right. chosen as it starts out, never while it is out or
@@ -184,7 +184,7 @@ function phoneMagicAhead(){
   const { build, keep } = nearbyCards();
   const open: (id: string) => PhoneMagicCard | null = id => {
     const b = lastState!.boxes.find(x => x.id === id);
-    return b && b.project === activeOwner && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
+    return b && b.project === activeProject && !b.done && b.magic && b.magic.open ? b as PhoneMagicCard : null;
   };
   const first = PB.id !== null && PB.bodies.get(PB.id);
   if (first && !first.box){

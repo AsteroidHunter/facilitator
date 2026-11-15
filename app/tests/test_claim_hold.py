@@ -126,12 +126,12 @@ class ClaimHold(unittest.TestCase):
         S._load()
         # a second lane, whose listen calls sweep the steal-back too
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         self.app = S.build_app()
 

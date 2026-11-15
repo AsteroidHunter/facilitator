@@ -49,8 +49,8 @@ async function state(): Promise<WorkspacePagesBoardState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pagesOf(owner: string) {
-  return (await state()).pages[owner];
+async function pagesOf(project: string) {
+  return (await state()).pages[project];
 }
 
 async function until(check: () => Promise<unknown>, ms = 4000) {
@@ -228,9 +228,9 @@ beforeEach(async () => {
     await resetBoard();
     return;
   }
-  for (const [owner, list] of Object.entries(pages)) {
+  for (const [project, list] of Object.entries(pages)) {
     for (const page of list) {
-      if (page.id !== "pg1") await post(`/pages/del?project=${owner}&id=${page.id}`);
+      if (page.id !== "pg1") await post(`/pages/del?project=${project}&id=${page.id}`);
     }
   }
 });
@@ -301,7 +301,7 @@ test("the plus makes a blank page in the same project and opens it at once", asy
 
     // the project itself did not move: the same lane, the same cards
     const st = await state();
-    assert.equal((await page.evaluate(() => activeOwner)), "facilitator");
+    assert.equal((await page.evaluate(() => activeProject)), "facilitator");
     assert.equal(st.pages.facilitator.length, 2);
     assert.equal(st.pages.facilitator[1].kind, "blank");
     assert.ok(st.boxes.some(b => b.title === cardBefore), "a card went with the new page");

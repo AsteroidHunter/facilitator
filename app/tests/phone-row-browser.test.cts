@@ -70,7 +70,7 @@ async function openPhone(){
 const middle = (page: import("puppeteer-core").Page, sel: string) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
 const state: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserState> = page => page.evaluate(() => ({
   open: document.body.classList.contains("projopen"),
-  project: activeOwner, home: homeOpen, name: document.getElementById("projname")!.textContent,
+  project: activeProject, home: homeOpen, name: document.getElementById("projname")!.textContent,
   drawer: drawerOpen(), settings: document.getElementById("settings")!.classList.contains("open"),
 }));
 // the capsule's drawn width and whether it wears its press
@@ -230,7 +230,7 @@ test("a tap on the capsule opens the list over the row, a tap on a project switc
     await settle(300);
     assert.deepEqual(await state(page), { ...before, open: false });
     // a tap on another project's row
-    const other = open.rows.find(ow => ow !== before.project);
+    const other = open.rows.find(lane => lane !== before.project);
     await page.tap("#projbtn");
     await settle(400);
     await page.tap(`#projlist .projrow[data-project="${other}"]`);

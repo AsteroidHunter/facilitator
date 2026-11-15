@@ -73,7 +73,7 @@ test("the page has no toolbar or Notes drawer on a project tab or on the home pa
     await settled(page);
     expectHidden(await look(page), "facilitator tab");
     await page.click(`#tabbar .ptab[data-project="${projectId}"]`);
-    await page.waitForFunction(o => activeOwner === o, {}, projectId);
+    await page.waitForFunction(o => activeProject === o, {}, projectId);
     await settled(page);
     expectHidden(await look(page), "project tab");
     await page.click("#homeico");

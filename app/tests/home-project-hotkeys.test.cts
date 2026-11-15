@@ -19,9 +19,9 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,
     FOCUS: true, homeOpen: true, pageWarn: null, pageMenu: null, setOpen: false,
-    LOCKED: null, ownerReady: true, draft: false, tabDrag: null,
-    activeOwner: "alpha", selectedId: "a1", browsing: false,
-    lastSel: { alpha: "a1", beta: "b2" }, validActiveOwnerIds: new Set(["alpha", "beta", "hidden", "empty"]),
+    LOCKED: null, projectReady: true, draft: false, tabDrag: null,
+    activeProject: "alpha", selectedId: "a1", browsing: false,
+    lastSel: { alpha: "a1", beta: "b2" }, validActiveProjectIds: new Set(["alpha", "beta", "hidden", "empty"]),
     lastState: { boxes: [{ id: "a1", project: "alpha" }, { id: "b1", project: "beta" },
       { id: "b2", project: "beta", parked: true }, { id: "h1", project: "hidden" }],
       projects: [{ id: "empty" }], tabs: { order: ["alpha", "hidden", "beta", "empty"], closed: ["hidden"] } },
@@ -42,17 +42,17 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   });
   const run: (source: string) => any = source => vm.runInContext(source, context);
   run(logic);
-  run(between("function setTab(owner){", "// clear the selection entirely:"));
-  run(between("function tabClosed(ow, st){", "// ---- the one-time carry-over"));
+  run(between("function setTab(project){", "// clear the selection entirely:"));
+  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("function onBoardPage(state){", "async function addPage(){"));
   run(between("const boardShortcutTyping =", "// releases, other keys"));
-  run(between("function chooseProject(ow){", "function projOpen(){"));
+  run(between("function chooseProject(lane){", "function projOpen(){"));
   return { context,
-    snapshot: () => ({ home: context.homeOpen, project: context.activeOwner, selected: context.selectedId,
+    snapshot: () => ({ home: context.homeOpen, project: context.activeProject, selected: context.selectedId,
       browsing: context.browsing, stored: store.get("activeproj"), calls: [...calls] }),
     // a click on the project's row in the pill's list, or on its faint name
-    click(owner: string) { context.chooseProject(owner); },
+    click(project: string) { context.chooseProject(project); },
     key(key: string, extra = {}) {
       const e = { key, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
         target: { closest: () => null }, defaultPrevented: false,
@@ -63,14 +63,14 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   };
 }
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] satisfies [string, string, string | null][]) {
-  test(`Command+${number} on Mac Home opens ${owner} exactly like its tab`, () => {
+for (const [number, project, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] satisfies [string, string, string | null][]) {
+  test(`Command+${number} on Mac Home opens ${project} exactly like its tab`, () => {
     const key = fixture(), click = fixture();
-    click.click(owner);
+    click.click(project);
     assert.equal(key.key(number).defaultPrevented, true);
     assert.deepEqual(key.snapshot(), click.snapshot());
     assert.equal(key.snapshot().home, false);
-    assert.equal(key.snapshot().project, owner);
+    assert.equal(key.snapshot().project, project);
     assert.equal(key.snapshot().selected, selected);
   });
 }
@@ -91,7 +91,7 @@ test("Command + number follows the pill's list: the open project is 1 and the re
   const now = Date.now() / 1000;
   // gamma's agent replied a minute ago, beta's reader wrote an hour ago, alpha holds no message;
   // the board's saved order (gamma, beta, alpha) sets nothing, and the closed hidden takes no number
-  const f = fixture({ homeOpen: false, lastSel: {}, validActiveOwnerIds: new Set(["alpha", "beta", "gamma", "hidden"]),
+  const f = fixture({ homeOpen: false, lastSel: {}, validActiveProjectIds: new Set(["alpha", "beta", "gamma", "hidden"]),
     lastState: { boxes: [{ id: "a1", project: "alpha" }, { id: "b1", project: "beta", ts: now - 3600, pending: 1 },
       { id: "g1", project: "gamma", replies: 1, agentTs: now - 60, ts: now - 60 }, { id: "h1", project: "hidden", replies: 1, agentTs: now, ts: now }],
       projects: [], tabs: { order: ["gamma", "beta", "alpha", "hidden"], closed: ["hidden"] } } });
@@ -126,7 +126,7 @@ test("Mac Home preserves modal and focus guards and ignores unavailable numbers"
     assert.equal(f.key(key).defaultPrevented, false);
     assert.deepEqual(f.snapshot(), before);
   }
-  const loading = fixture({ ownerReady: false }), before = loading.snapshot();
+  const loading = fixture({ projectReady: false }), before = loading.snapshot();
   loading.key("2");
   assert.deepEqual(loading.snapshot(), before);
 });

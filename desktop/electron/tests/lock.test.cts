@@ -19,11 +19,11 @@ const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.c
 const { cli }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
+const project = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("lock"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  owner.check();
+  project.check();
 });
 
 const STOP_WAIT_MS = 10000;
@@ -144,7 +144,7 @@ test("under the lock the terminal opens in the project's folder", { timeout: 240
     await h.usable(info, "launch", began, 60000);
     assert.equal((await lockFacts(info)).without, 401);
     await hooked.evaluate(info, `setTab("alpha"), true`);
-    await h.waitFor(() => hooked.evaluate(info, "activeOwner"), v => v === "alpha", 10000);
+    await h.waitFor(() => hooked.evaluate(info, "activeProject"), v => v === "alpha", 10000);
     await hooked.command(info, { do: "terminal", op: "command", name: "toggle" });
     const st = await h.waitFor(() => hooked.command(info, { do: "terminal", op: "state" }),
                                s => s.visible && !s.moving && s.sessions.length === 1, 20000);

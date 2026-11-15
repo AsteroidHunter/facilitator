@@ -145,12 +145,12 @@ test("while home is up no project is checked, the capsule reads Home, the card i
   assert.match(between(PHONE, 'projMenu.addEventListener("click", e => {', "});"),
     /if \(row === house\) closeProjects\(\);\n\s+else chooseRow\(row\);/);
   assert.doesNotMatch(choose, /house/);
-  assert.match(choose, /if \(ow === activeOwner && !homeOpen [^\n]*\{ unselectShown\(\); return; \}\n\s+if \(homeOpen\) setHome\(false\);[^\n]*\n\s+setTab\(ow\);/);
-  assert.doesNotMatch(between(PHONE, "function setTab(owner){", "\n}\n"), /setHome/);
+  assert.match(choose, /if \(lane === activeProject && !homeOpen [^\n]*\{ unselectShown\(\); return; \}\n\s+if \(homeOpen\) setHome\(false\);[^\n]*\n\s+setTab\(lane\);/);
+  assert.doesNotMatch(between(PHONE, "function setTab(project){", "\n}\n"), /setHome/);
   const paint = between(PHONE, "function renderTabs(st){", "\n}\n");
   assert.doesNotMatch(paint, /setHome/);
-  assert.match(paint, /on = ow === activeOwner && !homeOpen/);
-  assert.match(paint, /const name = homeOpen \? "Home" : labelOf\(st, activeOwner\);/);
+  assert.match(paint, /on = lane === activeProject && !homeOpen/);
+  assert.match(paint, /const name = homeOpen \? "Home" : labelOf\(st, activeProject\);/);
   // shown is read, but a card under the home page is not shown
   assert.match(between(PHONE, "function select(id, opts){", "\n}\n"), /\n  if \(chosen && !homeOpen\) markSeen\(id\);\n/);
   // a card picked in the list, a card just made and a notification's card
@@ -742,11 +742,11 @@ test("on the phone the house in the project list opens home, the pill and the ti
     assert.equal(await page.$eval(".tk-legend", l => l.textContent), "Daily7-day average", "the legend stays");
 
     // a project chosen in the list: that project's board, its row checked, the house not
-    const owner = await page.$eval("#projlist .projrow:last-child", t => t.dataset.project);
+    const project = await page.$eval("#projlist .projrow:last-child", t => t.dataset.project);
     await page.tap("#projbtn");
     await page.waitForFunction(() => document.body.classList.contains("projopen"), { timeout: 3000 });
     await settle(300);
-    await page.tap(`#projlist .projrow[data-project="${owner}"]`);
+    await page.tap(`#projlist .projrow[data-project="${project}"]`);
     await settle(300);
     const back = await page.evaluate(() => ({
       body: document.body.classList.contains("home"),
@@ -755,7 +755,7 @@ test("on the phone the house in the project list opens home, the pill and the ti
       home: getComputedStyle(document.getElementById("home")!).display,
       card: getComputedStyle(document.getElementById("cards")!).visibility,
       stored: localStorage.getItem("homeopen") }));
-    assert.deepEqual(back, { body: false, pressed: "false", seated: owner, home: "none", card: "visible", stored: null });
+    assert.deepEqual(back, { body: false, pressed: "false", seated: project, home: "none", card: "visible", stored: null });
     assert.deepEqual(problems, []);
   } finally {
     await browser.close();

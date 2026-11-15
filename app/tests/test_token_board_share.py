@@ -3,7 +3,7 @@ how a day's tokens split by it, and the cache taken over from before it.
 
   helper    a Claude Code tool_use or a Codex function call whose command runs
             scripts/onboard wait (or scripts/onboard.py wait, as older logs
-            have it), or the older curl call to /wait?project=,
+            have it), or the older curl call to /wait?owner=,
             makes its file a yes; words only written or read never do
   subagent  a Claude subagent's file counts with its session's own file
   split     each day's tokens are board, off_board or board_unknown, and the
@@ -33,7 +33,7 @@ import tokens  # noqa: E402
 DAY = "2026-10-04"
 AT = DAY + "T12:00:00Z"        # noon UTC is the same calendar day in nearly every zone
 WAIT = 'python3 "$HOME/.agents/skills/facilitator/scripts/onboard.py" wait --owner SECRET-lane --agent claude'
-CURL = 'curl --max-time 430 -sS "http://127.0.0.1:$PORT/wait?project=SECRET-lane&timeout=420&agent=claude"'
+CURL = 'curl --max-time 430 -sS "http://127.0.0.1:$PORT/wait?owner=SECRET-lane&timeout=420&agent=claude"'
 # the wrapper the skill names now, which starts onboard.py on the right Python
 WRAPPER = '"$HOME/.agents/skills/facilitator/scripts/onboard" wait --owner SECRET-lane --agent claude'
 SECRETS = ("SECRET", "onboard", "--owner", "curl", "grep", "notes.md", "invented words")

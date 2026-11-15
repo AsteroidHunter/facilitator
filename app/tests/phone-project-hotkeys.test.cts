@@ -54,8 +54,8 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     // a browser tab, where Command+0 is left to Safari (phone-home-key covers the installed app)
     isInstalledWindow: () => false,
     phoneDeveloperMode: false, saveDiagnostic: source => calls.push(["diagnostic", source]),
-    els, selectedId: selected, shownId: selected, browsing, activeOwner: "alpha", homeOpen: false, hist: null, phoneEnterAgain: null,
-    lastSel: { alpha: selected, beta: "b2" }, validOwners: new Set(["alpha", "beta", "hidden", "empty"]),
+    els, selectedId: selected, shownId: selected, browsing, activeProject: "alpha", homeOpen: false, hist: null, phoneEnterAgain: null,
+    lastSel: { alpha: selected, beta: "b2" }, validProjects: new Set(["alpha", "beta", "hidden", "empty"]),
     lastState: { boxes, projects: [{ id: "empty" }], tabs: { order: ["alpha", "hidden", "beta", "empty"], closed: ["hidden"] } },
     tickets: nodes.tickets, settings: nodes.settings, projBtn: nodes.projbtn, projMenu: nodes.projmenu,
     ensureCard: id => els[id], markSeen: id => read.push(id),
@@ -88,14 +88,14 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   run(between("const phoneShortcutTyping =", "// a tap anywhere on the card on screen"));
   run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// releases, other keys"));
   run('setTicketViewOf("beta", "deferred"); renderTickets(lastState);');
-  const snapshot = () => ({ home: context.homeOpen, project: context.activeOwner, selected: context.selectedId, browsing: context.browsing,
+  const snapshot = () => ({ home: context.homeOpen, project: context.activeProject, selected: context.selectedId, browsing: context.browsing,
     drawer: context.drawerOpen(), projects: context.projOpen(), view: run("curView()"),
     rows: Object.fromEntries(Object.entries(panes).map(([view, p]) => [view, p.rows.map(r => r.dataset.id)])),
     highlighted: Object.values(panes).flatMap(p => p.rows.filter(r => r.classList.contains("on")).map(r => r.dataset.id)),
     read: [...read], storedProject: store.get("activeproj") ?? null, calls: [...calls] });
   return { context, run, snapshot,
-    pill(owner: string) {
-      const row = { dataset: { project: owner } };
+    pill(project: string) {
+      const row = { dataset: { project: project } };
       nodes.projmenu.listeners.click({ target: { closest: () => row } });
     },
     key(key: string, extra: Partial<PhoneProjectHotkeysKeyEvent> = {}) {
@@ -177,7 +177,7 @@ test("Command+number follows the phone's list: the open project is 1, the rest b
   const now = Date.now() / 1000;
   // beta's agent replied a minute ago and empty holds no message; alpha is open
   f.context.lastState.boxes.push({ id: "b4", project: "beta", bucket: "meta", replies: 1, agentTs: now - 60, ts: now - 60 });
-  const order = () => [...f.context.barOwners(f.context.lastState)];
+  const order = () => [...f.context.barProjects(f.context.lastState)];
   assert.deepEqual(order(), ["alpha", "beta", "empty"]);
   // the reader's own message on empty, still waiting for its answer, makes it the newest
   f.context.lastState.boxes.push({ id: "e1", project: "empty", bucket: "meta", replies: 0, agentTs: 0, ts: now, pending: 1 });
@@ -216,8 +216,8 @@ test("Control+Shift+M is inert and propagates while off in Home, either drawer a
   }
 });
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] as [string, string, string | null][]) {
-  test(`Command+${number} on phone Home opens ${owner} exactly like its pill row`, () => {
+for (const [number, project, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] as [string, string, string | null][]) {
+  test(`Command+${number} on phone Home opens ${project} exactly like its pill row`, () => {
     for (const projectsOpen of [false, true]) {
       for (const embedded of [false, true]) {
         const key = fixture({ menu: null, projectsOpen }), pill = fixture({ menu: null, projectsOpen });
@@ -226,11 +226,11 @@ for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2
           f.context.macHost = embedded ? {} : null;
           f.context.parent = { macPhoneProject: null };
         }
-        pill.pill(owner);
+        pill.pill(project);
         assert.equal(key.key(number).defaultPrevented, true);
         assert.deepEqual(key.snapshot(), pill.snapshot());
         assert.equal(key.snapshot().home, false);
-        assert.equal(key.snapshot().project, owner);
+        assert.equal(key.snapshot().project, project);
         assert.equal(key.snapshot().selected, selected);
         assert.equal(key.snapshot().projects, false);
         assert.deepEqual(key.snapshot().read, []);

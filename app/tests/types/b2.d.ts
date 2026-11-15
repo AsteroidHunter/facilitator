@@ -377,7 +377,7 @@ declare var fileNavList: any;
 declare var shownId: any;
 // the frames the fourth test's sampler keeps on the window (limits-at-once.test.cts)
 declare var __frames: any;
-// index.html's tabClosed(owner, state) (home-picker.test.cts)
+// index.html's tabClosed(project, state) (home-picker.test.cts)
 declare var tabClosed: any;
 // the name of a css animation, as CSSAnimation has it: the animations
 // home-picker.test.cts's page callbacks read off document.getAnimations() are told

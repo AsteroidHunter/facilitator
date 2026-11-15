@@ -30,7 +30,7 @@ function logicWith(state: { boxes: Record<string, unknown>[] }, selected: string
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") } satisfies Pick<CardMarkdownApi, "render">,
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: selected, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: selected, activeProject: "lane", lastSel: {},
     // the pages' select: when the card on screen changes, the card left takes its
     // real place at once (select in index.html and m.html, held to it by the last test)
     select: (id: string) => {
@@ -376,10 +376,10 @@ test("the hold belongs to its project, and a change of the waiting order lets it
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
-  page.sandbox.activeOwner = "other";
+  page.sandbox.activeProject = "other";
   Object.assign(box(state, "x"), { ball: "me", state: "queued", ts: 99 });
   assert.deepEqual(page.shown(), ["y", "x"], "another project keeps its real order");
-  page.sandbox.activeOwner = "lane";
+  page.sandbox.activeProject = "lane";
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
   vm.runInContext("waitNewestFirst = () => true", page.sandbox);
   assert.deepEqual(page.shown(), ["c", "a", "b", "w"]);

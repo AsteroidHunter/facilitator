@@ -51,13 +51,13 @@ function onName(s: MacGlassBarSeat, label: string) {
   near(s.bottom, s.on.bottom, label + ": the seat's foot is not the name's");
   assert.equal(s.opacity, 1, label + ": the seat is not shown");
 }
-async function show(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-project="${owner}"]`);
-  await page.waitForFunction(o => activeOwner === o, {}, owner);
+async function show(page: import("puppeteer-core").Page, project: string) {
+  await page.click(`#tabbar .ptab[data-project="${project}"]`);
+  await page.waitForFunction(o => activeProject === o, {}, project);
 }
 
-async function tabBox(page: import("puppeteer-core").Page, owner: string) {
-  return page.$eval(`#tabbar .ptab[data-project="${owner}"]`, el => {
+async function tabBox(page: import("puppeteer-core").Page, project: string) {
+  return page.$eval(`#tabbar .ptab[data-project="${project}"]`, el => {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, width: r.width };
   });
@@ -72,16 +72,16 @@ test("an unarmed drag leaves names stationary and switches once, only on release
     await page.evaluate(() => {
       window.lensSwitches = [];
       const original = setTab;
-      setTab = (ow: string) => { window.lensSwitches.push(ow); return original(ow); };
+      setTab = (lane: string) => { window.lensSwitches.push(lane); return original(lane); };
     });
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 12 });
     assert.equal(await page.evaluate(() => tabDrag.mode), "select");
-    assert.equal(await page.evaluate(() => activeOwner), garden);
+    assert.equal(await page.evaluate(() => activeProject), garden);
     assert.deepEqual(await page.evaluate(() => window.lensSwitches), []);
     assert.deepEqual(await page.$$eval("#tabbar .ptab", tabs => tabs.map(t => t.getBoundingClientRect().left)), before);
     await page.mouse.up(); await seatStill(page);
-    assert.equal(await page.evaluate(() => activeOwner), ledger);
+    assert.equal(await page.evaluate(() => activeProject), ledger);
     assert.deepEqual(await page.evaluate(() => window.lensSwitches), [ledger]);
     onName(await seat(page), "selection drag released");
   } finally { await context.close(); }
@@ -93,12 +93,12 @@ test("the cross visible at press latches reorder, while a pending dwell cannot c
     await show(page, garden); await seatStill(page);
     let from = await tabBox(page, garden), to = await tabBox(page, ledger);
     await page.mouse.move(from.x, from.y);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-project="${ow}"]`)!.classList.contains("armed"), {}, garden);
+    await page.waitForFunction(lane => document.querySelector(`#tabbar .ptab[data-project="${lane}"]`)!.classList.contains("armed"), {}, garden);
     await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 8 });
     assert.equal(await page.evaluate(() => tabDrag.mode), "reorder");
     await page.mouse.up();
     await page.waitForFunction(() => !tabGlide); await seatStill(page);
-    assert.equal(await page.evaluate(() => activeOwner), garden);
+    assert.equal(await page.evaluate(() => activeProject), garden);
     const afterOrder = await page.$$eval("#tabbar .ptab:not(.closed)", tabs => tabs.map(t => t.dataset.project));
     assert.ok(afterOrder.indexOf(garden) > afterOrder.indexOf(ledger));
     await page.mouse.move(20, 100); from = await tabBox(page, garden); to = await tabBox(page, orchard);
@@ -108,7 +108,7 @@ test("the cross visible at press latches reorder, while a pending dwell cannot c
     await page.mouse.move(to.x, to.y, { steps: 8 });
     assert.equal(await page.evaluate(() => tabDrag.mode), "select");
     await page.keyboard.press("Escape"); await page.mouse.up(); await seatStill(page);
-    assert.equal(await page.evaluate(() => activeOwner), garden);
+    assert.equal(await page.evaluate(() => activeProject), garden);
   } finally { await context.close(); }
 });
 
@@ -135,10 +135,10 @@ test("reduced motion keeps drag selection functional and lands without a settlin
     await show(page, garden); await seatStill(page);
     const from = await tabBox(page, garden), to = await tabBox(page, ledger);
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y);
-    assert.equal(await page.evaluate(() => activeOwner), garden);
+    assert.equal(await page.evaluate(() => activeProject), garden);
     await page.mouse.up(); await frame(page);
     await page.waitForFunction(() => !tabSeat.el.classList.contains("pressed"));
-    assert.equal(await page.evaluate(() => activeOwner), ledger);
+    assert.equal(await page.evaluate(() => activeProject), ledger);
     assert.equal(await page.$eval("#tabrow .tabseat", el => el.getAnimations({ subtree: true }).length), 0);
     onName(await seat(page), "reduced motion release");
   } finally { await context.close(); }
@@ -411,7 +411,7 @@ test("Home and project button activation move the same selection lens", async ()
     // Home keeps board shortcuts disabled. Native focused-button activation
     // is the supported keyboard path here; do not add a new global route.
     await page.focus(`#tabbar .ptab[data-project="${first}"]`); await page.keyboard.press("Enter");
-    await page.waitForFunction(ow => !homeOpen && activeOwner === ow, {}, first); await seatStill(page);
+    await page.waitForFunction(lane => !homeOpen && activeProject === lane, {}, first); await seatStill(page);
     onName(await seat(page), "project button keyboard return");
     assert.deepEqual(await corner(), { radius: "10px", clear: "10px", round: false }, "the lens on a name is not a 10px box");
     await page.focus("#homeico"); await page.keyboard.press("Enter");

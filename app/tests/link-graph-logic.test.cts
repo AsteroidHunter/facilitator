@@ -23,8 +23,8 @@ const same = (actual: unknown, expected: unknown, message?: string) => assert.de
 
 const DAY = 86400;
 const T0 = Date.UTC(2026, 8, 14, 15, 0) / 1000;   // Mon Sep 14 2026, 15:00 UTC
-const card = (id: string, owner: string, section: string, made: number | null, changed: number | null, extra = {}) =>
-  ({ id, title: "Card " + id, project: owner, section, made, changed, branch: null, status: null, ...extra });
+const card = (id: string, project: string, section: string, made: number | null, changed: number | null, extra = {}) =>
+  ({ id, title: "Card " + id, project: project, section, made, changed, branch: null, status: null, ...extra });
 // a plan made on day 0, its phase one on day 3 and results on day 9 in another
 // lane, a side idea, and a card in a third lane the board names nowhere
 const ANSWER = {

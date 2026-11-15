@@ -14,7 +14,7 @@ type PhoneDrawerReal = {
   homeOpen: typeof homeOpen;
   lastState: typeof lastState;
   shownId: typeof shownId;
-  activeOwner: typeof activeOwner;
+  activeProject: typeof activeProject;
   closeDrawer: typeof closeDrawer;
   nearbyCards: typeof nearbyCards;
   reachCards: typeof reachCards;

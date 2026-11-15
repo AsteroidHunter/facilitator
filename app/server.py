@@ -3184,16 +3184,16 @@ ANSWERED_BATCH_VERSION = 1
 # the transcript row shortens it.
 # HISTORY_MAX above is a different thing entirely: it caps how many PAGES of
 # reply history one card offers, never what any one of those pages answered.
-BUILTIN_OWNERS = ("facilitator",)  # the tool's own lane, always present
-OWNERS = BUILTIN_OWNERS
+BUILTIN_LANES = ("facilitator",)  # the tool's own lane, always present
+LANES = BUILTIN_LANES
 # facilitator is the only built-in lane; every other lane is registered from
 # data (run.config.json, saved cards, stored projects) at load and at creation
 
 
-def _owner_word(owner: str) -> str:
+def _lane_word(project: str) -> str:
     """A lane as a log line names it: a built-in lane by its name, and every
     other one as a project, since its id is made from the project's name."""
-    return owner if owner in BUILTIN_OWNERS else "project"
+    return project if project in BUILTIN_LANES else "project"
 
 
 # names for unnamed cards, handed out without repeats among live cards
@@ -3225,11 +3225,11 @@ _lock = threading.Condition()
 _state: dict = {}
 # runtime-only listener presence (not persisted), per lane: how the UI knows
 # whether each agent's long-poll is actually connected right now
-_waiters = {ow: 0 for ow in OWNERS}
+_waiters = {lane: 0 for lane in LANES}
 # zero, not boot time: a lane counts as alive only once its agent actually asks
-_last_wait = {ow: 0.0 for ow in OWNERS}
+_last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
-_agent_names: dict = {ow: None for ow in OWNERS}
+_agent_names: dict = {lane: None for lane in LANES}
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3289,28 +3289,28 @@ def _lane_now() -> float:
     return time.monotonic()
 
 
-def _listener_in_touch(ow: str) -> bool:
+def _listener_in_touch(lane: str) -> bool:
     """The listener that was handed the lane's claim keeps listening through its
     agent's turn: a /wait naming the claim by its receipt (keep=ACK) is open on
     the lane, or one ended within LISTENER_TOUCH. A listener that never received
     the claim cannot name it, so it keeps nothing: an operator that replaced the
     one holding the claim leaves it to the 15 minute steal-back unless it handed
     the card to its agent again. Callers hold _lock."""
-    rec = (_state.get("ack") or {}).get(ow) or {}
+    rec = (_state.get("ack") or {}).get(lane) or {}
     token = rec.get("token")
-    if not token or rec.get("box") != _state["busy"].get(ow):
+    if not token or rec.get("box") != _state["busy"].get(lane):
         return False
-    if (_keepers.get(ow) or {}).get(token, 0) > 0:
+    if (_keepers.get(lane) or {}).get(token, 0) > 0:
         return True
-    return _lane_now() - (_keep_ended.get(ow) or {}).get(token, _lane_start) < LISTENER_TOUCH
+    return _lane_now() - (_keep_ended.get(lane) or {}).get(token, _lane_start) < LISTENER_TOUCH
 
 
-def _lane_in_touch(ow: str) -> bool:
+def _lane_in_touch(lane: str) -> bool:
     """The lane's agent has a /wait open now, or has asked the board something
     within LANE_QUIET. Callers hold _lock."""
-    if _waiters.get(ow, 0) > 0:
+    if _waiters.get(lane, 0) > 0:
         return True
-    return _lane_now() - _lane_heard.get(ow, _lane_start) < LANE_QUIET
+    return _lane_now() - _lane_heard.get(lane, _lane_start) < LANE_QUIET
 
 
 # ---- the operator listens --------------------------------------------------------
@@ -3375,20 +3375,20 @@ def _wanted_lanes(server: str = "") -> list:
             continue
         came = max((m.get("ts") or 0 for field in ("pending", "widget_pending", "reminder_pending")
                     for m in b.get(field) or [] if isinstance(m, dict)), default=0)
-        ow = b.get("project", "facilitator")
-        newest[ow] = max(newest.get(ow, 0), came)
+        lane = b.get("project", "facilitator")
+        newest[lane] = max(newest.get(lane, 0), came)
     if not newest:
         return []
     folders = _lane_pwds()
     names = {p.get("id"): p.get("name") for p in _state.get("projects", []) if isinstance(p, dict)}
     out = []
-    for ow in sorted(newest):
-        if ow not in OWNERS or (_lane_server(ow) or "") != server or not folders.get(ow) or newest[ow] <= since:
+    for lane in sorted(newest):
+        if lane not in LANES or (_lane_server(lane) or "") != server or not folders.get(lane) or newest[lane] <= since:
             continue
-        if _state["busy"].get(ow) is not None or _waiters.get(ow, 0) > 0:
+        if _state["busy"].get(lane) is not None or _waiters.get(lane, 0) > 0:
             continue
-        out.append({"lane": ow, "folder": str(folders[ow]), "project": str(names.get(ow) or ow),
-                    "since": newest[ow], "trusted": _trusted_by_board(server, str(folders[ow]))})
+        out.append({"lane": lane, "folder": str(folders[lane]), "project": str(names.get(lane) or lane),
+                    "since": newest[lane], "trusted": _trusted_by_board(server, str(folders[lane]))})
     return out
 
 
@@ -3648,26 +3648,26 @@ def _lane_of_request(q: Query) -> str | None:
     _lock."""
     field = LANE_ROUTES.get(q.path)
     if field == "project":
-        ow = q.one("project", "facilitator")
-        return ow if ow in OWNERS else None
+        lane = q.one("project", "facilitator")
+        return lane if lane in LANES else None
     if field:
         b = _box(q.one(field))
         return b.get("project", "facilitator") if b else None
     return None
 
 
-def _heard(ow: str) -> None:
+def _heard(lane: str) -> None:
     """The lane's agent asked the board something just now. A lane that had
     gone quiet first has its working cards swept out of green, so their green
     ends LANE_QUIET after the last request whether or not anything read the
     board in between; a save that fails there is left for the next reading,
     as at /state. Callers hold _lock."""
-    if not _lane_in_touch(ow):
+    if not _lane_in_touch(lane):
         try:
             _sweep()
         except SaveFailed:
             pass
-    _lane_heard[ow] = _lane_now()
+    _lane_heard[lane] = _lane_now()
 
 
 def _agent_kind(name: str) -> str:
@@ -3686,7 +3686,7 @@ def _agent_kind(name: str) -> str:
     return agent_names.agent_kind(name)
 
 
-def _agent_class(owner: str) -> str:
+def _agent_class(project: str) -> str:
     """The model's class name (opus, sonnet, astra, ...) of the agent the lane's
     listener last said it was, or empty when none has said. This is the name a
     card's ticket shows for the agent that answered it, stored on the card
@@ -3696,7 +3696,7 @@ def _agent_class(owner: str) -> str:
         import agent_names
     except ImportError:
         return ""
-    return agent_names.agent_class(_agent_names.get(owner))
+    return agent_names.agent_class(_agent_names.get(project))
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -3736,44 +3736,44 @@ def _notify() -> None:
             pass   # the loop is closed: nobody is left to wake
 
 
-def _register_owner(ow: str) -> None:
+def _register_lane(lane: str) -> None:
     """A stored or just-created project lane joins the runtime lane set and
     the listener-presence structures; idempotent, so _migrate can re-run it."""
-    global OWNERS
-    if ow not in OWNERS:
-        OWNERS = OWNERS + (ow,)
-    _waiters.setdefault(ow, 0)
-    _last_wait.setdefault(ow, 0.0)
-    _agent_names.setdefault(ow, None)
+    global LANES
+    if lane not in LANES:
+        LANES = LANES + (lane,)
+    _waiters.setdefault(lane, 0)
+    _last_wait.setdefault(lane, 0.0)
+    _agent_names.setdefault(lane, None)
 
 
-def _sync_owner_registries() -> None:
+def _sync_lane_registries() -> None:
     """Bring the runtime lane set and its presence maps back in step with the
     state: the built-in facilitator, the run.config.json lanes, the projects the
     state holds and any lane a saved card carries, in that order, and nothing
     else. Run after the state is put back by a failed save, so a lane a route
     registered before that save is forgotten with it, while the live counts of
     every lane that stays are kept. Callers hold _lock."""
-    global OWNERS
-    kept = list(BUILTIN_OWNERS)
-    for ow in _LANE_DIRS:
-        if ow not in kept:
-            kept.append(ow)
+    global LANES
+    kept = list(BUILTIN_LANES)
+    for lane in _LANE_DIRS:
+        if lane not in kept:
+            kept.append(lane)
     for p in _state.get("projects", []):
         if isinstance(p, dict) and p.get("id") and p["id"] not in kept:
             kept.append(p["id"])
     for b in _state.get("boxes", []) + [e.get("card") for e in _state.get("bin", []) if isinstance(e, dict)]:
-        ow = b.get("project") if isinstance(b, dict) else None
-        if ow and ow not in kept:
-            kept.append(ow)
-    OWNERS = tuple(kept)
+        lane = b.get("project") if isinstance(b, dict) else None
+        if lane and lane not in kept:
+            kept.append(lane)
+    LANES = tuple(kept)
     for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended):
-        for ow in [ow for ow in registry if ow not in OWNERS]:
-            del registry[ow]
-    for ow in OWNERS:
-        _waiters.setdefault(ow, 0)
-        _last_wait.setdefault(ow, 0.0)
-        _agent_names.setdefault(ow, None)
+        for lane in [lane for lane in registry if lane not in LANES]:
+            del registry[lane]
+    for lane in LANES:
+        _waiters.setdefault(lane, 0)
+        _last_wait.setdefault(lane, 0.0)
+        _agent_names.setdefault(lane, None)
 
 
 def _lane_pwds() -> dict:
@@ -3781,7 +3781,7 @@ def _lane_pwds() -> dict:
     run.config.json overrides them, project lanes carry their own stored dir.
     The page reads this as /state's pwds and /laneimg resolves against it, so
     the two can never disagree about where a lane lives."""
-    return {**{ow: str(CLONE) for ow in OWNERS}, **_LANE_DIRS,
+    return {**{lane: str(CLONE) for lane in LANES}, **_LANE_DIRS,
             **{p["id"]: p["dir"] for p in _state.get("projects", [])}}
 
 
@@ -4090,13 +4090,13 @@ def _seed_state() -> dict:
             for it in seed.get("items", [])
         ],
         "inbox": [],          # box ids, FIFO (shared; filtered by lane at claim time)
-        "busy": {ow: None for ow in OWNERS},   # box id each agent is composing for
-        "claimed": {ow: [] for ow in OWNERS},  # message ids in each current claim
-        "busy_ts": {ow: 0.0 for ow in OWNERS},
+        "busy": {lane: None for lane in LANES},   # box id each agent is composing for
+        "claimed": {lane: [] for lane in LANES},  # message ids in each current claim
+        "busy_ts": {lane: 0.0 for lane in LANES},
         # confirmed delivery bookkeeping, one slot per lane beside the claim
         # itself: {box, token, ts, confirmed} for the claim in play, None when
         # the lane holds nothing
-        "ack": {ow: None for ow in OWNERS},
+        "ack": {lane: None for lane in LANES},
         "next_mid": 1,
         "next_bid": 1,
     }
@@ -4223,7 +4223,7 @@ def _row_reply_full(event: dict, legacy: bool) -> str:
     return event.get("text", "")
 
 
-def _answered_out(value, owner: str | None = None) -> list | None:
+def _answered_out(value, project: str | None = None) -> list | None:
     """One answered batch as a client reads it: the words and the send time of
     each message that reply was given, in the order they were sent, by and
     agent on a message an agent sent for the reader (_sender), and via on one
@@ -4232,8 +4232,8 @@ def _answered_out(value, owner: str | None = None) -> list | None:
     None is the honest answer for a reply the board recorded nothing for, and an
     empty list is a reply that was handed nothing. Those are different facts and
     a caller may act on either, so they are never folded together. A stored
-    entry that is not a message record is dropped rather than guessed at. `owner`
-    is the lane of the card, for a waiting title that two cards now share."""
+    entry that is not a message record is dropped rather than guessed at. `project`
+    is the project of the card, for a waiting title that two cards now share."""
     if not isinstance(value, list):
         return None
     out = []
@@ -4241,14 +4241,14 @@ def _answered_out(value, owner: str | None = None) -> list | None:
         if not isinstance(rec, dict):
             continue
         ts = rec.get("ts", 0)
-        refs = _refs_out(rec, owner=owner)
+        refs = _refs_out(rec, project=project)
         out.append({"text": rec.get("text", ""),
                     "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
                     **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
 
-def _row_reply_meta(event: dict, owner: str | None = None) -> dict:
+def _row_reply_meta(event: dict, project: str | None = None) -> dict:
     """One history page's own identity, completion time and answered batch.
 
     The identity is the board's name for that reply, so two replies with the
@@ -4262,11 +4262,11 @@ def _row_reply_meta(event: dict, owner: str | None = None) -> dict:
     which messages any one reply was handed."""
     rid = event.get("reply_id")
     ts = event.get("reply_ts", event.get("ts", 0))
-    refs = _refs_out(event, "reply_refs", owner)
+    refs = _refs_out(event, "reply_refs", project)
     return {
         "id": rid if isinstance(rid, str) and rid else None,
         "ts": ts if isinstance(ts, (int, float)) else 0,
-        "answered": _answered_out(event.get("answered"), owner),
+        "answered": _answered_out(event.get("answered"), project),
         # the cards the reply names by [[title]], as they were found when it was
         # written; absent for a page that named none
         **({"refs": refs} if refs else {}),
@@ -4448,13 +4448,13 @@ def _migrate() -> None:
     # in run.config.json, the stored project lanes, and any lane a saved card
     # already carries. Registered here, before the per-lane loops below lay out
     # each lane's slots, workspaces and pages
-    for ow in _LANE_DIRS:
-        _register_owner(ow)
+    for lane in _LANE_DIRS:
+        _register_lane(lane)
     for p in _state.setdefault("projects", []):
-        _register_owner(p["id"])
+        _register_lane(p["id"])
     for b in _state["boxes"]:
         if b.get("project"):
-            _register_owner(b["project"])
+            _register_lane(b["project"])
     # monotonic box-id counter: count-based ids collided after a deletion.
     # it is the source of every card number, so a change to it has to be carried
     # into the quick note system too: card-logic.js quickNoteRef and quickNoteCard
@@ -4471,17 +4471,17 @@ def _migrate() -> None:
         # old pages still read their usual working/queued/reply machine state.
         b.setdefault("docked", False)
     if not isinstance(_state.get("busy"), dict):  # scalar claim slots -> per-lane maps
-        _state["busy"] = {ow: None for ow in OWNERS}
-        _state["claimed"] = {ow: [] for ow in OWNERS}
-        _state["busy_ts"] = {ow: 0.0 for ow in OWNERS}
+        _state["busy"] = {lane: None for lane in LANES}
+        _state["claimed"] = {lane: [] for lane in LANES}
+        _state["busy_ts"] = {lane: 0.0 for lane in LANES}
     # confirmed delivery (2026-08-25): state written before it existed has no
     # ack map at all, and an empty one reads exactly like no claim in play
     _state.setdefault("ack", {})
-    # a third lane appearing in OWNERS gets its claim slots on upgrade
+    # a third lane appearing in LANES gets its claim slots on upgrade
     for slot in ("busy", "claimed", "busy_ts", "ack"):
         if isinstance(_state.get(slot), dict):
-            for ow in OWNERS:
-                _state[slot].setdefault(ow, [] if slot == "claimed" else (0.0 if slot == "busy_ts" else None))
+            for lane in LANES:
+                _state[slot].setdefault(lane, [] if slot == "claimed" else (0.0 if slot == "busy_ts" else None))
     _state.setdefault("ever_listened", {})
     # agents started by themselves (2026-11-06): the lanes the operator has
     # listened on, and when the board first ran with agents started by the
@@ -4490,8 +4490,8 @@ def _migrate() -> None:
     # its next save; the stamp of the time agents in a terminal still worked
     # lanes (autostart_since) and their lanes ("terminal") are dropped
     listeners = _state.get("listeners")
-    _state["listeners"] = {ow: kind for ow, kind in (listeners.items() if isinstance(listeners, dict) else ())
-                           if isinstance(ow, str) and kind == "operator"}
+    _state["listeners"] = {lane: kind for lane, kind in (listeners.items() if isinstance(listeners, dict) else ())
+                           if isinstance(lane, str) and kind == "operator"}
     _state.pop("autostart_since", None)
     if not isinstance(_state.get("agents_since"), (int, float)):
         _state["agents_since"] = time.time()
@@ -4518,11 +4518,11 @@ def _migrate() -> None:
     # workspaces (2026-08-09): each lane gets at least one, a named collection
     # of chats aimed at a goal, with a task list the human and agent both edit
     ws = _state.setdefault("workspaces", {})
-    for ow in OWNERS:
-        if not ws.get(ow):
+    for lane in LANES:
+        if not ws.get(lane):
             started = min([b.get("ts", time.time()) for b in _state["boxes"]
-                           if b.get("project") == ow] or [time.time()])
-            ws[ow] = [{"id": "w1", "name": "main", "started": started,
+                           if b.get("project") == lane] or [time.time()])
+            ws[lane] = [{"id": "w1", "name": "main", "started": started,
                        "goal": "", "tasks": [], "current": None}]
     _state.setdefault("next_tid", 1)
     # view pages (2026-09-10): each project's own ordered list of the
@@ -4534,9 +4534,9 @@ def _migrate() -> None:
     # empty list is a project whose pages were all removed by hand, and it is
     # left empty, so a deleted page cannot come back on the next reading
     pages = _state.setdefault("pages", {})
-    for ow in OWNERS:
-        if ow not in pages:
-            pages[ow] = [_page_record("pg1", "board")]
+    for lane in LANES:
+        if lane not in pages:
+            pages[lane] = [_page_record("pg1", "board")]
     # never reused, like the box counter: a page id that has been deleted does
     # not come back on a later page and take a stale selection with it
     _state.setdefault("next_pgid", 1 + max(
@@ -4843,7 +4843,7 @@ def _restore_last_durable() -> None:
         restored = json.loads(_last_durable)
         _state.clear()
         _state.update(restored)
-        _sync_owner_registries()
+        _sync_lane_registries()
 
 
 def _durable_fsync(fd: int) -> None:
@@ -5028,10 +5028,10 @@ def _remove_empty_meta_box(box: dict) -> str:
     _state["boxes"].remove(box)
     if bid in _state["inbox"]:
         _state["inbox"].remove(bid)
-    ow = box.get("project", "facilitator")
-    if _state["busy"][ow] == bid:
-        _state["busy"][ow] = None
-        _state["claimed"][ow] = []
+    lane = box.get("project", "facilitator")
+    if _state["busy"][lane] == bid:
+        _state["busy"][lane] = None
+        _state["claimed"][lane] = []
     # a quick note attached to the card that is going stands alone again,
     # rather than naming a card the board no longer has. with the quick note
     # hidden the stored notes are left exactly as they are
@@ -5095,11 +5095,11 @@ def _bin_box(box: dict) -> None:
     _state["boxes"].remove(box)
     if bid in _state["inbox"]:
         _state["inbox"].remove(bid)
-    ow = box.get("project", "facilitator")
-    if _state["busy"].get(ow) == bid:
-        _state["busy"][ow] = None
-        _state["claimed"][ow] = []
-        _state["ack"][ow] = None
+    lane = box.get("project", "facilitator")
+    if _state["busy"].get(lane) == bid:
+        _state["busy"][lane] = None
+        _state["claimed"][lane] = []
+        _state["ack"][lane] = None
     # a move its agent asked for while it answered goes with the claim: the
     # Bin is a move of its own, and a restored card is back in its own section
     box.pop("move_after", None)
@@ -5115,7 +5115,7 @@ def _restore_binned(entry: dict) -> dict:
     card = entry["card"]
     at = entry.get("at")
     at = at if isinstance(at, int) and 0 <= at <= len(_state["boxes"]) else len(_state["boxes"])
-    _register_owner(card.get("project", "facilitator"))
+    _register_lane(card.get("project", "facilitator"))
     _state["boxes"].insert(at, card)
     if _waiting(card) and card["id"] not in _state["inbox"]:
         _state["inbox"].append(card["id"])
@@ -5391,15 +5391,15 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
     return titles, kinds, marked
 
 
-def _card_id_for_title(title: str, owner: str | None = None) -> str:
+def _card_id_for_title(title: str, project: str | None = None) -> str:
     """The id of the card on the board whose title is exactly title: the one in
-    lane `owner` when two share it, else the first on the board; "" when no card
+    project `project` when two share it, else the first on the board; "" when no card
     on the board has it."""
     with _lock:
         found = [b for b in _state["boxes"] if b.get("title") == title]
         if not found:
             return ""
-        return next((b for b in found if b.get("project", "facilitator") == owner), found[0])["id"]
+        return next((b for b in found if b.get("project", "facilitator") == project), found[0])["id"]
 
 
 def _card_refs(box: dict, *texts: str) -> dict:
@@ -5413,11 +5413,11 @@ def _card_refs(box: dict, *texts: str) -> dict:
             if title not in titles and len(titles) < CARD_REFS_MAX:
                 titles.append(title)
     refs: dict = {}
-    owner = box.get("project", "facilitator")
+    project = box.get("project", "facilitator")
     for title in titles:
         if not title.strip() or title == "…":    # a card not yet named reads …
             continue
-        found = _card_id_for_title(title, owner)
+        found = _card_id_for_title(title, project)
         if found:
             refs[title] = found
         elif title == title.strip():
@@ -5487,18 +5487,18 @@ def _refs_of(record: dict | None, field: str = "refs") -> dict:
     return {t: i for t, i in refs.items() if isinstance(t, str) and isinstance(i, str)}
 
 
-def _refs_live(refs: dict, owner: str | None = None) -> dict:
+def _refs_live(refs: dict, project: str | None = None) -> dict:
     """refs as a reader gets them: each waiting title (its id is "") reads the
-    id of the card on the board that has the title now, in lane `owner` first, and
+    id of the card on the board that has the title now, in project `project` first, and
     stays waiting when none does. The ids already kept are as they were."""
     if all(refs.values()):
         return refs
-    return {t: i or _card_id_for_title(t, owner) for t, i in refs.items()}
+    return {t: i or _card_id_for_title(t, project) for t, i in refs.items()}
 
 
-def _refs_out(record: dict | None, field: str = "refs", owner: str | None = None) -> dict:
+def _refs_out(record: dict | None, field: str = "refs", project: str | None = None) -> dict:
     """The refs of a stored record as a reader gets them (_refs_of, _refs_live)."""
-    return _refs_live(_refs_of(record, field), owner)
+    return _refs_live(_refs_of(record, field), project)
 
 
 REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
@@ -5519,11 +5519,11 @@ def _card_refs_reading(b: dict) -> dict:
     entry for each queued message (null for one that names none), and replyRefs,
     the cards the card's reply names."""
     out: dict = {}
-    owner = b.get("project", "facilitator")
-    pending = [_refs_out(m, owner=owner) or None for m in b["pending"]]
+    project = b.get("project", "facilitator")
+    pending = [_refs_out(m, project=project) or None for m in b["pending"]]
     if any(pending):
         out["pendingRefs"] = pending
-    reply = _refs_out(b, "reply_refs", owner)
+    reply = _refs_out(b, "reply_refs", project)
     if reply:
         out["replyRefs"] = reply
     return out
@@ -5873,10 +5873,10 @@ def _logged_times(cards: list) -> dict:
     since the rows before are another card's. Either is None only for a card
     the board has no time for at all."""
     seen = {bid: [None, None, None] for bid, _, _ in cards}   # created, first, newest
-    owners = {owner for _, owner, _ in cards}
+    lanes = {lane for _, lane, _ in cards}
     project = {}   # lane -> the time of its project row
     # only lines about one of the cards or their lanes are read whole
-    marks = {json.dumps(name) for name in (*seen, *owners)}
+    marks = {json.dumps(name) for name in (*seen, *lanes)}
     try:
         with TRANSCRIPT_PATH.open(errors="replace") as transcript:
             for line in transcript:
@@ -5892,7 +5892,7 @@ def _logged_times(cards: list) -> dict:
                 row, kind, at = event.get("box"), event.get("kind"), event["ts"]
                 if not isinstance(row, str):
                     continue
-                if row in owners and kind == "project":
+                if row in lanes and kind == "project":
                     project[row] = at
                 times = seen.get(row)
                 if times is None:
@@ -5907,18 +5907,18 @@ def _logged_times(cards: list) -> dict:
     except FileNotFoundError:
         pass
     answer = {}
-    for bid, owner, ts in cards:
+    for bid, lane, ts in cards:
         created, first, newest = seen[bid]
         own = ts if _a_time(ts) else None
         made = created if created is not None else min(
-            (t for t in (project.get(owner), first, own) if t is not None), default=None)
+            (t for t in (project.get(lane), first, own) if t is not None), default=None)
         changed = max((t for t in (newest, own) if t is not None), default=None)
         answer[bid] = (made, changed)
     return answer
 
 
-def _ws(owner: str, wid: str) -> dict | None:
-    return next((w for w in _state.get("workspaces", {}).get(owner, [])
+def _ws(project: str, wid: str) -> dict | None:
+    return next((w for w in _state.get("workspaces", {}).get(project, [])
                  if w["id"] == wid), None)
 
 
@@ -5933,8 +5933,8 @@ def _page_record(pid: str, kind: str) -> dict:
     return {"id": pid, "kind": kind, "created": time.time()}
 
 
-def _pages(owner: str) -> list:
-    return _state.setdefault("pages", {}).setdefault(owner, [])
+def _pages(project: str) -> list:
+    return _state.setdefault("pages", {}).setdefault(project, [])
 
 
 # ---- the card's state machine ---------------------------------------------
@@ -6181,23 +6181,23 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     handled exactly as they always were either way, so a caller that knows
     nothing about answered batches keeps the behaviour it has always had and
     gets the safe reading of its own intent."""
-    ow = b.get("project", "facilitator")
-    claimed = set(_state["claimed"][ow]) if _state["busy"][ow] == b["id"] else set()
+    lane = b.get("project", "facilitator")
+    claimed = set(_state["claimed"][lane]) if _state["busy"][lane] == b["id"] else set()
     b["pending"] = [m for m in b["pending"] if m["mid"] not in claimed]
     _consume_claim(b, claimed, for_answer)
     # the widget messages the claim handed over go with it the same way: a
     # reply on the card takes them, so they are never handed over again
-    _widget_let_go(b, _state["busy"][ow] == b["id"])
+    _widget_let_go(b, _state["busy"][lane] == b["id"])
     # and so do the reminders it handed over (see scheduled messages)
-    _reminder_let_go(b, _state["busy"][ow] == b["id"])
-    if _state["busy"][ow] == b["id"]:
-        _state["busy"][ow] = None
-        _state["claimed"][ow] = []
+    _reminder_let_go(b, _state["busy"][lane] == b["id"])
+    if _state["busy"][lane] == b["id"]:
+        _state["busy"][lane] = None
+        _state["claimed"][lane] = []
     if _waiting(b) and b["id"] not in _state["inbox"]:
         _state["inbox"].append(b["id"])
     if not _waiting(b) and b["id"] in _state["inbox"]:
         _state["inbox"].remove(b["id"])
-    return ow
+    return lane
 
 
 def _waiting(b: dict) -> bool:
@@ -6301,10 +6301,10 @@ def _pending_states(b: dict) -> list:
     queued message is read any more. What a note saved before /note was removed
     consumed has left the queue and is read there instead (_noted_texts); what a
     /reply answered is the reply's own batch."""
-    ow = b.get("project", "facilitator")
-    rec = (_state.get("ack") or {}).get(ow) or {}
-    held = _state["busy"].get(ow) == b["id"] and rec.get("box") == b["id"]
-    claimed = set(_state["claimed"].get(ow) or []) if held else set()
+    lane = b.get("project", "facilitator")
+    rec = (_state.get("ack") or {}).get(lane) or {}
+    held = _state["busy"].get(lane) == b["id"] and rec.get("box") == b["id"]
+    claimed = set(_state["claimed"].get(lane) or []) if held else set()
     out = []
     for m in b["pending"]:
         mid = m.get("mid")
@@ -6456,20 +6456,20 @@ def _release_unacked() -> None:
     Callers hold _lock; this both saves and notifies when it moves anything."""
     now = time.time()
     moved = False
-    for ow, rec in list(_state.get("ack", {}).items()):
+    for lane, rec in list(_state.get("ack", {}).items()):
         if not rec or rec.get("confirmed"):
             continue
-        if _state["busy"].get(ow) != rec.get("box") or now - rec.get("ts", 0) <= ACK_GRACE:
+        if _state["busy"].get(lane) != rec.get("box") or now - rec.get("ts", 0) <= ACK_GRACE:
             continue
         bid = rec["box"]
-        _state["busy"][ow] = None
-        _state["claimed"][ow] = []
-        _state["ack"][ow] = None
+        _state["busy"][lane] = None
+        _state["claimed"][lane] = []
+        _state["ack"][lane] = None
         box = _box(bid)
         if box and _waiting(box) and bid not in _state["inbox"]:
             _state["inbox"].insert(0, bid)
-        _debug("bounce", bid, project=_owner_word(ow))
-        _log("unacked", bid, f"{ow} hand-off unconfirmed after {ACK_GRACE:.0f}s, box re-queued")
+        _debug("bounce", bid, project=_lane_word(lane))
+        _log("unacked", bid, f"{lane} hand-off unconfirmed after {ACK_GRACE:.0f}s, box re-queued")
         moved = True
     if moved:
         _save()
@@ -7045,14 +7045,14 @@ def _board_code_mark() -> str:
 
 
 def _phone_box(b: dict) -> dict:
-    ow = b.get("project", "facilitator")
+    lane = b.get("project", "facilitator")
     return {
         "id": b["id"], "bucket": b["bucket"], "title": b["title"],
         "replyFull": b.get("reply_full", b.get("reply", "")),
         "done": b["done"], "replies": b["replies"], "olderReplies": _older_replies(b),
         "ball": b.get("ball", "you"),
         "docked": b.get("docked", False), "dockedTs": b.get("docked_ts", 0),
-        "parked": b.get("parked", False), "ts": b.get("ts", 0), "project": ow,
+        "parked": b.get("parked", False), "ts": b.get("ts", 0), "project": lane,
         "parkedTs": b.get("parked_ts", 0), "doneTs": b.get("done_ts", 0),
         "pending": len(b["pending"]),
         "pendingTexts": [m["text"] for m in b["pending"]],
@@ -7083,7 +7083,7 @@ def _phone_box(b: dict) -> dict:
         "replyId": b.get("reply_id", ""),
         "replyTs": b.get("reply_ts", 0),
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
-        "writing": _state["busy"].get(ow) == b["id"],
+        "writing": _state["busy"].get(lane) == b["id"],
         "bg": _flag_live(b), "state": _shown(b),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
@@ -7094,16 +7094,16 @@ def _phone_box(b: dict) -> dict:
     }
 
 
-def _operator_holds(ow: str, connected: bool) -> bool:
+def _operator_holds(lane: str, connected: bool) -> bool:
     """Whether the lane's agent is the operator's, which it starts again by
     itself on the lane's next card: the operator has listened on the lane and
     the lane's operator is connected now: this Mac's (connected), or for a
     lane on a paired server, that server's, when it starts agents. Such a lane
     is not offline when its agent is only off (agents that go off after a
     quiet time, app/agent_operator/lanes.py). Callers hold _lock."""
-    if _state.get("listeners", {}).get(ow) != "operator":
+    if _state.get("listeners", {}).get(lane) != "operator":
         return False
-    server = _lane_server(ow)
+    server = _lane_server(lane)
     if not server:
         return connected
     return _remote is not None and _remote.is_up(server) and _remote.starts_agents(server)
@@ -7118,12 +7118,12 @@ def _live_section() -> dict:
     connected = _operator_connected()
     return {
         "listening": _listening(),
-        "listenerGap": {ow: round(now - _last_wait.get(ow, 0.0), 1) for ow in OWNERS},
-        "agents": {ow: {
-            "name": _agent_names.get(ow) or "claude",
-            "alive": _waiters.get(ow, 0) > 0 or (now - _last_wait.get(ow, 0.0)) < 900 or bool(_state["busy"].get(ow))
-                     or _operator_holds(ow, connected),
-        } for ow in OWNERS},
+        "listenerGap": {lane: round(now - _last_wait.get(lane, 0.0), 1) for lane in LANES},
+        "agents": {lane: {
+            "name": _agent_names.get(lane) or "claude",
+            "alive": _waiters.get(lane, 0) > 0 or (now - _last_wait.get(lane, 0.0)) < 900 or bool(_state["busy"].get(lane))
+                     or _operator_holds(lane, connected),
+        } for lane in LANES},
         # each server's link, on every reading: it moves without the revision
         "remote": _remote_reading(),
         # and the card each lane's agent is writing words on, which moves without it too
@@ -7144,19 +7144,19 @@ def _agent_typing_reading() -> dict:
     Callers hold _lock."""
     now = time.time()
     out = {}
-    for ow, (bid, claim, at) in list(_agent_typing.items()):
+    for lane, (bid, claim, at) in list(_agent_typing.items()):
         if now - at >= AGENT_TYPING_HOLD:
-            del _agent_typing[ow]
-        elif _held_under(ow, bid, claim):
-            out[ow] = bid
+            del _agent_typing[lane]
+        elif _held_under(lane, bid, claim):
+            out[lane] = bid
     return out
 
 
-def _held_under(ow: str, bid: str, claim: str | None) -> bool:
+def _held_under(lane: str, bid: str, claim: str | None) -> bool:
     """Whether the lane holds the card under the claim with this receipt.
     Callers hold _lock."""
-    rec = (_state.get("ack") or {}).get(ow) or {}
-    return bool(claim) and _state["busy"].get(ow) == bid and rec.get("box") == bid and rec.get("token") == claim
+    rec = (_state.get("ack") or {}).get(lane) or {}
+    return bool(claim) and _state["busy"].get(lane) == bid and rec.get("box") == bid and rec.get("token") == claim
 
 
 def _remote_reading() -> dict:
@@ -7183,11 +7183,11 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
         out["speech"] = speech
     cards: list[str] = []
     if out["changed"]:
-        qpos, seen = {}, {ow: 0 for ow in OWNERS}
+        qpos, seen = {}, {lane: 0 for lane in LANES}
         for i in _state["inbox"]:
-            ow = (_box(i) or {}).get("project", "facilitator")
-            seen[ow] += 1
-            qpos[i] = seen[ow]
+            lane = (_box(i) or {}).get("project", "facilitator")
+            seen[lane] += 1
+            qpos[i] = seen[lane]
         ids, texts, marks = [], [], {}
         for b in _state["boxes"]:
             one = _phone_box(b)
@@ -7318,11 +7318,11 @@ def _packed(q: Query, body: bytes, ctype: str):
 def _ui_state() -> dict:
     """The whole board, for the desktop pages and any older caller. Callers hold _lock."""
     st = _state
-    qpos, seen = {}, {ow: 0 for ow in OWNERS}  # queue position within each lane
+    qpos, seen = {}, {lane: 0 for lane in LANES}  # queue position within each lane
     for i in st["inbox"]:
-        ow = (_box(i) or {}).get("project", "facilitator")
-        seen[ow] += 1
-        qpos[i] = seen[ow]
+        lane = (_box(i) or {}).get("project", "facilitator")
+        seen[lane] += 1
+        qpos[i] = seen[lane]
     return {
         "boxes": [
             {
@@ -7487,7 +7487,7 @@ def _ui_state() -> dict:
         # note is attached to it. the words travel only on the note routes, so
         # a reading, taken far more often, never carries them
         **({"quicknotes": [_quicknote_meta(n) for n in st.get("quicknotes", [])]} if QUICK_NOTES_ON else {}),
-        "listenerGap": {ow: round(time.time() - _last_wait.get(ow, 0.0), 1) for ow in OWNERS},
+        "listenerGap": {lane: round(time.time() - _last_wait.get(lane, 0.0), 1) for lane in LANES},
         "agents": _agents_reading(),
         # speech to text, only while it is on: {provider}, which arms the
         # reply boxes' holds (speech to text, below)
@@ -7497,7 +7497,7 @@ def _ui_state() -> dict:
 
 def _listening() -> dict:
     """Whether each lane has a listener's /wait open now. Callers hold _lock."""
-    return {ow: _waiters.get(ow, 0) > 0 for ow in OWNERS}
+    return {lane: _waiters.get(lane, 0) > 0 for lane in LANES}
 
 
 def _agents_reading() -> dict:
@@ -7506,24 +7506,24 @@ def _agents_reading() -> dict:
     window, or holding a card. Callers hold _lock."""
     st = _state
     connected = _operator_connected()
-    return {ow: {
-        "name": _agent_names.get(ow) or "claude",
-        "alive": _waiters.get(ow, 0) > 0
-                 or (time.time() - _last_wait.get(ow, 0.0)) < 900
-                 or bool(st["busy"].get(ow))
-                 or _operator_holds(ow, connected),
+    return {lane: {
+        "name": _agent_names.get(lane) or "claude",
+        "alive": _waiters.get(lane, 0) > 0
+                 or (time.time() - _last_wait.get(lane, 0.0)) < 900
+                 or bool(st["busy"].get(lane))
+                 or _operator_holds(lane, connected),
         # the operator's lane, its agent perhaps off: the offline banner stays away
-        "operator": _operator_holds(ow, connected),
+        "operator": _operator_holds(lane, connected),
         # alive but absent from the listening call for over a minute,
         # holding nothing and with no live job registered: the agent is
         # working off the record and the bar says so
-        "offrecord": _waiters.get(ow, 0) == 0 and st["busy"].get(ow) is None
-                     and not _operator_holds(ow, connected)
-                     and 60 < (time.time() - _last_wait.get(ow, 0.0)) < 900
+        "offrecord": _waiters.get(lane, 0) == 0 and st["busy"].get(lane) is None
+                     and not _operator_holds(lane, connected)
+                     and 60 < (time.time() - _last_wait.get(lane, 0.0)) < 900
                      and not any(
                          _flag_live(b)
-                         for b in st["boxes"] if b.get("project", "facilitator") == ow),
-    } for ow in OWNERS}
+                         for b in st["boxes"] if b.get("project", "facilitator") == lane),
+    } for lane in LANES}
 
 
 # ---- what the Mac board reads, lean ---------------------------------------------
@@ -7732,12 +7732,12 @@ def _steal_back() -> None:
     mid-turn, a server dropping off, comes back with no listen call on any
     lane. Callers hold _lock; this saves when it moves anything."""
     moved = False
-    for ow in OWNERS:
-        stale = _state["busy"].get(ow)
-        if stale is not None and time.time() - _state["busy_ts"].get(ow, 0) > 900 \
-                and not _listener_in_touch(ow):
-            _state["busy"][ow] = None
-            _state["claimed"][ow] = []
+    for lane in LANES:
+        stale = _state["busy"].get(lane)
+        if stale is not None and time.time() - _state["busy_ts"].get(lane, 0) > 900 \
+                and not _listener_in_touch(lane):
+            _state["busy"][lane] = None
+            _state["claimed"][lane] = []
             if _box(stale) and _waiting(_box(stale)) and stale not in _state["inbox"]:
                 _state["inbox"].insert(0, stale)
             moved = True
@@ -7914,10 +7914,10 @@ def _get_worktrees(q: Query, _):
     # the names the card's top bar offers, straight out of git. no lock:
     # nothing here reads or writes the board's state, it only asks the
     # lane's own folder what worktrees it has
-    owner = q.one("project", "facilitator")
-    if owner not in OWNERS:
+    project = q.one("project", "facilitator")
+    if project not in LANES:
         return 400, {"error": "unknown project"}
-    return 200, _lane_worktrees(owner)
+    return 200, _lane_worktrees(project)
 
 
 def _get_unread(q: Query, _):
@@ -7925,21 +7925,21 @@ def _get_unread(q: Query, _):
     # whether the agent may go idle and for a human checking a lane
     # without reading the whole board. Read only: it claims nothing,
     # releases nothing and sweeps nothing
-    owner = q.one("project", "facilitator")
-    if owner not in OWNERS:
+    project = q.one("project", "facilitator")
+    if project not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        held = set(_state["claimed"].get(owner) or [])
+        held = set(_state["claimed"].get(project) or [])
         # anything not already in the claim is still waiting, including
         # messages that landed on a held card after it was claimed
         queued = sum(1 for b in _state["boxes"]
-                     if b.get("project", "facilitator") == owner
+                     if b.get("project", "facilitator") == project
                      for m in b["pending"] if m["mid"] not in held)
         # and the same for what was typed in the lane's widgets
         claimed = len(held)
-        busy = _state["busy"].get(owner)
+        busy = _state["busy"].get(project)
         for b in _state["boxes"]:
-            if b.get("project", "facilitator") != owner or not b.get("widget_pending"):
+            if b.get("project", "facilitator") != project or not b.get("widget_pending"):
                 continue
             handed = set(b.get("widget_held") or []) if b["id"] == busy else set()
             for m in b["widget_pending"]:
@@ -7949,7 +7949,7 @@ def _get_unread(q: Query, _):
                     queued += 1
         # and the reminders that went off on the lane's cards
         for b in _state["boxes"]:
-            if b.get("project", "facilitator") != owner or not b.get("reminder_pending"):
+            if b.get("project", "facilitator") != project or not b.get("reminder_pending"):
                 continue
             handed = set(b.get("reminder_held") or []) if b["id"] == busy else set()
             for m in b["reminder_pending"]:
@@ -7967,15 +7967,15 @@ def _get_fresh(q: Query, _):
     # refused before anything is handed over (AGENT_ONLY)
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
-    owner = q.one("project", "facilitator")
-    if owner not in OWNERS:
+    project = q.one("project", "facilitator")
+    if project not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        fbid = _state["busy"].get(owner)
+        fbid = _state["busy"].get(project)
         fbox = _box(fbid) if fbid else None
         if fbox is None:
             return 200, {"messages": [], "message_via": [], "message_by": [], "message_agent": []}
-        have = set(_state["claimed"][owner])
+        have = set(_state["claimed"][project])
         # the typing hold covers a held card too: while the reader is still at
         # it, nothing new is handed over, so a reply before the hold runs out
         # does not cover those messages and they wait in the queue for /wait.
@@ -7987,7 +7987,7 @@ def _get_fresh(q: Query, _):
         handed = set(fbox.get("widget_held") or [])
         typed = [] if typing else [m for m in fbox.get("widget_pending") or [] if m["wid"] not in handed]
         if fresh:
-            _state["claimed"][owner].extend(m["mid"] for m in fresh)
+            _state["claimed"][project].extend(m["mid"] for m in fresh)
             # handed over, so the reply that follows covers them: folded into
             # the claim's own note in the same held stretch the claim itself is
             # extended in, and written durably by the save below
@@ -8019,7 +8019,7 @@ def _get_fresh(q: Query, _):
         again = [_reminder_entry(m) for m in fbox.get("reminder_pending") or [] if m.get("mid") in mids]
         # and, with held=1, the claim's receipt, which the operator names on its
         # listen calls once it hands the card to its agent again (_listener_in_touch)
-        rec = (_state.get("ack") or {}).get(owner) or {}
+        rec = (_state.get("ack") or {}).get(project) or {}
         receipt = rec.get("token") if q.one("held") == "1" and rec.get("box") == fbid else None
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
@@ -8041,7 +8041,7 @@ def _get_thread(q: Query, _):
     seen_ops: set = set()
     with _lock:
         thread_card = _box(tbid)
-    thread_owner = thread_card.get("project", "facilitator") if thread_card else None
+    thread_lane = thread_card.get("project", "facilitator") if thread_card else None
     try:
         with TRANSCRIPT_PATH.open() as f:
             for line in f:
@@ -8069,9 +8069,9 @@ def _get_thread(q: Query, _):
                         # too, and so does one sent with dictated words in it
                         item.update(_sender(e))
                         item.update(_dictated(e))
-                        refs = _refs_out(e, owner=thread_owner)
+                        refs = _refs_out(e, project=thread_lane)
                     else:
-                        refs = _refs_out(e, "reply_refs", thread_owner)
+                        refs = _refs_out(e, "reply_refs", thread_lane)
                     if refs:
                         item["refs"] = refs
                     if e.get("kind") in ("agent", "note"):
@@ -8125,7 +8125,7 @@ def _get_history(q: Query, _):
         # read under the lock, scan the file outside it: the transcript is the
         # one thing here big enough that reading it must not hold the board
         live_is_reply = box.get("reply_kind") == "agent"
-        history_owner = box.get("project", "facilitator")
+        history_lane = box.get("project", "facilitator")
     replies: list = []
     # one entry per reply above, written in the same step so the two lists can
     # never fall out of step with each other
@@ -8155,7 +8155,7 @@ def _get_history(q: Query, _):
                         continue
                     seen_ops.add(op)
                 replies.append(_row_reply_full(e, legacy_reply_rows))
-                meta.append(_row_reply_meta(e, history_owner))
+                meta.append(_row_reply_meta(e, history_lane))
                 if len(replies) > HISTORY_MAX + 1:
                     del replies[0]
                     del meta[0]
@@ -9124,7 +9124,7 @@ def _post_typing(q: Query, _):
 # agents waiting would cost a hundred coroutines and no threads at all. What
 # needs the lock is short: entering, one attempt to claim, and leaving.
 
-def _wait_enter(owner: str, agent: str | None, keep: str | None = None, operator: bool = False) -> None:
+def _wait_enter(project: str, agent: str | None, keep: str | None = None, operator: bool = False) -> None:
     """Count one more listener on this lane. The first ever listen for a lane
     records ever_listened and saves it, and the count is bumped only once that
     save has gone through: a save that fails raises before the bump and rolls
@@ -9141,50 +9141,50 @@ def _wait_enter(owner: str, agent: str | None, keep: str | None = None, operator
     agent last gave, so its reply is credited to no agent."""
     with _lock:
         if agent:
-            _agent_names[owner] = agent[:24]
+            _agent_names[project] = agent[:24]
         elif operator:
-            _agent_names[owner] = None
+            _agent_names[project] = None
         ev = _state.setdefault("ever_listened", {})
         kinds = _state.setdefault("listeners", {})
-        if not ev.get(owner) or (operator and kinds.get(owner) != "operator"):
-            ev[owner] = True
+        if not ev.get(project) or (operator and kinds.get(project) != "operator"):
+            ev[project] = True
             if operator:
-                kinds[owner] = "operator"
+                kinds[project] = "operator"
             _save()   # raises SaveFailed on failure, before the count is touched
-        _heard(owner)
-        _waiters[owner] += 1
+        _heard(project)
+        _waiters[project] += 1
         if keep:
-            open_ = _keepers.setdefault(owner, {})
+            open_ = _keepers.setdefault(project, {})
             open_[keep] = open_.get(keep, 0) + 1
 
 
-def _wait_leave(owner: str, keep: str | None = None) -> None:
+def _wait_leave(project: str, keep: str | None = None) -> None:
     with _lock:
-        _waiters[owner] -= 1
-        _last_wait[owner] = time.time()
+        _waiters[project] -= 1
+        _last_wait[project] = time.time()
         # a wait is in touch until its very end, so the lane's quiet starts here
-        _lane_heard[owner] = _lane_now()
+        _lane_heard[project] = _lane_now()
         if keep:
-            open_ = _keepers.setdefault(owner, {})
+            open_ = _keepers.setdefault(project, {})
             if open_.get(keep, 0) > 1:
                 open_[keep] -= 1
             else:
                 open_.pop(keep, None)
-            _keep_named(owner, keep)
+            _keep_named(project, keep)
 
 
-def _keep_named(owner: str, keep: str) -> None:
+def _keep_named(project: str, keep: str) -> None:
     """A listener named the receipt keep just now: the claim it names stays in
     touch for LISTENER_TOUCH from here (_listener_in_touch). Callers hold _lock."""
     now = _lane_now()
-    ended = _keep_ended.setdefault(owner, {})
+    ended = _keep_ended.setdefault(project, {})
     # a receipt last named LISTENER_TOUCH ago or more keeps nothing any more
     for gone in [t for t, at in ended.items() if now - at >= LISTENER_TOUCH]:
         del ended[gone]
     ended[keep] = now
 
 
-def _wait_poll(owner: str):
+def _wait_poll(project: str):
     """One pass over the lane: the clocks, the steal-back, then a claim if a
     box is waiting. Answers the claim, or None when there is nothing to say
     yet, together with the seconds until the first card passed over for typing
@@ -9198,10 +9198,10 @@ def _wait_poll(owner: str):
         _sweep()
         # and a claim whose listener is gone comes back after 15 minutes
         _steal_back()
-        if _state["busy"][owner] is None:
+        if _state["busy"][project] is None:
             now = time.monotonic()
             queued = [i for i in _state["inbox"]
-                      if (_box(i) or {}).get("project", "facilitator") == owner]
+                      if (_box(i) or {}).get("project", "facilitator") == project]
             # a card the reader is typing on is passed over, and keeps its
             # place; a voice card never is
             bid = next((i for i in queued if not _typing_left(i, now)), None)
@@ -9209,10 +9209,10 @@ def _wait_poll(owner: str):
                 _state["inbox"].remove(bid)
                 box = _box(bid)
                 was = _green_now(box)
-                _state["busy"][owner] = bid
+                _state["busy"][project] = bid
                 # the claim turns the card green, which brings it to Doing
                 _lit(box, was)
-                _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
+                _state["claimed"][project] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
                 typed = box.get("widget_pending") or []
@@ -9235,11 +9235,11 @@ def _wait_poll(owner: str):
                 # nothing, and nothing covers it until /fresh or a later claim
                 # delivers it
                 _hand_over(box, box["pending"])
-                _state["busy_ts"][owner] = time.time()
+                _state["busy_ts"][project] = time.time()
                 # who took it: the name this lane's listener gave on the /wait
                 # that won the claim, kept on the card until the reply lands so a
                 # later listener cannot change who is credited
-                claimant = _agent_class(owner)
+                claimant = _agent_class(project)
                 if claimant:
                     box["claim_agent"] = claimant
                 else:
@@ -9249,10 +9249,10 @@ def _wait_poll(owner: str):
                 # on the 90 second clock. A lane holds one claim, so one
                 # record per lane says everything about it
                 token = secrets.token_hex(6)
-                _state["ack"][owner] = {"box": bid, "token": token,
+                _state["ack"][project] = {"box": bid, "token": token,
                                         "ts": time.time(), "confirmed": False}
                 # that a receipt was minted, never the receipt itself
-                _debug("claim", bid, project=_owner_word(owner), token=bool(token))
+                _debug("claim", bid, project=_lane_word(project), token=bool(token))
                 _save()
                 payload = {
                     "box": bid, "title": box["title"],
@@ -9272,7 +9272,7 @@ def _wait_poll(owner: str):
                     "message_by": [_sender(m).get("by") for m in box["pending"]],
                     "message_agent": [_sender(m).get("agent") for m in box["pending"]],
                     "queued_after": sum(1 for i in _state["inbox"]
-                                        if (_box(i) or {}).get("project", "facilitator") == owner),
+                                        if (_box(i) or {}).get("project", "facilitator") == project),
                     # the receipt this hand-off has to come back with
                     "ack": token,
                 }
@@ -9292,7 +9292,7 @@ def _wait_poll(owner: str):
         return None, None
 
 
-def _rollback_claim(owner: str, bid: str, token: str) -> bool:
+def _rollback_claim(project: str, bid: str, token: str) -> bool:
     """A hand-off that never reached its listener is undone: the box goes back
     to the FRONT of its lane's queue, exactly as a dead-socket write always
     did. Only the claim this token was minted for is touched. If the token has
@@ -9300,16 +9300,16 @@ def _rollback_claim(owner: str, bid: str, token: str) -> bool:
     lane holds another claim or another token, that claim is somebody else's
     and stands too. True when something was rolled back."""
     with _lock:
-        rec = _state.get("ack", {}).get(owner)
+        rec = _state.get("ack", {}).get(project)
         if (not rec or rec.get("token") != token or rec.get("confirmed")
-                or rec.get("box") != bid or _state["busy"].get(owner) != bid):
+                or rec.get("box") != bid or _state["busy"].get(project) != bid):
             return False
-        _state["busy"][owner] = None
-        _state["claimed"][owner] = []
-        _state["ack"][owner] = None
+        _state["busy"][project] = None
+        _state["claimed"][project] = []
+        _state["ack"][project] = None
         if bid not in _state["inbox"]:
             _state["inbox"].insert(0, bid)
-        _log("dropped", bid, f"{owner} hand-off died on the wire, box re-queued")
+        _log("dropped", bid, f"{project} hand-off died on the wire, box re-queued")
         _save()
         return True
 
@@ -10096,8 +10096,8 @@ def _post_magic_send(q: Query, text: str):
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
-        ow = box.get("project", "facilitator")
-        if bid not in _state["inbox"] and _state["busy"].get(ow) != bid:
+        lane = box.get("project", "facilitator")
+        if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
             _state["inbox"].append(bid)
         result = {"ok": True, "box": bid, "id": wid}
         if op:
@@ -10174,9 +10174,9 @@ def _post_magic_answer(q: Query, text: str):
         except OSError as e:
             _error("widgetfail", bid, reason=e.strerror or type(e).__name__)
             return 500, {"error": "the widget could not be written"}
-        ow = box.get("project", "facilitator")
+        lane = box.get("project", "facilitator")
         answered, released = 0, False
-        if _state["busy"].get(ow) == bid:
+        if _state["busy"].get(lane) == bid:
             handed = box.get("widget_held") or []
             done = {m["wid"] for m in box.get("widget_pending") or []
                     if m["wid"] in handed and m.get("about", "") == about}
@@ -10189,17 +10189,17 @@ def _post_magic_answer(q: Query, text: str):
                 if not box["widget_held"]:
                     del box["widget_held"]
                 # a reminder the claim handed over is answered by a reply alone
-                if not box.get("widget_held") and not _state["claimed"][ow] and not box.get("reminder_held"):
-                    _state["busy"][ow] = None
-                    _state["claimed"][ow] = []
-                    _state["ack"][ow] = None
+                if not box.get("widget_held") and not _state["claimed"][lane] and not box.get("reminder_held"):
+                    _state["busy"][lane] = None
+                    _state["claimed"][lane] = []
+                    _state["ack"][lane] = None
                     box.pop("claim_agent", None)
                     released = True
                     if _waiting(box) and bid not in _state["inbox"]:
                         _state["inbox"].append(bid)
                     elif not _waiting(box) and bid in _state["inbox"]:
                         _state["inbox"].remove(bid)
-        _last_wait[ow] = time.time()   # an answer proves the lane's agent is alive, as a reply does
+        _last_wait[lane] = time.time()   # an answer proves the lane's agent is alive, as a reply does
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         _log("widget_answer", bid, text, log_fields={"widget": name, "answered": answered},
              widget=name, about=about, wid=wid, answered=answered, **({"agent": agent} if agent else {}))
@@ -11923,8 +11923,8 @@ def _get_schedules_all(q: Query, _):
     """Every schedule on a lane's cards, soonest first, each with its card."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
-    owner = q.one("project", "facilitator")
-    if owner not in OWNERS:
+    project = q.one("project", "facilitator")
+    if project not in LANES:
         return 400, {"error": "unknown project"}
     now = _sched_now()
     zone = _person_zone()
@@ -11934,9 +11934,9 @@ def _get_schedules_all(q: Query, _):
         return 400, {"error": str(refused)}
     with _lock:
         rows = [(b["id"], b.get("title", ""), s, waiting) for b in _state["boxes"]
-                if b.get("project", "facilitator") == owner for s, waiting in _schedule_copies(b, zone)]
+                if b.get("project", "facilitator") == project for s, waiting in _schedule_copies(b, zone)]
     rows.sort(key=lambda row: row[2]["next"])
-    return 200, {"ok": True, "project": owner,
+    return 200, {"ok": True, "project": project,
                  "schedules": [{"box": bid, "title": title, **_schedule_out(s, waiting), **_schedule_ahead(s, *window)}
                                for bid, title, s, waiting in rows]}
 
@@ -11956,22 +11956,22 @@ def _get_schedules_history(q: Query, _):
         return 403, {"error": AGENT_ONLY}
     if board_db is None:
         return 503, {"error": "this board keeps no reminder history"}
-    bid, owner = q.one("box"), q.one("project")
-    if bool(bid) == bool(owner):
+    bid, project = q.one("box"), q.one("project")
+    if bool(bid) == bool(project):
         return 400, {"error": "name the card, box=ID, or the lane, project=LANE"}
-    if owner and owner not in OWNERS:
+    if project and project not in LANES:
         return 400, {"error": "unknown project"}
     limit, before = q.one("limit", str(HISTORY_SHOWN)), q.one("before")
     if not HISTORY_SEQ.fullmatch(limit) or not 1 <= int(limit) <= board_db.READ_MAX:
         return 400, {"error": f"limit is how many events to answer, from 1 to {board_db.READ_MAX}"}
     if before and not HISTORY_SEQ.fullmatch(before):
         return 400, {"error": "before is the seq of the oldest event already read"}
-    lane = owner or None
+    lane = project or None
     zone = _person_zone()
     with _lock:
         if q.remote_lane is not None:
             card = (_box(bid) or (_binned(bid) or {}).get("card")) if bid else None
-            if (owner and owner != q.remote_lane) or (card and card.get("project", "facilitator") != q.remote_lane):
+            if (project and project != q.remote_lane) or (card and card.get("project", "facilitator") != q.remote_lane):
                 return 403, {"error": "this key is for another project"}
             lane = q.remote_lane
         path = _history_path()
@@ -11988,7 +11988,7 @@ def _get_schedules_history(q: Query, _):
                "outcome": r["outcome"], "id": r["reminder"], "kind": r["kind"], "box": r["box"],
                "lane": r["lane"], "by": r["actor"], "text": r["text"], "reminder": r["record"],
                "details": r["details"], "source": r["source"]} for r in rows]
-    return 200, {"ok": True, **({"box": bid} if bid else {"project": owner}), "events": events, "more": more,
+    return 200, {"ok": True, **({"box": bid} if bid else {"project": project}), "events": events, "more": more,
                  "before": events[-1]["seq"] if more else None}
 
 
@@ -13126,24 +13126,24 @@ def _post_ack(q: Query, text: str):
     # comes back here and the provisional claim becomes a real one.
     # Nothing else about the claim changes, so a confirmed claim is
     # exactly what /fresh, /reply and the steal-back always saw
-    ow = q.one("project", "facilitator")
-    if ow not in OWNERS:
+    lane = q.one("project", "facilitator")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     token = q.one("token")
     with _lock:
-        rec = _state.get("ack", {}).get(ow)
+        rec = _state.get("ack", {}).get(lane)
         if not token or not rec or rec.get("token") != token:
             return 409, {"error": "unknown or stale token"}
         if rec.get("confirmed"):
             # idempotent: a resent ack is the same ack, never a 409
             return 200, {"ok": True, "box": rec["box"]}
-        if _state["busy"].get(ow) != rec.get("box"):
+        if _state["busy"].get(lane) != rec.get("box"):
             # the claim this token names is already over: released by
             # the 90 second clock, stolen back, replied to or dismissed
             return 409, {"error": "claim no longer held"}
         rec["confirmed"] = True
-        _debug("ackok", rec["box"], project=_owner_word(ow), token=bool(token))
-        _log("ack", rec["box"], f"{ow} confirmed delivery")
+        _debug("ackok", rec["box"], project=_lane_word(lane), token=bool(token))
+        _log("ack", rec["box"], f"{lane} confirmed delivery")
         _save()
         return 200, {"ok": True, "box": rec["box"]}
 
@@ -13164,15 +13164,15 @@ def _post_reply(q: Query, text: str):
         if ctx and len(ctx.split()) > 50:
             # refused outright, never silently chopped
             return 400, {"error": "context strip over 50 words"}
-        ow = box.get("project", "facilitator")
+        lane = box.get("project", "facilitator")
         # a reply naming its claim by the receipt lands only while the lane holds
         # the card under that same claim: one sent again after its answer was
         # lost finds the claim gone (its first copy let it go), or a newer claim
         # in its place, and is refused before anything is stored
         claim = q.one("claim")
         if claim:
-            rec = (_state.get("ack") or {}).get(ow) or {}
-            if _state["busy"].get(ow) != bid or rec.get("box") != bid or rec.get("token") != claim:
+            rec = (_state.get("ack") or {}).get(lane) or {}
+            if _state["busy"].get(lane) != bid or rec.get("box") != bid or rec.get("token") != claim:
                 return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
         # a reply the lane's operator posts with no claim, for work its agent
         # started that ended after the card's turn (agent_operator/cards.py,
@@ -13201,7 +13201,7 @@ def _post_reply(q: Query, text: str):
         last_values = parse_qs(q.raw, keep_blank_values=True).get("last")
         if last_values is not None and box.get("reply_id", "") != last_values[0]:
             return 409, {"error": "the card has had another reply since", "answered": True}
-        if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(ow) == bid):
+        if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(lane) == bid):
             return 409, {"error": "words wait on the card for its agent", "waiting": True}
         # The compact version is data, not punctuation inside the full
         # prose. keep_blank_values distinguishes an intentionally empty
@@ -13213,7 +13213,7 @@ def _post_reply(q: Query, text: str):
         # in it. The newest message the claim covers is the one being
         # answered, so that one decides. Refused outright like the
         # context strip above, never silently chopped
-        held = _state["claimed"][ow] if _state["busy"][ow] == bid else []
+        held = _state["claimed"][lane] if _state["busy"][lane] == bid else []
         answering = next((m for m in box["pending"] if m["mid"] == held[-1]), None) if held else None
         if answering is not None and answering.get("via") in MINI_VIAS:
             words = len((text if short is None else short).split())
@@ -13229,7 +13229,7 @@ def _post_reply(q: Query, text: str):
         unsure = _unsure_titles(q, refs, *versions)
         if unsure:
             return 409, {"error": unsure}
-        _last_wait[ow] = time.time()  # a reply proves that agent is alive too
+        _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
         if refs:
             box["reply_refs"] = refs
@@ -13266,7 +13266,7 @@ def _post_reply(q: Query, text: str):
         # under the claim is made after the reply (_move_after). Any other
         # reply leaves the card where it is: one under a live flag keeps a
         # green the card already had, and one with no flag turns it yellow
-        reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
+        reminded = _state["busy"][lane] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
         handed = set(box.get("reminder_held") or []) if reminded else set()
@@ -13297,7 +13297,7 @@ def _post_reply(q: Query, text: str):
         # which agent this reply is from, as its class name: the one that took
         # the claim, or the lane's listener now when the reply came unclaimed.
         # a reply nobody named leaves the card as it was
-        answerer = box.pop("claim_agent", None) or _agent_class(ow)
+        answerer = box.pop("claim_agent", None) or _agent_class(lane)
         if answerer:
             box["agent"] = answerer
         _history_answered(box, settled, answerer or "agent")
@@ -13362,18 +13362,18 @@ def _post_release(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        ow = box.get("project", "facilitator")
-        rec = (_state.get("ack") or {}).get(ow) or {}
+        lane = box.get("project", "facilitator")
+        rec = (_state.get("ack") or {}).get(lane) or {}
         claim = q.one("claim")
-        if _state["busy"].get(ow) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
+        if _state["busy"].get(lane) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         _release_claim(box)
-        _state["ack"][ow] = None
+        _state["ack"][lane] = None
         box.pop("claim_agent", None)
         if not _flag_live(box):
             _handover(box)
             box["state"] = _rest(box)
-        _last_wait[ow] = time.time()   # the lane's agent is alive, as a reply shows
+        _last_wait[lane] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
         _move_after(box)   # the turn ended with no answer: a move it asked for is made
         _save()
@@ -13424,12 +13424,12 @@ CRASH_WHY = {
 }
 
 
-def _lane_name(ow: str) -> str:
+def _lane_name(lane: str) -> str:
     """The project's name as the board shows it on the project's pill (labelOf in
     the pages): the last name of its folder, or the lane's own when it has none.
     Callers hold _lock."""
-    parts = [part for part in (_lane_pwds().get(ow) or "").split("/") if part]
-    return parts[-1] if parts else ow
+    parts = [part for part in (_lane_pwds().get(lane) or "").split("/") if part]
+    return parts[-1] if parts else lane
 
 
 def _crash_words(restartable: bool, why: str, agent: str, project: str, title: str) -> str:
@@ -13462,13 +13462,13 @@ def _post_crash(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        ow = box.get("project", "facilitator")
+        lane = box.get("project", "facilitator")
         title = (box.get("title") or "").strip() or "…"
-        words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(ow), title)
+        words = _crash_words(rec["restartable"], rec.get("why", ""), rec.get("agent", ""), _lane_name(lane), title)
         _crash_count += 1
-        _crashes[:] = [c for c in _crashes if c["project"] != ow]    # a later notice for the same agent replaces the earlier
+        _crashes[:] = [c for c in _crashes if c["project"] != lane]    # a later notice for the same agent replaces the earlier
         step = "agent stopped unexpectedly" if rec["restartable"] else f"agent could not be restarted ({rec.get('why') or 'other'})"
-        _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "project": ow,
+        _crashes.append({"id": _crash_count, "at": time.time(), "box": bid, "project": lane,
                          "restartable": rec["restartable"], "text": words,
                          "report": {"step": f"{step}: {rec.get('agent') or 'agent'}", "reason": words,
                                     "error": rec.get("error", "")[:2000], "lines": rec.get("lines", "")}})
@@ -13524,10 +13524,10 @@ def _post_agent_typing(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        ow = box.get("project", "facilitator")
-        if not _held_under(ow, bid, claim):
+        lane = box.get("project", "facilitator")
+        if not _held_under(lane, bid, claim):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
-        _agent_typing[ow] = (bid, claim, time.time())
+        _agent_typing[lane] = (bid, claim, time.time())
         _ring_quiet()
         return 200, {"ok": True}
 
@@ -14025,25 +14025,25 @@ def _omni_entry(text: str) -> bool:
     return kinds <= 1 and numbers <= (1 if kinds else 0)
 
 
-def _next_omni_number(owner: str) -> int:
+def _next_omni_number(project: str) -> int:
     """Allocate within one lane while the caller holds _lock."""
     # a card in the Bin keeps its number, so one restored never shares it
     used = [_omni_number(b.get("title", "")) for b in _state["boxes"] + [e["card"] for e in _bin_entries()]
-            if b.get("project", "facilitator") == owner]
+            if b.get("project", "facilitator") == project]
     return max((number for number in used if number is not None), default=0) + 1
 
 
-def _entered_title(owner: str, text: str) -> str:
+def _entered_title(project: str, text: str) -> str:
     """Turn a title that asks for an Omni ticket (see _omni_entry) into the
     lane's next canonical one. A number typed with it is not honoured: the
     ticket takes the lane's highest number plus one, as every Omni ticket does."""
     title = (text or "").splitlines()[0][:80]
     if _omni_entry(title):
-        return f"Omni Ticket #{_next_omni_number(owner)}"
+        return f"Omni Ticket #{_next_omni_number(project)}"
     return title
 
 
-def _create_box_record(owner: str, title: str, reply: str = "") -> dict:
+def _create_box_record(project: str, title: str, reply: str = "") -> dict:
     """Install one ordinary data-contract card; callers save and notify.
     reply is a starting reply, kept the way a seeded card's context is
     (_seed_state): the card shows it, and no agent has answered it."""
@@ -14059,8 +14059,8 @@ def _create_box_record(owner: str, title: str, reply: str = "") -> dict:
     _state["next_bid"] += 1
     # keep each meta section grouped: insert after its last same-lane meta box
     idx = max([i for i, b in enumerate(_state["boxes"])
-               if b["bucket"] == "meta" and b.get("project") == owner] or [-1]) + 1
-    ws0 = (_state.get("workspaces", {}).get(owner) or [{}])[0].get("id")
+               if b["bucket"] == "meta" and b.get("project") == project] or [-1]) + 1
+    ws0 = (_state.get("workspaces", {}).get(project) or [{}])[0].get("id")
     now = time.time()
     made = {
         "id": bid_new, "bucket": "meta", "title": title, "reply": reply,
@@ -14068,7 +14068,7 @@ def _create_box_record(owner: str, title: str, reply: str = "") -> dict:
         "pending": [], "done": False, "docked": False, "parked": False, "replies": 0,
         "full_replies": 0, "reply_kind": "",
         "state": "new", "flag": False,
-        "ball": "me", "ts": now, "project": owner,
+        "ball": "me", "ts": now, "project": project,
         "ws": ws0, "task": None, "agent_ts": 0, "seen": 0, "testing": False,
         # its own made and changed times (see card properties); a create row
         # written for it moves both to that row's time
@@ -14120,12 +14120,12 @@ def _create_source(q: Query) -> str:
 
 
 def _post_create(q: Query, text: str):
-    owner = q.one("project", "facilitator")
+    project = q.one("project", "facilitator")
     op = q.one("op")
     if op and not _op_id_ok(op):
         return 400, {"error": "bad operation id"}
     with _lock:
-        fp = _fingerprint("create", owner, text) if op else ""
+        fp = _fingerprint("create", project, text) if op else ""
         if op:
             found, rec = _op_lookup(op, fp)
             if found == "mismatch":
@@ -14134,12 +14134,12 @@ def _post_create(q: Query, text: str):
                 made = _box(rec["result"].get("id", ""))
                 return 200, {**rec["result"], "rev": _state.get("rev", 0), "replayed": True,
                              "card": _phone_box(made) if made else None}
-        if owner not in OWNERS:
+        if project not in LANES:
             return 400, {"error": "unknown project"}
         # born nameless; a whimsical name lands only if naming is walked
         # away from (the empty-body /title call below)
-        title = _entered_title(owner, text) if text else ""
-        made = _create_box_record(owner, title)
+        title = _entered_title(project, text) if text else ""
+        made = _create_box_record(project, title)
         if not q.agent:
             made["by_hand"] = True   # a page asked, for the reader: /discard may remove it
         bid_new = made["id"]
@@ -14452,7 +14452,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         # ids (hidden internal lanes included) and stored project ids
         # both count as taken, so no folder name is ever refused for
         # colliding with a lane the page never shows
-        taken = set(OWNERS) | {p["id"] for p in _state.get("projects", [])}
+        taken = set(LANES) | {p["id"] for p in _state.get("projects", [])}
         if slug in taken:
             n = 2
             while f"{slug}-{n}" in taken:
@@ -14494,7 +14494,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
         # that failed has put the state back without it, so registering it
         # earlier would have left a lane the reads and waits index that the
         # state does not know, until a restart
-        _register_owner(slug)
+        _register_lane(slug)
         return 200, {"ok": True, "id": slug, "name": name, "dir": str(d),
                      **({"machine": found["server"]} if found is not None else {})}
 
@@ -14875,11 +14875,11 @@ def _post_bin_restore(q: Query, text: str):
 
 
 def _post_ws_goal(q: Query, text: str):
-    ow = q.one("project")
-    if ow not in OWNERS:
+    lane = q.one("project")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        w = _ws(ow, q.one("ws"))
+        w = _ws(lane, q.one("ws"))
         if w is None:
             return 400, {"error": "unknown workspace"}
         w["goal"] = text
@@ -14889,11 +14889,11 @@ def _post_ws_goal(q: Query, text: str):
 
 
 def _post_ws_task(q: Query, text: str):
-    ow = q.one("project")
-    if ow not in OWNERS:
+    lane = q.one("project")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        w = _ws(ow, q.one("ws"))
+        w = _ws(lane, q.one("ws"))
         if w is None:
             return 400, {"error": "unknown workspace"}
         tid = q.one("id")
@@ -14924,11 +14924,11 @@ def _post_ws_task(q: Query, text: str):
 
 
 def _post_ws_current(q: Query, text: str):
-    ow = q.one("project")
-    if ow not in OWNERS:
+    lane = q.one("project")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        w = _ws(ow, q.one("ws"))
+        w = _ws(lane, q.one("ws"))
         if w is None:
             return 400, {"error": "unknown workspace"}
         tid = q.one("id") or None
@@ -14942,11 +14942,11 @@ def _post_pages_new(q: Query, text: str):
     # one more environment for this project, blank: the switcher at the foot of
     # the workspace shows it as a new dot and opens it. No card, no chat and no
     # workspace is touched, here or anywhere this route leads
-    ow = q.one("project")
-    if ow not in OWNERS:
+    lane = q.one("project")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        pages = _pages(ow)
+        pages = _pages(lane)
         if len(pages) >= PAGE_LIMIT:
             return 400, {"error": "too many pages"}
         pid = f"pg{_state['next_pgid']}"
@@ -14954,7 +14954,7 @@ def _post_pages_new(q: Query, text: str):
         pages.append(_page_record(pid, "blank"))
         # the page has no words of its own, so the id and the lane are the whole
         # event and there is nothing in it to keep out of the file
-        _log("page+", pid, "", log_fields={"project": _owner_word(ow)}, project=ow)
+        _log("page+", pid, "", log_fields={"project": _lane_word(lane)}, project=lane)
         _save()
         return 200, {"ok": True, "id": pid, "pages": pages, "rev": _state["rev"]}
 
@@ -14965,17 +14965,17 @@ def _post_pages_del(q: Query, text: str):
     # workspaces and their tasks are all somewhere else and stay exactly as they
     # were. A project left with no pages keeps an empty list, so nothing here
     # hands it a new page on the next reading
-    ow = q.one("project")
-    if ow not in OWNERS:
+    lane = q.one("project")
+    if lane not in LANES:
         return 400, {"error": "unknown project"}
     with _lock:
-        pages = _pages(ow)
+        pages = _pages(lane)
         pid = q.one("id")
         page = next((p for p in pages if isinstance(p, dict) and p.get("id") == pid), None)
         if page is None:
             return 400, {"error": "unknown page"}
         pages.remove(page)
-        _log("page-", pid, "", log_fields={"project": _owner_word(ow)}, project=ow)
+        _log("page-", pid, "", log_fields={"project": _lane_word(lane)}, project=lane)
         _save()
         return 200, {"ok": True, "pages": pages, "rev": _state["rev"]}
 
@@ -15016,10 +15016,10 @@ def _post_dismiss(q: Query, text: str):  # drop a box's queued messages, unanswe
         box.pop("reminder_held", None)
         if bid in _state["inbox"]:
             _state["inbox"].remove(bid)
-        ow = box.get("project", "facilitator")
-        if _state["busy"].get(ow) == bid:
-            _state["busy"][ow] = None
-            _state["claimed"][ow] = []
+        lane = box.get("project", "facilitator")
+        if _state["busy"].get(lane) == bid:
+            _state["busy"][lane] = None
+            _state["claimed"][lane] = []
         # what was typed in the card's widget is not the card's queue: it
         # stays, and waits for its agent again
         if box.get("widget_pending"):
@@ -15100,11 +15100,11 @@ def _post_tabs(q: Query, text: str):
         clean = {}
         for field in ("order", "closed"):
             ids = []
-            for ow in rec[field]:
-                if not isinstance(ow, str) or ow not in OWNERS:
+            for lane in rec[field]:
+                if not isinstance(lane, str) or lane not in LANES:
                     return 400, {"error": "unknown project"}
-                if ow not in ids:   # a repeat is the same tab twice; keep the first
-                    ids.append(ow)
+                if lane not in ids:   # a repeat is the same tab twice; keep the first
+                    ids.append(lane)
             clean[field] = ids
         stored = _state.get("tabs") or {}
         for field in ("order", "closed"):
@@ -17210,9 +17210,9 @@ def _hearing(fn):
     already counts the request it is answering."""
     def heard(q: Query, payload):
         with _lock:
-            ow = _lane_of_request(q)
-            if ow is not None:
-                _heard(ow)
+            lane = _lane_of_request(q)
+            if lane is not None:
+                _heard(lane)
         return fn(q, payload)
     return heard
 
@@ -17530,8 +17530,8 @@ class WaitRoute:
         except ValueError:
             await _answer(400, {"error": "bad timeout"}, route=route)(scope, receive, send)
             return
-        owner = q.one("project", "facilitator")  # default: the tool's own lane
-        if owner not in OWNERS:
+        project = q.one("project", "facilitator")  # default: the tool's own lane
+        if project not in LANES:
             await _answer(400, {"error": "unknown project"}, route=route)(scope, receive, send)
             return
         # every claim is confirmed delivery, so there is no flag to read; an
@@ -17558,7 +17558,7 @@ class WaitRoute:
         watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
         try:
             try:
-                await run_in_threadpool(_run_state_request, _wait_enter, owner, agent, keep, operator)
+                await run_in_threadpool(_run_state_request, _wait_enter, project, agent, keep, operator)
             except SaveFailed:
                 # the first-ever listen for this lane could not record itself.
                 # _wait_enter raised before it counted the listener, so nothing
@@ -17575,7 +17575,7 @@ class WaitRoute:
                         return   # nobody is listening any more: claim nothing, say nothing
                     seen = _change_version
                     try:
-                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, owner)
+                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, project)
                     except SaveFailed:
                         # a claim, a bounce or a steal-back could not be saved
                         # and has been put back; the listener is told the same
@@ -17589,7 +17589,7 @@ class WaitRoute:
                         if gone.is_set():
                             # the listener left while the claim was being made
                             await run_in_threadpool(_run_state_request,
-                                                    _rollback_claim, owner, bid, token)
+                                                    _rollback_claim, project, bid, token)
                             return
                         watcher.cancel()
                         delivered = await _send_response(
@@ -17602,7 +17602,7 @@ class WaitRoute:
                             # alone. A disconnect that lands after the bytes are
                             # handed over is not seen here and rides the ack lease
                             await run_in_threadpool(_run_state_request,
-                                                    _rollback_claim, owner, bid, token)
+                                                    _rollback_claim, project, bid, token)
                         return
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or _STOPPING.is_set():
@@ -17612,7 +17612,7 @@ class WaitRoute:
                     # runs out, which no change to the board announces
                     await _changed(seen, min(remaining, 5, held or remaining), gone)
             finally:
-                await run_in_threadpool(_wait_leave, owner, keep)
+                await run_in_threadpool(_wait_leave, project, keep)
         finally:
             watcher.cancel()
             _waits_open -= 1
@@ -17881,7 +17881,7 @@ def _renamed_field_words(sent: str) -> str:
     field was renamed project=, and the call changed nothing. The project it
     sent is named back when this board has it."""
     return ("owner= is now project=: ask again with project="
-            + (sent if sent in OWNERS else " and your project"))
+            + (sent if sent in LANES else " and your project"))
 
 
 def _plain(status: int, payload: dict, retry_after: int | None = None) -> Response:
@@ -18900,9 +18900,9 @@ def main() -> None:
         with _lock:
             # the reminder history opened, and filled once with what came before it
             _history_start()
-            _state["busy"] = {ow: None for ow in OWNERS}  # a restart never resumes mid-claim
-            _state["claimed"] = {ow: [] for ow in OWNERS}
-            _state["ack"] = {ow: None for ow in OWNERS}   # and no token outlives it
+            _state["busy"] = {lane: None for lane in LANES}  # a restart never resumes mid-claim
+            _state["claimed"] = {lane: [] for lane in LANES}
+            _state["ack"] = {lane: None for lane in LANES}   # and no token outlives it
             # re-queue any box that still has unanswered messages, its
             # widget's included
             for b in _state["boxes"]:

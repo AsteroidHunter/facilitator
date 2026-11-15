@@ -43,12 +43,12 @@ async function api(route: string, body: string){
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
   return response.json();
 }
-async function claim(id: string, owner = "facilitator"){
-  const response = await fetch(origin + `/wait?project=${owner}&timeout=1&agent=slide-stop`);
+async function claim(id: string, project = "facilitator"){
+  const response = await fetch(origin + `/wait?project=${project}&timeout=1&agent=slide-stop`);
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, id);
-  await api(`/ack?project=${owner}&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=${project}&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 
 // a card with one earlier exchange and a message sent since that the agent has
@@ -206,18 +206,18 @@ async function openPage(surface: keyof typeof SURFACES, id: string, opts: { redu
 }
 
 // a card that shows a long reply to its first message
-async function answeredCard(title: string, owner = "facilitator"): Promise<string>{
-  const id = (await api(`/create?project=${owner}`, title)).id;
+async function answeredCard(title: string, project = "facilitator"): Promise<string>{
+  const id = (await api(`/create?project=${project}`, title)).id;
   await api(`/send?box=${id}`, "Invented earlier message.");
-  await claim(id, owner);
+  await claim(id, project);
   await api(`/reply?box=${id}`, paragraphs("First reply", 30));
   return id;
 }
 
 // the agent takes a new message on card id and answers it with a long reply
-async function answerAgain(page: import("puppeteer-core").Page, id: string, owner = "facilitator"){
+async function answerAgain(page: import("puppeteer-core").Page, id: string, project = "facilitator"){
   await api(`/send?box=${id}`, "Invented latest message: please take the next step.");
-  await claim(id, owner);
+  await claim(id, project);
   await api(`/reply?box=${id}`, paragraphs("Second reply", 30));
   // the phone builds only the cards near the one on show, so a card in another
   // project is the board's record of it until it is shown

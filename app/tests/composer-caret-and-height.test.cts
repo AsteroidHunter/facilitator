@@ -176,7 +176,7 @@ async function openBoard(page: import("puppeteer-core").Page, { formatted, await
     { timeout: 15000 });
   await page.evaluate(async (data, wait) => {
     if (wait) await document.fonts.ready;
-    validateActiveOwner(data); seedTabsOnce(data); seedSeenOnce(data);
+    validateActiveProject(data); seedTabsOnce(data); seedSeenOnce(data);
     build(data); apply(data); lastState = data; select("m1");
   }, TWO, awaitFonts);
   if (formatted)

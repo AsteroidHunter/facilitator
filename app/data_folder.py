@@ -253,17 +253,21 @@ def project_named(entries):
     return moved, count
 
 
-def move_project_field(data, write=True):
+def move_project_field(data, write=True, seed=True):
     """The one-time move of the field that names a card's project: in
     run.config.json each lane, and in seed.json each item, that says `owner` and
     not `project` is rewritten to say `project`. A file is written only when
     something in it changed, whole and with its own mode, and a file that is
     missing or is not a JSON object with that list is left for the checks that
     read it to report. Returns (lanes changed, items changed). With write False
-    nothing is written and the counts are what a write would change. Idempotent:
-    once moved, every later call changes nothing."""
+    nothing is written and the counts are what a write would change; with seed
+    False seed.json is not opened, as for a command that reads only the config.
+    Idempotent: once moved, every later call changes nothing."""
     counts = []
     for name, key in (("run.config.json", "lanes"), ("seed.json", "items")):
+        if name == "seed.json" and not seed:
+            counts.append(0)
+            continue
         path = Path(os.path.realpath(Path(data) / name))
         try:
             value = json.loads(path.read_text())

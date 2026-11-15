@@ -23,8 +23,8 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { PROJECT }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 const { makeReleaseFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const owner = h.ownerProfileWatch();
-after(() => owner.check());
+const project = h.ownerProfileWatch();
+after(() => project.check());
 if (!fs.existsSync(h.RELEASE_APP))
   throw new Error(`no release build at ${h.RELEASE_APP}; run: npm --prefix desktop/electron run build:release`);
 

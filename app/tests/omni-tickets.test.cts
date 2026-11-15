@@ -45,7 +45,7 @@ async function api(route: string, options: RequestInit = {}){
 }
 const post = (route: string, body = "") => api(route, { method: "POST", body });
 const state: () => Promise<BoardState> = async () => (await api("/state")).body;
-const lane = (snapshot: BoardState, owner: string) => snapshot.boxes.filter(box => box.project === owner);
+const lane = (snapshot: BoardState, project: string) => snapshot.boxes.filter(box => box.project === project);
 const TIPS = [
   "Pro-tip: **Command + T** is the niftiest way to create a new card!",
   "Pro-tip: **Control + Shift + Left and Right arrows** move to the previous or next card, even while you type.",
@@ -137,13 +137,13 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.equal(alphaTwin.body.id, "alpha-2", "repeated project creation lost its existing slug semantics");
   snapshot = await state();
   const names: Record<string, string> = { [alpha.body.id]: "Alpha", [beta.body.id]: "Beta", [alphaTwin.body.id]: "Alpha" };
-  for (const owner of [alpha.body.id, beta.body.id, alphaTwin.body.id]){
-    const boxes = lane(snapshot, owner);
-    assert.equal(boxes.length, 1, `${owner} did not start with exactly one card`);
+  for (const project of [alpha.body.id, beta.body.id, alphaTwin.body.id]){
+    const boxes = lane(snapshot, project);
+    assert.equal(boxes.length, 1, `${project} did not start with exactly one card`);
     assert.equal(boxes[0].title, "Omni Ticket #1");
     assert.match(boxes[0].id, /^m\d+$/, "default Omni card lost the normal id contract");
     // a greeting and a tip are its starting reply, which no agent wrote
-    assert.ok(firstReplies(names[owner]).includes(boxes[0].replyFull), `${owner} starting reply: ${boxes[0].replyFull}`);
+    assert.ok(firstReplies(names[project]).includes(boxes[0].replyFull), `${project} starting reply: ${boxes[0].replyFull}`);
     assert.equal(boxes[0].replyShort, boxes[0].replyFull);
     assert.equal(boxes[0].replies, 0);
     assert.equal(boxes[0].agentTs, 0);

@@ -34,11 +34,11 @@ let browser: import("puppeteer-core").Browser, child: import("node:child_process
 
 async function post(route: string, body = ""){ return fetch(origin + route, { method: "POST", body }); }
 async function answer(id: string, n: number){
-  const owner = CARDS.find(c => c[0] === id)![1];
+  const project = CARDS.find(c => c[0] === id)![1];
   assert.equal((await post(`/send?box=${id}`, "a question")).status, 200);
-  const claim = await (await fetch(`${origin}/wait?project=${owner}&timeout=5`)).json();
+  const claim = await (await fetch(`${origin}/wait?project=${project}&timeout=5`)).json();
   assert.equal(claim.box, id);
-  assert.equal((await post(`/ack?project=${owner}&token=${encodeURIComponent(claim.ack)}`)).status, 200);
+  assert.equal((await post(`/ack?project=${project}&token=${encodeURIComponent(claim.ack)}`)).status, 200);
   const reply = `**Answer ${n}.** The path is laid and the beds are marked out.\n\n` +
     "A narrow gravel path separates the beds. Keep its edges visible so visitors can see where each planting area begins and ends.\n\n" +
     "The tools belong on the low shelf beside the gate. Put the watering can near the tap and leave the hand fork within reach.";
@@ -69,7 +69,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets"))) await copyFile(path.join(ROOT, "assets", name), path.join(fixture, "assets", name));
   await writeFile(path.join(dataOf(fixture), "seed.json"), JSON.stringify({
     title: "phone browse fixture",
-    items: CARDS.map(([id, owner, bucket]) => ({ id, bucket, title: `Card ${id}`, project: owner, context: "" })),
+    items: CARDS.map(([id, project, bucket]) => ({ id, bucket, title: `Card ${id}`, project: project, context: "" })),
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(PYTHON, [path.join(fixture, "server.py")], {
@@ -161,9 +161,9 @@ async function tap(p: PhoneBrowseAndReadPhone, selector: string){
 }
 // a project chosen in the list the capsule in the row of buttons opens, the
 // way the tab row across the top used to be tapped
-async function pick(p: PhoneBrowseAndReadPhone, owner: string){
+async function pick(p: PhoneBrowseAndReadPhone, project: string){
   await tap(p, "#projbtn");
-  await tap(p, `#projlist .projrow[data-project="${owner}"]`);
+  await tap(p, `#projlist .projrow[data-project="${project}"]`);
 }
 const READING = "article.box.sel .reply";
 const REPLY_BOX = "article.box.sel textarea";

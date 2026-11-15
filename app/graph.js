@@ -541,7 +541,7 @@ function refresh(again){
 }
 
 const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-const laneName = owner => { const l = S.m && S.m.laneOf.get(owner); return l ? l.name : owner; };
+const laneName = project => { const l = S.m && S.m.laneOf.get(project); return l ? l.name : project; };
 const group = n => (S.colour === "section" ? n.section : n.project);
 const nodeHidden = n => S.hidden.has(group(n));
 

@@ -110,9 +110,9 @@ async function everyFile(folder = board.data): Promise<[string, string][]> {
   return out;
 }
 const clean = (answer: unknown, what: string) => assert.doesNotMatch(JSON.stringify(answer), RAW, `${what} holds a raw curse word`);
-async function claim(owner: string) {
-  const handed = ok(await agent<WidgetTestsClaim>(`/wait?project=${owner}&timeout=5&agent=claude`), "/wait");
-  ok(await agent(`/ack?project=${owner}&token=${handed.ack}`, ""), "/ack");
+async function claim(project: string) {
+  const handed = ok(await agent<WidgetTestsClaim>(`/wait?project=${project}&timeout=5&agent=claude`), "/wait");
+  ok(await agent(`/ack?project=${project}&token=${handed.ack}`, ""), "/ack");
   return handed;
 }
 

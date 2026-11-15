@@ -2,7 +2,7 @@
 // (_sample_lane in server.py), is left out of every list of projects in one
 // place, allRowsOf in card-logic.js, and neither page will open it. The shared
 // code, the phone's project list (m.html renderTabs) and both pages' check of
-// the project to open (validateActiveOwner in index.html, validateOwners in
+// the project to open (validateActiveProject in index.html, validateProjects in
 // m.html) run in a VM on small fakes. No browser starts.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -24,11 +24,11 @@ function between(page: string, start: string, end: string) {
 // the first place in the board's saved order
 function board({ mark = true } = {}) {
   const lanes = ["facilitator-sample", "orchard", "quarry", "rookery"];
-  const card = (id: string, owner: string, extra = {}) => ({ id, project: owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
+  const card = (id: string, project: string, extra = {}) => ({ id, project: project, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
   return {
     boxes: [card("s1", "facilitator-sample", { replies: 1, agentTs: 2 }), card("o1", "orchard"), card("c1", "qchat"), card("q1", "quarry")],
-    projects: lanes.map(ow => ({ id: ow, name: ow, dir: "/Users/me/" + ow, ...(mark && ow === "facilitator-sample" ? { sample: true } : {}) })),
-    pwds: { facilitator: "/Users/me/board", qchat: "/Users/me/board", ...Object.fromEntries(lanes.map(ow => [ow, "/Users/me/" + ow])) },
+    projects: lanes.map(lane => ({ id: lane, name: lane, dir: "/Users/me/" + lane, ...(mark && lane === "facilitator-sample" ? { sample: true } : {}) })),
+    pwds: { facilitator: "/Users/me/board", qchat: "/Users/me/board", ...Object.fromEntries(lanes.map(lane => [lane, "/Users/me/" + lane])) },
     tabs: { order: ["facilitator-sample", "rookery", "orchard"], closed: [] },
   };
 }
@@ -42,7 +42,7 @@ function logic(extra: SampleProjectGlobals = {}): SampleProjectContext {
 test("allRowsOf leaves the marked sample out and every other lane where it stood", () => {
   const c = logic();
   assert.equal(c.sampleLane(board(), "facilitator-sample"), true);
-  for (const ow of ["orchard", "facilitator", "qchat", "nowhere"]) assert.equal(c.sampleLane(board(), ow), false, ow);
+  for (const lane of ["orchard", "facilitator", "qchat", "nowhere"]) assert.equal(c.sampleLane(board(), lane), false, lane);
   assert.equal(c.sampleLane(board({ mark: false }), "facilitator-sample"), false);
   assert.equal(c.sampleLane(null, "facilitator-sample"), false);
   assert.equal(c.sampleLane({ boxes: [] }, "facilitator-sample"), false);
@@ -71,84 +71,84 @@ function el(id = "") {
   return node;
 }
 
-function phone({ state, activeOwner = "facilitator-sample", store = {} }: { state: ReturnType<typeof board>; activeOwner?: string; store?: Record<string, string> }) {
+function phone({ state, activeProject = "facilitator-sample", store = {} }: { state: ReturnType<typeof board>; activeProject?: string; store?: Record<string, string> }) {
   const ids = Object.fromEntries(["projbtn", "projmenu", "projlist", "projname"].map(id => [id, el(id)]));
   const saved = new Map(Object.entries(store));
   const moves: string[] = [];
   const c = logic({
     document: { getElementById: id => ids[id], body: el("body"), createElement: () => el() },
     localStorage: { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: k => saved.delete(k) },
-    macHost: false, parent: {}, homeOpen: false, activeOwner, validOwners: new Set(), trustOnLoad: false,
+    macHost: false, parent: {}, homeOpen: false, activeProject, validProjects: new Set(), trustOnLoad: false,
   });
-  vm.runInContext(between(PHONE, "function validateOwners(state){", "// a card asked for by a notification"), c);
-  vm.runInContext(between(PHONE, "function barOwners(st){", "function projOpen(){"), c);
-  c.setTab = ow => { moves.push(ow); c.activeOwner = ow; };
+  vm.runInContext(between(PHONE, "function validateProjects(state){", "// a card asked for by a notification"), c);
+  vm.runInContext(between(PHONE, "function barProjects(st){", "function projOpen(){"), c);
+  c.setTab = lane => { moves.push(lane); c.activeProject = lane; };
   return { c, ids, moves, saved, list: () => ids.projlist.children.map(r => r.dataset.project) };
 }
 
 test("the phone's project list and its number keys go without the sample, and the phone never opens it", () => {
-  assert.ok(PHONE.includes("const owners = barOwners(st);"), "the list is not built from barOwners");
-  assert.match(PHONE, /const ow = barOwners\(lastState\)\[shortcut\.value\];/, "the number keys do not count along barOwners");
+  assert.ok(PHONE.includes("const projects = barProjects(st);"), "the list is not built from barProjects");
+  assert.match(PHONE, /const lane = barProjects\(lastState\)\[shortcut\.value\];/, "the number keys do not count along barProjects");
   // a phone whose saved project was the sample: it is not a project to open, and the list steps to the first one
   const p = phone({ state: board(), store: { activeproj: "facilitator-sample" } });
-  p.c.validateOwners(board());
-  assert.deepEqual([...p.c.validOwners].sort(), ["facilitator", "orchard", "quarry", "rookery"]);
+  p.c.validateProjects(board());
+  assert.deepEqual([...p.c.validProjects].sort(), ["facilitator", "orchard", "quarry", "rookery"]);
   assert.equal(p.saved.get("activeproj"), undefined, "the sample stayed the saved project");
-  assert.equal(p.c.activeOwner, "facilitator");
+  assert.equal(p.c.activeProject, "facilitator");
   p.c.renderTabs(board());
   assert.deepEqual(p.list(), ["orchard", "quarry", "rookery"]);
   assert.deepEqual(p.moves, ["orchard"]);
-  assert.deepEqual([...p.c.barOwners(board())], ["orchard", "quarry", "rookery"]);
+  assert.deepEqual([...p.c.barProjects(board())], ["orchard", "quarry", "rookery"]);
   // its unread reply makes no other project look unread
   assert.equal(p.ids.projbtn.attributes["aria-label"], "orchard, choose a project");
   // a board that closed every other project still lists those, never the sample
   const shut = { ...board(), tabs: { order: ["facilitator-sample", "rookery", "orchard"], closed: ["rookery", "orchard", "quarry"] } };
-  assert.deepEqual([...p.c.barOwners(shut)], ["orchard", "quarry", "rookery"]);
+  assert.deepEqual([...p.c.barProjects(shut)], ["orchard", "quarry", "rookery"]);
   // and without the mark it is a project like any other, standing by its newest message
-  const plain = phone({ state: board({ mark: false }), activeOwner: "orchard" });
-  plain.c.validateOwners(board({ mark: false }));
-  assert.equal(plain.c.validOwners.has("facilitator-sample"), true);
+  const plain = phone({ state: board({ mark: false }), activeProject: "orchard" });
+  plain.c.validateProjects(board({ mark: false }));
+  assert.equal(plain.c.validProjects.has("facilitator-sample"), true);
   plain.c.renderTabs(board({ mark: false }));
   assert.deepEqual(plain.list(), ["orchard", "facilitator-sample", "quarry", "rookery"]);
 });
 
 // ---- the Mac -----------------------------------------------------------------
-function mac({ activeOwner, LOCKED = null }: { activeOwner: string; LOCKED?: string | null }) {
-  const saved = new Map([["activeproj", activeOwner]]);
+function mac({ activeProject, LOCKED = null }: { activeProject: string; LOCKED?: string | null }) {
+  const saved = new Map([["activeproj", activeProject]]);
   const refused: string[] = [];
   const c = logic({
-    LOCKED, DRAFT: "__draft__", draft: null, activeOwner, ownerReady: true, sampleLeft: false,
-    knownOwnerIds: new Set(), validActiveOwnerIds: new Set(),
+    LOCKED, DRAFT: "__draft__", draft: null, activeProject, projectReady: true, sampleLeft: false,
+    knownProjectIds: new Set(), validActiveProjectIds: new Set(),
     localStorage: { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: k => saved.delete(k) },
-    showOwnerRefusal: words => refused.push(words), clearOwnerRefusal() {},
+    showProjectRefusal: words => refused.push(words), clearProjectRefusal() {},
   });
-  vm.runInContext(between(MAC, "function validateActiveOwner(state){", 'for (const type of ["click"'), c);
+  vm.runInContext(between(MAC, "function validateActiveProject(state){", 'for (const type of ["click"'), c);
   return { c, saved, refused };
 }
 
 test("the Mac board never opens the sample, and one whose saved project was the sample is sent home once", () => {
-  const m = mac({ activeOwner: "facilitator-sample" });
-  assert.equal(m.c.validateActiveOwner(board()), true);
-  assert.deepEqual([...m.c.validActiveOwnerIds].sort(), ["facilitator", "orchard", "quarry", "rookery"]);
-  assert.equal(m.c.knownOwnerIds.has("facilitator-sample"), true, "the board's lanes are still all known");
-  assert.equal(m.c.activeOwner, "facilitator");
+  const m = mac({ activeProject: "facilitator-sample" });
+  assert.equal(m.c.validateActiveProject(board()), true);
+  assert.deepEqual([...m.c.validActiveProjectIds].sort(), ["facilitator", "orchard", "quarry", "rookery"]);
+  assert.equal(m.c.knownProjectIds.has("facilitator-sample"), true, "the board's lanes are still all known");
+  assert.equal(m.c.activeProject, "facilitator");
   assert.equal(m.saved.get("activeproj"), undefined);
   assert.equal(m.c.sampleLeft, true);
   // a saved project that is simply gone falls back as before, with no word of home
-  const gone = mac({ activeOwner: "vanished" });
-  gone.c.validateActiveOwner(board());
-  assert.equal(gone.c.activeOwner, "facilitator");
+  const gone = mac({ activeProject: "vanished" });
+  gone.c.validateActiveProject(board());
+  assert.equal(gone.c.activeProject, "facilitator");
   assert.equal(gone.c.sampleLeft, false);
   // an ordinary project stays open
-  const kept = mac({ activeOwner: "quarry" });
-  kept.c.validateActiveOwner(board());
-  assert.equal(kept.c.activeOwner, "quarry");
+  const kept = mac({ activeProject: "quarry" });
+  kept.c.validateActiveProject(board());
+  assert.equal(kept.c.activeProject, "quarry");
   assert.equal(kept.c.sampleLeft, false);
   // the sample in a window of its own is refused, as a project the board does not have
-  const own = mac({ activeOwner: "facilitator-sample", LOCKED: "facilitator-sample" });
-  assert.equal(own.c.validateActiveOwner(board()), false);
+  const own = mac({ activeProject: "facilitator-sample", LOCKED: "facilitator-sample" });
+  assert.equal(own.c.validateActiveProject(board()), false);
   assert.deepEqual(own.refused, ['Project "facilitator-sample" is not available.']);
   // a project chosen and a search hit both go through setTab, which takes only a valid project
-  assert.match(between(MAC, "function setTab(owner){", "// the board being left"), /if \(!ownerReady \|\| !validActiveOwnerIds\.has\(owner\)\) return;/);
-  assert.match(between(MAC, "function openFound(r){", "searchBtn.addEventListener"), /!validActiveOwnerIds\.has\(b\.owner\)/);
+  assert.match(between(MAC, "function setTab(project){", "// the board being left"), /if \(!projectReady \|\| !validActiveProjectIds\.has\(project\)\) return;/);
+  assert.match(between(MAC, "function openFound(r){", "searchBtn.addEventListener"), /!validActiveProjectIds\.has\(b\.project\)/);
 });

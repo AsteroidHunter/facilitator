@@ -124,7 +124,7 @@ async function onPage(phone: boolean) {
   } else {
     await page.setViewport({ width: 1512, height: 949 });
     await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState && ownerReady, { timeout: 60000 });
+    await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState && projectReady, { timeout: 60000 });
   }
   await page.evaluate(() => setTab("facilitator"));
   await pause(1000);

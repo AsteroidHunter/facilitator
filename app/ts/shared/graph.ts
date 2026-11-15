@@ -541,7 +541,7 @@ function refresh(again: boolean){
 }
 
 const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
-const laneName: (owner: string) => string = owner => { const l = S.m && S.m.laneOf.get(owner); return l ? l.name : owner; };
+const laneName: (project: string) => string = project => { const l = S.m && S.m.laneOf.get(project); return l ? l.name : project; };
 const group: (n: GraphNode) => string = n => (S.colour === "section" ? n.section : n.project);
 const nodeHidden: (n: GraphNode) => boolean = n => S.hidden.has(group(n));
 
