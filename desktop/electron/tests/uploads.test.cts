@@ -11,11 +11,11 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("uploads"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 // a small real PNG (a 64 x 40 gradient), a one-second 8 kHz WAV and a minimal PDF

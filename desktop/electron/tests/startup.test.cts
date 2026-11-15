@@ -7,8 +7,8 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = h.ownerProfileWatch();
-after(() => project.check());
+const owner = h.ownerProfileWatch();
+after(() => owner.check());
 
 test("launched against a fixture, the app starts the fixture's server and shows the board", { timeout: 180000 }, async () => {
   const info = makeFixture();

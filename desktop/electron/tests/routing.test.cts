@@ -12,11 +12,11 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("routing"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");

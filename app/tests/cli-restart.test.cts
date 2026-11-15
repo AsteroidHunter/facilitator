@@ -1187,7 +1187,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
         "  'argv': read[1] if read else None,",
         `  'started': cli.process_started(${first.pid}),`,
         `  'ours': cli.is_our_server(${first.pid}),`,
-        `  'project': cli.server_process(${livePort})[0],`,
+        `  'owner': cli.server_process(${livePort})[0],`,
         `  'board_state': cli.board_state(${livePort}) is not None,`,
         "}))",
       ].join("\n"));
@@ -1197,8 +1197,8 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       assert.equal(read.argv[1], path.join(board, "server.py"));
       assert.ok(Array.isArray(read.started) && read.started[0] > 1500000000);
       assert.equal(read.ours, true, "the running server did not read back as this folder's server");
-      assert.equal(read.project[0], first.pid, "the process holding the port is not the process that was started");
-      assert.deepEqual(read.project[1][2], read.argv, "the holder identity does not carry the vector");
+      assert.equal(read.owner[0], first.pid, "the process holding the port is not the process that was started");
+      assert.deepEqual(read.owner[1][2], read.argv, "the holder identity does not carry the vector");
       assert.equal(read.board_state, true, "the running board's state did not pass the readiness check");
 
       // the restart itself: only the app's opening is stood in for. Whatever

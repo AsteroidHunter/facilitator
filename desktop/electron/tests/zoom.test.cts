@@ -9,11 +9,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("zoom"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const near = (a?, b?) => Math.abs(a - b) < 0.001;

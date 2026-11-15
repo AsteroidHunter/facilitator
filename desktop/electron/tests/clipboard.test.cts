@@ -13,11 +13,11 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("clipboard"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const MARKER = "facilitator app clipboard check";

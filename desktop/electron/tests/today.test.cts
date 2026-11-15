@@ -19,11 +19,11 @@ const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("today"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

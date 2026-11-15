@@ -4,8 +4,8 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const { launchApp, closeApp, waitFor, ownerProfileWatch, copyEvidence }: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = ownerProfileWatch();
-after(() => project.check());
+const owner = ownerProfileWatch();
+after(() => owner.check());
 
 test("a launch with a fixture's environment and profile opens one window", { timeout: 180000 }, async () => {
   const info = makeFixture();

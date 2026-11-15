@@ -16,11 +16,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("unsaved"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT

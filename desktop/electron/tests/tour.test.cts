@@ -16,11 +16,11 @@ const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const boardCards: import("./helpers/cards.cts").Api = require("./helpers/cards.cts");
 
-const project = h.ownerProfileWatch();
+const owner = h.ownerProfileWatch();
 const found: { items: Record<string, any>; [key: string]: any } = { items: {} };
 after(() => {
   fs.writeFileSync(path.join(h.evidenceDir("tour"), "results.json"), JSON.stringify(found, null, 2) + "\n");
-  project.check();
+  owner.check();
 });
 
 const ITEM_MS = 30000;
