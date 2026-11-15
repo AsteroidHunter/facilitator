@@ -11,7 +11,7 @@
 // send over a paired keyboard is held even though no other suite walks it. The
 // full keyboard (kb) is checked alongside, so the line it makes is held too.
 //
-// The harness is tests/compose-cdp-fixture.cjs: a browser that is already
+// The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
 "use strict";

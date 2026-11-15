@@ -5,7 +5,7 @@
 // Every check types, clicks or presses the way a reader does on the Mac board
 // or the phone page, and reads back both what the row holds and what is drawn.
 //
-// The harness is tests/compose-cdp-fixture.cjs: a browser that is already
+// The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

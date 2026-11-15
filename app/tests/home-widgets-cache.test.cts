@@ -104,7 +104,7 @@ function declarations(selector: string) {
 // This evaluates only the explicit border-box height contract; it deliberately
 // makes no claim to be a browser layout engine. A phone's containing height is
 // auto, so the old height:100% fails this check. The limits box has no height of
-// its own: it is the sum of its heading, its rows and its line (limits-box-model.cjs).
+// its own: it is the sum of its heading, its rows and its line (limits-box-model.cts).
 function structuralHeight(root: Element, unit = 1, parent: number | null = null) {
   const panel = root.classList.contains('tk-panel') ? root : root.querySelector('.tk-panel');
   assert.ok(panel, 'the panel exists before data arrives');

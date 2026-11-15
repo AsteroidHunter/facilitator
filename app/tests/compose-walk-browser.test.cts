@@ -4,16 +4,16 @@
 //
 // BROWSER TEST. It connects to a Chrome already running with a remote
 // debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default) and makes
-// every tab it needs in the background (compose-cdp-fixture.cjs). Nothing here
+// every tab it needs in the background (compose-cdp-fixture.cts). Nothing here
 // launches, activates or closes a browser.
 //
-// The matrix is generated (compose-walk-matrix.cjs): document shapes, the
+// The matrix is generated (compose-walk-matrix.cts): document shapes, the
 // positions each one has (line edges and middles, marker and span edges and
 // insides, picks within a line, across lines, across formatting and over all
 // of it), and the edits (typing, the markdown starters with Space and a new
 // line after them, Backspace and Delete with Option and Command, the new line
 // key, Tab, pastes, the arrows with Option, Command and Shift then typing).
-// Every step is checked against the reference (compose-walk-model.cjs): the
+// Every step is checked against the reference (compose-walk-model.cts): the
 // words, the caret, and on the formatted face what each line shows. Every edit
 // that changes the words is then undone and redone.
 //
