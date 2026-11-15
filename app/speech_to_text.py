@@ -197,6 +197,25 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
+def _check_call(request: urllib.request.Request) -> str:
+    """A provider's key check, made: "ok" when it answered 2xx, and otherwise
+    the kind it failed as, from the status and the error code it sent."""
+    try:
+        with _OPENER.open(request, timeout=CHECK_TIMEOUT) as answer:
+            answer.read(4096)       # the token, which is not wanted
+            return "ok"
+    except urllib.error.HTTPError as refused:
+        try:
+            body = refused.read(4096)
+        except (OSError, http.client.HTTPException):
+            body = b""
+        finally:
+            refused.close()
+        return _kind(refused.code, _error_code(body))
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+        return "unreachable"
+
+
 class Cartesia:
     name = "cartesia"
     title = "Cartesia"
@@ -216,25 +235,11 @@ class Cartesia:
         return await asyncio.to_thread(self._check, key)
 
     def _check(self, key: str) -> str:
-        request = urllib.request.Request(
+        return _check_call(urllib.request.Request(
             self.base() + "/access-token", method="POST",
             data=json.dumps({"grants": {"stt": True}, "expires_in": CARTESIA_CHECK_SECONDS}).encode(),
             headers={"Authorization": "Bearer " + key, "Cartesia-Version": CARTESIA_VERSION,
-                     "Content-Type": "application/json"})
-        try:
-            with _OPENER.open(request, timeout=CHECK_TIMEOUT) as answer:
-                answer.read(4096)       # the token, which is not wanted
-                return "ok"
-        except urllib.error.HTTPError as refused:
-            try:
-                body = refused.read(4096)
-            except (OSError, http.client.HTTPException):
-                body = b""
-            finally:
-                refused.close()
-            return _kind(refused.code, _error_code(body))
-        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
-            return "unreachable"
+                     "Content-Type": "application/json"}))
 
     def open(self, key: str) -> Stream:
         stream = Stream()
@@ -320,7 +325,203 @@ class Cartesia:
                 return
 
 
-PROVIDERS = {"cartesia": Cartesia()}
+# ---- AssemblyAI ----------------------------------------------------------------------
+# Universal-3.6 Pro on its v3 streaming socket. A Turn message holds the
+# phrase heard so far in its transcript, each one replacing the one before
+# for the same turn_order; end_of_turn marks the phrase finished, and for this
+# model that final comes formatted (turn_is_formatted), with its own capitals
+# and punctuation, so format_turns, which is for the older Universal Streaming
+# model, is not sent. Begin, SpeechStarted and Heartbeat say nothing the pages
+# draw. When the audio is all sent the board sends ForceEndpoint, which ends
+# the phrase being heard at once with its final, then Terminate, which
+# flushes what is left and is answered by Termination, after which AssemblyAI
+# closes the socket with 1000; the board reads until Termination, since
+# closing sooner drops the last words. A session is billed for as long as its
+# socket is open, so one dropped before that (the key removed, the board
+# stopping) is sent Terminate too.
+# https://www.assemblyai.com/docs/streaming/universal-3-pro
+# https://assemblyai.com/docs/streaming/api-spec/streaming-websocket.md
+# https://www.assemblyai.com/docs/streaming/message-sequence
+#
+# Audio goes in pieces of 20 to 1000 ms (50 to 100 ms recommended): a piece
+# outside that closes the session with 3007, so the audio the board is handed
+# in pieces of any size is sent on in ASSEMBLYAI_CHUNK bytes, with a last
+# piece of at least ASSEMBLYAI_CHUNK_LEAST bytes. 3007 is also its answer to
+# audio sent faster than real time, which this adapter does not pace (it
+# answers as failed).
+#
+# The key is checked by minting a temporary streaming token (POST /v1/token on
+# the token host, with the key in Authorization as a session's own is): it needs
+# a key AssemblyAI takes, opens no session and so sends no audio, and
+# streaming is billed by how long a session's socket is open.
+# https://assemblyai.com/docs/temporary-tokens.md
+# https://www.assemblyai.com/pricing
+#
+# What comes back on a failure
+# (https://www.assemblyai.com/docs/streaming/common-session-errors-and-closures):
+# an Error message {type, error_code, error} and then the socket closed with
+# error_code as its close code. 1008 is a connection AssemblyAI will not take:
+# "Insufficient funds" is no credit, "Too many concurrent sessions" (its limit
+# on sessions started in a minute) is failed, and every other 1008 (a missing,
+# invalid or disabled key, billing not set up) is a key it does not take.
+# 1011 and 3005 are errors of its own, so unreachable; 3006 (a message it
+# could not read or an inactivity timeout), 3007 and 3008 (a session past three
+# hours) are failed. A handshake it refuses with an HTTP status is answered as
+# Cartesia's is, and a connection that simply stops is unreachable.
+ASSEMBLYAI_STREAM_URL = "https://streaming.assemblyai.com"   # FACILITATOR_SPEECH_ASSEMBLYAI_URL replaces both; only tests set it
+ASSEMBLYAI_TOKEN_URL = "https://token.assemblyai.com"
+ASSEMBLYAI_MODEL = "universal-3-6-pro"
+ASSEMBLYAI_CHUNK = AUDIO_RATE * 2 // 10         # bytes in 100 ms of audio
+ASSEMBLYAI_CHUNK_LEAST = AUDIO_RATE * 2 // 20   # bytes in 50 ms: the shortest last piece sent
+ASSEMBLYAI_CHECK_SECONDS = 10                   # the life of the temporary token the key check mints
+ASSEMBLYAI_FORCE = '{"type": "ForceEndpoint"}'
+ASSEMBLYAI_TERMINATE = '{"type": "Terminate"}'
+
+
+def _assemblyai_kind(code, said) -> str:
+    """The kind an AssemblyAI close or Error message is answered as, from its
+    code and, for a 1008, the fixed words of its error."""
+    if code == 1008:
+        said = said.lower() if isinstance(said, str) else ""
+        if "insufficient funds" in said:
+            return "no-credit"
+        if "too many concurrent sessions" in said:
+            return "failed"
+        return "refused"
+    if code in (1011, 3005):
+        return "unreachable"
+    return "failed"
+
+
+class AssemblyAI:
+    name = "assemblyai"
+    title = "AssemblyAI"
+
+    @staticmethod
+    def _hosts() -> tuple[str, str]:
+        """The addresses of the streaming socket and of the token call."""
+        one = os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL")
+        return ((one.rstrip("/"),) * 2) if one else (ASSEMBLYAI_STREAM_URL, ASSEMBLYAI_TOKEN_URL)
+
+    def socket_url(self) -> str:
+        scheme, _, rest = self._hosts()[0].partition("://")
+        return (("wss" if scheme == "https" else "ws") + "://" + rest + "/v3/ws"
+                + f"?speech_model={ASSEMBLYAI_MODEL}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}")
+
+    async def check_key(self, key: str) -> str:
+        return await asyncio.to_thread(self._check, key)
+
+    def _check(self, key: str) -> str:
+        return _check_call(urllib.request.Request(
+            self._hosts()[1] + "/v1/token", method="POST",
+            data=json.dumps({"product": "streaming", "expires_in_seconds": ASSEMBLYAI_CHECK_SECONDS}).encode(),
+            headers={"Authorization": key, "Content-Type": "application/json"}))
+
+    def open(self, key: str) -> Stream:
+        stream = Stream()
+        stream._task = asyncio.ensure_future(self._run(stream, key))
+        return stream
+
+    async def _run(self, stream: Stream, key: str) -> None:
+        connection = None
+        told = {"terminate": False}     # whether Terminate has been sent
+        try:
+            try:
+                connection = await ws_client.connect(self.socket_url(), [("Authorization", key)],
+                                                     timeout=CONNECT_TIMEOUT)
+            except ws_client.Refused as refused:
+                stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status)
+                return
+            except ws_client.Failed as failed:
+                stream._fail("unreachable", reason=failed.reason)
+                return
+            except ws_client.Unavailable:
+                stream._fail("failed", reason="wsproto")
+                return
+            del key
+            sending = asyncio.ensure_future(self._send(stream, connection, told))
+            try:
+                await self._read(stream, connection)
+            finally:
+                sending.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await sending
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            stream._fail("failed", error=type(error).__name__)
+        finally:
+            if connection is not None:
+                if not told["terminate"]:
+                    with contextlib.suppress(Exception):
+                        await connection.send_text(ASSEMBLYAI_TERMINATE)
+                with contextlib.suppress(Exception):
+                    await connection.close(wait=0)
+            stream._ended()
+
+    @staticmethod
+    async def _send(stream: Stream, connection, told: dict) -> None:
+        held = bytearray()
+        with contextlib.suppress(ws_client.WebSocketError):
+            while True:
+                item = await stream._next_out()
+                if item is FINISH:
+                    if held:
+                        await connection.send_bytes(bytes(held).ljust(ASSEMBLYAI_CHUNK_LEAST, b"\0"))
+                    await connection.send_text(ASSEMBLYAI_FORCE)
+                    told["terminate"] = True
+                    await connection.send_text(ASSEMBLYAI_TERMINATE)
+                    return
+                held += item
+                while len(held) >= ASSEMBLYAI_CHUNK:
+                    await connection.send_bytes(bytes(held[:ASSEMBLYAI_CHUNK]))
+                    del held[:ASSEMBLYAI_CHUNK]
+
+    @staticmethod
+    async def _read(stream: Stream, connection) -> None:
+        finished = None         # the turn_order of the last phrase handed out as final
+        while True:
+            message = await connection.recv()
+            if message is None:
+                if not stream._finishing or connection.close_code not in (1000, 1005):
+                    # closed under a session nobody had finished: a dropped
+                    # connection, or AssemblyAI closing with an error code
+                    code = connection.close_code
+                    stream._fail("unreachable" if code == 1006 else _assemblyai_kind(code, None), close=code)
+                return
+            if not isinstance(message, str):
+                continue
+            try:
+                event = json.loads(message)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "Turn":
+                text, order = event.get("transcript"), event.get("turn_order")
+                if not isinstance(text, str):
+                    continue
+                if event.get("end_of_turn") is True and event.get("turn_is_formatted") is True:
+                    if order is not None and order == finished:
+                        continue        # a phrase already handed out, said again
+                    finished = order
+                    if text.strip():
+                        stream._event("final", text)
+                    else:
+                        stream._event("update", "")
+                else:
+                    stream._event("update", text)
+            elif kind == "Termination":
+                return
+            elif kind == "Error":
+                code = event.get("error_code")
+                code = code if isinstance(code, int) and not isinstance(code, bool) else None
+                stream._fail(_assemblyai_kind(code, event.get("error")), close=code)
+                return
+
+
+PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 
 
 # ---- the sessions ----------------------------------------------------------------------
