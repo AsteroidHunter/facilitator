@@ -335,8 +335,9 @@ offers no added folders, or a folder that could not be made), or with the
 skill's file missing (such a lane listens as any does), nor, for Claude Code on
 the Mac, while the limits file shows the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
-counts as none): the conversation goes on as before. Before the turn goes, the
-record's handoff says writing, with the doc's path and the try counted. Nothing
+counts as none), or the plan's weekly Fable window, which a conversation on
+Fable alone reads: the conversation goes on as before. Before the turn goes,
+the record's handoff says writing, with the doc's path and the try counted. Nothing
 of the turn is posted on any card and the board is not told the agent writes:
 the steps auto mode blocked in it are counted in the log, and a request for the
 person's OK in it is asked on no card but stops the turn (session/cancel). The
@@ -381,8 +382,9 @@ it, sends the handoff back to due with its tries, the mark cleared, so the
 conversation goes on and writes a new doc at its next safe moment. A handoff
 turn the agent answers with an error, its program going on (the plan's limit
 reached, say), rolls back as a refused doc does, and the agent goes on; one
-under way when the Claude plan's five-hour or weekly window reaches
-HANDOFF_LIMIT_STOP is stopped and rolls back with no try counted. A new
+under way when the Claude plan's five-hour or weekly window, or its weekly
+Fable window for a conversation on Fable, reaches HANDOFF_LIMIT_STOP is
+stopped and rolls back with no try counted. A new
 conversation that cannot start, or that fails before it answered, counts a
 try of the handoff; the previous conversation, picked up again, is ended for
 the same doc at its next safe moment; after HANDOFF_TRIES tries the mark is
@@ -656,9 +658,10 @@ HANDOFF_TRIES = 3               # handoff turns a conversation is given while it
 HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is stopped
 HANDOFF_STOP_SECONDS = 60       # how long a handoff turn may take to end once stopped, before its agent fails
 HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
-HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window at or above which no
-                                # handoff starts for Claude Code (Mac only: only its operator writes the limits file).
-                                # The mark is the person's own standing rule for their plan: start nothing new at 98
+HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window, or of its weekly Fable window
+                                # for a conversation on Fable, at or above which no handoff starts for Claude Code
+                                # (Mac only: only its operator writes the limits file). The mark is the person's own
+                                # standing rule for their plan: start nothing new at 98
 HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
 HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane for its project's handoff docs
@@ -666,7 +669,8 @@ HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane fo
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
                                 # list_doc), the map of content each doc's frontmatter links as [[handover]]
 HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
-LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly"}  # the limits file's windows, as the log names them
+LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly",
+               acp.FABLE_WINDOW: "weekly Fable"}  # the limits file's windows, as the log names them
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
@@ -3111,10 +3115,14 @@ class Orchestrator:
 
     def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
         """(window, percent used) of the Claude plan's five-hour or weekly
-        window at or above mark (HANDOFF_LIMIT_MARK), as the limits file the operator
-        writes from Claude Code's reports says (acp.write_limit), or None. Only
-        for Claude Code on the Mac, whose operator alone writes the file; a
-        window whose reset time has passed counts as none."""
+        window, or its weekly Fable window when the conversation runs on Fable
+        (its model's class, self.word, is fable: a conversation on any other
+        model never touches the Fable limit, and one switched in place counts
+        it from the switch on), at or above mark (HANDOFF_LIMIT_MARK), as the
+        limits file the operator writes from Claude Code's reports says
+        (acp.write_limit), or None. Only for Claude Code on the Mac, whose
+        operator alone writes the file; a window whose reset time has passed
+        counts as none."""
         path = getattr(self.owner, "limits_file", None) if self.agent == "claude" else None
         if not path:
             return None
@@ -3123,6 +3131,8 @@ class Orchestrator:
         except (OSError, ValueError):
             return None
         for name in acp.LIMIT_WINDOWS:
+            if name == acp.FABLE_WINDOW and self.word != "fable":
+                continue
             window = data.get(name) if isinstance(data, dict) else None
             used = window.get("used_percentage") if isinstance(window, dict) else None
             resets = window.get("resets_at") if isinstance(window, dict) else None
@@ -3137,7 +3147,8 @@ class Orchestrator:
     def _handoff_wait(self, turn, tag):
         """Wait for the handoff turn's end. One that does not end within
         HANDOFF_TURN_SECONDS is stopped (tag.stopped says so), and so is one
-        under way when the Claude plan's five-hour or weekly window reaches
+        under way when the Claude plan's five-hour or weekly window, or its
+        weekly Fable window for a conversation on Fable, reaches
         HANDOFF_LIMIT_STOP (_limit_near), which counts no try (tag.uncounted);
         one that does not end HANDOFF_STOP_SECONDS after its stop fails the
         agent. Returns once the turn ended, or the agent ended."""

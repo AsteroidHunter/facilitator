@@ -104,7 +104,8 @@ the person's):
             in handover.md, its updated date set, a link there never followed,
             and a doc outside the lane's folder listed nowhere; the
             doc's name and the next one when it is taken; the doc's checks; the
-            plan limit's mark, for Claude Code alone; each reason a handoff does
+            plan limit's mark, for Claude Code alone, and its Fable window for
+            a conversation on Fable alone; each reason a handoff does
             not start said once; a project whose agent has no handoffs folder,
             or with no skill, listening as any does; a left handoff cleared
             under the threshold
@@ -158,7 +159,11 @@ stand-in host):
             nothing is deleted; one that fails on its first card counts a try
   limit     a handoff turn the plan's limit refuses rolls back, the agent going
             on, and no turn starts while the limit is at 98 percent or more; one
-            under way when the plan reaches 99 percent is stopped, no try counted
+            under way when the plan reaches 99 percent is stopped, no try counted;
+            the plan's weekly Fable window counts for a conversation on Fable
+            alone: one on Opus starts and finishes its handoff with the window
+            at 98 and at 99 percent, one on Fable starts none at 98 and is
+            stopped at 99, no try counted
   setting   with a doc kept, a pick of the other agent starts it from the doc;
             a raised threshold or a compaction leaves a handoff past due to its
             steps (with a scripted client)
@@ -1554,9 +1559,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.said(mine, "the handoff of lane %s is left after 3 tries" % lane), mine.notes)
 
     # -- the plan's limit
-    def claude(self, name, **env):
+    def claude(self, name, model="haiku", **env):
         """A running Claude Code lane (the stand-in under Claude Code's name, so the plan's limits apply), its
-        handoff able to go ahead, the limits file in the scratch folder."""
+        handoff able to go ahead, the limits file in the scratch folder. model is the one it is started on
+        (FAKE_ACP_MODELS=catalog lists opus and fable)."""
         self.goes_ahead()
         self.use(1000)
         lane, folder = self.lane(name)
@@ -1568,7 +1574,7 @@ class Handoff(unittest.TestCase):
                            note=notes.append, session_meta={"marker": "meta"}, limits_file=str(limits))
         mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
         self.addCleanup(mine.close_all)
-        mine.start(lane, "claude", "", "haiku", str(folder), name)
+        mine.start(lane, "claude", "", model, str(folder), name)
         return mine, lane, folder, self.handoffs_of(lane), limits
 
     def test_a_handoff_turn_the_plans_limit_refuses_rolls_back_and_no_turn_starts_while_it_lasts(self):
@@ -1602,6 +1608,60 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.reply_of(nxt), "ECHO: words at the limit")
         self.assertTrue(until(lambda: self.said(mine, "did not start: the Claude plan's weekly limit is at 99%"), 15))
         self.assertEqual(len(self.handoff_prompts()), 1)
+
+    def fable_limit(self, limits, used):
+        limits.write_text(json.dumps({"seven_day_overage_included": {"used_percentage": used,
+                                                                      "resets_at": time.time() + 3600}}))
+
+    def test_a_conversation_on_fable_starts_no_handoff_at_98_percent_of_the_fable_window(self):
+        mine, lane, folder, handoffs, limits = self.claude("fable-98", "fable", FAKE_ACP_MODELS="catalog",
+                                                           FAKE_ACP_HANDOFF="write")
+        self.assertEqual(mine._running[lane].word, "fable")
+        self.fable_limit(limits, 98)
+        before = self.posts()
+        card = self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: the Claude plan's weekly Fable limit is at 98%, "
+                                                      "at or above 98%"), 20), mine.notes)
+        time.sleep(2.5)
+        self.assertEqual(self.handoff_prompts(), [])
+        self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
+        nxt = self.say(lane, "Next", "words at the fable limit")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words at the fable limit")      # the card is answered as ever
+        self.assertEqual(self.posts(), {**before, card: 1, nxt: 1})
+        self.assertEqual(self.said(mine, "did not start"), 1)
+
+    def test_a_conversation_on_opus_writes_its_handoff_at_98_percent_of_the_fable_window(self):
+        mine, lane, folder, handoffs, limits = self.claude("opus-98", "opus", FAKE_ACP_MODELS="catalog",
+                                                           FAKE_ACP_HANDOFF="write")
+        self.assertEqual(mine._running[lane].word, "opus")
+        self.fable_limit(limits, 98)
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.assertEqual(self.said(mine, "did not start"), 0)
+
+    def test_a_handoff_turn_on_fable_is_stopped_at_99_percent_of_the_fable_window_with_no_try_counted(self):
+        mine, lane, folder, handoffs, limits = self.claude("fable-stop", "fable", FAKE_ACP_MODELS="catalog",
+                                                           FAKE_ACP_HANDOFF="late")
+        self.fable_limit(limits, 50)
+        self.due_now(lane)
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        self.fable_limit(limits, 99)
+        self.assertTrue(until(lambda: self.said(mine, "did not go ahead (the Claude plan's weekly Fable limit reached "
+                                                      "99%, at or above 99%, so its turn was stopped)"), 20), mine.notes)
+        self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
+        self.assertEqual(mine.running(), [lane])
+
+    def test_a_handoff_turn_on_opus_is_not_stopped_at_99_percent_of_the_fable_window(self):
+        mine, lane, folder, handoffs, limits = self.claude("opus-stop", "opus", FAKE_ACP_MODELS="catalog",
+                                                           FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_SECONDS="4")
+        self.fable_limit(limits, 50)
+        self.due_now(lane)
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        self.fable_limit(limits, 99)        # while the turn is under way
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), mine.notes)
+        self.assertEqual(self.said(mine, "so its turn was stopped"), 0)
+        self.assertEqual(self.tries(lane), 1)
 
     # -- the setting
     def test_with_a_doc_kept_a_pick_of_the_other_agent_starts_it_from_the_doc(self):
@@ -2124,6 +2184,69 @@ class Moment(unittest.TestCase):
             self.assertIsNone(self.mine._limit_near())      # another agent: the file is Claude's plan
             self.owner.limits_file = None                   # a paired server writes none
             self.assertIsNone(claude._limit_near())
+
+    def test_the_weekly_fable_window_counts_for_a_conversation_on_fable_alone(self):
+        limits = self.root / "claude-limits.json"
+        self.owner.limits_file = str(limits)
+        claude = lanes.Orchestrator(self.owner, "demo", "claude", "demo-opus-20261110_000000Z", "",
+                                    str(self.project), "demo")
+        later = LATER + 3600
+        fable = "seven_day_overage_included"
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            limits.write_text(json.dumps({fable: {"used_percentage": 99, "resets_at": later}}))
+            for word, near in (("opus", None), ("sonnet", None), ("haiku", None), (None, None),
+                               ("fable", (fable, 99))):
+                claude.word = word
+                self.assertEqual(claude._limit_near(), near, word)
+            claude.word = "fable"
+            limits.write_text(json.dumps({fable: {"used_percentage": 98, "resets_at": later}}))
+            self.assertEqual(claude._limit_near(), (fable, 98))
+            self.assertIsNone(claude._limit_near(lanes.HANDOFF_LIMIT_STOP))      # not yet at the stop
+            limits.write_text(json.dumps({fable: {"used_percentage": 100, "resets_at": LATER - 1}}))
+            self.assertIsNone(claude._limit_near())                              # a window that reset counts as none
+            # a model switched in place counts the window from the switch on, and not after it back
+            limits.write_text(json.dumps({fable: {"used_percentage": 99, "resets_at": later}}))
+            claude.word = "opus"
+            self.assertIsNone(claude._limit_near())
+            claude.word = "fable"
+            self.assertEqual(claude._limit_near(), (fable, 99))
+            claude.word = "opus"
+            self.assertIsNone(claude._limit_near())
+            # the five-hour and weekly windows count for each, on Fable or not
+            for word in ("opus", "fable"):
+                claude.word = word
+                for window in ("five_hour", "seven_day"):
+                    limits.write_text(json.dumps({window: {"used_percentage": 98, "resets_at": later},
+                                                  fable: {"used_percentage": 10, "resets_at": later}}))
+                    self.assertEqual(claude._limit_near(), (window, 98), (word, window))
+                limits.write_text(json.dumps({"five_hour": {"used_percentage": 40, "resets_at": later},
+                                              "seven_day": {"used_percentage": 39, "resets_at": later},
+                                              fable: {"used_percentage": 33, "resets_at": later}}))
+                self.assertIsNone(claude._limit_near(), word)
+            # another agent, or a paired server, reads no file
+            claude.word = "fable"
+            limits.write_text(json.dumps({fable: {"used_percentage": 99, "resets_at": later}}))
+            self.assertIsNone(self.mine._limit_near())
+            self.owner.limits_file = None
+            self.assertIsNone(claude._limit_near())
+
+    def test_a_fable_conversation_at_the_fable_window_says_so_in_the_log_once(self):
+        limits = self.root / "claude-limits.json"
+        limits.write_text(json.dumps({"seven_day_overage_included": {"used_percentage": 98, "resets_at": LATER + 3600}}))
+        self.owner.limits_file = str(limits)
+        claude = lanes.Orchestrator(self.owner, "demo", "claude", "demo-fable-20261110_000000Z", "",
+                                    str(self.project), "demo")
+        claude.word = "fable"
+        claude.client = Client()        # it has no start_prompt: no turn may be sent
+        claude.handoffs = self.mine.handoffs
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            claude._usage({"sessionUpdate": "usage_update", "used": 150000, "size": 200000})
+            for _ in range(2):
+                self.assertIsNone(claude.write_handoff())
+        said = [n for n in self.owner.notes if "did not start" in n]
+        self.assertEqual(said, ["a handoff of lane demo did not start: the Claude plan's weekly Fable limit is at 98%, "
+                                "at or above 98%; its conversation goes on"])
+        self.assertEqual(self.owner.record.get("demo")["handoff"]["tries"], 0)
 
     def test_each_reason_a_handoff_does_not_start_goes_to_the_log_once(self):
         limits = self.root / "claude-limits.json"
