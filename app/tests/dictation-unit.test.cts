@@ -984,7 +984,7 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
   };
   const first = card(), second = card();
   let focused: any = null, kb = false;
-  const toasts: string[] = [];
+  const toasts: string[] = [], told: string[] = [];
   // the second card wears the editor: its caret goes in the editor's content
   const content: any = { attrs: { contenteditable: "true" }, getAttribute: (n: string) => content.attrs[n] ?? null,
     setAttribute: (n: string, v: string) => { content.attrs[n] = v; }, removeAttribute: (n: string) => { delete content.attrs[n]; },
@@ -994,14 +994,20 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
-    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {}, pageListens() {},
+    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    // the page's reload, and the typing row, each told of a listening
+    pageListens: (on: boolean) => told.push("reload " + on), replyListening: (on: boolean) => told.push("row " + on),
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
   const page: DictationPage = context.page;
   const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
   assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
-  assert.equal(page.listens, context.pageListens, "a listening is told to the page's reload, which waits for it");
+  // a listening is told to the page's reload, which waits for it, and to the typing row, which keeps
+  // the paperclip, the record button then, in its place
+  page.listens!(true);
+  page.listens!(false);
+  assert.deepEqual(told, ["row true", "reload true", "row false", "reload false"]);
   for (const [id, el] of [["a1", first], ["a2", second]] as const) {
     focused = el.ta;
     assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
@@ -1051,6 +1057,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
     els: { a1: card }, pickPhase: "", macHost: {},
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {}, pageListens() {},
+    replyListening() {},
     // the page's reading of the board's sound switch, which a hold's start asks for
     soundRead() {}, soundMuted: false,
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
