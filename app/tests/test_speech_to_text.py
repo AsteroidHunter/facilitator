@@ -837,6 +837,37 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         status, said = self.end(sid, 1)
         self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]), (200, [("final", "Flushed words.")]))
 
+    def test_audio_that_stalls_for_five_seconds_ends_the_session_as_a_release_does(self):
+        # the board ends a session whose audio stopped by the stream's own finish, as a release does:
+        # AssemblyAI is told ForceEndpoint and then Terminate, and its last words go to the page
+        self.add()
+        self.b.assembly.script = [(PIECE, self.turn("let's ship the globe"))]
+        self.b.assembly.on_force = [self.turn("Let's ship the globe today.", end=True, formatted=True)]
+        sid = self.start()
+        events = []
+        for seq in range(2):
+            status, said = self.piece(sid, seq, tone(seq))
+            self.assertEqual(status, 200)
+            events += said["events"]
+        more, error, seq = self.listen(sid, 2, lambda got, error: any(e["text"] == "let's ship the globe"
+                                                                       for e in events + got))
+        events += more
+        self.assertEqual([(e["kind"], e["text"]) for e in events][-1], ("update", "let's ship the globe"))
+        time.sleep(6.5)                 # past the five seconds with no audio
+        began = time.monotonic()
+        self.assertEqual(self.piece(sid, seq, tone(seq)),
+                         (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertLess(time.monotonic() - began, 3)
+        record = self.b.assembly.sessions[-1]
+        self.assertEqual(record["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
+        self.assertTrue(until(lambda: record["ended"], 5))
+        # kept for the next post too, so an answer that was lost does not lose them
+        self.assertEqual(self.end(sid, seq + 1), (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["provider"], line["why"], line["bytes"]), ("assemblyai", "idle", 2 * PIECE))
+        self.assertIn("drain_ms", line)
+        self.assertNotIn("globe", self.b.log())
+
     def test_a_session_ended_before_its_release_is_told_to_terminate(self):
         # a session is billed while its socket is open, so one dropped for another reason is told too
         self.add()
