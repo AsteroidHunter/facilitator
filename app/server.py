@@ -3520,6 +3520,11 @@ def _wanted_now(server: str = "") -> list:
     with _lock:
         wanted = _wanted_lanes(server)
     if not server:
+        # a lane about to be started is looked at first: a folder renamed in the
+        # last few seconds is followed before the operator is told where to start
+        if wanted and _folder_look({w["lane"] for w in wanted}):
+            with _lock:
+                wanted = _wanted_lanes(server)
         for w in wanted:
             if not w["trusted"]:
                 w["trusted"] = _claude_trusts(w["folder"])
@@ -14747,6 +14752,108 @@ def _find_renamed(lane: str, folder: str, identity: dict | None, taken: dict) ->
     return "moved", real
 
 
+# ---- the folder watch --------------------------------------------------------------
+# Every FOLDER_LOOK seconds, and once before the board answers anything, the
+# board looks at the folder of each project of this Mac (_folder_look). A folder
+# renamed in place is followed at once: the project's dir and name, its folder
+# identity and the board's trust of the folder move to the new path (_trust_follow),
+# the revision moves, and the change is saved and logged. The project's id, its
+# cards, tabs, pages and workspaces are keyed by the id and need no change. A
+# folder that is not certainly the renamed one changes nothing: the project
+# carries a status in _folder_trouble, the board starts no agent for it
+# (_wanted_lanes), and the pages say so on the project (folderTrouble, in each
+# reading). A wanted lane is looked at again just before its answer is built
+# (_wanted_now), so a card sent within a few seconds of a rename starts in the
+# right folder. The disk is read outside _lock; the project is changed under it,
+# only when its dir and identity are still what the look read.
+_folder_said: set = set()
+
+
+def _folder_look(only=None) -> bool:
+    """One look at the folder of each project of this Mac (only: those lanes, when
+    given), and what follows: a renamed folder followed, a status set, changed or
+    taken away, an identity recorded or refreshed. True when anything changed.
+    A look that fails is written down once for each kind of failure and changes
+    nothing."""
+    try:
+        return _folder_look_here(only)
+    except Exception as error:
+        if type(error).__name__ not in _folder_said:
+            _folder_said.add(type(error).__name__)
+            _error("folderwatch", **_crash_fields(error))
+        return False
+
+
+def _folder_look_here(only) -> bool:
+    with _lock:
+        mine = [(p["id"], p["dir"], p.get("folder_id")) for p in _state.get("projects", [])
+                if isinstance(p, dict) and not p.get("server") and isinstance(p.get("dir"), str) and p["dir"]
+                and (only is None or p["id"] in only)]
+        taken = dict(_lane_pwds())
+    if not mine:
+        return False
+    looks = []
+    for lane, folder, identity in mine:
+        status, path = _find_renamed(lane, folder, identity, taken)
+        here = _folder_identity(folder) if status == "ok" else None
+        there = _folder_identity(path) if status == "moved" else None
+        claude = _claude_trusts(folder) if status == "moved" else False
+        looks.append((lane, folder, identity, status, path, here, there, claude))
+    changed, followed = False, []
+    with _lock:
+        projects = {p.get("id"): p for p in _state.get("projects", []) if isinstance(p, dict)}
+        for lane, folder, identity, status, path, here, there, claude in looks:
+            p = projects.get(lane)
+            if p is None or p.get("server") or p.get("dir") != folder or p.get("folder_id") != identity:
+                continue    # changed since it was read: the next look reads it again
+            if status == "moved":
+                if there is None:
+                    continue
+                if path in {d for other, d in _lane_pwds().items() if other != lane}:
+                    status = "unsure"       # another lane took that folder since
+                else:
+                    p["dir"], p["name"], p["folder_id"] = path, Path(path).name, there
+                    _trust_follow(folder, path, claude)
+                    _folder_trouble.pop(lane, None)
+                    _info("folder", change="followed")
+                    followed.append((folder, path))
+                    changed = True
+                    continue
+            if status == "ok":
+                if lane in _folder_trouble:
+                    del _folder_trouble[lane]
+                    _info("folder", change="found")
+                    changed = True
+                if here is not None and here != identity:
+                    p["folder_id"] = here   # recorded the first time, and the .git entry made again
+                    changed = True
+                continue
+            trouble = {"kind": status, "was": folder, **({"now": path} if path else {})}
+            if _folder_trouble.get(lane) != trouble:
+                _folder_trouble[lane] = trouble
+                _info("folder", change=status)
+                changed = True
+        if changed:
+            _save()
+    if changed:
+        _folders_changed()
+    return changed
+
+
+def _folders_changed() -> None:
+    """The folders the answer to this Mac's operator's poll names may differ now:
+    its held poll goes home with them at once."""
+    remote = _remote
+    if remote is not None:
+        remote.nudge_mac()
+
+
+def _folder_watch() -> None:
+    """The folder watch's thread, from the start until the stop."""
+    while not _STOPPING.wait(FOLDER_LOOK):
+        _folder_look()
+
+
 def _trust_folder_of(q: Query, text: str):
     """(status, server id, real path) for the folder a trust request names: one
     of this Mac's, or with machine= one on the person's server, read there by its
@@ -19494,6 +19601,9 @@ def main() -> None:
                     _state["inbox"].append(b["id"])
             _bin_expire()   # cards past their 30 days in the Bin go for good
             _save()
+        # a folder renamed while the board was down is followed before anything
+        # answers, the operator's first poll included
+        _folder_look()
         pushed = _state.get("push_last_ok") or {}
         _info("start", port=PORT, boxes=len(_state["boxes"]), log_level=LOG_LEVEL,
               push_ok=pushed.get("ts"), push_host=pushed.get("host"))
@@ -19506,6 +19616,7 @@ def main() -> None:
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
+        threading.Thread(target=_folder_watch, name="folder-watch", daemon=True).start()
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()

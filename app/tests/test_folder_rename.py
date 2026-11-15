@@ -44,6 +44,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent_operator"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from scratch_board import ScratchBoard  # noqa: E402
 
 LOGS = Path(tempfile.mkdtemp(prefix="folder-rename-logs-"))
 
@@ -161,7 +164,8 @@ class Base(unittest.TestCase):
         return json.loads(S.STATE_PATH.read_text())[field]
 
     def trusted_dirs(self):
-        return [(e["dir"], e["source"]) for e in self.saved("trusted_folders")]
+        return [(e["dir"], e["source"]) for e in self.saved("trusted_folders")
+                if e["dir"] != os.path.realpath(S.CLONE)]
 
     def restart(self):
         S._folder_trouble.clear()
@@ -486,6 +490,298 @@ class TrustMoves(Base):
         self.restart()
         self.assertEqual(self.entries()[new]["source"], "moved")
         self.assertIn("moved", S.TRUST_SOURCES)
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Rename(Base):
+    def test_a_renamed_folder_is_repaired_in_one_pass_and_the_change_survives_a_restart(self):
+        lane = self.add("atlaslibrary", git="dir")
+        old, new = self.work / "atlaslibrary", self.work / "atlasstacks"
+        before = self.project(lane)
+        rev = S._state["rev"]
+        old.rename(new)
+        self.assertTrue(self.look())
+        found = self.project(lane)
+        self.assertEqual((found["id"], found["dir"], found["name"]), (lane, str(new), "atlasstacks"))
+        self.assertEqual(found["folder_id"], self.ident(new))
+        self.assertEqual(found["folder_id"]["ino"], before["folder_id"]["ino"])
+        self.assertGreater(S._state["rev"], rev, "the revision moved, so every page reads it")
+        self.assertNotIn(lane, S._folder_trouble)
+        self.assertEqual(self.trusted_dirs(), [(str(new), "accepted")], "the trust moved with it")
+        self.assertEqual(self.saved()[0]["dir"], str(new), "saved")
+        self.restart()
+        self.assertEqual(self.project(lane)["dir"], str(new))
+        self.assertEqual(self.trusted_dirs(), [(str(new), "accepted")])
+        self.assertFalse(self.look(), "nothing more to do")
+
+    def test_the_wanted_lane_and_the_polls_folders_name_the_new_folder(self):
+        lane = self.add("atlaslibrary")
+        self.ask_in(lane)
+        old, new = self.work / "atlaslibrary", self.work / "atlasstacks"
+        old.rename(new)
+        self.assertTrue(self.look())
+        with S._lock:
+            wanted = S._wanted_lanes()
+        self.assertEqual([(w["lane"], w["folder"], w["project"], w["trusted"]) for w in wanted],
+                         [(lane, str(new), "atlasstacks", True)])
+
+    def test_a_wanted_lane_is_looked_at_before_its_answer_is_built(self):
+        lane = self.add("atlaslibrary")
+        self.ask_in(lane)
+        old, new = self.work / "atlaslibrary", self.work / "atlasstacks"
+        old.rename(new)
+        got = S._wanted_now()       # no pass of the watch has run: a card sent just after a rename starts right
+        self.assertEqual([(w["lane"], w["folder"], w["trusted"]) for w in got], [(lane, str(new), True)])
+
+    def test_a_folder_only_claude_code_trusted_is_trusted_by_a_moved_entry_after_the_rename(self):
+        lane = self.add("claude-only", trust=None)
+        old, new = self.work / "claude-only", self.work / "claude-new"
+        self.claude({str(old): {"hasTrustDialogAccepted": True}})
+        old.rename(new)
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(lane)["dir"], str(new))
+        self.assertEqual(self.trusted_dirs(), [(str(new), "moved")])
+
+    def test_a_folder_nothing_trusted_is_repaired_and_trusted_by_nothing(self):
+        lane = self.add("nobody", trust=None)
+        (self.work / "nobody").rename(self.work / "somebody")
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(lane)["dir"], str(self.work / "somebody"))
+        self.assertEqual(self.trusted_dirs(), [])
+
+    def test_a_new_folder_at_the_old_name_does_not_pull_the_project_back(self):
+        lane = self.add("before")
+        old, new = self.work / "before", self.work / "after"
+        old.rename(new)
+        (self.work / "before").mkdir()
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(lane)["dir"], str(new))
+        status, said = self.call("GET", "/trust", "path=" + str(self.work / "before"))
+        self.assertEqual((status, said["trusted"]), (200, False), "the new folder is untrusted")
+        self.assertEqual(self.trusted_dirs(), [(str(new), "accepted")])
+        self.assertEqual(list((self.work / "before").iterdir()), [], "and untouched")
+        # a worker that makes the old path again with mkdir -p changes nothing either
+        shutil.rmtree(self.work / "before")
+        (self.work / "before" / "deep").mkdir(parents=True)
+        self.assertFalse(self.look())
+        self.assertEqual(self.project(lane)["dir"], str(new))
+
+    def test_two_projects_renamed_in_one_pass_both_follow(self):
+        one, two = self.add("one", git="dir"), self.add("two")
+        (self.work / "one").rename(self.work / "uno")
+        (self.work / "two").rename(self.work / "dos")
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(one)["dir"], str(self.work / "uno"))
+        self.assertEqual(self.project(two)["dir"], str(self.work / "dos"))
+        self.assertEqual(sorted(d for d, _ in self.trusted_dirs()), [str(self.work / "dos"), str(self.work / "uno")])
+
+    def test_a_good_look_changes_nothing_and_saves_nothing(self):
+        lane = self.add("steady", git="dir")
+        rev, before = S._state["rev"], self.project(lane)
+        self.assertFalse(self.look())
+        self.assertEqual((S._state["rev"], self.project(lane)), (rev, before))
+
+    def test_a_good_look_records_the_git_entry_made_again_and_an_identity_never_recorded(self):
+        lane = self.add("steady", git="dir")
+        shutil.rmtree(self.work / "steady" / ".git")
+        (self.work / "steady" / ".git").mkdir()
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(lane)["folder_id"], self.ident(self.work / "steady"))
+        with S._lock:
+            for p in S._state["projects"]:
+                del p["folder_id"]
+        self.assertTrue(self.look())
+        self.assertEqual(self.project(lane)["folder_id"], self.ident(self.work / "steady"))
+
+    def test_a_project_on_a_server_is_never_looked_at(self):
+        with S._lock:
+            S._state["projects"].append({"id": "lab", "name": "lab", "dir": "/home/robin/lab", "server": "lab"})
+            S._save()
+        with mock.patch.object(S, "_find_renamed") as find, mock.patch.object(S, "_folder_identity") as ident:
+            self.assertFalse(self.look())
+        find.assert_not_called()
+        ident.assert_not_called()
+        self.assertNotIn("lab", S._folder_trouble)
+
+    def test_the_folder_watch_runs_on_a_thread_of_its_own_and_ends_with_the_board(self):
+        lane = self.add("watched")
+        (self.work / "watched").rename(self.work / "seen")
+        with mock.patch.object(S, "FOLDER_LOOK", 0.05):
+            thread = S.threading.Thread(target=S._folder_watch, daemon=True)
+            thread.start()
+            ends = time.monotonic() + 10
+            while time.monotonic() < ends and self.project(lane)["dir"] != str(self.work / "seen"):
+                time.sleep(0.05)
+            self.assertEqual(self.project(lane)["dir"], str(self.work / "seen"))
+            S._STOPPING.set()
+            try:
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
+            finally:
+                S._STOPPING.clear()
+
+    def ask_in(self, lane):
+        """A card with a message waiting on the lane, as the page sends one."""
+        with S._lock:
+            S._state["agents_since"] = time.time() - 60
+            S._state["listeners"], S._state["ever_listened"] = {}, {}
+            S._save()
+        status, made = self.call("POST", "/create", "project=" + lane, b"A question")
+        self.assertEqual(status, 200, made)
+        self.assertEqual(self.call("POST", "/send", "box=" + made["id"], b"what do you think")[0], 200)
+        S._typed_at.clear()
+        return made["id"]
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Trouble(Base):
+    """Every case that is not certain changes nothing, and says so."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.add("atlaslibrary", git="dir")
+        self.old = self.work / "atlaslibrary"
+        self.before = self.project(self.lane)
+        self.trust_before = self.trusted_dirs()
+        self.rev = S._state["rev"]
+        self.said = []
+        patch = mock.patch.object(S, "_info", lambda kind, box="", /, **fields: self.said.append((kind, fields)))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def expect(self, kind, **more):
+        self.look()
+        self.assertEqual(self.project(self.lane), self.before, "the record changed")
+        self.assertEqual(self.trusted_dirs(), self.trust_before, "the trust changed")
+        found = S._folder_trouble[self.lane]
+        self.assertEqual({k: found[k] for k in ("kind", "was")}, {"kind": kind, "was": str(self.old)})
+        for name, value in more.items():
+            self.assertEqual(found.get(name), value)
+        return found
+
+    def test_a_deleted_folder_is_gone(self):
+        shutil.rmtree(self.old)
+        self.expect("gone")
+
+    def test_a_folder_moved_into_another_folder_or_to_the_trash_is_gone(self):
+        (self.work / "inside").mkdir()
+        self.old.rename(self.work / "inside" / "atlaslibrary")
+        self.expect("gone")
+
+    def test_a_copy_left_in_place_of_a_deleted_original_is_gone(self):
+        shutil.copytree(self.old, self.work / "atlaslibrary copy", symlinks=True)
+        shutil.rmtree(self.old)
+        self.expect("gone")
+
+    def test_another_folder_at_the_old_path_is_replaced(self):
+        shutil.rmtree(self.old)
+        self.make("atlaslibrary", git="dir")
+        self.expect("replaced")
+
+    def test_a_folder_renamed_with_its_git_entry_made_again_is_unsure_and_names_it(self):
+        self.old.rename(self.work / "nutmeg")
+        shutil.rmtree(self.work / "nutmeg" / ".git")
+        (self.work / "nutmeg" / ".git").mkdir()
+        self.expect("unsure", now=str(self.work / "nutmeg"))
+
+    def test_a_hidden_new_name_is_unsure_and_names_it(self):
+        self.old.rename(self.work / ".nutmeg")
+        self.expect("unsure", now=str(self.work / ".nutmeg"))
+
+    def test_a_new_name_outside_home_is_unsure(self):
+        self.old.rename(self.work / "nutmeg")
+        with mock.patch.object(S, "_home", lambda: self.work / "deeper"):
+            self.expect("unsure", now=str(self.work / "nutmeg"))
+
+    def test_a_new_name_that_is_another_projects_folder_is_unsure(self):
+        other = self.add("nutmeg")
+        shutil.rmtree(self.work / "nutmeg")
+        self.before, self.trust_before = self.project(self.lane), self.trusted_dirs()
+        self.old.rename(self.work / "nutmeg")
+        self.look()
+        self.assertEqual(self.project(self.lane), self.before)
+        self.assertEqual(self.trusted_dirs(), self.trust_before)
+        self.assertEqual(S._folder_trouble[self.lane]["kind"], "unsure")
+        self.assertEqual(S._folder_trouble[self.lane]["now"], str(self.work / "nutmeg"))
+        self.assertEqual(S._folder_trouble[other]["kind"], "replaced", "another folder is at its path now")
+
+    def test_the_new_name_of_the_checkout_or_a_config_lane_is_not_a_project_folder(self):
+        self.old.rename(self.work / "lane-folder")
+        with mock.patch.object(S, "_LANE_DIRS", {"configured": str(self.work / "lane-folder")}):
+            self.expect("unsure", now=str(self.work / "lane-folder"))
+
+    def test_a_renamed_parent_folder_is_gone(self):
+        self.work.rename(self.home / "work-renamed")
+        self.old = self.work / "atlaslibrary"
+        self.expect("gone")
+
+    def test_a_project_with_no_identity_recorded_and_no_folder_is_gone(self):
+        with S._lock:
+            for p in S._state["projects"]:
+                del p["folder_id"]
+            S._save()
+        self.before = self.project(self.lane)
+        self.rev = S._state["rev"]
+        self.old.rename(self.work / "nutmeg")
+        self.expect("gone")
+
+    def test_a_system_with_no_creation_times_never_follows_a_rename(self):
+        self.old.rename(self.work / "nutmeg")
+        with mock.patch.object(S, "_birth", lambda st: None):
+            self.expect("gone")
+
+    def test_the_status_is_set_the_revision_moves_and_the_log_says_it_once_for_each_change(self):
+        shutil.rmtree(self.old)
+        self.look()
+        self.assertGreater(S._state["rev"], self.rev, "the pages read the revision, so they hear of it")
+        self.look()
+        self.look()
+        self.assertEqual([f for k, f in self.said if k == "folder"], [{"change": "gone"}])
+        rev = S._state["rev"]
+        self.make("atlaslibrary")
+        self.look()
+        self.assertEqual([f for k, f in self.said if k == "folder"], [{"change": "gone"}, {"change": "replaced"}])
+        self.assertGreater(S._state["rev"], rev)
+
+    def test_the_folder_coming_back_clears_the_status_with_nothing_else_changed(self):
+        # renamed to a name the board cannot use, then back
+        self.old.rename(self.work / ".hidden")
+        self.look()
+        self.assertEqual(S._folder_trouble[self.lane]["kind"], "unsure")
+        (self.work / ".hidden").rename(self.old)
+        self.assertTrue(self.look())
+        self.assertNotIn(self.lane, S._folder_trouble)
+        self.assertEqual(self.project(self.lane), self.before)
+        self.assertEqual(self.said[-1], ("folder", {"change": "found"}))
+
+    def test_nothing_is_written_to_the_trust_record_or_the_project_by_a_status(self):
+        shutil.rmtree(self.old)
+        self.look()
+        self.assertEqual(self.saved(), [self.before])
+        self.assertEqual(self.trusted_dirs(), self.trust_before)
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Closed(unittest.TestCase):
+    """A scratch copy of the board, stopped and started again, never 8877."""
+
+    def test_a_folder_renamed_while_the_board_was_down_is_followed_before_it_answers(self):
+        root = Path(tempfile.mkdtemp(prefix="folder-rename-board-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        board = ScratchBoard(root)
+        self.addCleanup(board.stop)
+        board.start()
+        folder = board.home / "atlaslibrary"
+        folder.mkdir()
+        lane = board.add_project("atlaslibrary", folder)
+        board.stop()
+        folder.rename(board.home / "atlasstacks")
+        board.start()           # returns when the board first answers a reading
+        status, state = board.call("GET", "/state")
+        self.assertEqual(status, 200)
+        project = next(p for p in state["projects"] if p["id"] == lane)
+        self.assertEqual((project["dir"], project["name"]), (str(board.home / "atlasstacks"), "atlasstacks"))
+        self.assertEqual(state["pwds"][lane], str(board.home / "atlasstacks"))
 
 
 if __name__ == "__main__":
