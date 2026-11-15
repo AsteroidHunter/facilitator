@@ -30,7 +30,10 @@
       does, only when there is one. Then, while the app runs, ask it to restart
       the board (its helper stops the board and starts it again as the app's
       own) and wait for it; the app's window then loads the board again by
-      itself. Otherwise:
+      itself. Just before it closes the running app to put a new copy in
+      place, it carries on in the background, so it finishes even if the app
+      closing ends whatever started it; its lines go on to the terminal and
+      to a restart-*.log file in data/logs. Otherwise:
       stop this board's server and start it again on the same port. One
       process is stopped: the one holding the listening socket, read back as
       this folder's server.py first, by SIGTERM and never by SIGKILL, and the
@@ -71,8 +74,10 @@
       build the app again when its code here changed since your copy was
       built, close the running copy with the board left running, put the new
       copy in place and open it in the background, where it takes the board
-      over; with no change, open it again as it is. Refused in the app's own
-      terminal, which closing the app would end.
+      over; with no change, open it again as it is. Just before it closes the
+      running app it carries on in the background, as restart does, so it
+      finishes even if the app closing ends whatever started it. Refused in
+      the app's own terminal, which closing the app would end.
   facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME]
   facilitator magic CARD close|reopen|show
   facilitator magic CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
@@ -207,6 +212,7 @@ remove .venv (update, uninstall) never do. The facilitator file at the top of
 the checkout only hands over to this one.
 """
 
+import atexit
 import contextlib
 import ctypes
 import errno
@@ -219,6 +225,7 @@ import json
 import os
 import re
 import secrets
+import selectors
 import shlex
 import shutil
 import signal
@@ -1315,6 +1322,223 @@ def wait_for_new_copy(old_pid, port):
     return None
 
 
+# --- carrying on once the app is closed ---------------------------------------
+#
+# The app is the parent of the agents it runs, so a restart that an agent started
+# ends with the app: closing the app (close_for_new_copy) ends the agent, and with
+# it the command it ran, before the new copy is put in place and opened. So
+# the restart first becomes a program of its own that nothing the app owns can end:
+# it forks, the fork starts a session of its own and forks again (the grandchild is
+# no descendant of the command that was run, and is a child of launchd once that
+# ends), its standard input is /dev/null, and its lines go to a file in the logs
+# folder and, for as long as anything still reads them, to the command that was
+# run, which echoes them on its terminal and ends with the status the detached
+# part ends with. The detached part is the same Python process carrying on from
+# the same line, so it needs nothing handed over.
+DETACH_LOG_KEEP = LOG_KEEP    # restart-*.log files kept in the logs folder, oldest deleted
+# set by main() when the command ends through sys.exit, for the detached part to report
+exit_status = None
+# true in the detached part, which never detaches again
+detached = False
+DETACH_WRITE_CHUNK = 65536
+
+
+class DetachedOutput:
+    """Stands in for standard output and standard error in the detached part:
+    each write goes to the log file (the descriptor the file was put on) and,
+    while the command that was run still reads it, to that command's pipe.
+    Neither side can stop the other, or the restart: a pipe nobody reads, or
+    one that is full, only loses the echo."""
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, log_fd, pipe_fd):
+        self.log_fd = log_fd
+        self.pipe_fd = pipe_fd
+
+    def write(self, text):
+        data = text.encode("utf-8", "replace")
+        put_all(self.log_fd, data)
+        if self.pipe_fd is not None:
+            try:
+                put_all(self.pipe_fd, data, raising=True)
+            except BlockingIOError:
+                pass                # the echo is behind; the log has it
+            except OSError:
+                self.pipe_fd = None   # nobody reads it any more
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+
+def put_all(fd, data, raising=False):
+    """All of data written to fd. A failure is ignored, or raised with raising."""
+    view = memoryview(data)
+    while view:
+        try:
+            wrote = os.write(fd, view)
+        except OSError:
+            if raising:
+                raise
+            return
+        view = view[wrote:]
+
+
+def detach_log():
+    """(path, descriptor) of a new file for the detached restart's lines in the
+    logs folder, readable by this account only; (None, None) when it cannot be
+    made. The oldest are deleted past DETACH_LOG_KEEP."""
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        path = LOG_DIR / f"restart-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        return None, None
+    try:
+        for old in sorted(LOG_DIR.glob("restart-*.log"))[:-DETACH_LOG_KEEP]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return path, fd
+
+
+def close_fds(*fds):
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def detached_status():
+    """The status the detached part ends with: what main() saw sys.exit given,
+    a message meaning 1; 1 after an error nothing caught; else 0."""
+    code = exit_status
+    if code is None:
+        failed = getattr(sys, "last_exc", None) or getattr(sys, "last_value", None)
+        return 1 if failed is not None else 0
+    return code if isinstance(code, int) else 1
+
+
+def report_detached_status(fd):
+    put_all(fd, f"{detached_status()}\n".encode())
+
+
+def echo_detached(out_r, err_r, status_r, log_path):
+    """The command that was run, once it has handed over: echo what the detached
+    part writes on its own two streams, then end with its status. Never
+    returns. A terminal that goes away is no longer written to, and the
+    detached part carries on without it; Ctrl-C leaves the restart running and
+    says where its lines go."""
+    streams = {out_r: 1, err_r: 2}
+    gone = set()
+    chooser = selectors.DefaultSelector()
+    for fd in streams:
+        chooser.register(fd, selectors.EVENT_READ)
+    try:
+        while streams:
+            for key, _ in chooser.select():
+                data = os.read(key.fd, DETACH_WRITE_CHUNK)
+                if not data:
+                    chooser.unregister(key.fd)
+                    os.close(key.fd)
+                    del streams[key.fd]
+                    continue
+                if streams[key.fd] not in gone:
+                    try:
+                        put_all(streams[key.fd], data, raising=True)
+                    except OSError:
+                        gone.add(streams[key.fd])
+        said = os.read(status_r, 32).decode(errors="replace").strip()
+    except KeyboardInterrupt:
+        where = f"; its lines go on in {log_path}" if log_path else ""
+        put_all(2, f"\nLeft to finish in the background{where}.\n".encode())
+        os._exit(130)
+    if said.lstrip("-").isdigit():
+        os._exit(int(said) & 255)
+    where = f"; see {log_path}" if log_path else ""
+    put_all(2, f"The restart stopped before it finished{where}.\n".encode())
+    os._exit(1)
+
+
+def detach_from_caller(why):
+    """Make the rest of this command a program that closing the app cannot end.
+    True in the detached part, which carries on from the line after this call;
+    the command that was run never comes back, since it only echoes the detached
+    part's lines and ends with its status. False, after one line, when the
+    detach could not be made: the command then carries on as it is, as it did
+    before. why is the start of the line the caller reads, naming what would
+    end the command."""
+    global detached
+    if detached:
+        return True
+    path, log_fd = detach_log()
+    where = f"here and in {path}" if path else f"here only; {LOG_DIR} could not be written to"
+    # a caller whose terminal is already gone must not stop the detach
+    try:
+        print(f"{why} so it carries on in the background; its lines go on {where}.", flush=True)
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+    pipes = []
+    try:
+        pipes = [os.pipe() for _ in range(3)]
+        (out_r, out_w), (err_r, err_w), (status_r, status_w) = pipes
+        pid = os.fork()
+    except OSError as error:
+        close_fds(*[fd for pair in pipes for fd in pair], *([log_fd] if log_fd is not None else []))
+        print(f"It could not carry on in the background ({error.strerror or 'error'}); it goes on from here.")
+        return False
+    if pid:
+        # the command that was run
+        close_fds(out_w, err_w, status_w, *([log_fd] if log_fd is not None else []))
+        try:
+            _, first = os.waitpid(pid, 0)
+        except OSError:
+            first = 1
+        if first != 0:
+            close_fds(out_r, err_r, status_r)
+            print("It could not carry on in the background; it goes on from here.")
+            return False
+        echo_detached(out_r, err_r, status_r, path)
+    # the first fork: a session of its own, then a fork that is no descendant of this one
+    try:
+        os.setsid()
+        second = os.fork()
+    except OSError:
+        os._exit(1)
+    if second:
+        os._exit(0)
+    # the detached part
+    try:
+        close_fds(out_r, err_r, status_r)
+        null = os.open(os.devnull, os.O_RDWR)
+        os.dup2(null, 0)
+        os.dup2(log_fd if log_fd is not None else null, 1)
+        os.dup2(log_fd if log_fd is not None else null, 2)
+        close_fds(null, *([log_fd] if log_fd is not None else []))
+        os.set_blocking(out_w, False)
+        os.set_blocking(err_w, False)
+        put_all(1, (time.strftime("%Y-%m-%d %H:%M:%S ")
+                    + f"restart carrying on as pid {os.getpid()}, detached from the command that was run\n").encode())
+        sys.stdout = DetachedOutput(1, out_w)
+        sys.stderr = DetachedOutput(1, err_w)
+        atexit.register(report_detached_status, status_w)
+    except OSError:
+        os._exit(1)
+    detached = True
+    return True
+
+
 def bring_in_new_copy(app, port, dry, always=False):
     """restart's step for the app (and facilitator app restart, with always): when
     this checkout's app code changed since the installed copy was built, build it
@@ -1354,6 +1578,9 @@ def bring_in_new_copy(app, port, dry, always=False):
         else:
             print(f"app: {APP_TITLE} is up to date; would close it with the board left running "
                   "and open it again in the background")
+        if app["running"]:
+            print(f"app: it would first carry on in the background, so that closing {APP_TITLE} "
+                  f"cannot end it, and write its lines here and to a restart-*.log file in {LOG_DIR}")
         return app
     # from the app's own terminal, closing the app would end this very command
     if app["running"] and os.environ.get("TERM_PROGRAM") == "Facilitator":
@@ -1387,6 +1614,9 @@ def bring_in_new_copy(app, port, dry, always=False):
         return desktop_app()
     old_pid = app["app_pid"] if app["running"] else None
     if app["running"]:
+        # closing the app ends the agents it runs, and with them whatever one of them
+        # started: this command, if an agent ran it. Carrying on without them first
+        detach_from_caller(f"app: closing {APP_TITLE} could end whatever started this command,")
         print(f"app: closing {APP_TITLE}; the board keeps running.")
         if not close_for_new_copy(app):
             sys.exit(f"{APP_TITLE} is still open: it may be asking something before it closes; answer it "
@@ -3964,7 +4194,9 @@ restart: build the app again when its code here changed since your copy was
 built, close the running copy with the board left running, put the new copy in
 place and open it in the background, where it takes the board over. With no
 change it is opened again as it is. facilitator restart does the same, only when
-the app changed, before it restarts the board."""
+the app changed, before it restarts the board. Just before the running copy is
+closed the command carries on in the background, so it finishes even if the
+app closing ends whatever started it."""
 # on a Facilitator Uno board
 UNO_APP_HELP = """usage: facilitator app install
        facilitator app restart [--dry-run]
@@ -3979,7 +4211,9 @@ restart: build Facilitator Uno again when its code in the cloned folder changed
 since your copy was built, close the running copy with the board left running,
 put the new copy in place and open it in the background, where it takes the
 board over. With no change it is opened again as it is. facilitator restart does
-the same, only when the app changed, before it restarts the board."""
+the same, only when the app changed, before it restarts the board. Just before
+the running copy is closed the command carries on in the background, so it
+finishes even if the app closing ends whatever started it."""
 if UNO_CHECKOUT:
     APP_HELP = UNO_APP_HELP
 
@@ -5899,7 +6133,18 @@ def refuse_unfinished_move(cmd=None):
 
 
 def main():
-    args = sys.argv[1:]
+    """Run the command the words name. How it ends is kept for a restart that
+    carried on in the background (detach_from_caller), which tells the command
+    that was run."""
+    global exit_status
+    try:
+        run_command(sys.argv[1:])
+    except SystemExit as stop:
+        exit_status = stop.code
+        raise
+
+
+def run_command(args):
     if args and args[0] in ("-h", "--help"):
         print(__doc__.strip())
         return
