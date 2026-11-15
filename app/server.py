@@ -291,8 +291,9 @@ Endpoints:
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
-                               message is marked done; only a truly empty meta
-                               card is removed
+                               message is marked done, and so is a green one
+                               (an agent's card under its flag before its first
+                               reply); only a truly empty meta card is removed
   POST /working?box=ID&v=1|0 -> a job runs behind this box: it shows green
                                without holding the lane's claim, for as long
                                as the card's lane's agent is in touch with the
