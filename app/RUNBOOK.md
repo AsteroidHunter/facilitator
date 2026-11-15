@@ -268,7 +268,7 @@ A page is **refused**, and nothing is posted, only for a fault that breaks it wh
 
 1. The whole page runs more than 4 pixels past the box at 340 pixels (the phone) or 386 (the Mac), or past its design width. Fix it, or use `data-box="scroll"` on the wide part or the box mark for a wide page.
 2. The page shows nothing at any width: no words, pictures or controls.
-3. A script, style, picture or sound is loaded by a file or outside address, which the sealed box cannot reach. Put it inline or as a `data:` address.
+3. A script, style, picture or sound is loaded by a file or outside address, which the sealed box cannot reach. Put it inline or as a `data:` address. A font is the exception: an outside font, a font host's stylesheet such as a Google Fonts link included, only warns, since the page falls back to its own fonts.
 
 A page over 1 MiB is refused as it always was. Everything else the check finds only **warns**. The page is posted, the answer's `check.warnings` lists each, and `show` prints them: a spill of 4 pixels or less, or one only in the narrowest Mac box; parts squeezed under 40 pixels wide on the phone that are wide in a large box, by name; controls under 44 pixels tall, with the smallest; fixed or sticky parts; parts standing past the edge; a height that follows the box's; an error raised as the page loaded; outside fonts or data asked for; and, for a design width, that the page is shown shrunk. Read the warnings and fix the ones that matter to this page.
 

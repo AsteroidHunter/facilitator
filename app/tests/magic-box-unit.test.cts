@@ -3971,6 +3971,21 @@ test("the check refuses a page only for a fault that breaks it whatever its purp
   assert.ok(!/img-src|about:blank/.test(sealed.refuse[0].text), "a page's own data and blob loads are never counted");
 });
 
+test("a font host's stylesheet, as a Google Fonts link is, only warns as an outside font: the page falls back to its own", () => {
+  // what Chrome reports for <link rel="stylesheet" href="https://fonts.googleapis.com/css2?..."> in the box
+  const fonts = judged(allSeen({ phone340: { csp: [["style-src-elem", "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&display=swap"]] } }));
+  assert.deepEqual([codes(fonts.refuse), codes(fonts.warn)], [[], ["outside"]], "posted, with a warning");
+  assert.match(fonts.warn[0].text, /font/);
+  // reported with its origin alone, as a browser may
+  assert.deepEqual(codes(judged(allSeen({ mac386: { csp: [["style-src", "https://fonts.bunny.net"]] } })).refuse), []);
+  // a stylesheet from anywhere else is still refused, and the font's sheet is not named in the refusal
+  const both = judged(allSeen({ phone340: { csp: [["style-src-elem", "https://fonts.googleapis.com/css2?family=Inter"], ["style-src-elem", "https://cdn.example/site.css"]] } }));
+  assert.deepEqual([codes(both.refuse), codes(both.warn)], [["sealed"], ["outside"]]);
+  assert.ok(!/fonts\.googleapis/.test(both.refuse[0].text));
+  assert.deepEqual(codes(judged(allSeen({ phone340: { csp: [["style-src-elem", "https://fonts.googleapis.com.example/site.css"]] } })).refuse), ["sealed"], "a host that only starts like one is not one");
+  assert.deepEqual(codes(judged(allSeen({ phone340: { csp: [["script-src-elem", "https://fonts.googleapis.com/x.js"]] } })).refuse), ["sealed"], "a script is refused wherever it comes from");
+});
+
 test("everything else the check finds only warns, and a false refusal is not made: narrow-box spill, small taps, narrow parts, errors", () => {
   const MB = api();
   const only205 = judged(allSeen({ mac205: { spill: 80, causes: [["div.row", 260, 80]] } }));

@@ -634,10 +634,14 @@ addEventListener('load', () => setTimeout(() => {
       refuse.push({ code: "empty", text: "The page shows nothing: no words, no pictures, no controls.",
         fix: "A page that loads its own script or styles from a file or an address shows nothing here, since the box is sealed. Put everything inline in the one file." });
     }
-    // what the seal stops loading
+    // what the seal stops loading. A stylesheet from a font host (a Google
+    // Fonts link) brings only fonts, and the page falls back to its own, so it
+    // is an outside font, warned of below, and not refused
+    const fontSheet = (dir: string, uri: string) => /^style-src/.test(dir) &&
+      /^https?:\/\/(fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net|fonts\.cdnfonts\.com|api\.fontshare\.com)([/?#]|$)/i.test(uri);
     const blocked: string[] = [];
     for (const k of seen) for (const [dir, uri] of at(k)!.csp || [])
-      if (/^(script-src|style-src|img-src|media-src)/.test(dir) && !/^(eval|inline|data|blob|about)/.test(uri) && !blocked.includes(uri)) blocked.push(uri);
+      if (/^(script-src|style-src|img-src|media-src)/.test(dir) && !/^(eval|inline|data|blob|about)/.test(uri) && !fontSheet(dir, uri) && !blocked.includes(uri)) blocked.push(uri);
     if (blocked.length) {
       refuse.push({ code: "sealed", text: "Part of the page cannot load, because the box is sealed and loads nothing by an address: " + blocked.slice(0, 3).join(", ") + ".",
         fix: "Put scripts and styles inline in the page, and pictures as data: addresses. The box allows no outside script, style, picture or sound." });
@@ -668,7 +672,8 @@ addEventListener('load', () => setTimeout(() => {
     if (new Set(follows.map(k => at(k)!.H)).size >= 2) warn.push({ code: "height", text: "The page's height follows the box's (a full-height layout), so it may grow without end on the phone. Give it a height of its own." });
     const errors = [...new Set(seen.flatMap(k => at(k)!.errors))];
     if (errors.length) warn.push({ code: "error", text: "The page raised an error as it loaded: " + errors[0] + (errors.length > 1 ? " (and " + (errors.length - 1) + " more)" : "") + "." });
-    const loads = seen.flatMap(k => (at(k)!.csp || []).filter(([dir]) => !/^(script-src|style-src|img-src|media-src)/.test(dir)).map(c => c[0].replace(/-src.*/, "")));
+    const loads = seen.flatMap(k => (at(k)!.csp || []).filter(([dir, uri]) => fontSheet(dir, uri) || !/^(script-src|style-src|img-src|media-src)/.test(dir))
+      .map(([dir, uri]) => fontSheet(dir, uri) ? "font" : dir.replace(/-src.*/, "")));
     if (loads.length) warn.push({ code: "outside", text: "The page asks for " + [...new Set(loads)].join(", ") + " from outside, which the box does not allow." });
     if (design > 0 && phone) {
       const share = Math.round(100 * Math.min(1, 340 / design));
