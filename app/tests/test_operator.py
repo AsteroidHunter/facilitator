@@ -27,7 +27,6 @@ import hmac
 import http.server
 import importlib.util
 import json
-import re
 import os
 import secrets
 import shutil
@@ -399,7 +398,7 @@ class Running(unittest.TestCase):
         self.open_door()
         self.assertEqual(self.operator("start").returncode, 0)
         self.assertTrue(until(lambda: DoorHandler.versions), "no poll arrived")
-        self.assertEqual(set(DoorHandler.versions), {re.search(r'^VERSION = "(\d+)"', OPERATOR.read_text(), re.M).group(1)})
+        self.assertEqual(set(DoorHandler.versions), {"36"})
 
     def test_without_a_record_it_says_so(self):
         (self.top / "operator" / "remote.json").unlink()

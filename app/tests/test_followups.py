@@ -226,11 +226,15 @@ class Mark(Base):
         self.assertIsNone(cards["m1"]["workDone"])
 
     def test_the_name_is_the_one_given_or_the_lanes_agent(self):
-        self.agent("POST", "/work-done", "box=m2&agent=" + "x" * 40)
-        self.assertEqual(S._box("m2")["workDone"]["agent"], "x" * 24)
+        self.agent("POST", "/work-done", "box=m2&agent=" + "x" * 130)
+        self.assertEqual(S._box("m2")["workDone"]["agent"], "x" * 100)
         S._agent_names["facilitator"] = "claude-opus-5.5"
         self.agent("POST", "/work-done", "box=m1")
-        self.assertEqual(S._box("m1")["workDone"]["agent"], S._agent_class("facilitator"))
+        # the lane's agent is named whole, as it said it: its code name, or whatever an older listener called itself
+        self.assertEqual(S._box("m1")["workDone"]["agent"], "claude-opus-5.5")
+        S._agent_names["facilitator"] = "opus-irm15"
+        self.agent("POST", "/work-done", "box=m1")
+        self.assertEqual(S._box("m1")["workDone"]["agent"], "opus-irm15")
 
 
 class NotFired(Base):

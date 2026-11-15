@@ -229,6 +229,7 @@ MINUTE = 60.0
 HANDOFF = ("Handoff from the previous conversation.\n\nThe release checklist is half done; the person approved "
            "the new icon on Tuesday. Nothing is running.")
 DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nThe icon is approved; the release notes wait on the person.\n"
+PREVIOUS_WORDS = "has ended, and this one continues its work"    # in the line that names the previous conversation
 ASKED = "Run your handoff skill"        # how the handoff turn's message asks for the doc (cards.HANDOFF_NOTE)
 SERVER = {}
 
@@ -299,7 +300,10 @@ class Handoff(unittest.TestCase):
                     "FAKE_ACP_USAGE": str(self.usage)}
         self.shift = 0.0
         real = time.monotonic
+        # the date code in an agent's name reads the local day: the tests fix the clock at moments of one day, and a
+        # card handed over on the real clock is on another, so the day is the same whatever clock is asked
         patches = [mock.patch.object(acp, "clock", lambda: real() + self.shift),
+                   mock.patch.object(lanes, "local_time", lambda at: time.gmtime(FIXED)),
                    mock.patch.object(lanes, "QUIET_EVERY", 0.2)]
         for patch in patches:
             patch.start()
@@ -377,16 +381,26 @@ class Handoff(unittest.TestCase):
             for thread in mine.want(wanted):
                 thread.join(60)
 
-    def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF):
-        """The first prompt of a conversation started from text, up to the card's words."""
-        return (lanes.INTRO.format(project=folder.name, lane=lane) + "\n\n" + lanes.PREVIOUS_LINE + "\n\n"
-                + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
+    def told_of(self, lane):
+        """What the lane's newest conversation was told last, {name, day}: its own copy in the mark while it has
+        not answered after a start from a handoff, else the record's."""
+        entry = self.entry(lane) or {}
+        kept = (entry.get("fresh") or {}).get("entry") or {}
+        return kept.get("told") or entry.get("told")
 
-    def doc_of(self, handoffs, lane, word="haiku", at=LATER):
+    def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF, previous="haiku-irm06"):
+        """The first prompt of a conversation started from text, up to the card's words: what it is (named as the
+        record says it was told, with the date code of the day it was handed the card), the line naming the
+        conversation it continues (previous), the text."""
+        told = self.told_of(lane)
+        return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
+                + "\n\n" + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
+
+    def doc_of(self, handoffs, lane, name="haiku-irm06", at=LATER):
         """The handoff doc's path the operator names at the epoch seconds at,
-        for a conversation on a model of class word (started() starts haiku)."""
+        for the conversation named name (started() starts haiku, on Nov 6)."""
         stamp = time.localtime(at)
-        return handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", stamp), lane, word,
+        return handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", stamp), lane, name,
                                                            time.strftime("%H%M", stamp)))
 
     def ended_for_doc(self, lane):
@@ -519,15 +533,69 @@ class Handoff(unittest.TestCase):
         moved = self.entry(lane)
         self.assertEqual(moved["past_sessions"], ["fake-session-1"])
         self.assertIsNone(moved["fresh"])
-        self.assertEqual(moved["name"], lanes.agent_name(lane, "opus", LATER))
-        self.assertNotEqual(moved["name"], before["name"])
+        self.assertEqual((before["name"], moved["name"]), ("haiku-irm06", "opus-irm06"))
+        self.assertEqual((before["names"], moved["names"]), (["haiku-irm06"], ["haiku-irm06", "opus-irm06"]))
         self.assertEqual((moved["state"], moved["introduced"], moved["started"]), ("running", True, LATER))
         self.assertNotIn("release checklist", (self.folder / "agents.json").read_text())
         # the next card goes on in the new conversation, and nothing is said again
         card = self.say(lane, "Third", "words of the third card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the third card")
         self.assertTrue(self.prompts_seen()[-1].startswith("Card %s:" % card))
-        self.assertEqual(sum(lanes.PREVIOUS_LINE in p for p in self.prompts_seen()), 1)
+        self.assertEqual(sum(lanes.previous_line("haiku-irm06") in p for p in self.prompts_seen()), 1)
+
+    def test_a_second_conversation_of_a_model_on_a_day_takes_the_second_name_and_names_the_one_it_continues(self):
+        mine, lane, folder = self.started("again-name")
+        self.assertEqual(self.entry(lane)["name"], "haiku-irm06")
+        mine.model = "haiku"        # the new conversation runs on the same model, the same day
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            card = self.next_card(mine, lane, folder, "words of the second card")
+            self.assertEqual(self.reply_of(card), "ECHO: words of the second card")
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        moved = self.entry(lane)
+        again = lanes.agent_names.again("haiku-irm06", 2)
+        self.assertEqual(again, "haiku-irm06.2")
+        self.assertEqual((moved["name"], moved["names"]), (again, ["haiku-irm06", again]))
+        self.assertEqual(moved["told"], {"name": again, "day": "irm06"})
+        # its first message says what it is, named so, and names the conversation it continues
+        first = self.prompts_seen()[-1]
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card)), first)
+        self.assertIn("Your code name is haiku-irm06.2:", first)
+        self.assertIn("This project's previous conversation, haiku-irm06, has ended, and this one continues its work.",
+                      first)
+
+    def test_the_conversation_a_handoff_continues_is_named_only_when_it_has_a_code_name(self):
+        mine, lane, folder = self.started("old-previous")
+        # a conversation an earlier operator named: its form of name is not a code name, so the line names none
+        mine.record.update(lane, name=lane + "-haiku-20261106_221351Z")
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        card = self.next_card(mine, lane, folder, "words of the second card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the second card")
+        first = self.prompts_seen()[-1]
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card, previous=None)), first)
+        self.assertIn("This project's previous conversation has ended, and this one continues its work.", first)
+
+    def test_a_name_given_to_a_new_conversation_is_kept_apart_until_it_answers_but_is_never_given_twice(self):
+        mine, lane, folder = self.started("kept-apart", FAKE_ACP_STALL="1")
+        mine.model = "haiku"
+        doc = self.root / "handoff-kept-apart.md"
+        doc.write_text(HANDOFF)
+        self.assertTrue(mine.start_fresh(lane, HANDOFF, str(doc)))
+        card = self.next_card(mine, lane, folder, "stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
+        during = self.entry(lane)
+        # the record stays on the previous conversation, whose name it keeps, and lists the new one's already
+        self.assertEqual((during["name"], during["names"]), ("haiku-irm06", ["haiku-irm06", "haiku-irm06.2"]))
+        self.assertEqual(during["fresh"]["entry"]["name"], "haiku-irm06.2")
+        mine.close_all()
+        # a restart brings the new conversation back with the name it was given; nothing is given a second time
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 20))
+        moved = self.entry(lane)
+        self.assertEqual((moved["name"], moved["names"]), ("haiku-irm06.2", ["haiku-irm06", "haiku-irm06.2"]))
 
     # -- commit
     def test_the_record_moves_to_the_new_conversation_only_once_its_first_turn_ends(self):
@@ -642,7 +710,7 @@ class Handoff(unittest.TestCase):
         reply = self.reply_of(card)
         self.assertTrue(reply.startswith("ECHO: "), reply)
         self.assertTrue(self.prompts_seen()[-1].startswith("Card %s:" % card))
-        self.assertNotIn(lanes.PREVIOUS_LINE, self.prompts_seen()[-1])     # it was told it already
+        self.assertNotIn(PREVIOUS_WORDS, self.prompts_seen()[-1])     # it was told it already
         # the record stayed on the previous conversation until then, and moves now
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         moved = self.entry(lane)
@@ -678,7 +746,7 @@ class Handoff(unittest.TestCase):
         kept = self.entry(lane)
         self.assertEqual((kept["session"], kept["fresh"], kept.get("past_sessions")), ("fake-session-1", None, None))
         self.assertTrue(any("did not start a new conversation from a handoff" in n for n in again.notes), again.notes)
-        self.assertNotIn(lanes.PREVIOUS_LINE, self.prompts_seen()[-1])
+        self.assertNotIn(PREVIOUS_WORDS, self.prompts_seen()[-1])
 
     # -- fails
     def test_a_new_conversation_that_cannot_start_has_the_old_one_picked_up(self):
@@ -837,10 +905,15 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.said(mine, "a handoff is no longer due for lane %s: its agent compacted the conversation "
                                          "to 10%% of its context window, under the auto-handoff threshold of 67%%"
                                    % lane), 1)
+        # what it was told of its name is forgotten with the compaction, so its next card says it again
+        self.assertIsNone(self.entry(lane)["told"])
         # due again once it fills again
         self.use(160000)
         card = self.say(lane, "Third", "words of the third card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the third card")
+        self.assertTrue(self.prompts_seen()[-1].startswith("Facilitator's operator now gives each conversation a "
+                                                           "code name.\n- Your code name is haiku-irm06:"),
+                        self.prompts_seen()[-1])
         self.assertTrue(until(lambda: self.stage(lane) == "due", 10))
         self.assertEqual(self.said(mine, "a handoff is due for lane %s" % lane), 2)
 
@@ -1019,13 +1092,14 @@ class Handoff(unittest.TestCase):
         internal, before_internal = self.internal(self.allowed / "written")
         mine, lane, folder, handoffs = self.writes("written", "blocked")
         self.assertEqual(handoffs, (self.folder / "handoffs" / lane).resolve())
-        word = mine._running[lane].word
+        name = mine._running[lane].name
+        self.assertEqual(name, "haiku-irm06")
         before = self.posts()
         with mock.patch.object(lanes, "now", lambda: LATER):
             card = self.due_now(lane)
             self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
         at = time.localtime(LATER)
-        doc = handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", at), lane, word,
+        doc = handoffs / ("handoff-%s-%s-%s-auto-%s.md" % (time.strftime("%Y%m%d", at), lane, name,
                                                            time.strftime("%H%M", at)))
         # the doc was kept (written), and the conversation then ended for it (fresh due, the next tests)
         self.assertEqual(self.entry(lane)["handoff"], {"stage": "fresh due", "since": LATER, "doc": str(doc),
@@ -1046,7 +1120,10 @@ class Handoff(unittest.TestCase):
         # person's frontmatter linking the folder's list of docs
         asked = self.handoff_prompts()
         self.assertEqual(asked, [lanes.cards.handoff_text(75, 67, str(self.skill), str(doc),
-                                                          time.strftime("%Y%m%d", at))])
+                                                          time.strftime("%Y%m%d", at), name=name)])
+        # the writer is told its code name, and to name itself as the doc's author and others by theirs
+        self.assertIn("Your code name is haiku-irm06. Name yourself by it as the author in the doc's description, "
+                      "and name earlier conversations and workers by their code names", asked[0])
         self.assertIn('links:\n  - "[[handover]]"\ncreated: %s\n' % time.strftime("%Y%m%d", at), asked[0])
         self.assertEqual(self.prompts_seen()[-1], asked[0])
         self.assertTrue(self.prompts_seen()[-2].startswith("Card %s:" % card))
@@ -1350,7 +1427,7 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         moved = self.entry(lane)
         self.assertEqual((moved["past_sessions"], moved["fresh"], moved["handoff"]), (["fake-session-1"], None, None))
-        self.assertEqual(moved["name"], lanes.agent_name(lane, "opus", LATER))
+        self.assertEqual(moved["name"], "opus-irm06")
         self.assertEqual((moved["state"], moved["introduced"]), ("running", True))
         self.assertEqual(self.posts(), {**posts, card: 1, second: 1})
         self.assertTrue(any("the record moved to it" in n for n in mine.notes), mine.notes)
@@ -1404,7 +1481,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(len(came), 1)
         self.assertGreater(came[0], asked)      # after the handoff turn, not during it
         self.assertTrue(seen[came[0]].startswith("Card %s:" % waiting))
-        self.assertNotIn(lanes.PREVIOUS_LINE, seen[came[0]])
+        self.assertNotIn(PREVIOUS_WORDS, seen[came[0]])
         time.sleep(2)
         self.assertEqual(self.posts()[waiting], 1)
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
@@ -1589,7 +1666,7 @@ class Handoff(unittest.TestCase):
         kept = self.entry(lane)
         self.assertEqual((kept["session"], kept["fresh"], kept.get("past_sessions")), ("fake-session-1", None, None))
         self.assertTrue(self.said(again, "can no longer be used (its file is empty)"), again.notes)
-        self.assertNotIn(lanes.PREVIOUS_LINE, self.prompts_seen()[-1])
+        self.assertNotIn(PREVIOUS_WORDS, self.prompts_seen()[-1])
 
     # -- the new conversation's first turn: its own open work comes back to it
     def test_a_restart_while_the_new_conversations_first_turn_waits_on_a_worker_tells_that_conversation(self):
@@ -2251,16 +2328,16 @@ class Moment(unittest.TestCase):
         self.assertEqual(target.read_text(), "someone else's file\n")
         self.assertTrue(moc.is_symlink())
 
-    def test_the_doc_is_named_for_the_day_the_lane_the_class_and_the_time_and_never_taken(self):
+    def test_the_doc_is_named_for_the_day_the_lane_the_code_name_and_the_time_and_never_taken(self):
         folder = self.mine.handoffs
         at = time.localtime(LATER)
-        first = os.path.join(folder, "handoff-%s-demo-opus-auto-%s.md" % (time.strftime("%Y%m%d", at),
-                                                                         time.strftime("%H%M", at)))
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus", LATER), first)
+        first = os.path.join(folder, "handoff-%s-demo-opus-irm15-auto-%s.md" % (time.strftime("%Y%m%d", at),
+                                                                               time.strftime("%H%M", at)))
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first)
         Path(first).write_text("taken")
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus", LATER), first[:-3] + "-2.md")
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first[:-3] + "-2.md")
         os.symlink("/nowhere", first[:-3] + "-2.md")       # a dangling link takes the name too
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus", LATER), first[:-3] + "-3.md")
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first[:-3] + "-3.md")
         self.assertTrue(lanes._doc_path(folder, "demo", None, LATER).endswith("-demo-agent-auto-%s.md"
                                                                               % time.strftime("%H%M", at)))
 

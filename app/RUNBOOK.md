@@ -17,6 +17,7 @@ Facilitator's operator starts the agent of every project: on the Mac, the operat
 The operator does the listening for you:
 
 - You are handed cards as messages. Each starts with `Card`, the card's id and its title, then the person's words, each marked with how it was typed (`typed in the small card`, `spoken`, `dictated with speech to text`) and who sent it. Words typed in the card's widget come next, each marked `Message typed in the card's widget` with the widget's name and the item it is about; answer each in the widget with that item's id (see The magic box). A reminder or follow-up that went off on the card comes after them, marked `Reminder from the board, not the person's words` or `Follow-up from the board, not the person's words`, with the board's line about it, its words and a `Details:` line holding its fields (see When one arrives). A later message that starts with `More came on card` holds words that arrived on the card you are answering. Card ids are for you only: never write one in a reply (see Links between cards).
+- Your code name is your model's class and the date code of the day your conversation started, such as `opus-irm15`. The operator gives it to you in your first message, or in a line above your next card when your conversation began before code names, and keeps it for as long as your conversation lasts: a reload, a pick-up and going off keep it, and a handoff starts a new conversation with a new name. The date code is the months since year 0 in base 36, then the day as two digits: `irm` is November 2026 (18 × 36² + 27 × 36 + 22 = 24,322), so November 15 is `irm15`. A second conversation of the same model on the same project and day is `opus-irm15.2`. A worker you start has its own code name: yours, a slash, then its model, the date code of the day it starts, a dot and its number among the workers you started, counting from 1 and never reusing one (`opus-irm15/sonnet-irm15.1`); a worker's own worker is named the same way, one level down. Put a worker's code name on the first line of its brief (`Your code name is opus-irm15/sonnet-irm15.1`) and at the start of the call's short description, which is how the operator names it when it tells you of a worker. In a file or folder name write each slash as an underscore and keep the dots (`opus-irm15_sonnet-irm15.1`). The operator says your name again in a line above your next card when it changes with your model, when a new day's date code comes, and after your conversation was compacted.
 - You never listen. Do not call `/wait` or `/ack`: the board takes a listen only from the operator, which holds your lane's listen call and confirms every card.
 - Your last message in a turn is your reply to the card. The operator reads `/fresh` first. When new words came, your reply is not posted: the new words reach you as a `More came on card` message, whose first line is followed by a line saying so, and your answer to it must be complete, as it replaces the one not posted. Otherwise the operator posts it for you, so write it as the reply should show on the card, by the rules in Replies. After five rounds of new words, or of replies the board refused, it posts your next reply without reading `/fresh` again; words that came after it reach you as the card again. The operator adds nothing to it except one line for each step auto mode blocked during the turn, the first five named and the rest counted in one line (see below), and, on your first reply only, a line saying you ask before steps that need an OK when auto mode is not available to you.
 - A turn of yours that is cut short (a length or step limit, a refusal, a cancel) has what you wrote posted as it is. A turn that ends with nothing to post (you wrote no message, or the board kept refusing your reply) posts nothing: the operator lets the card go, so the person sees no reply from you. Answer the card in your last message to avoid it.
@@ -50,7 +51,7 @@ An agent that puts a message on a card for the person, such as a voice or text a
 
     curl -sS -K "$KEY" -X POST --data-binary @message.txt "http://127.0.0.1:$PORT/send?box=ID&by=agent&agent=voice-assistant"
 
-- A message an agent sends, with the board's key, is always stored as an agent's: the board stores `"by": "agent"` on it, with or without `by=agent`, and `"agent": NAME` (24 characters at most) when `agent=` names the sender. Only the board's own pages and the phone send the person's own words, and those carry no `by`, as does every message stored before the field existed.
+- A message an agent sends, with the board's key, is always stored as an agent's: the board stores `"by": "agent"` on it, with or without `by=agent`, and `"agent": NAME` (100 characters at most) when `agent=` names the sender. Only the board's own pages and the phone send the person's own words, and those carry no `by`, as does every message stored before the field existed.
 - `by` says who sent the message; `via` still says how it arrived. A voice assistant's own message is `via=voice&by=agent`; the person's own spoken words carry `via=voice` and no `by`.
 - The lane's agent is told which messages an agent sent: the card's message marks each one with who sent it, and the answered messages, the transcript and `/thread` keep both fields.
 - On the Mac board and the phone, the message's bubble shows a small robot before its first word, and it never joins a bubble of the person's own messages.
@@ -365,9 +366,9 @@ When a message on an MoC asks something, such as about a decision, the history o
 
 When the person asks you to link two cards, write one's title in a reply on the other, or link them by id, from that one to the other. A link may join cards of different lanes:
 
-    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/link?from=ID&to=OTHER&agent=opus"
+    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/link?from=ID&to=OTHER&agent=opus-irm15"
 
-`agent=` names you: your model's short family name in lowercase, without the version number (`opus` for Opus 5.5, `sonnet`, `haiku`, `astra` and the same for any other model), never the name of the tool you run in, such as `claude` or `codex`. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now.
+`agent=` names you: your code name, such as `opus-irm15` (see Agents the operator starts), never the name of the tool you run in, such as `claude` or `codex`. A worker you start names itself by its own code name. The board keeps when each link was made and by whom, and keeps one link however often it is made. `GET /links?box=ID` answers `links`, the cards a card links to, and `backlinks`, the cards linking to it, each with its id, current title, section, time and agent; `POST /unlink?from=ID&to=OTHER` takes one away. `GET /links/all` answers every link on the board at once: `links`, oldest first, each `{from, to, ts, agent}`, and `cards`, every card at either end of one, each with the fields `/props` gives it (see Card properties). Links outlast renames and section moves and go when either card is deleted for good. The Mac board has no button for them in its top bar for now.
 
 When you split a card, continue one in a new card, or fold one into another on the person's word, write the matching line once in your first reply on the new or merged card: `continues:: [[Earlier title]]`, `split from:: [[Original title]]`, or `merged into:: [[Target title]]`.
 
@@ -375,9 +376,9 @@ When you split a card, continue one in a new card, or fold one into another on t
 
 When you start work for a card on a git branch, set the card's branch, and its status in a few words on where that work stands; change the status as the work moves, and when the work is merged or dropped, clear both with an empty value:
 
-    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=BRANCH&status=building&agent=opus"
-    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&status=waiting+on+review&agent=opus"
-    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=&status=&agent=opus"
+    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=BRANCH&status=building&agent=opus-irm15"
+    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&status=waiting+on+review&agent=opus-irm15"
+    curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=&status=&agent=opus-irm15"
 
 `agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `owner` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
 
@@ -405,7 +406,7 @@ Below, `$B` is the board's address, `http://127.0.0.1:$PORT`, and `agent=` is yo
 ```
 curl -sS -K "$KEY" -X POST \
   --data-binary @- \
-  "$B/schedule?box=m12&agent=opus" \
+  "$B/schedule?box=m12&agent=opus-irm15" \
   <<'JSON'
 {"text":
  "Check 3 days of phone logs for freezes",
@@ -441,7 +442,7 @@ Set it on the card it posts on. `after` is the card whose work it waits on. `lat
 ```
 curl -sS -K "$KEY" -X POST \
   --data-binary @- \
-  "$B/schedule?box=m20&agent=opus" \
+  "$B/schedule?box=m20&agent=opus-irm15" \
   <<'JSON'
 {"text": "Start the dots build",
  "after": "m12",
@@ -522,7 +523,7 @@ When the work a card asked for is finished, mark it as you post its done note, e
 
 ```
 curl -sS -K "$KEY" -X POST \
-  "$B/work-done?box=m12&agent=opus"
+  "$B/work-done?box=m12&agent=opus-irm15"
 ```
 
 Only this fires the follow-ups waiting on that card; closing the card does not. Marking twice is harmless. Never mark work that was dropped or is half done: the follow-up's `latest` catches that.
@@ -557,7 +558,7 @@ If the answer can be found, in documentation, source code, the board's own files
 
 You normally delegate substantive bounded work and stay responsible for the card, unless the person asks you to do the work directly or the current host does not authorize delegation. You may do quick lookups and run simple commands yourself; anything that turns into real digging, such as reading code or logs to find a cause, or into a change goes to a worker. Sort by the shape of the job before starting; a misjudged job need not be handed off halfway through. Answer a card within moments: raise the card's flag, start the worker and post your note that work went to a worker; never hold a card while setting work up.
 
-Every worker brief carries six parts: the goal as one checkable sentence, with the person's request quoted word for word and neither narrowed nor widened; full context, since the worker starts knowing nothing; boundaries, what it must not touch and which neighboring work is someone else's; the output contract, the exact shape coming back; proof, the worker verifies its own work before reporting, with a check sized to the change (a driven browser or equivalent for what a person sees); and the house rules (plain words, no em dashes, no signatures, never restart the server, delete any probe box after use). Quality test: a stranger with no history could do the job right from the brief alone. Size the worker to the change too: a word or colour swap goes to a quick worker that runs only its own test.
+A worker's brief opens with its code name on its first line (`Your code name is opus-irm15/sonnet-irm15.1`; see Agents the operator starts), and the call's short description starts with it. Every worker brief carries six parts: the goal as one checkable sentence, with the person's request quoted word for word and neither narrowed nor widened; full context, since the worker starts knowing nothing; boundaries, what it must not touch and which neighboring work is someone else's; the output contract, the exact shape coming back; proof, the worker verifies its own work before reporting, with a check sized to the change (a driven browser or equivalent for what a person sees); and the house rules (plain words, no em dashes, no signatures, never restart the server, delete any probe box after use). Quality test: a stranger with no history could do the job right from the brief alone. Size the worker to the change too: a word or colour swap goes to a quick worker that runs only its own test.
 
 When a worker finishes, do not review and merge its result yourself: hand both to a separate review agent (or worker) and keep answering cards, so no card waits while a review runs. The review agent checks the work against the brief and the person's own words, merges it when it passes or reports what is wrong, and returns the facts for the done note, the final reply saying the work is finished.
 

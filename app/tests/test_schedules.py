@@ -310,12 +310,12 @@ class Set(Base):
     def test_who_set_it_is_the_name_given_or_the_lanes_agent(self):
         self.schedule({"text": "a", "every": "1 hour"}, who="opus-5.5")
         self.assertEqual(self.listed()[0]["by"], "opus-5.5")
-        self.schedule({"text": "b", "every": "1 hour"}, who="x" * 40)
-        self.assertEqual(self.listed()[1]["by"], "x" * 24)
+        self.schedule({"text": "b", "every": "1 hour"}, who="x" * 130)
+        self.assertEqual(self.listed()[1]["by"], "x" * 100)
         S._agent_names["facilitator"] = "claude-opus-5.5"
         status, said = self.agent("POST", "/schedule", "box=m2", json.dumps({"text": "c", "every": "1 hour"}).encode())
         self.assertEqual(status, 200)
-        self.assertEqual(self.listed("m2")[0]["by"], S._agent_class("facilitator"))
+        self.assertEqual(self.listed("m2")[0]["by"], "claude-opus-5.5")
 
     def test_the_readings_carry_nothing_of_the_schedules(self):
         self.schedule({"text": "Secret words for the agent", "every": "3 days at 9:00 AM"}, who="opus")
