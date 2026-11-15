@@ -452,6 +452,34 @@ test("the command that was run echoes the detached part's lines in order and end
     assert.equal((await stat(here("logs", name))).mode & 0o777, 0o600, "the log is readable by others");
   });
 
+test("a command run with child exits ignored still detaches once, and the restart runs once",
+  { skip: !DARWIN }, async () => {
+    const { ready } = await startHost(false, "");
+    // SIGCHLD ignored, as a parent that ignores it hands on to what it runs: the first fork is
+    // then reaped by the kernel and waitpid fails, which must not read as a detach that failed
+    // while the detached part goes on, so that two copies close and replace the app
+    await writeFile(here("restart.py"), `${loadCli()}\n${[
+      "signal.signal(signal.SIGCHLD, signal.SIG_IGN)", standIns(true), commandScript(["restart"])].join("\n")}`);
+    let got: { status: number; out: string; err: string };
+    try {
+      const done = await execFileAsync("python3", [here("restart.py")], {
+        cwd: clone, timeout: 90000,
+        env: { ...process.env, ...COMMAND_ENV(), STANDIN_APP_PIDS: String(ready.app), STANDIN_KILL_GROUP: "0" },
+      });
+      got = { status: 0, out: done.stdout, err: done.stderr };
+    } catch (error) {
+      got = { status: error.code, out: error.stdout || "", err: error.stderr || "" };
+    }
+    // a second copy, had there been one, still writes its steps after the first ended
+    await sleep(1500);
+    assert.equal(got.status, 0, got.out + got.err);
+    assert.doesNotMatch(got.out + got.err, /could not carry on in the background/);
+    assert.deepEqual(await lines(here("steps.txt")), ["build", "stage old_app_alive=True", "switch old_app_alive=False"]);
+    assert.deepEqual(await lines(here("opened.txt")), [bundle]);
+    assert.deepEqual(await lines(here("marker.txt")), ["info", "usr1"]);
+    assert.equal(got.out.split("\n").filter(line => line === "Board restarted.").length, 1, got.out);
+  });
+
 test("a restart that fails after it detached ends the command that was run with status 1 and its message on standard error",
   { skip: !DARWIN }, async () => {
     const { ready } = await startHost(false, "");

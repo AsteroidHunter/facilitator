@@ -1489,6 +1489,10 @@ def detach_from_caller(why):
         sys.stderr.flush()
     except (OSError, ValueError):
         pass
+    # with SIGCHLD ignored, as a parent that ignores it hands it on, the kernel reaps the
+    # first fork and waitpid below fails: read as a detach that failed, this command would
+    # carry on beside the detached part, and both would close and replace the app
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     pipes = []
     try:
         pipes = [os.pipe() for _ in range(3)]
