@@ -306,6 +306,23 @@ class Codex(unittest.TestCase):
                         self.rows(card))
         self.assertEqual(self.rows(other), ["ECHO: another card"])
 
+    def test_a_subagent_the_adapter_reports_is_recorded_with_thread_and_path_and_keeps_the_agent_from_going_off(self):
+        lane, mine = self.running("subagent-record", FAKE_CODEX_LATE_DELAY="4")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        # the subagent is a worker: the record names its card, thread and path (the stand-in's thread is child-thread-NAME)
+        self.assertEqual(self.entry(lane)["workers"],
+                         [{"card": card, "name": "worker", "id": "child-thread-worker", "path": "/root/worker"}])
+        orchestrator = mine._running[lane]
+        self.assertFalse(orchestrator._nothing_running(hold=False), "the agent would go off while its subagent runs")
+        # a subagent running is not on the lane's open turns, but a restart would cut it off
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        # its end comes later with no turn open: the record lets it go, and Codex is woken with the card
+        told = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen())
+        self.assertEqual(self.entry(lane)["workers"], [])
+        self.assertEqual(self.prompts_seen().count(told), 1)
+
     def test_an_answer_to_a_wake_is_not_posted_when_the_person_wrote_on_the_card_first(self):
         # the wake's turn takes a second; the person writes on the card meanwhile, and the board holds the
         # words back a few seconds while the person may write more, so they wait on the card as the turn ends

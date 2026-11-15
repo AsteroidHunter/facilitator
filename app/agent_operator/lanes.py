@@ -696,7 +696,7 @@ AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "effort", "mode", "follows", "usage",
-              "introduced", "told", "handoff")
+              "introduced", "told", "handoff", "workers", "cut_off_workers")
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -1069,7 +1069,10 @@ class Orchestrator:
         self._gathering = False
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
-        self._workers = {}              # key of a worker running now -> {"card", "name", "tag"} (the record's workers)
+        self._workers = {}              # key of a worker running now -> {name, tag, id, call, path, kind}: the id is a
+                                        # Claude worker's task or a Codex one's thread, the call the Agent call that
+                                        # first started a Claude one, the path a Codex one's, kind "task" or "thread"
+                                        # (acp.WORKER_INFO); the record's workers hold each one's card too
         self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
         self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
@@ -1195,7 +1198,7 @@ class Orchestrator:
             # handoff is this conversation's own too: the previous one's goes with it, and so do the workers
             # it started meanwhile, which a restart is to tell it of
             fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
-            fields["workers"] = list(entry.get("workers") or [])
+            fields["workers"] = list(entry.get("workers") or [])      # the ones it started meanwhile, in memory
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -2571,14 +2574,28 @@ class Orchestrator:
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
         a worker for the card of the turn it was started in, which the record
-        keeps (workers), so a restart tells the agent of it."""
+        keeps (workers) with its ID, so a restart tells the agent of it. A
+        Codex subagent (kind thread) is one too: it counts as work, and the
+        record names its thread and path."""
         with self._ask_lock:
-            self._workers[key] = {"name": info["name"], "tag": info["tag"]}
+            self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
+            self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
 
     def _record_workers(self):
+        """The record's workers: each worker running now, with its card, name,
+        ID and, for a Claude worker the Agent call that first started it, for a
+        Codex one its path (see the top of this file). Written whenever one
+        starts or ends, and not at all once the agent is being ended
+        (stopping): the ends Claude Code and its adapter report as they shut
+        down are not written, so the record holds exactly the workers that were
+        running when the end began, which are the ones it cut off."""
+        if self.stopping.is_set():
+            return
         with self._ask_lock:
-            kept = [{"card": self._card_of(one["tag"]), "name": one["name"]} for one in self._workers.values()]
+            kept = [{"card": self._card_of(one["tag"]), "name": one["name"], **{
+                name: one[name] for name in ("id", "call", "path") if one.get(name)}}
+                for one in self._workers.values()]
         self._record_own(workers=[one for one in kept if one["card"] is not None])
 
     def _worker_ended(self, key, info, status):
@@ -2592,9 +2609,11 @@ class Orchestrator:
         thread of its own (_read_ref), before the agent can write about the
         end, so a reply the agent then posts there itself is told apart."""
         with self._ask_lock:
-            self._workers.pop(key, None)
+            gone = self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
         self._record_workers()
+        if gone is not None and gone.get("kind") == "thread":
+            return      # a Codex subagent: its result comes through late work (_late), as for any step it started
         if status in STOPPED:
             self.owner.note("a worker was stopped, so nothing is posted for it (lane %s)" % self.lane)
             return
@@ -3517,8 +3536,8 @@ class Orchestrator:
             if crash and self._pending is None and self.client is not None:
                 # the subagents that stopped with it for this card: the workers of other cards are told of
                 # on their own cards when the agent is back (the record's workers, _take_up_again)
-                lost = [name for name, tag in self.client.subagents()
-                        if self._card_of(tag) in (None, failing.card)]
+                lost = [{name: one[name] for name in ("name", "id", "path") if one.get(name)}
+                        for one in self.client.subagents() if self._card_of(one["tag"]) in (None, failing.card)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
                            "subagents": lost, "lines": self.client.stderr_tail()}
                 if count < FAILS_PER_CARD:

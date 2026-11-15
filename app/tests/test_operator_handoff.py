@@ -1708,6 +1708,22 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.prompts_seen()[-1].endswith(lanes.cards.ENDED_NOTE))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
 
+    def test_a_worker_the_new_conversation_started_before_it_answered_is_kept_in_the_marks_copy(self):
+        ends = self.root / ("ends-%d" % Handoff.count)
+        ends.mkdir()
+        mine, lane, folder = self.started("gap-background", {"background_subagents": True}, FAKE_ACP_WORKERS=str(ends),
+                                          FAKE_ACP_PERMISSION="both")
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        # the new conversation starts a background worker and then asks for an OK: its first turn is open
+        card = self.next_card(mine, lane, folder, "run something, then start a background worker called alpha")
+        kept = {"card": card, "name": "alpha", "id": "a1", "call": "toolu_w1"}
+        copy = lambda: ((self.entry(lane) or {}).get("fresh") or {}).get("entry") or {}
+        self.assertTrue(until(lambda: copy().get("workers") == [kept], 20), (copy(), mine.notes[-5:]))
+        # the record is still the previous conversation's, whose workers it does not hold; the mark's copy is the
+        # new conversation's own, which a restart brings back with them
+        self.assertEqual(self.entry(lane)["workers"], [])
+        self.assertEqual(copy()["session"], "fake-session-2")
+
     # -- the new conversation does not start, or fails before it answers
     def test_a_new_conversation_that_cannot_start_counts_a_try_and_the_old_one_ends_again_with_no_limit(self):
         mine, lane, folder, handoffs = self.writes("fresh-fails")

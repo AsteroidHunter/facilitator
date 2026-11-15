@@ -241,6 +241,12 @@ SAME_START = 3.0            # seconds either way two reads of a process's start 
 
 # the activities of a Codex subagent's thread that end it
 SUBAGENT_ENDS = ("completed", "failed", "errored", "interrupted", "cancelled", "shutdown")
+# and those that start it, or start it again (followup_task on a subagent that ended or that this client never saw)
+SUBAGENT_STARTS = ("started", "interacted")
+# what the client tells of a worker (on_worker, on_worker_end): its name, the tag of the turn it belongs to, its
+# task and run (a Claude worker's), the Agent call that first started it (call), its ID (a Claude worker's task, a
+# Codex one's thread), its path (Codex) and its kind: "task" (Claude Code's) or "thread" (Codex's)
+WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind")
 # what a client that takes background subagents declares at initialize, in clientCapabilities' _meta: the
 # Claude agent then answers a prompt when the model is done writing, while a background subagent it started
 # goes on (its air-extension.js, clientSupportsAirCapability, which reads version and capabilities here;
@@ -1043,6 +1049,10 @@ class Client:
                                             # one by its call's id, a Codex one by "thread " and its thread id
         self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
         self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
+        self._aliases = {}                  # the Agent call that first started a subagent -> the key of its run now:
+                                            # a resumed run's steps are stamped with the original call
+        self._resumed = {}                  # task id -> the Agent call that first started it, for the workers a quit
+                                            # cut off (set_resumed_calls), so a run resumed in a new client finds them
         self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
         self._cycle = None                  # the Cycle open now, or None
         self._joined = []                   # runs placeholder results answered, for the cycle that answers them
@@ -1267,14 +1277,15 @@ class Client:
         """An update of the session: the quiet's clock starts again, a tool
         call is open from its start to its end (completed or failed), a
         command's times are kept (see the top of this file), and Codex's
-        subagents running are kept with their names (_subagent)."""
+        subagents running are kept with their names (_subagent) and told to the
+        operator as workers."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
             if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
                     or not ident or ident.startswith(REVIEW):
                 return
-            self._subagent(ident, update)
+            started, ended = self._subagent(ident, update)
             status = update.get("status")
             if status in ENDED:
                 self._open.pop(ident, None)
@@ -1287,33 +1298,92 @@ class Client:
                 _trim(self._commands, COMMANDS_KEPT)
             if command is not None and status in ENDED and command[1] is None:
                 command[1] = time.time()
+        self._tell_workers(started, ended)
 
     def _subagent(self, ident, update):
-        """Keeps Codex's subagents running now: a call naming the threads it
-        hands work to (receiverThreadIds) starts a subagent on each thread,
-        named by the call's prompt, which runs until an update names that
-        thread (agentThreadId) as ended. The Claude agent's are kept from its
-        own messages of their tasks (_task). Callers hold _lock."""
+        """Keeps Codex's subagents running now, and gives back ([(key, one)]
+        that started, [(key, one, how it ended)] that ended), which the caller
+        tells the operator of once it let go of _lock (_tell_workers). A call
+        naming the threads it hands work to (receiverThreadIds) starts a
+        subagent on each thread, named by the call's prompt. A call naming a
+        thread (agentThreadId) with the activity started or interacted
+        (followup_task, which also starts one this client never saw: a
+        conversation picked up again) starts one on that thread, named by the
+        last part of its path (agentPath), tagged by the turn the call was
+        started in; it is started by the call itself, never by the later update
+        that ends the call, so an end that came first is not undone. Each runs
+        until an update naming that thread as ended (SUBAGENT_ENDS). The
+        Claude agent's are kept from its own messages of their tasks (_task).
+        Callers hold _lock."""
         raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
         ended = update.get("status") in ENDED
+        began, over = [], []
         for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
             if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
                 named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
-                self._subagents["thread " + thread] = {"name": one_line(named or "a subagent", TITLE_SHOWN),
-                                                       "tag": self._tags.get(ident), "task": None, "run": None,
-                                                       "background": False}
-        thread = raw.get("agentThreadId")
-        if isinstance(thread, str) and thread and ended and raw.get("activityKind") in SUBAGENT_ENDS:
-            self._subagents.pop("thread " + thread, None)
+                one = self._subagents["thread " + thread] = self._thread_subagent(
+                    one_line(named or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None)
+                began.append(("thread " + thread, one))
+        thread, kind = raw.get("agentThreadId"), raw.get("activityKind")
+        if isinstance(thread, str) and thread:
+            key = "thread " + thread
+            if kind in SUBAGENT_STARTS and key not in self._subagents \
+                    and not (ended and update.get("sessionUpdate") == "tool_call_update"):
+                path = raw.get("agentPath") if isinstance(raw.get("agentPath"), str) and raw.get("agentPath") else None
+                name = (path or "").rstrip("/").rsplit("/", 1)[-1] or "a subagent"
+                one = self._subagents[key] = self._thread_subagent(
+                    one_line(name, TITLE_SHOWN), self._tags.get(key) or self._tags.get(ident), thread, path)
+                began.append((key, one))
+            elif ended and kind in SUBAGENT_ENDS:
+                one = self._subagents.pop(key, None)
+                if one is not None:
+                    over.append((key, one, kind))
         _trim(self._subagents)
+        return began, over
+
+    @staticmethod
+    def _thread_subagent(name, tag, thread, path):
+        """A Codex subagent's entry: kind thread, its ID the thread."""
+        return {"name": name, "tag": tag, "task": None, "run": None, "background": True, "id": thread, "call": None,
+                "path": path, "kind": "thread"}
+
+    def _tell_workers(self, started, ended):
+        """The operator told of Codex's subagents that started (on_worker) and
+        ended (on_worker_end, with how: the activity that ended it), outside
+        _lock, on the reader thread."""
+        for key, one in started:
+            if self.on_worker is not None:
+                try:
+                    self.on_worker(key, {k: one[k] for k in WORKER_INFO})
+                except Exception:
+                    pass
+        for key, one, how in ended:
+            if self.on_worker_end is not None:
+                try:
+                    self.on_worker_end(key, {k: one[k] for k in WORKER_INFO}, how)
+                except Exception:
+                    pass
 
     def subagents(self):
-        """[(name, tag)] of each subagent running now, oldest first, tag being
-        that of the turn (or cycle) it was started in, when known: what a
-        program that stops takes with it, which the operator names to the
-        conversation it picks up again (lanes.py, a crash)."""
+        """[{name, tag, id, path}] of each subagent running now, oldest first,
+        tag being that of the turn (or cycle) it was started in, when known; id
+        a Claude subagent's task id or a Codex one's thread, path a Codex
+        one's (else None): what a program that stops takes with it, which the
+        operator names to the conversation it picks up again (lanes.py, a
+        crash)."""
         with self._lock:
-            return [(one["name"], one["tag"]) for one in self._subagents.values()]
+            return [{"name": one["name"], "tag": one["tag"], "id": one["id"], "path": one["path"]}
+                    for one in self._subagents.values()]
+
+    def set_resumed_calls(self, calls):
+        """{task id: the Agent call that first started it} for the workers a
+        restart cut off (the operator's record keeps each one's call): a run
+        resumed in this client, which starts with a SendMessage call of its own
+        while the steps it makes still name the original Agent call, is found
+        by them (_task, _worker_of)."""
+        with self._lock:
+            self._resumed = {task: call for task, call in (calls or {}).items()
+                             if isinstance(task, str) and task and isinstance(call, str) and call}
 
     def cycle_open(self):
         """Whether a cycle of the agent's own is open: it writes, or runs a
@@ -1344,9 +1414,13 @@ class Client:
             for _ in range(NESTING_MOST):
                 if not isinstance(ident, str) or not ident:
                     return None
-                one = self._subagents.get(ident)
+                # a run resumed later has a key of its own, while its steps name the call that first started it
+                key = self._aliases.get(ident)
+                if key is None or key not in self._subagents:
+                    key = ident
+                one = self._subagents.get(key)
                 if one is not None and one["background"]:
-                    return ident
+                    return key
                 ident = self._parents.get(ident)
         return None
 
@@ -1409,9 +1483,16 @@ class Client:
                     tag = self._turns[0].tag
                 else:
                     tag = self._cycle
+                # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
+                # known by it from the one that ended here, or from the call the operator's record kept
+                origin = (self._done_tasks.get(task) or {}).get("call") or self._resumed.get(task) or call
+                if origin is not None and origin != key:
+                    self._aliases[origin] = key
+                    _trim(self._aliases)
                 one = self._subagents[key] = {
                     "name": one_line(message.get("description") or "a subagent", TITLE_SHOWN), "tag": tag,
-                    "task": task, "run": run, "background": message.get("is_backgrounded") is True}
+                    "task": task, "run": run, "background": message.get("is_backgrounded") is True,
+                    "id": task, "call": origin, "path": None, "kind": "task"}
                 _trim(self._subagents)
                 self._tasks[task] = key
                 _trim(self._tasks)
@@ -1435,23 +1516,25 @@ class Client:
                         return      # a task not kept, or the end of a run already told
                     key = done["key"]
                     tag = self._tags.get(call, done["tag"]) if call else done["tag"]
-                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True}
+                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True,
+                           "id": task, "call": done.get("call"), "path": None, "kind": "task"}
                 ended, status = (key, one), message.get("status")
             if ended is not None:
                 key, one = ended
                 if run is not None:
                     one["run"] = run
                 self._subagents.pop(key, None)
-                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"]}
+                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
+                                          "call": one["call"]}
                 _trim(self._done_tasks)
         if started is not None and self.on_worker is not None:
             try:
-                self.on_worker(started[0], {k: started[1][k] for k in ("name", "tag", "task", "run")})
+                self.on_worker(started[0], {k: started[1][k] for k in WORKER_INFO})
             except Exception:
                 pass
         if ended is not None and ended[1]["background"] and self.on_worker_end is not None:
             try:
-                self.on_worker_end(ended[0], {k: ended[1][k] for k in ("name", "tag", "task", "run")}, status)
+                self.on_worker_end(ended[0], {k: ended[1][k] for k in WORKER_INFO}, status)
             except Exception:
                 pass
 
@@ -1575,6 +1658,9 @@ class Client:
             if turn is not None:
                 self._tags[ident] = turn.tag
                 threads = raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else []
+                if isinstance(raw.get("agentThreadId"), str) and raw.get("activityKind") in SUBAGENT_STARTS:
+                    # a subagent started, or carried on, in this turn: its end belongs to this turn's card
+                    threads = list(threads) + [raw["agentThreadId"]]
                 for thread in threads:
                     if isinstance(thread, str) and thread:
                         self._tags["thread " + thread] = turn.tag

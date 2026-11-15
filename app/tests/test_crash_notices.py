@@ -234,7 +234,7 @@ class Operator(unittest.TestCase):
 
     @staticmethod
     def names(client):
-        return [name for name, _ in client.subagents()]
+        return [one["name"] for one in client.subagents()]
 
     def test_the_subagents_running_are_kept_by_the_exact_id_that_started_each_until_each_ends(self):
         c = self.client()

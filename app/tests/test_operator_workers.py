@@ -198,6 +198,10 @@ class Workers(unittest.TestCase):
     def workers_kept(self, lane):
         return [(one["card"], one["name"]) for one in (self.entry(lane) or {}).get("workers") or []]
 
+    def workers_recorded(self, lane):
+        """The record's workers whole: card, name, ID and the Agent call that first started each."""
+        return (self.entry(lane) or {}).get("workers") or []
+
     # -- told
     def test_the_agent_is_told_it_takes_background_subagents_and_each_session_asks_for_its_tasks(self):
         self.started("told")
@@ -206,6 +210,43 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.logged("session_meta")[0]["claudeCode"]["emitRawSDKMessages"],
                          [{"type": "system", "subtype": "task_started"}, {"type": "system", "subtype": "task_updated"},
                           {"type": "system", "subtype": "task_notification"}, {"type": "result"}])
+
+    # -- record
+    def test_the_record_keeps_each_workers_card_name_id_and_call_while_it_runs(self):
+        mine, lane, _ = self.started("record")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        self.assertEqual(self.workers_recorded(lane),
+                         [{"card": first, "name": "alpha", "id": "a1", "call": "toolu_w1"},
+                          {"card": second, "name": "beta", "id": "a2", "call": "toolu_w2"}])
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(first, ["ECHO: please start a background worker called alpha", "Alpha's result."])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) ==
+                              [{"card": second, "name": "beta", "id": "a2", "call": "toolu_w2"}], 10),
+                        self.workers_recorded(lane))
+
+    def test_ends_the_client_reports_while_the_agent_is_being_ended_leave_the_record_as_it_was(self):
+        mine, lane, _ = self.started("being-ended")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        before = self.workers_recorded(lane)
+        self.assertEqual(len(before), 2)
+        orchestrator = mine._running[lane]
+        client = orchestrator.client
+        real = client.close
+
+        def shutting_down(*args, **kw):
+            # as Claude Code and its adapter report each worker's end while they shut down
+            for task, call, run, name in (("a1", "toolu_w1", "r1", "alpha"), ("a2", "toolu_w2", "r2", "beta")):
+                client._raw({"sessionId": client.session_id, "message": {
+                    "type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": call,
+                    "run_id": run, "status": "stopped", "summary": name}})
+            return real(*args, **kw)
+
+        with mock.patch.object(client, "close", shutting_down):
+            mine.close_all()
+        self.assertEqual(self.workers_recorded(lane), before)
+        self.assertEqual(self.entry(lane)["state"], "running")
 
     # -- result, exact
     def test_a_workers_result_is_posted_on_the_card_it_was_started_for(self):

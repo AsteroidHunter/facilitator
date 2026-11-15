@@ -527,7 +527,8 @@ def crash_text(claim, reason, subagents=()):
     CRASH_NOTE with why it stopped, and the subagents that stopped with it,
     each on a line of its own, when there were any."""
     text = prompt_text(claim) + "\n\n" + CRASH_NOTE % reason
-    lost = [str(name) for name in subagents or () if str(name).strip()]
+    lost = [str(one.get("name") if isinstance(one, dict) else one) for one in subagents or ()
+            if str(one.get("name") if isinstance(one, dict) else one).strip()]
     if lost:
         text += "\n\n" + CRASH_LOST % "\n".join(CRASH_LOST_ITEM % name for name in lost)
     return text
