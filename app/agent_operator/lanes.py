@@ -1623,13 +1623,14 @@ class Orchestrator:
         card workers in the background were started for (the record's
         cut_off_workers), it is told in a message with no card attached, its
         turn tied to the card, which names each worker with its ID and says how
-        to carry it on (cards.workers_cut_off_text), and, for a card whose own
-        turn was open, to finish what it was still doing there itself; a worker
-        it continues in that turn is the card's. Workers an earlier conversation started, which
-        this one cannot reach (the record marks them gone: it could not be picked
-        up again), are told of as of work whose brief it does not have, in a
-        message of their own, with the card's title. The record keeps
-        each card's workers as cut off until the turn that tells of them ends.
+        to carry it on (cards.workers_cut_off_text), and, for a card with a turn
+        of its own open, to finish what it was doing for the card there itself;
+        a worker it continues in that turn is the card's. Workers an earlier
+        conversation started, which this one cannot reach (the record marks
+        them gone: it could not be picked up again), are told of as of work
+        whose brief it does not have, in a message of their own, with the
+        card's title. The record keeps each card's workers as cut off until the
+        turn that tells of them ends.
         Tries until the board answers or the agent is stopped."""
         fails = 0
         titles = {}
@@ -1678,9 +1679,10 @@ class Orchestrator:
         """Tell the agent, with no card attached, that Facilitator quit while
         workers it started for this card were running (cards.workers_cut_off_text;
         workers is none for a card the agent answered itself and held its turn
-        open on for a worker). held_open: its own turn on the card was open,
-        and it is told to finish what it was still doing there itself too. The
-        lane holds no claim on the card (the agent's
+        open on for a worker). held_open: a turn of its own on the card was
+        open (cards.cut_off_cards' told), and it is told to finish what it was
+        doing for the card there itself too. The lane holds no claim on the
+        card (the agent's
         own reply let it go), so the operator posts nothing for this turn: the
         agent carries the workers on, or starts new ones, itself. The turn is
         open in the record until it ends, so a second restart tells the agent

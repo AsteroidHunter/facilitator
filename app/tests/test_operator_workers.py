@@ -739,9 +739,12 @@ class Workers(unittest.TestCase):
                          "the turn is open, so the worker is still cut off as far as the record goes")
         self.assertEqual(lanes.mid_turn(self.folder), [lane])
         third = self.restarted(again)
-        self.assertTrue(until(lambda: self.prompts_seen().count(told) == 2, 30), self.prompts_seen()[-4:])
+        # the turn that told of them was open on the card, so the message names them again and says that turn was
+        # cut off too
+        again_told = cards.workers_cut_off_text(card, [self.one(card, "alpha", 1)], "fake", held_open=True)
+        self.assertTrue(until(lambda: again_told in self.prompts_seen(), 30), self.prompts_seen()[-4:])
         # one message, though the worker is in both the record's lists
-        self.assertEqual(self.prompts_seen().count(told), 2)
+        self.assertEqual((self.prompts_seen().count(told), self.prompts_seen().count(again_told)), (1, 1))
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
         self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 20))
         # the worker ends, and a later quit names nothing: the entries went when that turn ended

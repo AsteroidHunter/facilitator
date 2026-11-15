@@ -350,6 +350,30 @@ class Codex(unittest.TestCase):
         self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
         self.assertTrue(until(lambda: self.entry(lane)["workers"] == [], 10))
 
+    def test_a_quit_while_codex_writes_up_its_subagents_end_tells_it_to_finish_that_and_post_it_itself(self):
+        # the turn that tells Codex its subagent ended takes a while, and the operator ends while it is open, so what
+        # Codex was writing for the card is never posted: when it is back, it is told to finish that and post it
+        lane, mine = self.running("wake-quit", FAKE_CODEX_LATE_DELAY="1", FAKE_CODEX_WAKE_SECONDS="60")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        wake = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: wake in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertEqual(self.entry(lane)["working"], [card])
+        mine.close_all()
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        opens = "This message is from Facilitator's operator, not from a card."
+        self.assertTrue(until(lambda: any(p.startswith(opens) for p in self.prompts_seen()), 30), self.prompts_seen()[-2:])
+        told = [p for p in self.prompts_seen() if p.startswith(opens)]
+        self.assertEqual(len(told), 1, told)
+        self.assertIn("A turn of yours on card %s was still open when Facilitator quit, so it was cut off too." % card,
+                      told[0])
+        self.assertIn("(writing up a worker's result, say), finish it now as well, and post on the card what the "
+                      "person needs", told[0])
+        self.assertEqual(told[0], cards.workers_cut_off_text(card, [], "codex", held_open=True))
+
     def test_an_answer_to_a_wake_is_not_posted_when_the_person_wrote_on_the_card_first(self):
         # the wake's turn takes a second; the person writes on the card meanwhile, and the board holds the
         # words back a few seconds while the person may write more, so they wait on the card as the turn ends
