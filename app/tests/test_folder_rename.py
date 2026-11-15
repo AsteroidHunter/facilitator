@@ -827,6 +827,152 @@ for _name in [n for n in dir(Rename) if n.startswith("test_")]:
 
 
 @unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class FindFolder(Base):
+    """POST /project-folder?project=ID[&confirm=1]: the person points a project at its folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane = self.add("atlaslibrary", git="dir")
+        self.old = self.work / "atlaslibrary"
+        self.stored = self.project(self.lane)
+
+    def point(self, folder, confirm=False, lane=None, headers=None):
+        query = "project=" + (lane or self.lane) + ("&confirm=1" if confirm else "")
+        return self.call("POST", "/project-folder", query, str(folder).encode(), headers)
+
+    def lose(self):
+        """The folder moved into another folder, so the board cannot find it."""
+        (self.work / "inside").mkdir()
+        self.old.rename(self.work / "inside" / "atlaslibrary")
+        self.look()
+        self.assertEqual(S._folder_trouble[self.lane]["kind"], "gone")
+        return self.work / "inside" / "atlaslibrary"
+
+    def test_the_moved_folder_repairs_the_project_with_its_trust_carried(self):
+        moved = self.lose()
+        status, said = self.point(moved)
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["ok"], said["id"], said["dir"]), (True, self.lane, str(moved)))
+        found = self.project(self.lane)
+        self.assertEqual((found["dir"], found["name"]), (str(moved), "atlaslibrary"))
+        self.assertEqual(found["folder_id"], self.ident(moved))
+        self.assertEqual(self.trusted_dirs(), [(str(moved), "accepted")])
+        self.assertNotIn(self.lane, S._folder_trouble)
+        self.assertEqual(self.saved()[0]["dir"], str(moved))
+        self.assertTrue(self.trusted_here(moved))
+
+    def trusted_here(self, folder):
+        status, said = self.call("GET", "/trust", "path=" + str(folder))
+        self.assertEqual(status, 200)
+        return said["trusted"]
+
+    def test_a_folder_only_claude_code_trusted_is_carried_too(self):
+        lane = self.add("claude-only", trust=None)
+        old = self.work / "claude-only"
+        self.claude({str(old): {"hasTrustDialogAccepted": True}})
+        (self.work / "inside").mkdir()
+        old.rename(self.work / "inside" / "claude-only")
+        self.look()
+        status, said = self.point(self.work / "inside" / "claude-only", lane=lane)
+        self.assertEqual(status, 200, said)
+        self.assertIn((str(self.work / "inside" / "claude-only"), "moved"), self.trusted_dirs())
+
+    def test_a_different_folder_is_asked_about_and_then_taken_with_the_old_trust_dropped(self):
+        self.lose()
+        other = self.make("another", git="dir")
+        before = self.project(self.lane)
+        status, said = self.point(other)
+        self.assertEqual((status, said), (409, {"error": "different folder"}))
+        self.assertEqual(self.project(self.lane), before, "nothing changed")
+        self.assertIn(self.lane, S._folder_trouble)
+        status, said = self.point(other, confirm=True)
+        self.assertEqual(status, 200, said)
+        found = self.project(self.lane)
+        self.assertEqual((found["dir"], found["name"], found["folder_id"]), (str(other), "another", self.ident(other)))
+        self.assertNotIn(self.lane, S._folder_trouble)
+        self.assertEqual(self.trusted_dirs(), [], "the old path's entry is dropped and the new folder is not trusted yet")
+        self.assertFalse(self.trusted_here(other), "Claude Code's question runs when the project opens")
+        self.claude({str(other): {"hasTrustDialogAccepted": True}})
+        self.assertTrue(self.trusted_here(other), "unless Claude Code already trusts the folder")
+
+    def test_another_folder_at_the_old_path_is_taken_by_use_it(self):
+        shutil.rmtree(self.old)
+        self.make("atlaslibrary")
+        self.look()
+        self.assertEqual(S._folder_trouble[self.lane]["kind"], "replaced")
+        self.assertEqual(self.point(self.old)[0], 409)
+        status, said = self.point(self.old, confirm=True)
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.project(self.lane)["folder_id"], self.ident(self.old))
+        self.assertNotIn(self.lane, S._folder_trouble)
+        self.assertFalse(self.look())
+
+    def test_a_project_with_no_identity_recorded_asks_before_taking_a_folder(self):
+        with S._lock:
+            del S._state["projects"][0]["folder_id"]
+            S._save()
+        shutil.rmtree(self.old)
+        self.look()
+        other = self.make("another")
+        self.assertEqual(self.point(other)[0], 409)
+        self.assertEqual(self.point(other, confirm=True)[0], 200)
+        self.assertEqual(self.project(self.lane)["dir"], str(other))
+
+    def test_another_lanes_folder_is_refused_with_its_name(self):
+        other = self.add("nutmeg")
+        self.lose()
+        before = self.project(self.lane)
+        for confirm in (False, True):
+            status, said = self.point(self.work / "nutmeg", confirm=confirm)
+            self.assertEqual((status, said), (409, {"error": "that folder is already a project", "project": other}))
+        self.assertEqual(self.project(self.lane), before)
+        status, said = self.point(S.CLONE, confirm=True)
+        self.assertEqual(status, 400, "outside home")
+
+    def test_an_agent_is_refused(self):
+        moved = self.lose()
+        before = self.project(self.lane)
+        status, said = self.point(moved, headers=CURL)
+        self.assertEqual(status, 403, said)
+        self.assertEqual(self.project(self.lane), before)
+
+    def test_a_folder_that_is_not_one_under_home_is_refused(self):
+        self.lose()
+        (self.work / ".hid").mkdir()
+        (self.work / "a-file").write_text("x")
+        before = self.project(self.lane)
+        for folder in ("/etc", str(self.work / "missing"), str(self.work / "a-file"), str(self.work / ".hid"), "", "x" * 5000):
+            with self.subTest(folder=folder[:30]):
+                self.assertEqual(self.point(folder, confirm=True), (400, {"error": "body must be a folder under home"}))
+        self.assertEqual(self.project(self.lane), before)
+
+    def test_an_unknown_project_and_a_servers_project_are_refused(self):
+        moved = self.lose()
+        self.assertEqual(self.point(moved, lane="nobody")[0], 404)
+        with S._lock:
+            S._state["projects"].append({"id": "lab", "name": "lab", "dir": "/home/robin/lab", "server": "lab"})
+        self.assertEqual(self.point(moved, lane="lab")[0], 400)
+
+    def test_a_project_not_in_question_is_not_pointed_elsewhere_and_its_own_folder_changes_nothing(self):
+        other = self.make("another")
+        before = self.project(self.lane)
+        self.assertEqual(self.point(other, confirm=True), (409, {"error": "this project's folder is not in question"}))
+        self.assertEqual(self.project(self.lane), before)
+        rev = S._state["rev"]
+        status, said = self.point(self.old)
+        self.assertEqual(status, 200, said)
+        self.assertEqual((self.project(self.lane), S._state["rev"]), (before, rev))
+
+    def test_the_old_trust_entry_stays_when_another_project_has_that_folder(self):
+        moved = self.lose()
+        with S._lock:
+            S._state["projects"].append({"id": "twin", "name": "twin", "dir": str(self.old)})
+        other = self.make("another")
+        self.assertEqual(self.point(other, confirm=True)[0], 200)
+        self.assertIn((str(self.old), "accepted"), self.trusted_dirs())
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
 class Readings(Base):
     """The status of a project in question shows in the Mac's reading and the phone's."""
 

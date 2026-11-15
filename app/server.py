@@ -1347,6 +1347,20 @@ Endpoints:
                                folder as trusted (data/state.json,
                                trusted_folders). {ok, path}. Only the board's
                                own pages ask this; an agent is refused (403)
+  POST /project-folder?project=ID[&confirm=1] -> body = a folder, as /project's:
+                               the person points a project of this Mac at its
+                               folder, from the line on a project whose folder
+                               the board cannot find (see "the folder watch").
+                               A folder with the project's stored identity is
+                               followed as a rename is, its trust and Claude
+                               Code's records with it: {ok, id, dir, name}.
+                               Any other folder answers 409 {error: different
+                               folder} until asked again with confirm=1; another
+                               project's folder answers 409 {error, project},
+                               and a project whose folder is not in question
+                               409. A folder outside home or hidden is refused
+                               (400), a project not on this Mac too, and an
+                               agent is refused (403)
   GET  /tokens/daily?days=N -> the tokens the local coding agents spent per
                                day, what the home page's charts draw: the last
                                N days (1 to 3660, 365 when absent) ending today,
@@ -14687,6 +14701,14 @@ def _same_folder(here: dict | None, identity: dict | None) -> bool:
     return bool(here and identity and here.get("ino") == identity.get("ino") and here.get("born") == identity.get("born"))
 
 
+def _same_git(had: dict | None, has: dict | None) -> bool:
+    """Whether two identities have the same .git entry: both none, or both the
+    same file id and creation time."""
+    a, b = (had or {}).get("git"), (has or {}).get("git")
+    return (a is None and b is None) or (isinstance(a, dict) and isinstance(b, dict)
+                                         and a.get("ino") == b.get("ino") and a.get("born") == b.get("born"))
+
+
 def _usable_folder(real: str, taken: dict, lane: str) -> bool:
     """Whether a folder the board found may be a project's: its real path inside
     the home folder with no hidden part, as the folder picker fences a folder,
@@ -14749,11 +14771,7 @@ def _find_renamed(lane: str, folder: str, identity: dict | None, taken: dict) ->
         return ("replaced" if is_folder else "gone"), None
     path, known = found[0]
     real = os.path.realpath(path)
-    had, has = identity.get("git"), known.get("git")
-    same_git = (had is None and has is None) or (isinstance(had, dict) and isinstance(has, dict)
-                                                 and had.get("ino") == has.get("ino")
-                                                 and had.get("born") == has.get("born"))
-    if not same_git or not _usable_folder(real, taken, lane):
+    if not _same_git(identity, known) or not _usable_folder(real, taken, lane):
         return "unsure", real
     return "moved", real
 
@@ -14840,10 +14858,7 @@ def _folder_look_here(only) -> bool:
                 if path in {d for other, d in _lane_pwds().items() if other != lane}:
                     status = "unsure"       # another lane took that folder since
                 else:
-                    p["dir"], p["name"], p["folder_id"] = path, Path(path).name, there
-                    _trust_follow(folder, path, claude)
-                    _folder_trouble.pop(lane, None)
-                    _info("folder", change="followed")
+                    _follow_folder(p, path, there, claude)
                     followed.append((folder, path))
                     changed = True
                     continue
@@ -14865,7 +14880,112 @@ def _folder_look_here(only) -> bool:
             _save()
     if changed:
         _folders_changed()
+    for old, path in followed:
+        _claude_follow(old, path)
     return changed
+
+
+def _follow_folder(p: dict, path: str, identity: dict | None, claude: bool) -> None:
+    """The project p (of this Mac) follows its folder, renamed to path, which has
+    identity: its dir, name and identity are set, the board's trust moves with
+    it (_trust_follow; claude says Claude Code's record alone trusted the old
+    path), and its status is taken away. The id, and with it the cards, tabs,
+    pages and workspaces, stay. Callers hold _lock and save."""
+    old = p["dir"]
+    p["dir"], p["name"] = path, Path(path).name
+    if identity:
+        p["folder_id"] = identity
+    else:
+        p.pop("folder_id", None)
+    _trust_follow(old, path, claude)
+    _folder_trouble.pop(p["id"], None)
+    _info("folder", change="followed")
+
+
+def _take_folder(p: dict, path: str, identity: dict | None) -> None:
+    """The project p takes a folder the person chose that is not the one it had:
+    its dir, name and identity are set and its status is taken away. The board's
+    trust entry for the old path is dropped (unless another project has that
+    folder), and the new folder is not trusted by it: Claude Code's question is
+    asked when the project opens, unless Claude Code already trusts the folder.
+    Callers hold _lock and save."""
+    old = p["dir"]
+    p["dir"], p["name"] = path, Path(path).name
+    if identity:
+        p["folder_id"] = identity
+    else:
+        p.pop("folder_id", None)
+    if not any(other is not p and isinstance(other, dict) and not other.get("server") and other.get("dir") == old
+               for other in _state.get("projects", [])):
+        gone = _trust_dir("", old)
+        _state["trusted_folders"] = [e for e in _state.get("trusted_folders") or []
+                                     if not (isinstance(e, dict) and e.get("dir") == gone and not e.get("server"))]
+    _folder_trouble.pop(p["id"], None)
+    _info("folder", change="chosen")
+
+
+def _post_project_folder(q: Query, text: str):
+    """POST /project-folder?project=ID[&confirm=1], body a folder: the person
+    points a project of this Mac at its folder, from the line on a project whose
+    folder is in question (Find folder, Use it). Only the board's own page asks
+    this: an agent is refused (403). The folder is fenced as the folder picker
+    fences one (a folder inside home, not hidden), and another lane's is refused
+    (409, naming it). A folder with the project's stored identity is the folder:
+    the project follows it exactly as the folder watch follows a rename, trust
+    included, and Claude Code's records with it. Any other folder, or a project
+    with no identity recorded, answers 409 {error: different folder} until it is
+    asked again with confirm, when the project takes it (_take_folder). Only a
+    project whose folder is in question is pointed at another folder."""
+    if q.agent:
+        return 403, {"error": "only the board's own page points a project at a folder"}
+    lane = q.one("project")
+    d = _folder_here(text)
+    if d is None or _hidden_below(d, _home()):
+        return 400, {"error": "body must be a folder under home"}
+    path = str(d)
+    with _lock:
+        p = next((p for p in _state.get("projects", []) if isinstance(p, dict) and p.get("id") == lane), None)
+        if p is None:
+            return 404, {"error": "unknown project"}
+        if p.get("server"):
+            return 400, {"error": "only a project of this Mac has its folder found again"}
+        old, stored = p.get("dir"), p.get("folder_id")
+        taken = {other: folder for other, folder in _lane_pwds().items() if other != lane}
+    for other, folder in taken.items():
+        if os.path.realpath(folder) == path:
+            return 409, {"error": "that folder is already a project", "project": other}
+    identity = _folder_identity(path)
+    certain = bool(stored) and _same_folder(identity, stored) and _same_git(identity, stored)
+    claude = _claude_trusts(old) if certain and old != path else False
+    confirm = q.one("confirm") == "1"
+    with _lock:
+        p = next((p for p in _state.get("projects", []) if isinstance(p, dict) and p.get("id") == lane), None)
+        if p is None or p.get("dir") != old or p.get("folder_id") != stored:
+            return 409, {"error": "this project changed meanwhile; try again"}
+        if certain:
+            if old == path:
+                if lane in _folder_trouble:
+                    del _folder_trouble[lane]
+                    _save()
+                return 200, {"ok": True, "id": lane, "dir": path, "name": p.get("name")}
+            _follow_folder(p, path, identity, claude)
+        else:
+            if lane not in _folder_trouble:
+                return 409, {"error": "this project's folder is not in question"}
+            if not confirm:
+                return 409, {"error": "different folder"}
+            _take_folder(p, path, identity)
+        _save()
+        name = p["name"]
+    _folders_changed()
+    if certain:
+        _claude_follow(old, path)
+    return 200, {"ok": True, "id": lane, "dir": path, "name": name}
+
+
+def _claude_follow(old: str, new: str) -> None:
+    """Claude Code's own records for a renamed folder follow it (its config file
+    entry and its auto memory folder); see "Claude Code's records" below."""
 
 
 def _folders_changed() -> None:
@@ -18809,6 +18929,7 @@ ROUTES = [
     # a plain endpoint that takes the lock itself, once a server's folder has
     # been read: a folder on this Mac goes straight into the state request
     Route("/project", _endpoint(_post_project_route, "text"), methods=["POST"]),
+    Route("/project-folder", _endpoint(_post_project_folder, "text"), methods=["POST"]),
     Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
