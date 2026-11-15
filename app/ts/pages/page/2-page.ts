@@ -1062,7 +1062,7 @@ function apply(state: PageState){
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
       el.toc.style.display = (FOCUS && b.project !== activeProject) ? "none" : "";
-      el.toc.querySelector(".tage")!.textContent = age(b.ts);
+      el.toc.querySelector(".tage")!.textContent = shortAge(b.ts);
     }
   }
   if (anchorEl){
@@ -1650,15 +1650,6 @@ function renderCarousel(state: PageState){
 }
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
-
-function age(ts: number){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
 
 // The caret installs this callback below. If a data update actually moves or
 // restyles the focused editor, hand that change to the same event-driven queue.
