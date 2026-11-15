@@ -2,7 +2,7 @@
 
 ## The board's settings
 
-The Mac board's settings (the background colour, the switches on the settings page, the chime's mute and where the board's boxes sit) belong to the board, not to one browser, so another browser, or the board after a port move, shows them the same. Each window keeps its own open card and project. The phone keeps its own settings, apart from the four it shares with the Mac (see [The settings page](#the-settings-page)).
+The Mac board's settings (the background colour, the switches on the settings page, the chime's mute and where the board's boxes sit) belong to the board, not to one browser, so another browser, or the board after a port move, shows them the same. Each window keeps its own open card and project. The phone keeps its own settings, apart from the four it shares with the Mac (see [The settings page](#the-settings-page)). The phone also follows the chime's mute, though it has no switch for it: while the speaker on the Mac board's top bar is muted, the soft sounds speech to text plays when the microphone turns on and off are silent on the phone too (see [Speech to text](board.md#speech-to-text)).
 
 ## The settings page
 
