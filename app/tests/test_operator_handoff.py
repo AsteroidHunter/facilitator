@@ -96,12 +96,12 @@ the person's):
   asked     a request for the person's OK in the handoff turn is asked on the
             project's newest free Omni ticket (a new one when none is free) and
             the turn waits: the person's number is read off the board's state
-            on, the turn goes on, the doc is kept, and the old conversation
-            answers the ticket once before it ends for the doc; words stop the
-            turn (the table's words option too), which rolls back with the try
-            counted, and reach the conversation as the card; with no answer the
-            turn's time limit ends it, and a later answer goes over with the
-            line saying the request had ended
+            and passed on, the turn goes on, the doc is kept, and the old
+            conversation answers the ticket once before it ends for the doc;
+            words stop the turn (the table's words option too), which rolls back
+            with the try counted, and reach the conversation as the card; with
+            no answer the turn's time limit ends it, and a later answer goes
+            over with the line saying the request had ended
   none      a project with no internal folder gets its handoff in its handoffs
             folder all the same
   failed    a program that ends in the handoff turn, and a turn that does not
