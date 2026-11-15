@@ -20,6 +20,10 @@ real services, and each key is an obviously fake one made for the run.
              events; pieces out of order, held and given up on; end returns the
              last final, and waits no more than 3 s for it; the idle cap and the
              total cap; every session closed when the board stops
+  stall      a session with no audio for 5 s is ended as a release ends it: its
+             provider is asked for its last words, up to 3 s, and the page's next
+             post gets them (410 ended, words), once the keep of 30 s is over
+             they are gone
   failures   the provider dropping mid-session, refusing the key, and out of
              credit, each answered as its kind, and refused marked only for a
              refusal, with the flag kept so the next hold says why
@@ -487,6 +491,37 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(self.piece(sid, 1, tone(1)), (410, {"kind": "ended"}))
         self.assertEqual(self.b.lines("speechend")[-1]["why"], "idle")
         self.assertTrue(until(lambda: self.b.fake.sessions[-1]["ended"], 5))
+
+    def test_audio_that_stalls_for_five_seconds_still_gets_the_last_words_to_the_page(self):
+        # the example: the words so far stand faint, the stand-in has the rest finished
+        # and not sent (it sends it when told no more audio comes), and the audio stops
+        self.b.add_key()
+        self.b.fake.script = [(PIECE, {"type": "turn.update", "transcript": "let's ship the globe"})]
+        self.b.fake.on_close = [{"type": "turn.update", "transcript": "let's ship the globe today"},
+                                {"type": "turn.end", "transcript": "Let's ship the globe today."}]
+        sid = self.start()
+        events = []
+        for seq in range(2):
+            status, said = self.piece(sid, seq, tone(seq))
+            self.assertEqual(status, 200)
+            events += said["events"]
+        more, error, seq = self.listen(sid, 2, lambda got, error: any(e["text"] == "let's ship the globe"
+                                                                       for e in events + got))
+        events += more
+        self.assertEqual([(e["kind"], e["text"]) for e in events][-1], ("update", "let's ship the globe"))
+        time.sleep(6.5)                 # past the five seconds with no audio
+        began = time.monotonic()
+        self.assertEqual(self.piece(sid, seq, tone(seq)),
+                         (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertTrue(self.b.fake.sessions[-1]["close_command"], "Cartesia was told no more audio comes")
+        # kept for the next post too, so an answer that was lost does not lose them
+        self.assertEqual(self.end(sid, seq + 1),
+                         (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["why"], line["bytes"]), ("idle", 2 * PIECE))
+        self.assertIn("drain_ms", line)
+        self.assertNotIn("globe", self.b.log())
 
     # -- failures --------------------------------------------------------------
 
@@ -987,6 +1022,183 @@ class Notes:
         self.refusals.append((name, mark))
 
 
+class StandInStream(speech_to_text.Stream):
+    """A provider's stream with no network: it takes the audio, and once told no
+    more comes (finish) it sends the words it had finished and not yet sent, after
+    `delay` seconds, and ends. A provider with another way of finishing
+    would be written the same way: the board only calls finish."""
+
+    def __init__(self, last, delay):
+        super().__init__()
+        self.last, self.delay = last, delay
+        self.heard = bytearray()
+        self._task = asyncio.ensure_future(self._run())
+
+    async def _run(self):
+        try:
+            while True:
+                item = await self._next_out()
+                if item is speech_to_text.FINISH:
+                    await asyncio.sleep(self.delay)
+                    for kind, text in self.last:
+                        self._event(kind, text)
+                    return
+                self.heard += item
+        finally:
+            self._ended()
+
+
+class StandIn:
+    name = "stand-in"
+    title = "Stand-in"
+
+    def __init__(self, last=(), delay=0.0):
+        self.last, self.delay, self.streams = list(last), delay, []
+
+    def open(self, key):
+        self.streams.append(StandInStream(self.last, self.delay))
+        return self.streams[-1]
+
+
+class Stalls(unittest.TestCase):
+    """Audio that stops reaching the board: after IDLE_END the session is ended
+    as a release ends it, and the words the provider had finished and not sent
+    wait, for STALL_KEEP seconds, for the page's next post. The clock is made-up
+    (it only moves when a test moves it) and the provider is a stand-in."""
+
+    def run_stall(self, last, body, keep=30.0, delay=0.0, end_wait=1.0):
+        """body(sessions, provider, sid, advance) runs once a first piece has been
+        answered with the faint words; advance(seconds) moves the clock and gives
+        the reaper a look. Answers body's result and the notes."""
+        notes = Notes()
+
+        async def go():
+            now = [0.0]
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, end_wait=end_wait,
+                                               keep=keep, clock=lambda: now[0])
+            provider = StandIn(last, delay)
+            sid, _ = sessions.start(provider, KEY, "m1")
+            provider.streams[0]._event("update", "let's ship the globe")
+            status, said = await sessions.audio(sid, 0, tone(0))
+            self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]),
+                             (200, [("update", "let's ship the globe")]))
+
+            async def advance(seconds):
+                now[0] += seconds
+                await asyncio.sleep(0.1)
+            try:
+                return await body(sessions, provider, sid, advance)
+            finally:
+                await sessions.close_all()
+        result = asyncio.run(asyncio.wait_for(go(), 20))
+        return result, notes
+
+    def test_the_example_the_last_word_the_provider_had_finished_reaches_the_page(self):
+        # "let's ship the globe" is faint; "today" is finished and not sent; the audio stalls
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            self.assertTrue(provider.streams[0]._finishing, "the provider was told no more audio comes")
+            return await sessions.audio(sid, 1, tone(1))
+        answer, notes = self.run_stall([("update", "let's ship the globe today"),
+                                        ("final", "Let's ship the globe today.")], body)
+        self.assertEqual(answer, (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        ends = [fields for _, kind, _, fields in notes.lines if kind == "speechend"]
+        self.assertEqual([f["why"] for f in ends], ["idle"])
+        self.assertIn("drain_ms", ends[0])
+        self.assertNotIn("globe", repr(notes.lines))
+
+    def test_words_the_provider_has_not_finished_come_as_the_phrase_heard_so_far(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            return await sessions.audio(sid, 1, tone(1))
+        answer, _ = self.run_stall([("update", "let's ship the globe today")], body)
+        self.assertEqual(answer, (410, {"kind": "ended", "words": "let's ship the globe today"}))
+
+    def test_a_finished_phrase_and_the_next_one_heard_come_in_order(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            return await sessions.audio(sid, 1, tone(1))
+        answer, _ = self.run_stall([("final", "Let's ship the globe."), ("update", "and then"),
+                                    ("update", "and then the rest")], body)
+        self.assertEqual(answer, (410, {"kind": "ended", "words": "Let's ship the globe. and then the rest"}))
+
+    def test_words_already_sent_are_not_sent_again_and_nothing_to_add_keeps_the_plain_answer(self):
+        async def body(sessions, provider, sid, advance):
+            provider.streams[0]._event("final", "Let's ship the globe.")
+            self.assertEqual((await sessions.audio(sid, 1, tone(1)))[1]["events"][0]["text"], "Let's ship the globe.")
+            await advance(5.1)
+            return await sessions.audio(sid, 2, tone(2))
+        answer, _ = self.run_stall([], body)
+        self.assertEqual(answer, (410, {"kind": "ended"}))
+
+    def test_the_end_is_answered_with_them_too_and_so_is_every_post_while_they_are_kept(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            return [await sessions.audio(sid, 1, tone(1)), await sessions.end(sid, 2, b""),
+                    await sessions.audio(sid, 3, tone(3))]
+        answers, _ = self.run_stall([("final", "Let's ship the globe today.")], body)
+        self.assertEqual(answers, [(410, {"kind": "ended", "words": "Let's ship the globe today."})] * 3)
+
+    def test_a_post_made_while_the_provider_is_still_asked_waits_for_its_words(self):
+        async def body(sessions, provider, sid, advance):
+            now = asyncio.get_running_loop().time()
+            await advance(5.1)
+            answer = await sessions.audio(sid, 1, tone(1))
+            return answer, asyncio.get_running_loop().time() - now
+        (answer, took), notes = self.run_stall([("final", "Let's ship the globe today.")], body, delay=0.5,
+                                               end_wait=2.0)
+        self.assertEqual(answer, (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertGreaterEqual(took, 0.45)
+
+    def test_a_provider_slower_than_the_wait_is_not_waited_for_longer(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            began = asyncio.get_running_loop().time()
+            answer = await sessions.audio(sid, 1, tone(1))
+            return answer, asyncio.get_running_loop().time() - began
+        (answer, took), notes = self.run_stall([("final", "Too late.")], body, delay=5.0, end_wait=0.4)
+        self.assertEqual(answer, (410, {"kind": "ended"}))
+        self.assertLess(took, 1.5)
+        ends = [fields for _, kind, _, fields in notes.lines if kind == "speechend"]
+        self.assertEqual((ends[0]["why"], ends[0]["drained"]), ("idle", False))
+
+    def test_the_words_are_let_go_after_the_keep(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            first = await sessions.audio(sid, 1, tone(1))
+            await asyncio.sleep(0.5)
+            return first, await sessions.audio(sid, 2, tone(2)), dict(sessions.stalled)
+        (first, later, kept), _ = self.run_stall([("final", "Let's ship the globe today.")], body, keep=0.3)
+        self.assertEqual(first, (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertEqual(later, (410, {"kind": "ended"}))
+        self.assertEqual(kept, {}, "nothing of the words is held once the keep is over")
+
+    def test_a_released_session_keeps_nothing_and_a_session_with_audio_is_not_stalled(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(3)
+            self.assertEqual((await sessions.audio(sid, 1, tone(1)))[0], 200)
+            await advance(3)            # 6 s in all, but 3 s since the last audio
+            self.assertEqual((await sessions.audio(sid, 2, tone(2)))[0], 200)
+            ended = await sessions.end(sid, 3, b"")
+            return ended, await sessions.end(sid, 4, b""), dict(sessions.stalled)
+        (ended, again, kept), _ = self.run_stall([("final", "Let's ship the globe today.")], body)
+        self.assertEqual(ended[0], 200)
+        self.assertEqual([(e["kind"], e["text"]) for e in ended[1]["events"]],
+                         [("final", "Let's ship the globe today.")])
+        self.assertEqual(again, (410, {"kind": "ended"}))
+        self.assertEqual(kept, {})
+
+    def test_the_board_stopping_ends_a_session_still_asked_for_its_words(self):
+        async def body(sessions, provider, sid, advance):
+            await advance(5.1)
+            began = asyncio.get_running_loop().time()
+            await sessions.close_all()
+            return asyncio.get_running_loop().time() - began, dict(sessions.stalled), provider.streams[0].ended.is_set()
+        (took, kept, ended), notes = self.run_stall([("final", "Slow.")], body, delay=5.0, end_wait=4.0)
+        self.assertLess(took, 2)
+        self.assertEqual((kept, ended), ({}, True))
+
+
 class SessionCaps(unittest.TestCase):
     def setUp(self):
         self.fake = FakeCartesia(KEY)
@@ -1004,15 +1216,15 @@ class SessionCaps(unittest.TestCase):
             cartesia = speech_to_text.PROVIDERS["cartesia"]
             capped, _ = sessions.start(cartesia, KEY, "m1")
             for seq in range(3):
-                self.assertEqual(sessions.audio(capped, seq, tone(seq))[0], 200)
+                self.assertEqual((await sessions.audio(capped, seq, tone(seq)))[0], 200)
                 await asyncio.sleep(0.2)
             await asyncio.sleep(1.2)
-            gone = sessions.audio(capped, 3, tone(3))
+            gone = await sessions.audio(capped, 3, tone(3))
             one, _ = sessions.start(cartesia, KEY, "m2")
             two, _ = sessions.start(cartesia, KEY, "m3")
             self.assertEqual(sessions.start(cartesia, KEY, "m4"), (None, "busy"))
-            sessions.audio(one, 0, tone(0))
-            sessions.audio(two, 0, tone(0))
+            await sessions.audio(one, 0, tone(0))
+            await sessions.audio(two, 0, tone(0))
             await asyncio.sleep(0.3)
             await sessions.close_all()
             return gone, sessions.open
