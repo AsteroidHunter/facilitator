@@ -2099,11 +2099,12 @@ test("the record button wears the ring while a piece is stuck and from the relea
     await settle();
     assert.deepEqual([has(clip, "rec"), has(clip, "stuck")], [true, false], platform + ": gone once the board answers");
     // let go: the microphone's off sound plays once, and the ring stands in the microphone's place
-    const tones = () => page.audio.heard.tones.length;
-    const before = tones();
+    // a sound is three notes now, so what is counted is the sounds, not the tones
+    const sounds = () => page.audio.heard.sounds.length;
+    const before = sounds();
     page.keyup(key(" "));
     await settle();
-    assert.equal(tones() - before, 1, platform + ": the off sound plays once at the release");
+    assert.equal(sounds() - before, 1, platform + ": the off sound plays once at the release");
     assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [false, false, true], platform + ": the ring alone");
     assert.equal(clip.getAttribute("aria-label"), D.COMING_LABEL, platform);
     assert.equal(clip.getAttribute("title"), null, platform + ": no tooltip");
@@ -3656,7 +3657,7 @@ test("letting go and sending a second later, with the last words still faint, go
     const held = phone.doSend("b1", { advance: false });
     assert.equal(held && held.hold, true, "the message has its operation at the press, held for its last words");
     assert.equal(box.value, "", "the box clears at once");
-    assert.deepEqual(phone.posted, [], "nothing is sent while the last words are awaited");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is sent while the last words are awaited");
     assert.equal(compose.faint().at(-1), null, "the faint words leave the box at the press");
     assert.deepEqual(phone.log.slice(0, 4), ["next line", "tray taken", "draft cleared", "tick"], "the box is left as any send leaves it");
     assert.equal(phone.els.b1.trayItems.length, 0, "and the pictures leave the tray with the words");
@@ -3950,7 +3951,7 @@ test("on the Mac's large card a send with the last words still faint goes as one
     page.clock.advance(1000);
     await desk.doSend("b1", { advance: false });
     assert.equal(box.value, "", "the box clears at once");
-    assert.deepEqual(desk.tried, [], "nothing is sent yet");
+    assert.deepEqual(desk.tried, [] as any[], "nothing is sent yet");
     assert.deepEqual(desk.sent.map(m => [m.text, m.held]), [["the part in black and the part still grey", true]],
       "the message stands in its bubble at the press, as it stands, the faint words as black ones");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
@@ -4133,7 +4134,7 @@ test("a send waiting for the last words goes at once, with the words as they sta
       const phone = phoneSender(box, page, compose);
       await letGo();
       phone.doSend("b1", { advance: false });
-      assert.deepEqual(phone.posted, [], leave + ": the send waits");
+      assert.deepEqual(phone.posted, [] as any[], leave + ": the send waits");
       if (leave === "hidden") { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }
       else page.win.fire("pagehide", {});
       assert.deepEqual(phone.posted.map(o => [o.box, o.text, o.via]), [["b1", "the part in black and the part still grey", "dictation"]],
@@ -4203,7 +4204,7 @@ test("a small card's waiting send still goes when the small card leaves its list
     await letGo();
     const going = mini.fire();
     assert.equal(box.value, "", "the small card's row clears at once");
-    assert.deepEqual(mini.tried, []);
+    assert.deepEqual(mini.tried, [] as any[]);
     assert.deepEqual(mini.sent.map(m => [m.card, m.text, m.held]), [["small", "sent from the small card and done", true]],
       "the message stands in the small card's panel from the press");
     // the card leaves Doing (its done cross, its moon), and the small card goes with it
@@ -5120,7 +5121,7 @@ test("on the phone a send pressed with the last words faint is an operation at t
     assert.deepEqual(phone.drawn, [["the part in black and the part still grey"]], "its bubble is drawn at the press");
     assert.ok(phone.log.indexOf("drawn") > phone.log.indexOf("tick") && phone.log.indexOf("motion") > phone.log.indexOf("drawn"),
       "after the row emptied, with the words' flight after it");
-    assert.deepEqual(phone.posted, [], "nothing is posted: the lane stops at the held operation");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is posted: the lane stops at the held operation");
     assert.equal(JSON.parse(phone.stored.get("pendops")!)[0].hold, true, "and the store keeps it held");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
     await settle();
@@ -5146,7 +5147,7 @@ test("on the phone a send pressed behind a held one is drawn at its press and is
     assert.ok(first && second && first !== second, "each press has its operation");
     assert.deepEqual(phone.ops.map(o => [o.text, o.hold]), [["the first message and its last words", true], ["a new message", true]]);
     assert.deepEqual(phone.drawn.at(-1), ["the first message and its last words", "a new message"], "both bubbles stand, in the order pressed");
-    assert.deepEqual(phone.posted, [], "neither is posted: the lane waits for the first one's last words");
+    assert.deepEqual(phone.posted, [] as any[], "neither is posted: the lane waits for the first one's last words");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And its last words.", n: 2 }], done: true } });
     await settle();
     assert.deepEqual(phone.posted.map(p => [p.op, p.text, p.via]), [
@@ -5169,7 +5170,7 @@ test("on the phone a reload puts the hold down, and the message goes with the wo
     assert.equal(phone.ops.length, 1);
     assert.notEqual(phone.ops[0], op, "an operation read back is a new one");
     assert.equal(phone.ops[0].hold, undefined, "the hold is put down: the listening went with the page");
-    assert.deepEqual(phone.posted, []);
+    assert.deepEqual(phone.posted, [] as any[]);
     phone.ctx.runOps("send:b1");
     await settle();
     assert.deepEqual(phone.posted.map(p => [p.text, p.via]), [["the part in black and the part still grey", "dictation"]],
@@ -5193,9 +5194,9 @@ test("on the phone a held send whose finished message is empty takes its bubble 
     // the provider takes back what it heard: the finished message has no words
     end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
     await settle();
-    assert.deepEqual(phone.ops, [], "the operation is gone");
+    assert.deepEqual(phone.ops, [] as any[], "the operation is gone");
     assert.deepEqual(phone.drawn.at(-1), [], "and its bubble with it");
-    assert.deepEqual(phone.posted, [], "nothing is sent");
+    assert.deepEqual(phone.posted, [] as any[], "nothing is sent");
     assert.deepEqual(JSON.parse(phone.stored.get("pendops")!), [], "nor kept");
   });
 });
@@ -5217,7 +5218,7 @@ test("on the Mac's large card the message is drawn at the press, takes its last 
       "armed, then the row emptied, the bubble drawn, the words' flight played");
     assert.ok(at("view kept") >= 0 && at("order held") >= 0, "the card list's place is kept at the press, where the bubble appears");
     assert.equal(desk.card.sendsOut, 1, "the held message counts as out from the press, so the board's readings leave it");
-    assert.deepEqual(desk.tried, [], "and it is not tried");
+    assert.deepEqual(desk.tried, [] as any[], "and it is not tried");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
     await settle();
     assert.equal(desk.sent.length, 1, "no second bubble");
@@ -5258,7 +5259,7 @@ test("on the Mac's small card the message is drawn at the press, takes its last 
     assert.deepEqual([bubble.card, bubble.text, bubble.route, bubble.held], ["small", "sent from the small card and kept",
       "/send?box=b1&via=mini-dictation", true], "its bubble stands in the small card's panel with the words as they stand");
     assert.ok(mini.log.includes("order held"), "the card list's place is kept at the press");
-    assert.deepEqual(mini.tried, [], "not tried");
+    assert.deepEqual(mini.tried, [] as any[], "not tried");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
     await settle();
     assert.equal(await going, true);
@@ -5278,8 +5279,8 @@ test("a held message that finishes with no words takes its bubble away on the Ma
     assert.deepEqual(desk.sent.map(m => m.text), ["um"], "the bubble stands at the press");
     end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
     await settle();
-    assert.deepEqual(desk.sent, [], "the bubble is taken away");
-    assert.deepEqual(desk.tried, [], "nothing is sent");
+    assert.deepEqual(desk.sent, [] as any[], "the bubble is taken away");
+    assert.deepEqual(desk.tried, [] as any[], "nothing is sent");
     assert.equal(desk.card.sendsOut, 0, "and it no longer counts as out");
   });
   await plainBox(async box => {
@@ -5291,8 +5292,8 @@ test("a held message that finishes with no words takes its bubble away on the Ma
     end.resolve({ status: 200, data: { events: [{ kind: "update", text: "", n: 2 }], done: true } });
     await settle();
     assert.equal(await going, null, "nothing was sent");
-    assert.deepEqual([...mini.miniEls.b1.sentItems], [], "the bubble is taken away");
-    assert.deepEqual(mini.tried, []);
+    assert.deepEqual([...mini.miniEls.b1.sentItems], [] as any[], "the bubble is taken away");
+    assert.deepEqual(mini.tried, [] as any[]);
     assert.equal(mini.miniEls.b1.sendsOut, 0);
   });
 });
