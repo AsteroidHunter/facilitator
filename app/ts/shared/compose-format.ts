@@ -185,16 +185,6 @@
   // positions stay intact. The column is the marker plus one ch.
   const MARK_STEP = 1;
 
-  // How much of a line the angles of a top level quote take, for the arithmetic
-  // an item's column is worked out with: the item's own indent begins after
-  // them. Where the angles are DRAWN is a different question, and the parse
-  // answers that one, by its own QuoteMark nodes; see the walk below.
-  const QUOTE_ANGLES = /^[ \t]*(?:>[ \t]?)+/;
-  function quoteWidth(text: string) {
-    const angles = QUOTE_ANGLES.exec(text);
-    return angles ? angles[0].length : 0;
-  }
-
   // a run of the document's own characters given an exact width. the width is
   // written on the span because it is different on every line
   function box(D: Cm6["Decoration"], cls: string, width: number) {
