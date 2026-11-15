@@ -3382,7 +3382,9 @@ async function doSend(id: string, opts: DeskSendOpts){
     // the caret stood among the words, the grey ones after it, often lines up a tall
     // box; the row emptied with no input event, so the block caret is laid again
     queueFatCaret();
-    dictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
+    // where the card stands at the press: the message goes where the card is put during the wait
+    const place = sectionShown(id);
+    dictation.wait(to, words => { doSend(id, { ...opts, late: { held, words, place } }); });
     return;
   }
   const said = late ? wordsHeldMessage(late.held, late.words) : null;
@@ -3391,7 +3393,11 @@ async function doSend(id: string, opts: DeskSendOpts){
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its bubble wears the microphone
   const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
-  const reopen = boxDone(id);   // before the send; the poll below clears the flag
+  // a send held for its last words that lands after the card was put in Done, Docked
+  // or Deferred leaves it there: the board is told (stay) and nothing reopens it. A
+  // send pressed on a card in one of them, and not moved since, brings it back as ever
+  const stays = !!late && sectionShown(id) !== late.place;
+  const reopen = !stays && boxDone(id);   // before the send; the poll below clears the flag
   const followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   // the words leave the row at the press and stand in the sent panel; one that
@@ -3413,7 +3419,8 @@ async function doSend(id: string, opts: DeskSendOpts){
   // faded until the board has saved it, which is what would be lost if the
   // page closed now. it goes under an operation id of its own, so the arrow on
   // a failed one sends it again without it ever landing twice
-  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : ""), dictated);
+  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") +
+    (stays ? "&stay=1" : ""), dictated);
   motion?.play();
   sentItem.landed = () => {
     if (followView()) renderCarousel(lastState!);
@@ -8242,7 +8249,7 @@ function renderMiniCards(state: BoardReading){
       // speech to text still has words for the row (or behind an earlier one of
       // the card that waits for its words) empties the row at once and answers
       // when the message, which went when the last words were in, has had its answer
-      const fire = async (late?: { held: WordsHeld; words: string }): Promise<boolean | null> => {
+      const fire = async (late?: WordsLate): Promise<boolean | null> => {
         const to = { box: b.id, ta };
         const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
         if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
@@ -8251,8 +8258,10 @@ function renderMiniCards(state: BoardReading){
           ta.value = ""; miniEls[b.id].tick();
           composeTurn(b.id, miniEls[b.id]);   // and so does a send from the small card
           queueFatCaret();   // and its block caret is laid again, as on the large card
+          // the section the card stands in at the press, to tell if it was moved while the send waited
+          const place = sectionShown(b.id);
           return new Promise<boolean | null>(resolve => {
-            dictation.wait(to, words => { resolve(fire({ held, words })); });
+            dictation.wait(to, words => { resolve(fire({ held, words, place })); });
           });
         }
         const said = late ? wordsHeldMessage(late.held, late.words) : null;
@@ -8279,8 +8288,10 @@ function renderMiniCards(state: BoardReading){
         // server can hold a small card answer to a small card's worth of room.
         // with dictated words still in it, it is mini-dictation, which keeps
         // that room and wears the microphone
+        // a card put in Done, Docked or Deferred while the send waited stays there (stay)
+        const stays = !!late && sectionShown(b.id) !== late.place;
         const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) +
-          "&via=" + (dictated ? "mini-dictation" : "mini"), dictated);
+          "&via=" + (dictated ? "mini-dictation" : "mini") + (stays ? "&stay=1" : ""), dictated);
         if (!late){
           ta.value = ""; own.tick();
           composeTurn(b.id, own);   // and so does a send from the small card

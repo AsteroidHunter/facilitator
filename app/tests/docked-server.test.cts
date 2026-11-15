@@ -157,6 +157,48 @@ test("docking, Deferred, Done, close and person messages clear the other section
   assert.equal((await desk(id)).dockedTs, 0);
 });
 
+test("a send that says stay leaves a card in Docked or Deferred where it is; any other send brings it back", async () => {
+  // a message held on the page for the last spoken words lands after the reader put the card away
+  for (const [route, index] of [["dock", 0], ["park", 1]] as const) {
+    const id = await make(`Stay ${route}`);
+    await post(`/${route}?box=${id}&v=1`);
+    const before = await desk(id);
+    assert.equal(flags(before)[index], true);
+    await post(`/send?box=${id}&via=dictation&stay=1`, "Thanks for all of it.");
+    for (const read of [desk, phone]) {
+      const card = await read(id);
+      assert.deepEqual(flags(card), flags(before), `${route}: the message leaves the card where the reader put it`);
+      assert.deepEqual(stamps(card), stamps(before), `${route}: and its time`);
+    }
+    const stored = await saved(id);
+    assert.deepEqual(stored.pending.map((m: any) => [m.text, m.via]), [["Thanks for all of it.", "dictation"]], `${route}: the message is on the card, once`);
+    assert.equal(stored.state, "queued", `${route}: waiting on its agent as any message leaves it`);
+    // the next send, with no stay, is the ordinary one
+    await post(`/send?box=${id}`, "One more thing.");
+    assert.deepEqual(flags(await desk(id)), [false, false, false], `${route}: a send without stay brings it back to Doing`);
+    assert.equal((await saved(id)).pending.length, 2);
+    // and only the literal 1 says stay
+    for (const stay of ["0", "", "yes", "true", "11"]) {
+      await post(`/${route}?box=${id}&v=1`);
+      await post(`/send?box=${id}&stay=${stay}`, `Sent with stay=${stay}.`);
+      assert.deepEqual(flags(await desk(id)), [false, false, false], `${route}: stay=${stay} is no stay`);
+    }
+  }
+  // Done is the page's to reopen, so the board leaves a done card as it is whatever the send says
+  for (const query of ["", "&stay=1"]) {
+    const id = await make(`Stay done${query}`);
+    await post(`/done?box=${id}&v=1`);
+    await post(`/send?box=${id}${query}`, "Back to a done card.");
+    assert.deepEqual(flags(await desk(id)), [false, false, true], `done${query}: the board does not reopen it`);
+    assert.equal((await saved(id)).pending.length, 1);
+  }
+  // a card in Doing is sent to as ever
+  const doing = await make("Stay doing");
+  await post(`/send?box=${doing}&stay=1`, "A message to a card in Doing.");
+  assert.deepEqual(flags(await desk(doing)), [false, false, false]);
+  assert.equal((await desk(doing)).state, "queued");
+});
+
 test("phone lean readings include docking and the person message's return to Doing", async () => {
   const id = await make("Lean docking");
   const held = (await api<PhoneState>("/m/state?since=")).body;
