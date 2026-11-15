@@ -78,7 +78,8 @@
       running app it carries on in the background, as restart does, so it
       finishes even if the app closing ends whatever started it. Refused in
       the app's own terminal, which closing the app would end.
-  facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME]
+  facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME] [--anyway REASON]
+  facilitator magic CARD check (--file PATH | -)
   facilitator magic CARD close|reopen|show
   facilitator magic CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
   facilitator magic CARD widget
@@ -100,9 +101,14 @@
       the card's agent beside the card's own; answer puts the agent's answer
       about ABOUT, one of the page's own ids, into the widget and never on
       the card, and widget prints the widget's messages, answers and memory.
-      Prints the board's answer as one JSON line; exits 1 with the board's
-      own words when it refuses, and with the status line when the board is
-      down.
+      An html page is drawn by the open board before it is posted and is
+      refused only for a fault that breaks it (the whole page past the box,
+      nothing shown, a file or address the sealed box cannot load), with the
+      way to fix it; --anyway REASON posts it as it is and keeps the reason,
+      and check draws a page and says what the check found without posting
+      it. Everything else it finds is a warning in the answer. Prints the
+      board's answer as one JSON line; exits 1 with the board's own words
+      when it refuses, and with the status line when the board is down.
   facilitator remote pair --name NAME
   facilitator remote list
   facilitator remote remove NAME
@@ -2746,7 +2752,8 @@ def cmd_status():
 
 MAGIC_KINDS = ("text", "markdown", "html", "image", "url")
 MAGIC_ACTIONS = ("close", "reopen", "show", "widget")
-MAGIC_HELP = """usage: facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME]
+MAGIC_HELP = """usage: facilitator magic CARD KIND (CONTENT | --file PATH | -) [--title TITLE] [--widget NAME] [--anyway REASON]
+       facilitator magic CARD check (--file PATH | -)
        facilitator magic CARD close|reopen|show
        facilitator magic CARD answer ABOUT (TEXT | --file PATH | -) [--agent NAME]
        facilitator magic CARD widget
@@ -2755,7 +2762,26 @@ Fill a card's magic box on the Mac board and open it, in place of what it
 held. KIND is text, markdown, html, image or url. CONTENT is the words, or one
 https address for url and image; --file sends a file's contents (a picture's
 bytes for image) and - reads standard input. close hides the box and keeps
-it, reopen shows it again, show prints what it holds.
+it, reopen shows it again, show prints what it holds (and, for a page, what
+the check found).
+
+An html page is drawn by the open board before it is posted, at the phone's and
+the Mac's widths, and refused only for a fault that breaks it: the whole page
+runs past the box at the phone's or the Mac's usual width, it shows nothing, or
+a script, style or picture is loaded by an address the sealed box cannot reach.
+The refusal says what is wrong and how to fix it. Anything else the check finds
+(small buttons, a part squeezed on the phone, a spill only in the narrowest Mac
+box) is printed as a warning in the answer, and the page is posted. A page that
+is wide on purpose, such as a copy of the board, says so with
+<meta name="box" content="width=1440"> (360 to 2000) and is shown shrunk to
+fit; a table or timeline that is wide on purpose takes data-box="scroll" and
+scrolls inside its own frame. --anyway REASON posts a refused page as it is
+and keeps the reason with the box. check draws a page and prints what the
+check found without posting it. With no board page open the page is posted
+unchecked, and the answer says ran false.
+
+Every page also gets working localStorage and sessionStorage, its fields kept
+as they change, and a copy the board does (navigator.clipboard.writeText).
 
 --widget NAME (lowercase letters, digits and -) makes an html page a widget:
 the person's messages typed in it reach you in /wait and /fresh as
@@ -2776,7 +2802,7 @@ def cmd_magic(args):
             print(MAGIC_HELP)
             return
         sys.exit(MAGIC_HELP)
-    named, rest = {"--title": None, "--file": None, "--widget": None, "--agent": None}, []
+    named, rest = {"--title": None, "--file": None, "--widget": None, "--agent": None, "--anyway": None}, []
     at = 0
     while at < len(words):
         word = words[at]
@@ -2789,6 +2815,7 @@ def cmd_magic(args):
         rest.append(word)
         at += 1
     title, path, widget, agent = named["--title"], named["--file"], named["--widget"], named["--agent"]
+    anyway = named["--anyway"]
     if len(rest) < 2:
         sys.exit(MAGIC_HELP)
     card, what, content = rest[0], rest[1], rest[2:]
@@ -2808,7 +2835,7 @@ def cmd_magic(args):
         return content[0].encode("utf-8")
 
     if what == "answer":
-        if title is not None or widget is not None:
+        if title is not None or widget is not None or anyway is not None:
             sys.exit("magic: answer takes the card, the id it is about, the answer and --agent")
         if not content:
             sys.exit("magic: answer needs the id it is about (\"\" for none), then the answer")
@@ -2816,8 +2843,13 @@ def cmd_magic(args):
         method, route, query = "POST", "/magic/answer", {"box": card, "about": content[0]}
         if agent is not None:
             query["agent"] = agent
+    elif what == "check":
+        if title is not None or widget is not None or agent is not None or anyway is not None:
+            sys.exit("magic: check takes the card and the page, as --file PATH or - to read standard input")
+        body = given(content)
+        method, route, query = "POST", "/magic/check-page", {"box": card}
     elif what in MAGIC_ACTIONS:
-        if content or path is not None or title is not None or widget is not None or agent is not None:
+        if content or path is not None or title is not None or widget is not None or agent is not None or anyway is not None:
             sys.exit(f"magic: {what} takes only the card")
         method, route, body, query = ("GET" if what in ("show", "widget") else "POST",
                                       {"show": "/magic", "widget": "/magic/widget"}.get(what, "/magic/" + what),
@@ -2825,19 +2857,26 @@ def cmd_magic(args):
     elif what in MAGIC_KINDS:
         if agent is not None:
             sys.exit("magic: --agent goes with answer")
+        if anyway is not None and what != "html":
+            sys.exit("magic: --anyway goes with an html page, which is the one thing that is checked")
+        if anyway is not None and not anyway.strip():
+            sys.exit("magic: --anyway needs the reason the page is posted as it is, in a few words")
         body = given(content)
         method, route, query = "POST", "/magic", {"box": card, "kind": what}
         if title is not None:
             query["title"] = title
         if widget is not None:
             query["widget"] = widget
+        if anyway is not None:
+            query["anyway"] = anyway
     else:
-        sys.exit(f"magic: {what} is not one of {', '.join(MAGIC_KINDS)}, {', '.join(MAGIC_ACTIONS)}, answer")
+        sys.exit(f"magic: {what} is not one of {', '.join(MAGIC_KINDS)}, {', '.join(MAGIC_ACTIONS)}, answer, check")
     port = board_port()
     request = local_request(port, f"{route}?{urlencode(query)}", body, method)
     try:
         # a website or a web picture is fetched by the board before it answers,
-        # within its own 15 seconds, so this waits a little longer than that
+        # within its own 15 seconds, and a page waits for the check (8 seconds),
+        # so this waits a little longer than that
         with LOCAL.open(request, timeout=60) as response:
             answer = json.load(response)
     except urllib.error.HTTPError as refused:

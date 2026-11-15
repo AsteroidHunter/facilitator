@@ -194,3 +194,40 @@ test("the command's help names the subcommand", () => {
   assert.match(run.stderr, /fill a card's magic box, the box beside the card/);
   assert.doesNotMatch(run.stderr, /side ?note/i);
 });
+
+test("check draws a page and posts nothing; --anyway goes with an html page and needs its reason", async () => {
+  const before = await body("0");
+  let run = magic(["0", "check", "-"], "<!doctype html><p>only looked at</p>");
+  assert.equal(run.code, 0, run.err);
+  assert.deepEqual(JSON.parse(run.out), { ok: true, box: "0", check: { ran: false, warnings: [] } }, "with no board page open it says it did not look");
+  const page = path.join(board.outer, "check.html");
+  await writeFile(page, '<!doctype html><meta name="box" content="width=1200"><p>wide</p>');
+  run = magic(["0", "check", "--file", page]);
+  assert.equal(JSON.parse(run.out).width, 1200);
+  assert.deepEqual(await body("0"), before, "neither check changed the box");
+  // posting with a reason: nothing is refused here, so the reason is not needed and not kept
+  run = magic(["0", "html", "-", "--anyway", "wide on purpose"], "<!doctype html><p>fits</p>");
+  assert.equal(run.code, 0, run.err);
+  assert.deepEqual(JSON.parse(run.out).check, { ran: false, warnings: [] });
+  for (const [args, words] of [[["0", "text", "x", "--anyway", "why"], /^magic: --anyway goes with an html page/],
+    [["0", "html", "x", "--anyway", "  "], /^magic: --anyway needs the reason/], [["0", "html", "x", "--anyway"], /^magic: --anyway needs a value$/],
+    [["0", "check"], /^magic: give the content once/], [["0", "check", "x", "--widget", "a"], /^magic: check takes the card and the page/],
+    [["0", "check", "x", "--anyway", "why"], /^magic: check takes the card and the page/], [["0", "close", "--anyway", "why"], /^magic: close takes only the card$/],
+    [["0", "answer", "t1", "x", "--anyway", "why"], /^magic: answer takes the card/]] as [string[], RegExp][]) {
+    run = magic(args, "<p>x</p>");
+    assert.equal(run.code, 1, args.join(" "));
+    assert.match(run.err, words, args.join(" "));
+  }
+});
+
+test("the command's help tells an agent what the check refuses, what only warns, and the marks and --anyway", () => {
+  const help = magic(["--help"]).out;
+  for (const part of [/\[--anyway REASON\]/, /facilitator magic CARD check \(--file PATH \| -\)/, /refused only for a fault that breaks it/,
+    /<meta name="box" content="width=1440"> \(360 to 2000\)/, /data-box="scroll"/, /--anyway REASON posts a refused page as it is/,
+    /posted\nunchecked, and the answer says ran false|unchecked, and the answer says ran false/, /working localStorage and sessionStorage/])
+    assert.match(help, part);
+  assert.doesNotMatch(help, /—/);
+  const top = spawnSync("python3", [cli, "no-such-command"], { encoding: "utf8" }).stderr;
+  assert.match(top, /facilitator magic CARD KIND \(CONTENT \| --file PATH \| -\) \[--title TITLE\] \[--widget NAME\] \[--anyway REASON\]/);
+  assert.match(top, /facilitator magic CARD check \(--file PATH \| -\)/);
+});
