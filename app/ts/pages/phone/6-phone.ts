@@ -1,6 +1,4 @@
 
-// sounds from the box pages play through silent mode (iOS 17 and later)
-try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
 // THE PAGE DOES NOT START WITHOUT ITS CODE, AND DOES NOT SIT ON THE GLOBE
 // WITHOUT IT. The three shared files named below are what the rest of this
 // script is written in (the others are only used when a feature is opened, or
@@ -6020,12 +6018,14 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
                                                          error: "speech problem kind: " + report } : null),
   // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
-  // already silences the microphone's sounds
+  // already silences the microphone's sounds. the phone's audio is the recording's while the
+  // microphone is open, and handed back once it closes ("auto"), so other apps' audio, music,
+  // plays on beside the page the rest of the time
   beforeMic: () => {
     soundRead();
     try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
   },
-  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {} },
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
   // each piece of audio posted while the person talks counts toward the active minutes

@@ -585,7 +585,7 @@ interface CueNote {
 // own context to rest once nothing plays
 interface DictationCues {
   play(kind: DictationCue): void;
-  prime(idle: boolean): void;
+  prime(): void;
   settle(): void;
 }
 // a hold's state: nothing pressed, pressed and not yet a hold, a hold

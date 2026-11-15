@@ -235,7 +235,7 @@ function oneSession(over: any = {}) {
 // and the board
 function fakePage(over: any = {}) {
   const clock = fakeClock(), board = fakeBoard(over.reply), compose = over.compose || fakeCompose();
-  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0 };
+  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [] };
   // the sounds every context of the page is asked for
   const heard = soundRecorder();
   audio.heard = heard;
@@ -259,7 +259,13 @@ function fakePage(over: any = {}) {
     audioWorklet = { addModule: async () => {} };
     // the board's own context for its reply chime is not one the page makes (own: false)
     constructor(own = true) { if (own) audio.contexts.push(this); }
-    resume() { this.resumes++; this.state = "running"; return Promise.resolve(); }
+    // the phone's audio session type each start came under (audio.startedAs), where the page has one
+    resume() {
+      this.resumes++;
+      this.state = "running";
+      if (win.navigator.audioSession) audio.startedAs.push(win.navigator.audioSession.type);
+      return Promise.resolve();
+    }
     suspend() { this.state = "suspended"; return Promise.resolve(); }
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createGain() { return heard.gain(this); }
@@ -342,7 +348,8 @@ function fakePage(over: any = {}) {
     chimeContext: () => chime as any,
     muted: () => mute.on,
   };
-  const wiring = D.wire(over.page || page, { doc, win });
+  // over.hooks: steps of the page's own laid over the made-up ones (the phone page's microphone steps)
+  const wiring = D.wire(over.page || Object.assign(page, over.hooks), { doc, win });
   // the frames the worklet would hand the page: 100 ms of the microphone's own rate
   const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
   return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes, mute,
@@ -4006,12 +4013,12 @@ test("the page's sound switch silences both sounds, and a muted page starts no a
 test("a phone with no reply chime plays them on a context of its own, started inside the press and put to rest when they are over", async () => {
   const page = fakePage({ platform: "phone" });
   page.wiring.setOn(true);
-  page.win.navigator.audioSession = { type: "play-and-record" };
+  page.win.navigator.audioSession = { type: "auto" };
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
   assert.equal(page.audio.contexts.length, 2, "the microphone's context and the sounds' own");
   const [mic, own] = page.audio.contexts;
   assert.equal(own.state, "running", "started inside the press");
-  assert.equal(page.win.navigator.audioSession.type, "playback", "the sound plays through a phone's silent mode");
+  assert.equal(page.win.navigator.audioSession.type, "auto", "a press leaves the phone's audio as it was");
   page.clock.advance(D.HOLD_MS);
   await settle();
   assert.deepEqual(page.audio.heard.tones.map(cueKind), ["on"]);
@@ -4051,6 +4058,139 @@ test("a listening that never opened leaves the phone's own context at rest too",
   await settle();
   assert.deepEqual(page.audio.heard.tones, []);
   assert.equal(page.audio.contexts[1].state, "suspended");
+});
+
+// ---- the phone's audio and other apps' music -----------------------------------
+// A phone's audio session decides whether other apps' audio (music) plays on beside the
+// page. "playback", "play-and-record" and "transient-solo" are exclusive types: a page
+// whose audio starts under one of them stops the music. "auto" (where Safari plays the
+// page's Web Audio as ambient sound), "ambient" and "transient" mix with it.
+const EXCLUSIVE = new Set(["playback", "play-and-record", "transient-solo"]);
+// a stand-in for navigator.audioSession that writes down every type set on it
+function audioSessionStandIn() {
+  const sets: string[] = [];
+  let type = "auto";
+  return {
+    sets,
+    get type() { return type; },
+    set type(value: string) { type = value; sets.push(value); },
+  };
+}
+// the phone page's own steps around the microphone, as m.html holds them, run against
+// the stand-in: beforeMic and afterMic from the page's DictationWire call
+function phoneMicSteps(session: { type: string }) {
+  const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const step = (name: string) => {
+    const at = html.indexOf("\n  " + name + ": () => {");
+    assert.ok(at >= 0, "m.html has no " + name);
+    const from = html.indexOf("{", at);
+    let depth = 0, end = from;
+    for (; end < html.length; end++) {
+      if (html[end] === "{") depth++;
+      else if (html[end] === "}" && --depth === 0) break;
+    }
+    return html.slice(html.indexOf("() =>", at), end + 1);
+  };
+  const make = new Function("navigator", "soundRead", "return { beforeMic: " + step("beforeMic") + ", afterMic: " + step("afterMic") + " };");
+  return make({ audioSession: session }, () => {});
+}
+
+test("the phone page sets the phone's audio session only in its steps around the microphone", () => {
+  const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const sets = html.match(/audioSession\.type\s*=/g) || [];
+  assert.equal(sets.length, 2, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
+  const session = audioSessionStandIn();
+  phoneMicSteps(session);
+  assert.deepEqual(session.sets, [], "loading the steps sets nothing");
+});
+
+test("a phone that only reads and types leaves other apps' music playing", async () => {
+  for (const muted of [false, true]) {
+    const session = audioSessionStandIn();
+    const page = fakePage({ platform: "phone", muted, hooks: phoneMicSteps(session) });
+    page.win.navigator.audioSession = session;
+    page.wiring.setOn(true);
+    // a tap in the reply box to type, twice, and a space typed
+    for (let i = 0; i < 2; i++) {
+      page.doc.fire("pointerdown", { ...touch(), target: page.field });
+      page.clock.advance(150);
+      page.doc.fire("pointerup", touch());
+      await settle();
+    }
+    page.keydown(key(" "));
+    page.clock.advance(100);
+    page.keyup(key(" "));
+    await settle();
+    page.clock.advance(5000);
+    await settle();
+    assert.ok(page.audio.startedAs.length > 0, "the press started the page's audio");
+    assert.deepEqual(page.audio.startedAs.filter((t: string) => EXCLUSIVE.has(t)), [],
+      "the page's audio started under a type that stops the music");
+    assert.deepEqual(session.sets.filter(t => EXCLUSIVE.has(t)), [], "muted " + muted + ": the page took the phone's audio");
+    assert.equal(session.type, "auto");
+  }
+});
+
+test("a listening takes the phone's audio to record, its off sound plays through silent mode, and both hand it back", async () => {
+  for (const muted of [false, true]) {
+    const session = audioSessionStandIn();
+    const atMic: string[] = [];
+    const page = fakePage({ platform: "phone", muted, hooks: phoneMicSteps(session), getUserMedia: async () => {
+      atMic.push(session.type);
+      return { getTracks: () => [{ stop() {} }] };
+    } });
+    page.win.navigator.audioSession = session;
+    page.wiring.setOn(true);
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.deepEqual(atMic, ["play-and-record"], "the microphone opens on record");
+    assert.deepEqual(page.audio.heard.tones.map(cueKind), muted ? [] : ["on"]);
+    assert.deepEqual(session.sets, ["play-and-record"], "the on sound plays in the recording's session");
+    page.doc.fire("pointerup", touch());
+    await settle();
+    if (!muted) {
+      assert.deepEqual(page.audio.heard.tones.map(cueKind), ["on", "off"]);
+      assert.equal(session.type, "playback", "the off sound plays through a phone's silent mode");
+    }
+    page.clock.advance(D.END_MS * 2);
+    await settle();
+    assert.equal(session.type, "auto", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
+    assert.deepEqual(session.sets, muted ? ["play-and-record", "auto"] : ["play-and-record", "auto", "playback", "auto"]);
+    // and a tap afterwards takes nothing
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(100);
+    page.doc.fire("pointerup", touch());
+    await settle();
+    assert.equal(session.type, "auto");
+    assert.equal(session.sets.length, muted ? 2 : 4);
+  }
+});
+
+test("a sound's hand back leaves a listening that started meanwhile on record", async () => {
+  const session = audioSessionStandIn();
+  const page = fakePage({ platform: "phone", hooks: phoneMicSteps(session) });
+  page.win.navigator.audioSession = session;
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.equal(session.type, "playback", "off plays");
+  // a new hold while off is still sounding
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record");
+  page.clock.advance(2000);
+  await settle();
+  assert.equal(session.type, "play-and-record", "the off sound's hand back ended a recording");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "auto");
 });
 
 test("a sound asked for while its context is still starting plays if it runs in time, and is dropped if not", async () => {

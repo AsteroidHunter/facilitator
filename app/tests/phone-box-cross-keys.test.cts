@@ -74,6 +74,6 @@ test("a tap on the cross still puts the box away", () => {
   assert.equal(p.closes.length, 1);
 });
 
-test("the page asks for the playback audio session, so the box pages' sounds play through silent mode", () => {
-  assert.match(html, /if \(navigator\.audioSession\) navigator\.audioSession\.type = "playback";/);
+test("the page asks for no playback audio session, so other apps' music plays on while the box is open", () => {
+  assert.doesNotMatch(html, /navigator\.audioSession\.type = "playback"/);
 });
