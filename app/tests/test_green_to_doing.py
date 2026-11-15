@@ -9,16 +9,30 @@ and /done with v=0 take it out, on the Mac's reading and the phone's alike.
   stays     a card that is not green stays where it is, a reply with no flag
             included; a card whose green ends stays in Doing
   refused   while a card is green no move takes it out of Doing (_green_move):
-            /park, /dock and /done with v=1, /close and /delete, from the Mac
-            board, the phone and an agent under a live flag, and from the
-            pages under the lane's claim, are answered 409 with nothing
-            changed; a card whose flag is off or expired, a move back to Doing
-            and the Bin all go ahead
+            the agent's /park, /dock and /done with v=1, /close and /delete
+            under a live flag are answered 409 with nothing changed; a card
+            whose flag is off or expired, a move back to Doing and the Bin all
+            go ahead
   pending   the agent's own move under its claim alone keeps the card in Doing
             and is made once, when its answer is posted or the claim ends
             without one (_move_after); a newer move, the person's included, a
             message from the person, a raised flag and the Bin let it go; a
             restart keeps it and makes it once
+  held      the person's move of a green card, from the Mac board or the phone,
+            under the claim and under a live flag alike, is answered 200 with
+            the section pending: the card stays in Doing, green, and the move is
+            made once when the green ends (the reply, the claim ending with none,
+            the flag dropped or expired); a newer move replaces it, a message
+            lets it go, a raised flag leaves it, a move already stale is judged
+            first; a restart keeps it and makes it once
+  filed     a card the person put in Done, Docked or Deferred after writing to it
+            comes to Doing with the claim and goes back to its section, with its
+            filing time, when the reply is posted or the claim ends; the agent is
+            told (filed, in /wait and /fresh) and keeps the card in Doing with
+            doing=1 on its reply or a move back to Doing, under the claim or after;
+            a reminder, a message written after the card was put away and a raised
+            flag leave the card in Doing; a message sent with stay is a message
+            written before the filing
   old data  a board saved with a green card in a section starts with it in
             Doing, nothing else on the card changed, and the Bin untouched
 
@@ -325,29 +339,37 @@ class Moves(Base):
 
 
 class Refused(Moves):
-    def test_no_one_moves_a_card_out_of_doing_under_its_working_flag(self):
+    def test_the_agent_does_not_move_a_card_out_of_doing_under_its_working_flag(self):
         self.agent("POST", "/working", "box=m1&v=1")
-        for who in CALLERS:
-            for route, query, _section in OUT:
-                with self.subTest(who=who, route=route):
-                    status, said = self.move(who, route, query, "m1")
-                    self.assertKept("m1", status, said, S.GREEN_FLAG_STAYS)
+        for route, query, _section in OUT:
+            with self.subTest(route=route):
+                status, said = self.move("agent", route, query, "m1")
+                self.assertKept("m1", status, said, S.GREEN_FLAG_STAYS)
         self.assertEqual(self.desk("m1")["state"], "working")
+        self.assertNotIn("move_after", self.saved("m1"))
 
-    def test_the_pages_keep_a_card_in_doing_under_its_lanes_claim(self):
-        self.page("POST", "/send", "box=m1", b"Look at this")
-        got = self.wait()
-        self.assertEqual(got["box"], "m1")
-        self.assertTrue(self.desk("m1")["writing"])
+    def test_the_pages_hold_a_card_in_doing_under_its_lanes_claim_and_move_it_after_the_reply(self):
+        pending = {"/park": "deferred", "/dock": "docked", "/done": "done", "/close": "done", "/delete": "done"}
         for who in ("mac", "phone"):
-            for route, query, _section in OUT:
+            for route, query, section in OUT:
                 with self.subTest(who=who, route=route):
+                    self.page("POST", "/send", "box=m1", b"Look at this")
+                    got = self.wait()
+                    self.assertEqual(got["box"], "m1")
+                    self.assertTrue(self.desk("m1")["writing"])
                     status, said = self.move(who, route, query, "m1")
-                    self.assertKept("m1", status, said, S.GREEN_CLAIM_STAYS)
-        # once the reply ends the claim the card moves as any card does
-        self.answer(got)
-        self.page("POST", "/park", "box=m1&v=1")
-        self.assertEqual(self.section("m1"), "parked")
+                    self.assertEqual((status, said["ok"], said["pending"]), (200, True, pending[route]), said)
+                    self.assertEqual((said["parked"], said["docked"], said["done"]), (False, False, False))
+                    self.assertEqual(self.section("m1"), "doing")
+                    self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
+                    for read in (self.desk, self.phone):
+                        self.assertEqual(read("m1")["state"], "working", read.__name__)
+                    # once the reply ends the claim the card moves as any card does
+                    self.answer(got)
+                    self.assertEqual(self.section("m1"), section)
+                    self.assertNotIn("move_after", self.saved("m1"))
+                    for back in ("done", "park", "dock"):
+                        self.page("POST", f"/{back}", "box=m1&v=0")
 
     def test_an_agent_that_drops_its_flag_then_moves_the_card(self):
         for (route, query, section), bid in zip(OUT, self.CARDS):
@@ -373,7 +395,7 @@ class Refused(Moves):
 
     def test_a_card_whose_flag_expired_moves(self):
         self.agent("POST", "/working", "box=m1&v=1")
-        status, said = self.move("mac", "/park", "v=1", "m1")
+        status, said = self.move("agent", "/park", "v=1", "m1")
         self.assertEqual(status, 409, said)
         # LANE_QUIET with no request from the lane: the green expires, the flag with it
         later = S._lane_now() + S.LANE_QUIET + 1
@@ -385,6 +407,17 @@ class Refused(Moves):
                     status, said = self.move(who, route, query, "m1")
                     self.assertEqual((status, said["ok"]), (200, True), said)
                     self.assertEqual(self.section("m1"), section)
+                    self.assertNotIn("pending", said)
+
+    def test_a_move_held_under_a_flag_is_made_when_the_flag_expires(self):
+        self.agent("POST", "/working", "box=m1&v=1")
+        status, said = self.move("mac", "/park", "v=1", "m1")
+        self.assertEqual((status, said["pending"]), (200, "deferred"), said)
+        later = S._lane_now() + S.LANE_QUIET + 1
+        with mock.patch.object(S, "_lane_now", lambda: later):
+            with S._lock:
+                S._sweep()
+        self.assertEqual(self.section("m1"), "parked")
 
     def test_a_green_card_still_goes_back_to_doing_and_to_the_bin(self):
         self.agent("POST", "/working", "box=m1&v=1")
@@ -392,7 +425,7 @@ class Refused(Moves):
         with S._lock:
             S._box("m1").update(parked=True, parked_ts=time.time())
             S._save()
-        status, said = self.move("mac", "/dock", "v=1", "m1")
+        status, said = self.move("agent", "/dock", "v=1", "m1")
         self.assertEqual((status, said["green"], said["parked"]), (409, True, True), said)
         self.page("POST", "/park", "box=m1&v=0")
         self.assertEqual((self.section("m1"), self.moves("m1")), ("doing", ["unpark"]))
@@ -401,13 +434,14 @@ class Refused(Moves):
         self.page("POST", "/bin/restore", "box=m1")
         self.assertEqual((self.section("m1"), self.desk("m1")["state"]), ("doing", "working"))
 
-    def test_a_refused_move_keeps_the_pages_order(self):
-        # the refusal comes after the stream's order is judged, so a later
+    def test_a_held_move_keeps_the_pages_order(self):
+        # the hold comes after the stream's order is judged, so a later
         # command from the same page still goes and an older one is still stale
         self.agent("POST", "/working", "box=m1&v=1")
         status, said = self.move("mac", "/park", "v=1&sid=pA&seq=5", "m1")
-        self.assertEqual(status, 409, said)
+        self.assertEqual((status, said["pending"]), (200, "deferred"), said)
         self.agent("POST", "/working", "box=m1&v=0")
+        self.assertEqual(self.section("m1"), "parked")
         status, said = self.move("mac", "/park", "v=1&sid=pA&seq=4", "m1")
         self.assertEqual((status, said["ok"], said["stale"]), (200, False, "superseded"), said)
         status, said = self.move("mac", "/park", "v=1&sid=pA&seq=6", "m1")
@@ -471,15 +505,15 @@ class Pending(Moves):
         self.assertEqual((self.section("m2"), self.rows("m2")), ("docked", ["dock"]))
         self.assertNotIn("move_after", self.saved("m2"))
 
-    def test_the_person_moving_the_card_first_lets_it_go(self):
+    def test_the_person_moving_the_card_first_replaces_it(self):
         self.held("m1")
         self.move("agent", "/park", "v=1", "m1")
-        # the person's dock is refused, the card being green, and is newer all the same
+        # the person's dock is held, the card being green, and is newer: it replaces the agent's
         status, said = self.move("mac", "/dock", "v=1", "m1")
-        self.assertEqual((status, said["green"]), (409, True), said)
-        self.assertNotIn("move_after", self.saved("m1"))
+        self.assertEqual((status, said["pending"]), (200, "docked"), said)
+        self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
         self.agent("POST", "/reply", "box=m1", b"Looked at it.")
-        self.assertEqual((self.section("m1"), self.rows("m1")), ("doing", []))
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("docked", ["dock"]))
         # from the phone, a move back to Doing does the same
         self.held("m2")
         self.move("agent", "/done", "v=1", "m2")
@@ -562,6 +596,313 @@ class Pending(Moves):
         self.page("GET", "/state")
         self.assertEqual((self.section("m2"), self.rows("m2")), ("done", ["done"]))
         self.assertEqual([b["id"] for b in S._state["boxes"]], list(self.CARDS), "no card lost")
+
+
+class Held(Moves):
+    """The person's move of a green card: the card stays in Doing and the move
+    is made when the green ends, whichever caller asks and whatever keeps it green."""
+
+    def claimed(self, bid, words=b"Put this one away"):
+        self.page("POST", "/send", f"box={bid}", words)
+        got = self.wait()
+        self.assertEqual(got["box"], bid)
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        return got
+
+    def rows(self, bid):
+        return [json.loads(line)["kind"] for line in S.TRANSCRIPT_PATH.read_text().splitlines()
+                if json.loads(line).get("box") == bid and json.loads(line)["kind"] in ("park", "dock", "done")]
+
+    def test_a_move_held_under_a_working_flag_is_made_when_the_flag_drops(self):
+        self.agent("POST", "/working", "box=m1&v=1")
+        status, said = self.move("phone", "/park", "v=1", "m1")
+        self.assertEqual((status, said["pending"]), (200, "deferred"), said)
+        self.assertEqual(self.section("m1"), "doing")
+        # a reply under the flag does not end the green: the move waits
+        self.agent("POST", "/reply", "box=m1", b"Still on it.")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("doing", []))
+        self.assertEqual(self.desk("m1")["state"], "working")
+        self.agent("POST", "/working", "box=m1&v=0")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("parked", ["park"]))
+        self.assertNotIn("move_after", self.saved("m1"))
+
+    def test_a_newer_move_replaces_a_held_one_and_a_move_to_doing_lets_it_go(self):
+        self.claimed("m1")
+        self.move("mac", "/park", "v=1", "m1")
+        status, said = self.move("phone", "/dock", "v=1", "m1")
+        self.assertEqual(said["pending"], "docked")
+        self.agent("POST", "/reply", "box=m1", b"Docked it.")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("docked", ["dock"]))
+        self.page("POST", "/dock", "box=m1&v=0")
+        self.claimed("m2")
+        self.move("mac", "/done", "v=1", "m2")
+        self.move("mac", "/done", "v=0", "m2")
+        self.assertNotIn("move_after", self.saved("m2"))
+        self.agent("POST", "/reply", "box=m2", b"Looked at it.")
+        self.assertEqual((self.section("m2"), self.rows("m2")), ("doing", []))
+
+    def test_a_message_lets_a_held_move_go_unless_it_was_pressed_before_the_filing(self):
+        self.claimed("m1")
+        self.move("mac", "/park", "v=1", "m1")
+        self.page("POST", "/send", "box=m1", b"Wait, one more thing")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Looked at it.")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("doing", []))
+        self.answer(self.wait())
+        # a message held for its last words, which lands after the person filed the card, leaves the move
+        self.claimed("m2")
+        self.move("mac", "/dock", "v=1", "m2")
+        self.page("POST", "/send", "box=m2&stay=1", b"Thanks for all of it")
+        self.assertEqual(self.saved("m2")["move_after"]["to"], "docked")
+        self.agent("POST", "/reply", "box=m2", b"Done.")
+        self.assertEqual((self.section("m2"), self.rows("m2")), ("docked", ["dock"]))
+
+    def test_a_raised_flag_drops_the_agents_move_and_leaves_the_persons(self):
+        self.claimed("m1")
+        self.move("agent", "/park", "v=1", "m1")
+        self.agent("POST", "/working", "box=m1&v=1")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Working on it.")
+        self.agent("POST", "/working", "box=m1&v=0")
+        self.claimed("m2")
+        self.move("mac", "/dock", "v=1", "m2")
+        self.agent("POST", "/working", "box=m2&v=1")
+        self.assertEqual(self.saved("m2")["move_after"]["to"], "docked")
+        self.agent("POST", "/reply", "box=m2", b"Progress so far.")
+        self.assertEqual(self.section("m2"), "doing")
+        self.agent("POST", "/working", "box=m2&v=0")
+        self.assertEqual((self.section("m2"), self.rows("m2")), ("docked", ["dock"]))
+
+    def test_a_move_the_message_overtook_is_judged_before_it_is_held(self):
+        self.claimed("m1")
+        before = time.time() - 5
+        self.page("POST", "/send", "box=m1", b"Another thing")
+        status, said = self.move("mac", "/park", f"v=1&after={before}", "m1")
+        self.assertEqual((status, said["ok"], said["stale"]), (200, False, "message"), said)
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Looked at it.")
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_a_restart_keeps_a_held_move_and_makes_it_once(self):
+        self.claimed("m1")
+        self.move("mac", "/done", "v=1", "m1")
+        S._load()
+        self.assertEqual((self.section("m1"), S._box("m1")["move_after"]["to"]), ("doing", "done"))
+        self.agent("POST", "/reply", "box=m1", b"Done.")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("done", ["done"]))
+        S._load()
+        self.page("GET", "/state")
+        self.assertEqual((self.section("m1"), self.rows("m1")), ("done", ["done"]))
+
+
+class Filed(Base):
+    """A card the person put away after writing to it stays where it was put."""
+
+    MOVE_ROWS = ("park", "dock", "done", "unpark", "undock", "undone")
+
+    def kinds(self, bid):
+        return [json.loads(line)["kind"] for line in S.TRANSCRIPT_PATH.read_text().splitlines()
+                if json.loads(line).get("box") == bid and json.loads(line)["kind"] in self.MOVE_ROWS]
+
+    def fresh(self):
+        return self.agent("GET", "/fresh", "owner=facilitator")
+
+    def file_after_writing(self, bid, route, words=b"thanks, closing this"):
+        self.page("POST", "/send", f"box={bid}", words)
+        self.page("POST", f"/{route}", f"box={bid}&v=1")
+
+    def test_the_card_goes_back_where_it_was_put_when_the_reply_is_posted(self):
+        for (route, flag, stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
+            with self.subTest(section=flag):
+                self.file_after_writing(bid, route)
+                self.assertEqual(self.section(bid), flag)
+                filed_at = self.saved(bid)[stamp]
+                got = self.wait()
+                self.assertEqual(got["box"], bid)
+                # the agent is told, in the claim, which section it was put in
+                self.assertEqual(got["filed"], {"park": "deferred", "dock": "docked", "done": "done"}[route])
+                self.assertInDoingGreen(bid, move)
+                kept = self.saved(bid)["move_after"]
+                self.assertEqual((kept["to"], kept["by"], kept["at"]), (got["filed"], "filed", filed_at))
+                self.answer(got, b"You're welcome.")
+                self.assertEqual(self.section(bid), flag)
+                self.assertNotIn("move_after", self.saved(bid))
+                self.assertEqual(self.saved(bid)[stamp], filed_at, "it keeps its place in the section's list")
+                for read in (self.desk, self.phone):
+                    self.assertTrue(read(bid)[flag if flag != "parked" else "parked"], read.__name__)
+                self.assertEqual(self.kinds(bid), [{"parked": "park", "docked": "dock", "done": "done"}[flag], move,
+                                                   {"parked": "park", "docked": "dock", "done": "done"}[flag]])
+
+    def test_a_claim_that_ends_with_no_answer_puts_the_card_back_too(self):
+        self.file_after_writing("m1", "park")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/release", "box=m1")
+        self.assertEqual(self.section("m1"), "parked")
+        self.assertNotIn("move_after", self.saved("m1"))
+        # and a claim the board takes back, at the next sweep
+        self.file_after_writing("m2", "dock")
+        self.wait()
+        with S._lock:
+            S._state["busy"]["facilitator"] = None
+            S._state["claimed"]["facilitator"] = []
+            S._sweep_clocks()
+        self.assertEqual(self.section("m2"), "docked")
+
+    def test_the_agent_keeps_the_card_in_doing_with_its_reply(self):
+        for (route, flag, _stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
+            with self.subTest(section=flag):
+                self.file_after_writing(bid, route, b"also fix the bubble")
+                got = self.wait()
+                self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+                said = self.agent("POST", "/reply", f"box={bid}&doing=1", b"Fixing the bubble now.")
+                self.assertEqual(said, {"ok": True, "doing": True})
+                self.assertEqual(self.section(bid), "doing")
+                self.assertNotIn("move_after", self.saved(bid))
+                self.assertEqual(self.kinds(bid)[-1], move)
+                self.assertEqual(self.desk(bid)["state"], "yours")
+
+    def test_the_agent_keeps_the_card_in_doing_with_a_call_of_its_own(self):
+        # under its claim, by the move back to Doing from the section's own route
+        for (route, flag, _stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
+            with self.subTest(section=flag):
+                self.file_after_writing(bid, route, b"also fix the bubble")
+                got = self.wait()
+                self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+                self.assertTrue(self.agent("POST", f"/{route}", f"box={bid}&v=0")["ok"])
+                self.assertNotIn("move_after", self.saved(bid))
+                self.agent("POST", "/reply", f"box={bid}", b"Fixing the bubble now.")
+                self.assertEqual(self.section(bid), "doing")
+        # after its reply, the card is back in its section and the same call brings it out
+        self.file_after_writing("m4", "done")
+        self.answer(self.wait())
+        self.assertEqual(self.section("m4"), "done")
+        self.agent("POST", "/done", "box=m4&v=0")
+        self.assertEqual(self.section("m4"), "doing")
+
+    def test_a_reply_that_asks_for_something_else_than_doing_is_refused(self):
+        self.file_after_writing("m1", "done")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        for value in ("0", "yes", "true", "11"):
+            status, said = asyncio.run(ask(self.app, "POST", "/reply", f"box=m1&doing={value}", b"Fixing.", CURL))
+            self.assertEqual(status, 400, said)
+            self.assertIn("doing is 1", said["error"])
+        self.assertEqual((S._box("m1")["replies"], S._state["busy"]["facilitator"]), (0, "m1"), "nothing stored")
+        self.assertEqual(self.saved("m1")["move_after"]["to"], "done", "the filing stands")
+
+    def test_the_agent_is_told_when_the_person_files_the_card_during_the_claim(self):
+        self.page("POST", "/send", "box=m1", b"Look at this")
+        got = self.wait()
+        self.assertNotIn("filed", got)
+        self.assertNotIn("filed", self.fresh())
+        self.page("POST", "/dock", "box=m1&v=1")
+        self.assertEqual(self.fresh()["filed"], "docked")
+        # the agent's own move is its own word: it is not told of it as a filing
+        self.page("POST", "/dock", "box=m1&v=0")
+        self.agent("POST", "/park", "box=m1&v=1")
+        self.assertNotIn("filed", self.fresh())
+        # a close of the person's reads as Done
+        self.page("POST", "/close", "box=m1")
+        self.assertEqual(self.fresh()["filed"], "done")
+
+    def test_a_reminder_brings_the_card_to_doing_for_good(self):
+        self.agent("POST", "/schedule", "box=m1&agent=opus",
+                   json.dumps({"text": "Come back to m1", "at": "2026-11-03T10:05"}).encode())
+        self.page("POST", "/done", "box=m1&v=1")
+        self.now += 5 * MINUTE
+        self.assertEqual(S._schedule_tick(), 1)
+        got = self.wait()
+        self.assertNotIn("filed", got)
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.answer(got)
+        self.assertEqual((self.section("m1"), self.kinds("m1")), ("doing", ["done", "undone"]))
+
+    def test_a_message_written_after_the_card_was_put_away_brings_it_to_doing_for_good(self):
+        self.page("POST", "/done", "box=m1&v=1")
+        # the page reopens a done card once its message is in; if it never does, the card is still Done here
+        self.page("POST", "/send", "box=m1", b"One more thing")
+        got = self.wait()
+        self.assertNotIn("filed", got)
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.answer(got)
+        self.assertEqual((self.section("m1"), self.kinds("m1")), ("doing", ["done", "undone"]))
+
+    def test_a_held_send_that_lands_after_the_filing_was_written_before_it(self):
+        for (route, flag, _stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):
+            with self.subTest(section=flag):
+                self.page("POST", f"/{route}", f"box={bid}&v=1")
+                time.sleep(0.01)
+                self.page("POST", "/send", f"box={bid}&stay=1", b"Thanks for all of it")
+                self.assertEqual(self.section(bid), flag)
+                got = self.wait()
+                self.assertEqual(got["filed"], {"park": "deferred", "dock": "docked", "done": "done"}[route])
+                self.answer(got)
+                self.assertEqual(self.section(bid), flag)
+
+    def test_a_raised_working_flag_keeps_the_card_in_doing(self):
+        self.file_after_writing("m1", "park")
+        got = self.wait()
+        self.agent("POST", "/working", "box=m1&v=1")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/reply", "box=m1", b"Starting.")
+        self.agent("POST", "/working", "box=m1&v=0")
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_another_message_while_the_card_is_in_doing_lets_the_filing_go(self):
+        self.file_after_writing("m1", "done")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.page("POST", "/send", "box=m1", b"Actually, one more thing")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Answered.")
+        self.assertEqual(self.section("m1"), "doing")
+        self.answer(self.wait())
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_filing_it_again_during_the_claim_is_the_newer_move(self):
+        self.file_after_writing("m1", "done")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        status, said = asyncio.run(ask(self.app, "POST", "/dock", "box=m1&v=1", b"", PAGE_WRITE))
+        self.assertEqual((status, said["pending"]), (200, "docked"), said)
+        self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
+        self.agent("POST", "/reply", "box=m1", b"Done.")
+        self.assertEqual(self.section("m1"), "docked")
+
+    def test_the_page_putting_the_card_back_in_doing_lets_the_filing_go(self):
+        # the page reopens a done card with /done v=0 once its message is in, which can come after the claim
+        self.file_after_writing("m1", "done")
+        self.wait()
+        self.page("POST", "/done", "box=m1&v=0")
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.agent("POST", "/reply", "box=m1", b"Answered.")
+        self.assertEqual(self.section("m1"), "doing")
+
+    def test_a_restart_keeps_the_filing_and_puts_the_card_back_once(self):
+        self.file_after_writing("m1", "done")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        S._load()
+        self.assertEqual((self.section("m1"), S._box("m1")["move_after"]["by"]), ("doing", "filed"))
+        self.agent("POST", "/reply", "box=m1", b"Done.")
+        self.assertEqual(self.section("m1"), "done")
+        S._load()
+        self.page("GET", "/state")
+        self.assertEqual((self.section("m1"), self.kinds("m1")), ("done", ["done", "undone", "done"]))
+
+    def test_a_board_from_before_reads_a_move_with_no_mark_as_the_agents(self):
+        self.page("POST", "/send", "box=m1", b"Put this away")
+        got = self.wait()
+        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        with S._lock:
+            S._box("m1")["move_after"] = {"to": "docked", "ts": time.time()}
+            S._save()
+        S._load()
+        self.assertNotIn("filed", self.fresh())
+        self.agent("POST", "/reply", "box=m1", b"Docked it.")
+        self.assertEqual(self.section("m1"), "docked")
 
 
 class OldData(Base):

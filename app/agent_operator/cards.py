@@ -151,6 +151,15 @@ VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
 REMINDER_SHOWN = ("from", "text", "line", "ts")
 BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line
 STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
+# what the agent is told with a message when the person put the card away after writing to it
+# (filed, in the claim and in what comes after it): the section and the route that takes a card
+# back from it. The board moves the card back there when the answer is posted, so doing nothing
+# is the answer for a message that needs none
+FILED_SECTIONS = {"done": ("Done", "done"), "docked": ("Docked", "dock"), "deferred": ("Deferred", "park")}
+FILED_NOTE = ("The person put this card in %s after writing to it, so the board moves it back to %s when your "
+              "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
+              "card in Doing: call POST /%s?box=%s&v=0 as the runbook's moving rules say, or add doing=1 to "
+              "your own /reply call. Otherwise leave it.")
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
 WORKER_ENDED = ("The operator restarted, so any worker you started for card %s was ended. Finish that card now. "
@@ -459,6 +468,16 @@ def _reminders(entries):
     return "\n\n".join(parts)
 
 
+def _filed(card, filed):
+    """The line that says the person put the card in a section after writing to it
+    (filed), with the call that keeps it in Doing, or nothing when the board named
+    no section it knows."""
+    section = FILED_SECTIONS.get(filed) if isinstance(filed, str) else None
+    if section is None or not card:
+        return ""
+    return FILED_NOTE % (section[0], section[0], section[1], card)
+
+
 def prompt_text(claim):
     """The prompt for a claim the board handed over: the card's id and title,
     then each message with how it was typed and who sent it, the last message
@@ -467,7 +486,8 @@ def prompt_text(claim):
     parts = [_messages(claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
                        claim.get("message_agent") or []),
              _widget_messages(claim.get("widget_messages") or []),
-             _reminders(claim.get("reminder_messages") or [])]
+             _reminders(claim.get("reminder_messages") or []),
+             _filed(claim.get("box"), claim.get("filed"))]
     return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
                                   "\n\n".join(p for p in parts if p))
 
@@ -482,7 +502,8 @@ def more_text(card, fresh):
     HELD_BACK under its first line: the reply the agent wrote before it was not posted."""
     parts = [_messages(fresh.get("messages") or [], fresh.get("message_via") or [],
                        fresh.get("message_by") or [], fresh.get("message_agent") or []),
-             _widget_messages(fresh.get("widget_messages") or [])]
+             _widget_messages(fresh.get("widget_messages") or []),
+             _filed(card, fresh.get("filed"))]
     return "More came on card %s:\n\n%s\n\n%s" % (card, HELD_BACK, "\n\n".join(p for p in parts if p))
 
 
@@ -805,6 +826,8 @@ def cut_off_cards(board, lane, cut_off):
             claim = {"box": held, "title": found.get("title"), "messages": texts, "message_via": [],
                      "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget,
                      "reminder_messages": reminders}
+            if isinstance(fresh.get("filed"), str) and fresh["filed"]:
+                claim["filed"] = fresh["filed"]
             if isinstance(fresh.get("ack"), str) and fresh["ack"]:
                 claim["ack"] = fresh["ack"]
     told = []
