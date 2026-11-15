@@ -2413,6 +2413,24 @@ for (const type of ["gesturestart", "gesturechange"])
         </div>
       </div>
       <div data-section="agents" data-label="Agents">
+        <div class="setrow agentrow" id="setagent-claude" data-agent="claude">
+          <div class="agenttop">
+            <div class="setlabel"><span>Claude Code</span>
+              <small class="agentstate" role="status" aria-live="polite"></small>
+              <small class="agentnote" hidden></small></div>
+            <button type="button" class="sp-btn agentsignin" hidden></button>
+          </div>
+          <div class="agentslot" hidden><div class="agentslotin"></div></div>
+        </div>
+        <div class="setrow agentrow" id="setagent-codex" data-agent="codex">
+          <div class="agenttop">
+            <div class="setlabel"><span>Codex</span>
+              <small class="agentstate" role="status" aria-live="polite"></small>
+              <small class="agentnote" hidden></small></div>
+            <button type="button" class="sp-btn agentsignin" hidden></button>
+          </div>
+          <div class="agentslot" hidden><div class="agentslotin"></div></div>
+        </div>
         <div class="setrow setpickrow">
           <div class="setlabel" id="setmodellabel"><span>Model</span></div>
           <button type="button" id="setmodel" class="setfield setpick" aria-labelledby="setmodellabel setmodelname"></button>
@@ -8719,6 +8737,15 @@ ComposeFormat.preload();
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
+}
+// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
+// when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
+// to sign in from the Facilitator app on the Mac and has no button
+{
+  const signIns = agentSignInRows({ read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null) });
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
+  signIns.read();
 }
 // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this

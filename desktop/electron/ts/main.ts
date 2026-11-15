@@ -1160,6 +1160,9 @@ function run() {
               if (!settingsSignIn.write(text!)) throw new Error("no sign-in program is running");
             } else if (op === "lines") {
               return { t, lines: await page("window.settingsSignInLines ? window.settingsSignInLines() : []"), ...settingsSignIn.facts() };
+            } else if (op === "begin") {
+              // text is "claude" or "codex": the channel's parser checks it
+              await page(`window.settingsSignInBegin ? window.settingsSignInBegin(${JSON.stringify(text)}) : null`);
             } else if (op === "press") {
               await page("window.settingsSignInPress ? window.settingsSignInPress() : null");
             } else if (op === "stop") {

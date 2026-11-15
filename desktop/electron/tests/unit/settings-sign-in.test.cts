@@ -240,5 +240,8 @@ test("the test channel's settings-signin verb takes state, type, lines, press an
   for (const op of ["state", "lines", "press", "stop"]) assert.deepEqual({ ...parseCommand(JSON.stringify({ do: "settings-signin", op })) }, { verb: "settings-signin", op });
   assert.deepEqual({ ...parseCommand('{"do":"settings-signin","op":"type","text":"\\r"}') }, { verb: "settings-signin", op: "type", text: "\r" });
   assert.match(String(parseCommand('{"do":"settings-signin","op":"type"}').error), /needs text/);
+  assert.deepEqual({ ...parseCommand('{"do":"settings-signin","op":"begin","text":"codex"}') }, { verb: "settings-signin", op: "begin", text: "codex" });
+  for (const text of ['"gemini"', '"claude\\");alert(1)//"', "7", "null"]) assert.match(String(parseCommand(`{"do":"settings-signin","op":"begin","text":${text}}`).error), /claude or codex/, text);
+  assert.match(String(parseCommand('{"do":"settings-signin","op":"begin"}').error), /claude or codex/);
   assert.match(String(parseCommand('{"do":"settings-signin","op":"reboot"}').error), /op is/);
 });

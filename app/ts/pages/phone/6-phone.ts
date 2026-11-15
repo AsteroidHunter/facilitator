@@ -6213,6 +6213,15 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
 }
+// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
+// when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
+// to sign in from the Facilitator app on the Mac and has no button
+{
+  const signIns = agentSignInRows({ read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null) });
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
+  signIns.read();
+}
 // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
 // phone show the same number. Read from the board when the page starts and again when
