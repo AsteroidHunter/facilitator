@@ -1058,7 +1058,7 @@ class Handoff(unittest.TestCase):
         # nothing of it is posted on any card, the blocked step included
         self.assertEqual(self.posts(), {**before, card: 1})
         self.assertEqual(self.said(mine, "asked the agent of lane %s to write its handoff doc with the handoff skill "
-                                         "(try 1 of 3)" % lane), 1)
+                                         "(try 1)" % lane), 1)
         self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes)"
                                    % (lane, doc.name, len(DOC.encode()))), 1)
         self.assertEqual(self.said(mine, "auto mode blocked 1 step(s) in the handoff turn of lane %s" % lane), 1)
@@ -1505,7 +1505,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(self.reply_of(card), "ECHO: words after the restart")
             self.assertTrue(self.said(again, "the handoff of lane %s did not go ahead (the operator or the app ended "
                                              "during its turn, which was lost); the conversation goes on, and the "
-                                             "handoff is tried again at its next safe moment (try 1 of 3 done)" % lane))
+                                             "handoff is tried again at its next safe moment (try 1 done)" % lane))
             # at the conversation's next safe moment the handoff goes ahead, as its second try
             self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), again.notes)
         self.assertEqual(self.tries(lane), 2)
@@ -1561,7 +1561,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
         self.assertTrue(self.said(again, "its handoff doc handoff-gone.md is gone"), again.notes)
         self.assertTrue(self.said(again, "the handoff of lane %s is due again: a new doc is written at its "
-                                         "conversation's next safe moment (try 1 of 3 done)" % lane))
+                                         "conversation's next safe moment (try 1 done)" % lane))
         # due again with the try kept; the report under the threshold then clears it
         self.assertTrue(until(lambda: self.entry(lane)["handoff"] is None, 10))
 
