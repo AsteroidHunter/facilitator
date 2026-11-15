@@ -11346,7 +11346,7 @@ function reportNote(note, text, fields){
 // when the Mac's board and the phone are both open one of them does it. A widget's page is
 // answered an empty record, so it draws as it will for someone who has never used it; nothing
 // else a page asks of the board is done, and nothing is copied or kept
-const CHECK_MOST = 6000;
+const CHECK_MOST = 5000;
 const checkSeen = new Set();
 function magicChecks(list){
   for (const ask of list || []){
@@ -12154,6 +12154,8 @@ function magicView(el, hooks = {}){
     row.append(go, away);
     sheet.append(field, hint, row);
     el.appendChild(sheet);
+    // the text selected, so a long press or a copy key takes it; the field is read-only, so no keyboard opens
+    try { field.focus({ preventScroll: true }); field.select(); field.setSelectionRange(0, text.length); } catch (_) {}
   };
   const pageCopy = (run, id, p) => {
     const text = p.text;

@@ -4066,6 +4066,7 @@ class KitEl {
   remove() { this.removed = true; }
   focus() {}
   select() {}
+  setSelectionRange() {}
   offsetHeight = 0;
   querySelector(s: string): KitEl | null { return this.children.find(c => s === "." + c.cls.split(" ")[0]) || null; }
   get classList() { const me = this; return { add: (c: string) => me.classes.add(c), remove: (c: string) => me.classes.delete(c), contains: (c: string) => me.classes.has(c),
@@ -4289,7 +4290,7 @@ test("with the design width flipped to true size the box scrolls the page sidewa
 
 test("the check draws a page in hidden sealed copies at each place, and sends the board's verdict back, once", async () => {
   const logic = read("card-logic.js");
-  const grab = logic.slice(logic.indexOf("const CHECK_MOST = 6000;"), logic.indexOf("// a card's reply that says a failure"));
+  const grab = logic.slice(logic.indexOf("const CHECK_MOST = 5000;"), logic.indexOf("// a card's reply that says a failure"));
   const MB = api();
   const heard: ((e: any) => void)[] = [], calls: { url: string; init?: any }[] = [], frames: KitEl[] = [], sent: any[][] = [], timers: { f: () => void; live: boolean }[] = [];
   const answerFor = (url: string) => url.startsWith("/magic/check?id=") ? { ok: true, json: async () => ({ id: "c1", box: "7", html: "<p>hello</p>", width: null, widget: "w1" }) } : { ok: true, json: async () => ({}) };

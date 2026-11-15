@@ -208,7 +208,9 @@ test("another website cannot fill a box; through the phone's bridge a signed-in 
     assert.equal(phone.status, 404, `${route} through the phone's port`);
   }
   // what a box holds, its picture and its red light are the phone's too, signed in only
-  for (const [route, method] of [["/magic/body", "GET"], ["/magic/img", "GET"], ["/magic/close", "POST"]]) {
+  // and so is what a page keeps of itself and the board page's answer to a page waiting to be checked, which the phone's page may draw
+  for (const [route, method] of [["/magic/body", "GET"], ["/magic/img", "GET"], ["/magic/close", "POST"], ["/magic/store", "GET"], ["/magic/store", "POST"],
+    ["/magic/check", "GET"], ["/magic/check", "POST"]]) {
     assert.ok(!local.includes(`"${route}"`), route);
     const phone = await fetch(`http://127.0.0.1:${board.port + 1}${route}?box=0`, { method });
     assert.equal(phone.status, 401, `${route} through the phone's port with no session`);
@@ -331,6 +333,30 @@ test("a board page that never answers is waited for a few seconds, and the page 
   assert.deepEqual(answer.body.check, { ran: false, warnings: [] });
   assert.ok(Date.now() - began >= 1900, "the wait is what FACILITATOR_CHECK_WAIT says");
   assert.deepEqual(await waiting(), [], "and the page held for it is let go");
+});
+
+test("the pages' live line rings when a page is held for the check, so an open board page reads the board and finds it", async () => {
+  const stop = new AbortController();
+  const line = await fetch(board.origin + "/events", { signal: stop.signal });
+  const reader = line.body!.getReader(), said: string[] = [];
+  const quiet = (chunk: string) => [...chunk.matchAll(/"quiet":"([0-9a-f]+)"/g)].map(m => m[1]);
+  const next = async () => { const { value } = await reader.read(); return new TextDecoder().decode(value); };
+  const first = quiet(await next())[0];
+  const posting = open("0", "html", HTML + "<!--rings-->");
+  let rang = "";
+  for (let n = 0; n < 40 && !rang; n++) {
+    const heard = Promise.race([next(), pause(100).then(() => "")]);
+    for (const q of quiet(await heard)) if (q !== first) rang = q;
+    said.push(rang);
+  }
+  assert.ok(rang, "the line carried a new mark once the page was held");
+  const [held] = await waitFor();
+  assert.deepEqual(Object.keys(held).sort(), ["box", "id"], "the reading names the page and its card and nothing of what it holds");
+  await page("GET", `/magic/check?id=${held.id}`);
+  await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(NOTHING));
+  assert.equal((await json(await posting)).status, 200);
+  stop.abort();
+  assert.deepEqual(await waiting(), []);
 });
 
 test("only the board's own pages draw a page and answer for it; an agent may ask for one to be drawn without posting it", async () => {
