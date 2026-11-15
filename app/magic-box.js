@@ -475,10 +475,9 @@ const board = {
   write: items => { for (const it of items || []) if (it && it.types && it.types.includes('text/plain')) return it.getType('text/plain').then(b => b.text()).then(copyOut); return Promise.reject(new DOMException('Only text can be copied here', 'NotAllowedError')); },
   readText: refused, read: refused, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true
 };
-for (const target of [typeof Navigator === 'function' ? Navigator.prototype : null, navigator]) {
-  if (!target) continue;
-  try { Object.defineProperty(target, 'clipboard', { configurable: true, enumerable: true, get: () => board }); } catch (_) {}
-}
+const standIn = target => { try { Object.defineProperty(target, 'clipboard', { configurable: true, enumerable: true, get: () => board }); } catch (_) {} };
+if (typeof Navigator === 'function') standIn(Navigator.prototype);
+if (navigator.clipboard !== board) standIn(navigator);
 let box = null;
 for (const P of [typeof HTMLTextAreaElement === 'function' ? HTMLTextAreaElement.prototype : null, typeof HTMLInputElement === 'function' ? HTMLInputElement.prototype : null]) {
   if (!P) continue;
