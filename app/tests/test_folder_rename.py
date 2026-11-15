@@ -426,5 +426,67 @@ class Record(Base):
         self.assertEqual(self.project(lane)["folder_id"], {"ino": 1, "born": 2.0, "git": None})
 
 
+class TrustMoves(Base):
+    """The board's folder trust follows a renamed folder (server.py, _trust_follow)."""
+
+    def entries(self):
+        with S._lock:
+            return {e["dir"]: e for e in S._state["trusted_folders"]}
+
+    def test_the_old_paths_entry_gets_the_new_path_and_keeps_its_source_and_time(self):
+        old, new = str(self.work / "old"), str(self.work / "new")
+        with S._lock:
+            S._trust("", old, "existing")
+            before = dict(self.entries()[old])
+            S._trust_follow(old, new, False)
+        found = self.entries()
+        self.assertNotIn(old, found)
+        self.assertEqual(found[new], {**before, "dir": new})
+        with S._lock:
+            self.assertFalse(S._trusted_by_board("", old), "the old path is trusted no longer")
+            self.assertTrue(S._trusted_by_board("", new))
+
+    def test_a_folder_only_claude_code_trusted_gets_a_moved_entry(self):
+        old, new = str(self.work / "old"), str(self.work / "new")
+        with S._lock:
+            S._trust_follow(old, new, True)
+        entry = self.entries()[new]
+        self.assertEqual((entry["source"], entry.get("server")), ("moved", None))
+        self.assertNotIn(old, self.entries())
+
+    def test_a_folder_nothing_trusted_gets_no_entry(self):
+        old, new = str(self.work / "old"), str(self.work / "new")
+        with S._lock:
+            S._trust_follow(old, new, False)
+        self.assertNotIn(new, self.entries())
+
+    def test_a_new_path_already_trusted_is_not_entered_twice(self):
+        old, new = str(self.work / "old"), str(self.work / "new")
+        with S._lock:
+            S._trust("", old, "existing")
+            S._trust("", new, "accepted")
+            S._trust_follow(old, new, False)
+            kept = [e for e in S._state["trusted_folders"] if e["dir"] in (old, new)]
+        self.assertEqual([(e["dir"], e["source"]) for e in kept], [(new, "accepted")])
+
+    def test_a_servers_entry_for_the_same_path_is_left_alone(self):
+        old, new = str(self.work / "old"), str(self.work / "new")
+        with S._lock:
+            S._trust("lab", old, "accepted")
+            S._trust_follow(old, new, False)
+            kept = [(e["dir"], e.get("server")) for e in S._state["trusted_folders"]]
+        self.assertIn((old, "lab"), kept)
+        self.assertNotIn((new, None), kept)
+
+    def test_a_moved_entry_survives_a_restart(self):
+        new = str(self.work / "new")
+        with S._lock:
+            S._trust_follow(str(self.work / "old"), new, True)
+            S._save()
+        self.restart()
+        self.assertEqual(self.entries()[new]["source"], "moved")
+        self.assertIn("moved", S.TRUST_SOURCES)
+
+
 if __name__ == "__main__":
     unittest.main()

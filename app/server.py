@@ -14445,11 +14445,13 @@ def _post_create(q: Query, text: str):
 # servers), source, at}. source is "existing" for a lane's folder the board
 # already had when it first ran with this (so nothing from before is asked
 # again), "accepted" for a folder the person trusted in the picker, and
-# "sample" for the sample project's folder the board made itself. A folder on
-# this Mac is kept by its real path; a server's by the real path its link named.
+# "sample" for the sample project's folder the board made itself, and "moved"
+# for the new path of a renamed folder whose old path only Claude Code's record
+# trusted (_trust_follow). A folder on this Mac is kept by its real path; a
+# server's by the real path its link named.
 # A folder on this Mac is also trusted when Claude Code's own record says so
 # (_claude_trusts); that record is only ever read.
-TRUST_SOURCES = ("existing", "accepted", "sample")
+TRUST_SOURCES = ("existing", "accepted", "sample", "moved")
 TRUSTED_KEPT = 5000                  # entries the record holds; past that the oldest accepted go
 CLAUDE_TRUST_FLAG = "hasTrustDialogAccepted"
 CLAUDE_CONFIG_MAX = 64 * 1024 * 1024     # bytes of Claude Code's record read at most
@@ -14488,6 +14490,29 @@ def _trust(server: str, folder: str, source: str) -> bool:
         oldest = next((i for i, e in enumerate(kept) if e.get("source") == "accepted"), 0)
         del kept[oldest]
     return True
+
+
+def _trust_follow(old: str, new: str, claude: bool) -> None:
+    """A project's folder of this Mac was renamed from old to new: the board's
+    entry for the old path takes the new path, keeping its source, its time and
+    its place in the record, so the new path is trusted as the old one was and
+    the old path is trusted no longer (a folder made there later is asked about
+    afresh). When the new path is already trusted the old entry is dropped, so
+    it is never entered twice. With no entry for the old path, only Claude
+    Code's record (claude, looked up by the caller outside the lock) trusted it,
+    and the new path gets a moved entry. A server's entry for the same path is
+    left alone. Callers hold _lock and save."""
+    old, new = _trust_dir("", old), _trust_dir("", new)
+    kept = _state.setdefault("trusted_folders", [])
+    had = next((e for e in kept if isinstance(e, dict) and e.get("dir") == old and not e.get("server")), None)
+    if had is None:
+        if claude:
+            _trust("", new, "moved")
+        return
+    if _trusted_by_board("", new):
+        kept.remove(had)
+    else:
+        had["dir"] = new
 
 
 def _trust_existing() -> list:
