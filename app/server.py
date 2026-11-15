@@ -13321,7 +13321,7 @@ def _post_reply(q: Query, text: str):
         keep = False
         if "doing" in q:
             if q.one("doing") != "1":
-                return 400, {"error": "doing is 1, to keep the card in Doing, or left out"}
+                return 400, {"error": "doing is 1, to bring the card back to Doing, or left out"}
             keep = bool(q.agent)
         # the summary strip is optional as of 20260821: the person had
         # the summary box taken off the card, so nothing displays it and
