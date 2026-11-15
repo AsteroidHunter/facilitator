@@ -58,9 +58,9 @@ answer that does not carry the board's seal made with that key (board.py). The
 agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
-but not while one of that operator's agents is in the middle of a turn: the
-replacement waits, in a process of its own (the word succeed), until no agent is,
-and stop ends that wait too.
+but not while one of that operator's agents is in the middle of a turn, on a card
+or writing its handoff note: the replacement waits, in a process of its own (the
+word succeed), until no agent is, and stop ends that wait too.
 
 On the Mac it also starts the agents of the board's projects by itself: each
 sealed answer to its poll names the projects where a card or a reminder waits
@@ -149,7 +149,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "33"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "34"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.AGENTS_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
