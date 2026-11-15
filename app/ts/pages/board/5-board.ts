@@ -10755,7 +10755,10 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   muted: () => chimeMuted(),
 }) : null;
 function speechWatch(state: BoardReading){
-  if (dictation) dictation.setOn(!!state.speech);
+  if (dictation){
+    dictation.use(state.speech ? state.speech.provider : "");
+    dictation.setOn(!!state.speech);
+  }
 }
 // the minutes this page is in front and touched, told to the board (card-logic.js)
 activityStart();
@@ -10805,13 +10808,16 @@ activityStart();
   sentCursesRead();
   // Editor, Speech to text: the key the board keeps for the provider, which this
   // page never sees (Dictation.settings in dictation.js), read from the board
-  // each time the page opens. a key added or taken away arms or disarms the
-  // holds at the board's next reading, which is asked for at once
+  // each time the page opens, with the choice of provider above it. a key added or
+  // taken away, or another provider chosen, arms or disarms the holds at the
+  // board's next reading, which is asked for at once
   const speechItem = typeof Dictation === "object" && Dictation ? Dictation.settings({
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
     add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
     remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
     note: document.getElementById("setspeechnote")!,
+    help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
+    pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
   }, { changed: () => poll() }) : null;
   // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
   // the operators follow): a value of the board's list, absent for Default. the
