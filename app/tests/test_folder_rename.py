@@ -23,9 +23,6 @@ scratch Claude Code config folder, never the real one.
              different one, refuses another project's folder and an agent
   two        two projects renamed in one pass both follow
   server     a project on a paired server is never looked at
-  claude     Claude Code's own records follow: the project's entry in its
-             config file is copied to the new path, and its auto memory folder
-             is copied, only when the new name has none, never over anything
 
     python3 -B -m unittest tests/test_folder_rename.py -v
 """

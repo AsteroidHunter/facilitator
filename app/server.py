@@ -1352,8 +1352,8 @@ Endpoints:
                                folder, from the line on a project whose folder
                                the board cannot find (see "the folder watch").
                                A folder with the project's stored identity is
-                               followed as a rename is, its trust and Claude
-                               Code's records with it: {ok, id, dir, name}.
+                               followed as a rename is, its trust with it:
+                               {ok, id, dir, name}.
                                Any other folder answers 409 {error: different
                                folder} until asked again with confirm=1; another
                                project's folder answers 409 {error, project},
@@ -14845,7 +14845,7 @@ def _folder_look_here(only) -> bool:
         there = _folder_identity(path) if status == "moved" else None
         claude = _claude_trusts(folder) if status == "moved" else False
         looks.append((lane, folder, identity, status, path, here, there, claude))
-    changed, followed = False, []
+    changed = False
     with _lock:
         projects = {p.get("id"): p for p in _state.get("projects", []) if isinstance(p, dict)}
         for lane, folder, identity, status, path, here, there, claude in looks:
@@ -14859,7 +14859,6 @@ def _folder_look_here(only) -> bool:
                     status = "unsure"       # another lane took that folder since
                 else:
                     _follow_folder(p, path, there, claude)
-                    followed.append((folder, path))
                     changed = True
                     continue
             if status == "ok":
@@ -14880,8 +14879,6 @@ def _folder_look_here(only) -> bool:
             _save()
     if changed:
         _folders_changed()
-    for old, path in followed:
-        _claude_follow(old, path)
     return changed
 
 
@@ -14932,7 +14929,7 @@ def _post_project_folder(q: Query, text: str):
     fences one (a folder inside home, not hidden), and another lane's is refused
     (409, naming it). A folder with the project's stored identity is the folder:
     the project follows it exactly as the folder watch follows a rename, trust
-    included, and Claude Code's records with it. Any other folder, or a project
+    included. Any other folder, or a project
     with no identity recorded, answers 409 {error: different folder} until it is
     asked again with confirm, when the project takes it (_take_folder). Only a
     project whose folder is in question is pointed at another folder."""
@@ -14978,14 +14975,7 @@ def _post_project_folder(q: Query, text: str):
         _save()
         name = p["name"]
     _folders_changed()
-    if certain:
-        _claude_follow(old, path)
     return 200, {"ok": True, "id": lane, "dir": path, "name": name}
-
-
-def _claude_follow(old: str, new: str) -> None:
-    """Claude Code's own records for a renamed folder follow it (its config file
-    entry and its auto memory folder); see "Claude Code's records" below."""
 
 
 def _folders_changed() -> None:
