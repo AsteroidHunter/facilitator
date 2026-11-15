@@ -516,6 +516,29 @@ class Workers(unittest.TestCase):
         self.assertLess(max(i for i, p in enumerate(order) if "These workers are still running" in p),
                         min(i for i, p in enumerate(order) if ASKED in p))
 
+    def test_a_codex_subagent_is_wound_down_before_a_handoff_like_a_claude_code_worker(self):
+        mine, lane, _ = self.handing_off("thread-wind", {"stop": ["gamma"]})
+        gamma = self.say(lane, "Thread job", "please start a thread worker called gamma")
+        self.assertEqual(self.reply_of(gamma), "ECHO: please start a thread worker called gamma")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        # a subagent the Codex adapter reports is a worker: recorded with its thread and path
+        self.assertEqual(self.workers_recorded(lane), [{"card": gamma, "name": "gamma", "id": "child-thread-gamma",
+                                                        "path": "/root/gamma"}])
+        self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+        due = self.say(lane, "Due", "words that make it due")
+        self.assertEqual(self.reply_of(due), "ECHO: words that make it due")
+        # the conversation is due, but the subagent runs, so the agent is first told to bring it to a close
+        self.assertTrue(until(lambda: self.logged("wind_down"), 20), mine.notes[-10:])
+        told = self.logged("wind_down")[0]
+        self.assertIn("- gamma, started for card %s: note to " % gamma, told)
+        note = next(line for line in told.splitlines() if line.startswith("- gamma, ")).split("note to ", 1)[1]
+        # it stops the subagent with a note, as for any worker, and the handoff goes on to the doc
+        self.assertTrue(until(lambda: Path(note).is_file(), 20))
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        self.assertEqual(self.workers_recorded(lane), [])
+        self.assertEqual(self.rows(gamma), ["ECHO: please start a thread worker called gamma"],
+                         "nothing is posted for a subagent stopped for the handoff")
+
     def test_a_request_for_an_ok_in_the_wind_down_turn_is_asked_on_an_omni_ticket_and_the_turn_waits(self):
         mine, lane, _ = self.handing_off("wind-asks", {"stop": ["beta"], "ask": True})
         omni = cards.free_omni(mine._running[lane].api, lane)
