@@ -33,7 +33,6 @@ Codex entry, with the scripted agent as its program.
 
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -170,10 +169,10 @@ class Codex(unittest.TestCase):
         entry = self.entry(lane)
         self.assertEqual((entry["agent"], entry["model"], entry["effort"], entry["mode"]),
                          ("codex", "6 Astra", "xhigh", "agent"))
-        self.assertRegex(entry["name"], r"^%s-astra-\d{8}_\d{6}Z$" % re.escape(lane))
+        self.assertRegex(entry["name"], r"^astra-[0-9a-z]{3}\d{2}$")
         card = self.say(lane, "Hello", "hello there")
         self.reply_is(card, "ECHO: hello there")
-        self.assertEqual(self.board.card(card)["agent"], "astra")
+        self.assertEqual(self.board.card(card)["agent"], entry["name"])
         self.assertTrue(self.free(lane))
         seen = self.lines(self.prompts)[-1]
         self.assertEqual((seen["model"], seen["mode"], seen["effort"]), ("gpt-6-astra", "agent", "xhigh"))

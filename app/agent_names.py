@@ -3,12 +3,15 @@ reply is stored) and the daily usage counts (usage_counts.py, when they are
 counted), so the two cannot drift apart. The models a person may pick for the
 board's agents are here too (MODELS), for the board's Settings and the operator
 (app/agent_operator/lanes.py), which reads this file, and so is the rule for
-the auto-handoff threshold the person picks (handoff_percent)."""
+the auto-handoff threshold the person picks (handoff_percent) and the one for
+an agent's code name (code_name: its model's class and the date code of the
+day, opus-irm15)."""
 
 from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 # words that count only as a whole word, so a name such as "console" or
@@ -165,3 +168,128 @@ def handoff_percent(value) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and HANDOFF_LOWEST <= value <= HANDOFF_HIGHEST:
         return value
     return HANDOFF_DEFAULT
+
+
+# -- code names
+#
+# An orchestrator the operator starts is named {model}-{date code}, opus-irm15,
+# for as long as its conversation lasts (lanes.py makes and keeps the name; the
+# board shows it on the cards the agent answers). The model is the class
+# agent_class gives (opus, sonnet, haiku, fable, astra, sol, terra, luna, codex).
+# The date code is the number of months since year 0 written in base 36, then the
+# day as two digits: November 2026 is month 2026 * 12 + 10 = 24,322, which is
+# 18 * 36^2 + 27 * 36 + 22, so "irm", and Nov 15 is "irm15". A subagent is its
+# orchestrator's name, a slash, then its own model, the date code of the day it
+# starts and its number after a dot: opus-irm15/sonnet-irm15.2 (the operator
+# does not make subagent names; the orchestrator gives them). The second
+# orchestrator of a model on a day is opus-irm15.2 (again). Names use lower-case
+# letters, digits, hyphens and dots, and the slash only between an orchestrator
+# and its subagents; in a file or folder name each slash is written as an
+# underscore and the dots stay.
+DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+_MODEL = re.compile(r"[a-z][a-z0-9]*")
+_DATE = r"[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])"     # the months in base 36, then the day from 01 to 31
+# an orchestrator: the model, the date code, and for a later one of its day a dot and its count (see again);
+# a subagent: the model, the date code and a dot and its number
+_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-(%s)(\.[0-9]+)?" % _DATE)
+_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-%s\.[0-9]+" % _DATE)
+
+
+def base36(number) -> str:
+    """A whole number from 0 as lower-case base 36, with no leading zeros ("0" for 0)."""
+    if not isinstance(number, int) or isinstance(number, bool) or number < 0:
+        raise ValueError("base36 takes a whole number from 0")
+    digits = ""
+    while True:
+        number, left = divmod(number, 36)
+        digits = DIGITS[left] + digits
+        if number == 0:
+            return digits
+
+
+def _ymd(at):
+    """(year, month, day) of at: epoch seconds (the local date), a struct_time or a date."""
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        at = time.localtime(at)
+    if hasattr(at, "tm_year"):
+        return at.tm_year, at.tm_mon, at.tm_mday
+    return at.year, at.month, at.day
+
+
+def date_code(at) -> str:
+    """The date code of the day at (epoch seconds read as local time, a
+    time.struct_time, or a datetime.date): the months since year 0 in base 36,
+    then the day as two digits, so "irm15" for Nov 15, 2026. The day keeps its
+    leading zero, so names sorted as text come out in date order."""
+    year, month, day = _ymd(at)
+    return "%s%02d" % (base36(year * 12 + month - 1), day)
+
+
+def _model_part(model) -> str:
+    plain = re.sub(r"[^a-z0-9]+", "", str(model or "").lower()).lstrip("0123456789")
+    return plain if _MODEL.fullmatch(plain) else "agent"
+
+
+def again(base, count) -> str:
+    """The name of the count-th orchestrator of one model on one project on one
+    day, count from 2, base being the first one's name (opus-irm15): the name
+    with a dot and the count after it, opus-irm15.2. This is the one place the
+    form is said (is_code_name reads it too). It stays in lower-case letters,
+    digits, hyphens and dots, with no slash, which marks a subagent."""
+    return "%s.%d" % (base, count)
+
+
+def _free(model, code, taken):
+    """{model}-{code}, or again's form of it with the next count, the first one
+    that is not in taken."""
+    base = "%s-%s" % (model, code)
+    kept = set(taken or ())
+    name, count = base, 1
+    while name in kept:
+        count += 1
+        name = again(base, count)
+    return name
+
+
+def code_name(model, at, taken=()) -> str:
+    """The code name of a new conversation of the model class model (opus,
+    sonnet, astra, ...) started at at (see date_code): {model}-{date code}, or
+    again's form when that name is in taken, the names the project has had. A
+    model with no usable letters or digits is named agent."""
+    return _free(_model_part(model), date_code(at), taken)
+
+
+def is_code_name(name) -> bool:
+    """Whether name is a code name as code_name makes one: an orchestrator's
+    (opus-irm15, or a later one of its day, opus-irm15.2), or a subagent's
+    path, opus-irm15/sonnet-irm15.2. The old form a name had before
+    (facilitator-opus-20261106_221351Z) and any other name are not."""
+    if not isinstance(name, str):
+        return False
+    first, *rest = name.split("/")
+    return _ORCHESTRATOR.fullmatch(first) is not None and all(_SUBAGENT.fullmatch(each) for each in rest)
+
+
+def date_of(name):
+    """The date code in an orchestrator's code name (irm15 of opus-irm15.2), or None."""
+    found = _ORCHESTRATOR.fullmatch(name) if isinstance(name, str) else None
+    return found.group(2) if found else None
+
+
+def model_of(name):
+    """The model class in an orchestrator's code name (opus of opus-irm15), or None."""
+    found = _ORCHESTRATOR.fullmatch(name) if isinstance(name, str) else None
+    return found.group(1) if found else None
+
+
+def renamed(name, model, taken=()):
+    """The code name name with its model part changed to model and its date
+    part kept (opus-irm15 is fable-irm15), taken as in code_name; name itself
+    when it already names that model. None when name is not an orchestrator's
+    code name."""
+    code, now = date_of(name), _model_part(model)
+    if code is None:
+        return None
+    if model_of(name) == now:
+        return name
+    return _free(now, code, taken)

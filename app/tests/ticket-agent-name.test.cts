@@ -1,9 +1,14 @@
 // The agent a ticket names, against a real throwaway board server (a copied
 // server.py on an ephemeral loopback port, its own temp data, never the live
-// board and never port 8877): a card remembers the class name of the agent
-// whose claim its reply landed on, in both snapshots, and keeps it through a
-// restart. The class-name rules themselves (agent_names.agent_class) are
-// checked in the same file, straight from the module.
+// board and never port 8877): a card remembers the whole name of the agent
+// whose claim its reply landed on (its code name, opus-irm15; an older
+// operator's class, opus, as it gave it), in both snapshots, and keeps it
+// through a restart. A name is kept as it was said, printable characters
+// only, trimmed, at most 100 of them, wherever a call names one: a worker's,
+// opus-irm15/sonnet-irm15.1, goes through /link and /props whole. The reply's
+// transcript row carries the name beside the word the usage counts read. The
+// class-name rules themselves (agent_names.agent_class) are checked in the
+// same file, straight from the module.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -101,23 +106,75 @@ test("a card nobody has answered names no agent", async () => {
   assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "");
 });
 
-test("a reply credits the class of the agent that took the claim, in both snapshots", async () => {
+test("a reply credits the whole name of the agent that took the claim, in both snapshots", async () => {
   const id = await ask("Opus card");
-  await answerAs("claude-opus-4", id);
-  assert.equal((await boxOf(id)).agent, "opus");
-  assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "opus");
+  await answerAs("opus-irm15", id);
+  assert.equal((await boxOf(id)).agent, "opus-irm15");
+  assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "opus-irm15");
 });
 
 test("each card keeps its own agent when the lane's listener changes", async () => {
   const first = await ask("First card");
   const second = await ask("Second card");
-  await answerAs("astra", first);
-  await answerAs("Sonnet 4.6", second);
-  assert.equal((await boxOf(first)).agent, "astra", "the first card took on the lane's later agent");
-  assert.equal((await boxOf(second)).agent, "sonnet");
+  await answerAs("astra-irm15", first);
+  await answerAs("sonnet-irm15.2", second);
+  assert.equal((await boxOf(first)).agent, "astra-irm15", "the first card took on the lane's later agent");
+  assert.equal((await boxOf(second)).agent, "sonnet-irm15.2");
 });
 
-test("a name that says no class stays as given, and work going on changes nothing until the reply", async () => {
+test("an older operator's class is stored as it gave it, and so is any other name", async () => {
+  const classed = await ask("Class card");
+  await answerAs("opus", classed);
+  assert.equal((await boxOf(classed)).agent, "opus");
+  const other = await ask("Other card");
+  await answerAs("Claude Sonnet 4.6", other);
+  assert.equal((await boxOf(other)).agent, "Claude Sonnet 4.6");
+});
+
+test("a name is trimmed, kept to printable characters and cut at 100", async () => {
+  const messy = await ask("Messy card");
+  await answerAs("  opus-irm15\u0007 ", messy);
+  assert.equal((await boxOf(messy)).agent, "opus-irm15");
+  const long = await ask("Long card");
+  await answerAs("x".repeat(130), long);
+  assert.equal((await boxOf(long)).agent, "x".repeat(100));
+  // the whole of a 100-character name fits, and the lane's own tag says the same
+  const hundred = await ask("Hundred card");
+  await answerAs("y".repeat(100), hundred);
+  assert.equal((await boxOf(hundred)).agent, "y".repeat(100));
+  assert.equal((await state()).agents.facilitator.name, "y".repeat(100));
+});
+
+test("a worker's name with a slash goes through /link and /props whole", async () => {
+  const worker = "opus-irm15/sonnet-irm15.1/haiku-irm15.2";
+  const one = await create("Link one");
+  const two = await create("Link two");
+  assert.equal((await post(`/link?from=${one}&to=${two}&agent=${encodeURIComponent(worker)}`)).status, 200);
+  const links = await (await fetch(`${origin}/links?box=${one}`)).json();
+  assert.equal(links.links[0].agent, worker);
+  assert.equal((await post(`/props?box=${one}&status=building&agent=${encodeURIComponent(worker)}`)).status, 200);
+  const props = await (await fetch(`${origin}/props?box=${one}`)).json();
+  assert.equal(props.status.agent, worker);
+  assert.equal((await post(`/unlink?from=${one}&to=${two}&agent=${encodeURIComponent(worker)}`)).status, 200);
+});
+
+test("the reply's transcript row names the agent beside the word the usage counts read", async () => {
+  const id = await ask("Row card");
+  await answerAs("astra-irm15", id, "an invented answer for the row");
+  const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean)
+    .map(line => JSON.parse(line)).filter(row => row.kind === "agent" && row.box === id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].agent, "astra-irm15");
+  assert.equal(rows[0].agent_kind, "codex");
+  // an older operator's class is carried the same way, and the word comes from it
+  const old = await ask("Old row card");
+  await answerAs("opus", old);
+  const oldRow = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean)
+    .map(line => JSON.parse(line)).find(row => row.kind === "agent" && row.box === old);
+  assert.deepEqual([oldRow.agent, oldRow.agent_kind], ["opus", "claude"]);
+});
+
+test("work going on changes nothing until the reply, which credits the claim's agent", async () => {
   const id = await ask("Plain card");
   const wait = await (await fetch(`${origin}/wait?owner=facilitator&timeout=3&agent=claude-code`)).json();
   assert.equal(wait.box, id);
@@ -135,11 +192,12 @@ test("a name that says no class stays as given, and work going on changes nothin
 
 test("the agent a card names survives a restart", async () => {
   const id = await ask("Kept card");
-  await answerAs("gpt-5", id);
-  assert.equal((await boxOf(id)).agent, "codex");
+  await answerAs("astra-irm15", id);
+  assert.equal((await boxOf(id)).agent, "astra-irm15");
   await stopServer();
   await startServer();
-  assert.equal((await boxOf(id)).agent, "codex");
+  assert.equal((await boxOf(id)).agent, "astra-irm15");
+  assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "astra-irm15");
 });
 
 test("class names: opus, sonnet, astra, haiku and codex are found in the name; the rest stay", async () => {

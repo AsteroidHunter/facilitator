@@ -134,7 +134,8 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 24 characters. Every send an
+                               is its name, cut to 100 characters (printable ones,
+                               trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
                                stored as an agent's, whether or not it says
@@ -1534,7 +1535,11 @@ Endpoints:
   GET  /wait?owner=O&timeout=S[&agent=NAME][&keep=ACK] -> agent long-poll; claims the oldest
                                queued box owned by O (facilitator or a project
                                lane; defaults to facilitator) + its pending
-                               messages. agent= states the caller's name; the card
+                               messages. agent= states the caller's name, kept
+                               whole (100 characters at most; the operator's
+                               listen names the agent by its code name,
+                               opus-irm15, which the card's ticket then shows
+                               on every card the agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -3336,6 +3341,9 @@ _waiters = {ow: 0 for ow in OWNERS}
 _last_wait = {ow: 0.0 for ow in OWNERS}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {ow: None for ow in OWNERS}
+# the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
+# code name, opus-irm15, and a worker's, opus-irm15/sonnet-irm15.1, fit with room to spare
+AGENT_MAX = 100
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3776,15 +3784,24 @@ def _heard(ow: str) -> None:
     _lane_heard[ow] = _lane_now()
 
 
+def _agent_cut(name) -> str:
+    """An agent's name as the board keeps it, wherever a call names one: the
+    printable characters of what it said, trimmed, at most AGENT_MAX of them.
+    An older operator's class (opus) and a code name (opus-irm15) are kept as
+    they were said."""
+    return "".join(c for c in str(name or "").strip() if c.isprintable()).strip()[:AGENT_MAX]
+
+
 def _agent_kind(name: str) -> str:
     """claude, codex or other: which agent a name is, given the name the card
     stores for the one that answered it (_post_reply's answerer), which
     outlives a restart as the lane's last /wait name does not; other for no
-    name. A reply's transcript row carries this one word, never the name
-    itself, so the daily usage counts (usage_counts.py) can split replies by
-    agent. The word lists are agent_names.py's, the same ones the counts use;
-    a copy of the board without that file, as the tests' fixtures make,
-    stores other."""
+    name. A reply's transcript row carries this word beside the name (agent),
+    and the daily usage counts (usage_counts.py) read only the word, to split
+    replies by agent. The word lists are agent_names.py's, the same ones the
+    counts use, and a code name says its model (opus-irm15 is claude,
+    astra-irm15 is codex); a copy of the board without that file, as the
+    tests' fixtures make, stores other."""
     try:
         import agent_names
     except ImportError:
@@ -3792,17 +3809,14 @@ def _agent_kind(name: str) -> str:
     return agent_names.agent_kind(name)
 
 
-def _agent_class(owner: str) -> str:
-    """The model's class name (opus, sonnet, astra, ...) of the agent the lane's
-    listener last said it was, or empty when none has said. This is the name a
-    card's ticket shows for the agent that answered it, stored on the card
-    (agent_names.agent_class). A copy of the board without agent_names.py, as
-    the tests' fixtures make, stores nothing."""
-    try:
-        import agent_names
-    except ImportError:
-        return ""
-    return agent_names.agent_class(_agent_names.get(owner))
+def _lane_agent(lane: str) -> str:
+    """The name the lane's listener last said it was, whole (_agent_cut), or
+    empty when none has said. This is the name a card's ticket shows for the
+    agent that answered it, stored on the card: the operator's listen call
+    names the agent by its code name (opus-irm15), and an older operator, or a
+    listener the person started by hand, names its model's class (opus) or
+    whatever it likes, which is stored as it said it."""
+    return _agent_cut(_agent_names.get(lane))
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -7517,8 +7531,9 @@ def _ui_state() -> dict:
                 # been moved; the bar reads the lane's standing branch then
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
-                # the class name of the agent whose reply last landed on the
-                # card, empty for a card no named agent has answered
+                # the name the agent gave whose reply last landed on the card
+                # (its code name, opus-irm15; an older operator's was its
+                # model's class), empty for a card no named agent has answered
                 "agent": b.get("agent", ""),
                 # the card's last COMPLETED reply, which is what the box over
                 # the answer is drawn from: the board's own name for it, when
@@ -9277,7 +9292,7 @@ def _wait_enter(owner: str, agent: str | None, keep: str | None = None, operator
     agent last gave, so its reply is credited to no agent."""
     with _lock:
         if agent:
-            _agent_names[owner] = agent[:24]
+            _agent_names[owner] = _agent_cut(agent) or None
         elif operator:
             _agent_names[owner] = None
         ev = _state.setdefault("ever_listened", {})
@@ -9375,7 +9390,7 @@ def _wait_poll(owner: str):
                 # who took it: the name this lane's listener gave on the /wait
                 # that won the claim, kept on the card until the reply lands so a
                 # later listener cannot change who is credited
-                claimant = _agent_class(owner)
+                claimant = _lane_agent(owner)
                 if claimant:
                     box["claim_agent"] = claimant
                 else:
@@ -10293,7 +10308,7 @@ def _post_magic_answer(q: Query, text: str):
     if not q.agent:
         return 403, {"error": "only the card's agent answers in its widget"}
     bid, about = q.one("box"), q.one("about")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if about and not WIDGET_ABOUT.fullmatch(about):
         return 400, {"error": "about is one id of 1 to 64 letters, digits, ., - or _"}
     if not text:
@@ -10644,9 +10659,9 @@ def _post_send(q: Query, text: str):
     # an agent's send is an agent's whatever it says: only the board's own
     # pages and the phone put the reader's own words on a card
     by = "agent" if q.agent else q.one("by") if q.one("by") in SEND_BYS else ""
-    # the sending agent's own name, cut as /wait cuts agent=, and kept only
+    # the sending agent's own name, cut as every agent= is cut (_agent_cut), and kept only
     # beside by: a name alone says nothing about who sent the message
-    agent = q.one("agent").strip()[:24] if by else ""
+    agent = _agent_cut(q.one("agent")) if by else ""
     op = q.one("op")
     if op and not _op_id_ok(op):
         return 400, {"error": "bad operation id"}
@@ -12006,8 +12021,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
         return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
     sid = f"r{int(_state.get('next_schedule', 1))}"
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-        or _agent_class(box.get("owner", "facilitator"))
+    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator"))
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
     if plan["rule"]:
@@ -12268,8 +12282,7 @@ def _post_schedule_snooze(q: Query, text: str):
         # the time the post was first due: a post a snooze already put off keeps its first
         first = meta["snoozed"].get("from") if isinstance(meta.get("snoozed"), dict) else meta.get("due")
         origin = _sched_read_iso(first) or now
-        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-            or _agent_class(box.get("owner", "facilitator"))
+        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator"))
         snooze = {"at": at, "from": origin, "mid": post["mid"], "made": now, "by": agent}
         if fixed:
             snooze["fixed"] = True
@@ -12885,8 +12898,7 @@ def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fix
         return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
     sid = f"r{int(_state.get('next_schedule', 1))}"
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-        or _agent_class(box.get("owner", "facilitator"))
+    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator"))
     rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
            "said": "", "start": latest, "zone": zone, "after": after}
     if fixed:
@@ -12969,8 +12981,7 @@ def _post_work_done(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
-        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-            or _agent_class(box.get("owner", "facilitator"))
+        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator"))
         box["workDone"] = {"ts": now, "agent": agent}
         waiting = _followups_on(bid)
         for _, s in waiting:
@@ -13102,8 +13113,7 @@ def _history_record(box: dict, s: dict) -> dict:
 
 def _history_actor(q: Query, box: dict) -> str:
     """Who asked: the agent= name, as /schedule keeps it, or the lane's agent."""
-    return ("".join(c for c in q.one("agent").strip() if c.isprintable())[:24]
-            or _agent_class(box.get("owner", "facilitator")) or "agent")
+    return _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator")) or "agent"
 
 
 def _history(event: str, outcome: str, box: dict, s: dict, actor: str = HISTORY_BOARD,
@@ -13460,10 +13470,10 @@ def _post_reply(q: Query, text: str):
         # this one is what lets a card opened later age the box over its answer
         # by the answer's own clock
         box["reply_ts"] = now
-        # which agent this reply is from, as its class name: the one that took
+        # which agent this reply is from, by the name it gave: the one that took
         # the claim, or the lane's listener now when the reply came unclaimed.
         # a reply nobody named leaves the card as it was
-        answerer = box.pop("claim_agent", None) or _agent_class(ow)
+        answerer = box.pop("claim_agent", None) or _lane_agent(ow)
         if answerer:
             box["agent"] = answerer
         _history_answered(box, settled, answerer or "agent")
@@ -13482,6 +13492,7 @@ def _post_reply(q: Query, text: str):
              reply_variants_version=REPLY_VARIANTS_VERSION,
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
+             **({"agent": answerer} if answerer else {}),
              **({"reply_refs": refs} if refs else {}))
         # the reply ended the claim: a move held on the card, the agent's, the
         # person's or the section the claim remembered, is made now, when no
@@ -13489,7 +13500,7 @@ def _post_reply(q: Query, text: str):
         if keep:
             box.pop("move_after", None)
         _move_after(box)
-        _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        _link_refs(box, refs, _agent_cut(q.one("agent")) or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
@@ -14037,7 +14048,7 @@ def _post_link(q: Query, text: str):
     # one card linked to a card it is related to, by id (see _card_links). the
     # same link made again is the one already kept, answered as it stands
     src, dst = q.one("from"), q.one("to")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     if src == dst:
@@ -14058,7 +14069,7 @@ def _post_link(q: Query, text: str):
 def _post_unlink(q: Query, text: str):
     # a link taken away; one that is not there is answered as already gone
     src, dst = q.one("from"), q.one("to")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     with _lock:
@@ -14160,7 +14171,7 @@ def _post_props(q: Query, text: str):
     # empty one (see card properties). one that already holds the asked-for
     # value is kept as it stands, with its own time and agent
     bid = q.one("box")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     # an empty value clears, so a blank one is told apart from none given
     given = parse_qs(q.raw, keep_blank_values=True)
     asked = {name: given[name][0].strip() for name in CARD_PROPS if name in given}

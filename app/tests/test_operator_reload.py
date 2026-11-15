@@ -204,7 +204,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         started, name = self.entry(lane)["started"], self.entry(lane)["name"]
-        self.assertRegex(name, r"^%s-haiku-\d{8}_\d{6}Z$" % lane)
+        self.assertRegex(name, r"^haiku-[0-9a-z]{3}\d{2}$")
         self.ended(first, lane)
         self.assertEqual(self.entry(lane)["state"], "running")
 
@@ -234,7 +234,7 @@ class Reload(unittest.TestCase):
 
         card2 = self.say(lane, "Second", "words of the second card")
         self.assertEqual(self.reply_of(card2), "ECHO: words of the second card")
-        self.assertEqual(self.board.card(card2)["agent"], "haiku")
+        self.assertEqual(self.board.card(card2)["agent"], name)      # the whole code name, kept through the reload
         self.assertEqual(self.models_seen(), ["haiku", "haiku"])      # never on the model it starts on
         self.assertEqual(self.models_seen("mode"), ["auto", "auto"])   # nor in the mode it starts in
         seen = self.prompts_seen()
@@ -288,7 +288,7 @@ class Reload(unittest.TestCase):
         self.assertEqual((self.models_seen()[-1], self.models_seen("mode")[-1], self.models_seen("effort")[-1]),
                          ("haiku", "auto", "high"))
 
-    def test_a_record_an_earlier_operator_wrote_is_brought_back_with_its_name(self):
+    def test_a_record_an_earlier_operator_wrote_is_brought_back_and_given_its_code_name(self):
         lane, folder = self.lane("older-record")
         entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": lane,
                  "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": ["m0"],
@@ -298,11 +298,15 @@ class Reload(unittest.TestCase):
         self.bring_back(second)
         self.assertEqual(second.running(), [lane], second.notes)
         kept = self.entry(lane)
-        self.assertEqual((kept["name"], kept["started"], kept["model"], kept["effort"], kept["mode"]),
-                         ("helper", 1793800000, "Haiku", "high", "auto"))
+        # the person's name for the agent is replaced, once it is picked up, by a code name from the class its
+        # set-up found and the day its record says it started; the record had no names and was never told them
+        code = "haiku-" + lanes.agent_names.date_code(1793800000)
+        self.assertEqual((kept["name"], kept["names"], kept["started"], kept["model"], kept["effort"], kept["mode"]),
+                         (code, [code], 1793800000, "Haiku", "high", "auto"))
         card = self.say(lane, "Older", "words for the older agent")
         self.assertEqual(self.reply_of(card), "ECHO: words for the older agent")
-        self.assertEqual(self.board.card(card)["agent"], "haiku")
+        self.assertIn("Your code name is %s:" % code, json.loads(self.prompts.read_text().splitlines()[-1])["prompt"])
+        self.assertEqual(self.board.card(card)["agent"], code)
 
     def test_an_agent_offering_neither_is_recorded_as_failed_with_the_reason(self):
         lane, folder = self.lane("neither")
