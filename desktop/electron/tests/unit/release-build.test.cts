@@ -312,6 +312,6 @@ test("the signing and disk image tools are pinned: osx-sign exactly, dmgbuild an
 
 test("a change to the release scripts or the entitlements counts in the app's fingerprints", async () => {
   const { SOURCE } = await import(pathToFileURL(path.join(SCRIPTS, "source.mjs")).href);
-  for (const file of ["kinds.mjs", "release.mjs", "entitlements.plist"])
+  for (const file of ["kinds.mjs", "release.mjs", "entitlements.plist", "node.mjs", "node-entitlements.plist"])
     assert.ok(SOURCE.includes(`desktop/electron/scripts/${file}`), `${file} is not fingerprinted`);
 });
