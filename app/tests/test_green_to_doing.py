@@ -30,9 +30,10 @@ and /done with v=0 take it out, on the Mac's reading and the phone's alike.
             filing time, when the reply is posted or the claim ends; the agent is
             told (filed, in /wait and /fresh) and keeps the card in Doing with
             doing=1 on its reply or a move back to Doing, under the claim or after;
-            a reminder, a message written after the card was put away and a raised
-            flag leave the card in Doing; a hand-off taken back leaves the card filed; a message sent with stay is a message
-            written before the filing
+            a reminder, a message written after the card was put away (in the card
+            or its widget) and a raised flag leave the card in Doing; a hand-off
+            taken back leaves the card filed; a message sent with stay is a
+            message written before the filing
   old data  a board saved with a green card in a section starts with it in
             Doing, nothing else on the card changed, and the Bin untouched
 
@@ -869,6 +870,32 @@ class Filed(Base):
         self.assertNotIn("move_after", self.saved("m1"))
         self.answer(got)
         self.assertEqual((self.section("m1"), self.kinds("m1")), ("doing", ["done", "undone"]))
+
+    def test_a_widget_message_counts_as_a_message_written_before_or_after_the_filing(self):
+        def widget_message(bid, rev):
+            self.page("POST", "/magic/send", f"box={bid}&rev={rev}",
+                      json.dumps({"text": "Is t4 needed?", "about": "t4"}).encode())
+        made = {bid: self.agent("POST", "/magic", f"box={bid}&kind=html&widget=tasks",
+                                b"<!doctype html><p>a widget</p>") for bid in ("m1", "m2")}
+        # typed in the widget of a card already put away: the card comes to Doing for good,
+        # and the agent is not told the person put it away after writing to it
+        self.page("POST", "/done", "box=m1&v=1")
+        time.sleep(0.01)
+        widget_message("m1", made["m1"]["rev"])
+        got = self.wait()
+        self.assertEqual((got["box"], [w["text"] for w in got["widget_messages"]]), ("m1", ["Is t4 needed?"]))
+        self.assertNotIn("filed", got)
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.answer(got)
+        self.assertEqual(self.section("m1"), "doing")
+        # typed before the card was put away: the filing stands
+        widget_message("m2", made["m2"]["rev"])
+        time.sleep(0.01)
+        self.page("POST", "/done", "box=m2&v=1")
+        got = self.wait()
+        self.assertEqual((got["box"], got["filed"]), ("m2", "done"))
+        self.answer(got)
+        self.assertEqual(self.section("m2"), "done")
 
     def test_a_held_send_that_lands_after_the_filing_was_written_before_it(self):
         for (route, flag, _stamp, move), bid in zip(SECTIONS, ("m1", "m2", "m3")):

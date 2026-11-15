@@ -6067,8 +6067,9 @@ def _lit(b: dict, was: bool, remember: bool = False) -> None:
     Doing for good, or when a message was written to the card after the card
     was filed, which the person's page reopens a Done card for (a message sent
     with stay says the card was filed after it was pressed, and counts as
-    filed after). A move already held on the card is left as it is. Callers
-    hold _lock and save."""
+    filed after). Words typed in the card's widget count as a message here,
+    though they move no card. A move already held on the card is left as it
+    is. Callers hold _lock and save."""
     if was or not _green_now(b):
         return
     kept = None
@@ -6076,7 +6077,8 @@ def _lit(b: dict, was: bool, remember: bool = False) -> None:
     if section and "move_after" not in b and not b.get("reminder_pending"):
         filed = b.get(SECTION_STAMPS[section])
         filed = filed if isinstance(filed, (int, float)) else None
-        if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in b["pending"]):
+        written = [*b["pending"], *(b.get("widget_pending") or [])]
+        if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
             kept = {"to": section, "ts": time.time(), "by": "filed"}
             if filed is not None:
                 kept["at"] = filed
