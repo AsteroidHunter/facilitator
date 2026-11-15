@@ -28,6 +28,9 @@ its new section until the work ends.
             newer press replaces it, a message after it brings the card to
             Doing, a raised flag leaves it, a move already stale is judged
             first; a restart leaves it where it is
+  empty     a card an agent made and raised its flag on before its first
+            reply is empty and green: the cross puts it in Done, green, and
+            the reply lands on it; an empty card that is not green is removed
   filed     a card the person put in Done, Docked or Deferred after writing to
             it stays there, green, when the claim takes it; the agent is told
             (filed, in /wait and /fresh, and in /reply's answer) and brings the
@@ -602,6 +605,37 @@ class Pressed(Moves):
         S._load()
         self.page("GET", "/state")
         self.assertEqual((self.section("m1"), self.rows("m1")), ("done", ["done"]))
+
+
+class Empty(Base):
+    """A card an agent made for a finding of its own is empty until its first
+    reply, and agents raise their flag on it before that reply. The person's
+    cross on it is a press on a green card like any other: the card goes to
+    Done and stays green there, and the reply lands on it, never on a card the
+    board removed."""
+
+    def test_closing_an_empty_card_an_agent_works_on_puts_it_in_done_and_its_reply_lands(self):
+        # the seed's cards are empty, as a card /create made is until its first reply
+        cards = iter(self.CARDS)
+        for who in ("mac", "phone"):
+            for route in ("/close", "/delete"):
+                with self.subTest(who=who, route=route):
+                    bid = next(cards)
+                    self.assertFalse(S._box_has_content(S._box(bid)))
+                    self.agent("POST", "/working", f"box={bid}&v=1")
+                    headers, server = CALLERS[who]
+                    status, said = asyncio.run(ask(self.app, "POST", route, f"box={bid}", b"", headers, server=server))
+                    self.assertEqual((status, said.get("action")), (200, "done"), said)
+                    self.assertGreenIn(bid, "done")
+                    posted = self.agent("POST", "/reply", f"box={bid}", b"Here is the finding.")
+                    self.assertEqual(posted.get("filed"), "done", posted)
+                    self.assertEqual((self.section(bid), S._box(bid)["replies"]), ("done", 1))
+
+    def test_an_empty_card_that_is_not_green_is_still_removed(self):
+        bid = self.CARDS[-1]
+        said = self.page("POST", "/close", f"box={bid}")
+        self.assertEqual(said["action"], "deleted", said)
+        self.assertIsNone(S._box(bid))
 
 
 class Pending(Moves):

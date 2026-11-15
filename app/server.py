@@ -5135,8 +5135,11 @@ def _remove_empty_meta_box(box: dict) -> str:
 
 
 def _close_box(box: dict) -> str:
-    """Close from current state; only an empty meta card may be destroyed."""
-    if box["bucket"] != "meta" or _box_has_content(box):
+    """Close from current state; only an empty meta card may be destroyed, and
+    never one that is green (_green_now): an agent raises its flag on a card
+    it made before its first reply, which then lands on the card in Done
+    rather than on no card at all."""
+    if box["bucket"] != "meta" or _box_has_content(box) or _green_now(box):
         return _mark_box_done(box)
     return _remove_empty_meta_box(box)
 
