@@ -2519,7 +2519,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (r.classList.contains("on") !== on){ touch(); r.classList.toggle("on", on); }
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
-      if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; }
+      if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
     }
     const r = part.row;
     if (r === at) at = at.nextElementSibling;
@@ -2569,6 +2569,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   inner.appendChild(ttl);
   const meta = h("div", "tmeta");
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
+  engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
   meta.appendChild(engEl);
   inner.appendChild(meta);

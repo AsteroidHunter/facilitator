@@ -8560,7 +8560,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
     const ag = state.agents?.[b.owner!];
-    meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
+    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
+    meta.appendChild(engTag);
     inner.appendChild(meta);
     r.appendChild(inner);
     r.dataset.id = b.id;
