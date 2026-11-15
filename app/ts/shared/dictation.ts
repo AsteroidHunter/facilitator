@@ -144,6 +144,10 @@
   // its name from the hold's end until the last words have landed
   const RECORD_LABEL = "Stop listening";
   const COMING_LABEL = "Getting your last words";
+  // the record button's ring: the attachment tray's own ring (card-tokens.css, .recring),
+  // laid over the button, added to it once
+  const RECORD_RING = '<svg class="recring" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<circle class="track" cx="12" cy="12" r="10.5"/><circle class="arc" cx="12" cy="12" r="10.5"/></svg>';
 
   // The record button's red. While a reply box listens its record button is
   // a microphone in black, with red filling it from its lowest point up to a
@@ -1202,6 +1206,8 @@
       recording: (to, rec) => record(to, rec),
       // the microphone's two sounds; the page's own context rests once a listening is over
       cue: kind => sounds.play(kind),
+      // the record button's ring, while a piece is stuck and while the last words come
+      loading: (to, look) => loading(to, look),
       listens: on => {
         if (!on) sounds.settle();
         if (page.listens) page.listens(on);
@@ -1325,6 +1331,7 @@
       if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
       if (recButton) {
         recButton.classList.remove("rec");
+        recButton.classList.remove("stuck");
         for (const name of Object.keys(recNames)) {
           const value = recNames[name];
           if (value === null) recButton.removeAttribute(name);
@@ -1341,7 +1348,49 @@
       el.removeAttribute("title");
       el.removeAttribute("data-tip");
       recButton = el;
+      withRing(el);
       fillOn(el);
+    }
+
+    // The ring, in two places. While the hold goes on and a piece of audio has not been
+    // answered for STUCK_MS the microphone stays, still filling with red, and the button
+    // wears .stuck, which turns the ring around it. From the hold's end until the last words
+    // have landed the button wears .coming: the paperclip and the microphone are both out and
+    // the ring turns alone in their place. While .coming is on its label says what it waits
+    // for (COMING_LABEL, for a screen reader, never shown), its tooltip and hover label are
+    // taken off, and each is put back as it was when the listening closes; a press on it does
+    // nothing, and its click is kept from the file picker (pointerdown, click)
+    let comeButton: Element | null = null, comeNames: Record<string, string | null> = {};
+    function withRing(el: Element) {
+      if (typeof el.querySelector === "function" && !el.querySelector(".recring") && typeof el.insertAdjacentHTML === "function")
+        el.insertAdjacentHTML("beforeend", RECORD_RING);
+    }
+    function loading(to: DictationTarget, look: DictationLook) {
+      if (look === "stuck") {
+        if (recButton) recButton.classList.add("stuck");
+        return;
+      }
+      if (recButton) recButton.classList.remove("stuck");
+      if (comeButton && look === null) {
+        comeButton.classList.remove("coming");
+        for (const name of Object.keys(comeNames)) {
+          const value = comeNames[name];
+          if (value === null) comeButton.removeAttribute(name);
+          else comeButton.setAttribute(name, value);
+        }
+        comeButton = null;
+      }
+      if (look !== "coming" || comeButton) return;
+      const el = page.recordButton ? page.recordButton(to) : null;
+      if (!el) return;
+      comeNames = { "aria-label": el.getAttribute("aria-label"), title: el.getAttribute("title"),
+                    "data-tip": el.getAttribute("data-tip") };
+      el.classList.add("coming");
+      el.setAttribute("aria-label", COMING_LABEL);
+      el.removeAttribute("title");
+      el.removeAttribute("data-tip");
+      comeButton = el;
+      withRing(el);
     }
 
     // the Space that stopped a listening that went on after its hold, still
@@ -1389,6 +1438,12 @@
       if (on && on === recButton && event.button === 0) {
         stopped = true;
         talk.end("stop");
+        return;
+      }
+      // the last words are coming: a press on the ring does nothing, and its click is
+      // kept from the paperclip's file picker
+      if (on && on === comeButton && event.button === 0) {
+        stopped = true;
         return;
       }
       if (quiet && (!box || box.state() === "idle")) unhush();

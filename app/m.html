@@ -1073,7 +1073,11 @@
      wears .rec, and the paperclip fades out as the microphone fades in at its
      place, on the phone and in the Mac's narrow window alike, a plain
      cross-fade with nothing moved or resized; the other way when the listening
-     ends. with reduced motion the two swap at once.
+     ends. with reduced motion the two swap at once. from the hold's end until
+     the last words have landed it wears .coming instead: the paperclip and the
+     microphone are both out, and the ring (card-tokens.css, .recring, added to
+     the button by dictation.js) turns in their place; with .stuck beside .rec
+     it turns around the microphone.
      the microphone is Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md),
      one solid shape that never moves and has no outline: black, with red
      filling it from its lowest point toward its highest up to --fill, 0 to 1,
@@ -1084,7 +1088,7 @@
      the paperclip's own drawing, 22.51 of the paperclip's 24 at 17 units,
      15.94, and its middle stands where that drawing's does, 0.2 units left of
      and above the middle of the paperclip's 17 unit box */
-  .clipbtn svg{transition:opacity .18s var(--gentle)}
+  .clipbtn svg:not(.recring){transition:opacity .18s var(--gentle)}
   .clipbtn::after{
     --micshape:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' preserveAspectRatio='none'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E");
     content:""; position:absolute; left:50%; top:50%; width:calc(11 * var(--u)); height:calc(15.94 * var(--u));
@@ -1093,9 +1097,9 @@
     -webkit-mask:var(--micshape) center / 100% 100% no-repeat; mask:var(--micshape) center / 100% 100% no-repeat;
     opacity:0; pointer-events:none; transition:opacity .18s var(--gentle);
   }
-  .clipbtn.rec svg{opacity:0}
+  .clipbtn:is(.rec, .coming) svg:not(.recring){opacity:0}
   .clipbtn.rec::after{opacity:1}
-  @media (prefers-reduced-motion: reduce){ .clipbtn svg, .clipbtn::after{transition:none} }
+  @media (prefers-reduced-motion: reduce){ .clipbtn svg:not(.recring), .clipbtn::after{transition:none} }
   /* while speech to text is armed a finger held on a reply box without the caret
      listens (dictation.js). the phone's own long press there, its menu, is kept
      off the box, and while the finger holds it the box can be neither typed in

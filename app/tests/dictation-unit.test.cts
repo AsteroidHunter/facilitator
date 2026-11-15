@@ -129,6 +129,10 @@ function fakeButton(attrs: Record<string, string> = {}) {
     setAttribute: (name: string, value: string) => { kept[name] = String(value); },
     removeAttribute: (name: string) => { delete kept[name]; },
     style: { props, setProperty: (name: string, value: string) => { props[name] = String(value); } },
+    // the markup added to the button (the record button's ring), each piece as it came
+    inserted: [] as string[],
+    querySelector: (sel: string) => (sel === ".recring" && el.inserted.length ? {} : null),
+    insertAdjacentHTML: (where: string, html: string) => { el.inserted.push(html); },
   };
   return el;
 }
@@ -223,7 +227,7 @@ function fakeMic() {
 function oneSession(over: any = {}) {
   const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
   const { mic, push } = fakeMic();
-  const notes: string[] = [], steps: string[] = [], cues: string[] = [];
+  const notes: string[] = [], steps: string[] = [], cues: string[] = [], looks: (string | null)[] = [];
   let shown = "b1";
   const talk = D.session({
     fetch: board.fetch, clock, platform: over.platform || "mac",
@@ -231,10 +235,11 @@ function oneSession(over: any = {}) {
     compose, note: (to, text) => notes.push(text), shown: () => shown,
     beforeMic: () => steps.push("before"), afterMic: () => steps.push("after"),
     cue: over.cue || (kind => cues.push(kind)),
+    loading: (to, look) => looks.push(look),
     provider: over.provider === undefined ? undefined : () => over.provider,
   });
   const ta = {};
-  return { clock, board, compose, mic, push, notes, steps, cues, talk, ta,
+  return { clock, board, compose, mic, push, notes, steps, cues, looks, talk, ta,
     start: () => talk.start({ box: "b1", ta: ta as any }), show: (id: string) => { shown = id; } };
 }
 
@@ -783,12 +788,14 @@ test("on the Mac the paperclip is the record button while a held space listens, 
   assert.equal(page.clip.getAttribute("data-tip"), null, "no hover label names the paperclip");
   page.doc.fire("pointerdown", { ...point(), target: page.clip });
   assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the press closes the microphone");
-  assert.ok(!page.clip.classList.contains("rec"), "and the record button is the paperclip again");
-  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
+  assert.ok(!page.clip.classList.contains("rec"), "and the microphone is out");
+  assert.ok(page.clip.classList.contains("coming"), "the ring stands in its place until the last words land");
   page.doc.fire("pointerup", point());
   const click = page.doc.fire("click", clickEvent(page.clip));
   assert.ok(click.stopped && click.prevented, "its click opens no picker");
   await settle();
+  assert.ok(!page.clip.classList.contains("coming"), "and the record button is the paperclip again once they have");
+  assert.equal(page.clip.getAttribute("data-tip"), "Attach File");
   // the space still held types nothing, and letting it go ends nothing more
   assert.equal(page.keydown(key(" ", { repeat: true })).prevented, true);
   page.keyup(key(" "));
@@ -1976,6 +1983,185 @@ test("the faint words standing in a reply box are the page's to take at the pres
   page.keyup(key(" "));
   await settle();
   assert.equal(page.wiring.heard(to), "", "none once the listening has closed");
+});
+
+// ---- the record button's ring ----------------------------------------------------------
+// while a piece holds the words up the ring turns around the microphone (stuck); from the hold's end
+// until the last words land it turns alone in the microphone's place (coming)
+
+test("the session says when the words are held up, when the last words are coming and when they are not", async () => {
+  // stuck once the oldest piece the board has not answered has waited STUCK_MS, and not when it is answered
+  const answer = deferred();
+  const s = oneSession({ reply: (url: string) => (audioSeq(url, 0) ? answer.promise : undefined) });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.clock.advance(D.STUCK_MS - D.PIECE_MS * 2);
+  assert.deepEqual(s.looks, [], "not yet");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.deepEqual(s.looks, ["stuck"], "the piece has waited STUCK_MS");
+  answer.resolve({ status: 200, data: { events: [] } });
+  await settle();
+  assert.deepEqual(s.looks, ["stuck", null], "it goes as soon as the board answers");
+  // the hold ends: the last words are coming, until they land
+  const end = deferred();
+  const t = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  t.start();
+  await settle();
+  t.push(3200);
+  t.clock.advance(D.PIECE_MS);
+  await settle();
+  t.talk.end("release");
+  assert.deepEqual(t.looks, ["coming"]);
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Done.", n: 1 }], done: true } });
+  await settle();
+  assert.deepEqual(t.looks, ["coming", null], "and not after the words landed");
+  // the wait ran out
+  const slow = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? deferred().promise : undefined) });
+  slow.start();
+  await settle();
+  slow.talk.end("release");
+  slow.clock.advance(D.END_MS);
+  assert.deepEqual(slow.looks, ["coming", null]);
+});
+
+test("a hold that never listened shows no ring", async () => {
+  const cases: [string, any, (s: any) => void][] = [
+    ["the microphone refused", { mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, () => {}],
+    ["no key", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) }, () => {}],
+    ["the board out of reach", { reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined) }, () => {}],
+    ["the hold let go while the microphone opened", { mic: () => new Promise(() => {}) }, (s: any) => s.talk.end("release")],
+  ];
+  for (const [name, over, then] of cases) {
+    const s = oneSession(over);
+    s.start();
+    then(s);
+    await settle();
+    s.clock.advance(D.END_MS);
+    await settle();
+    assert.deepEqual(s.looks, [], name);
+  }
+});
+
+// a page whose record button is the paperclip, for the Mac and the phone
+async function ringPage(platform: string, reply?: (url: string) => any) {
+  const page = fakePage({ platform, reply });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  return page;
+}
+const has = (el: any, name: string) => el.classList.contains(name);
+
+test("the record button wears the ring while a piece is stuck and from the release until the last words land, on the Mac and the phone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const answer = deferred(), end = deferred();
+    const page = await ringPage(platform, (url: string) => {
+      if (audioSeq(url, 0)) return answer.promise;
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    });
+    const clip = page.clip;
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [true, false, false], platform + ": the microphone");
+    assert.equal(clip.inserted.length, 1, platform + ": the ring is added to the button once");
+    assert.ok(clip.inserted[0].includes('class="recring"') && clip.inserted[0].includes("track") && clip.inserted[0].includes("arc"),
+      platform + ": the tray ring's markup");
+    // a piece the board has not answered
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.clock.advance(D.STUCK_MS + D.PIECE_MS);
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck")], [true, true], platform + ": the microphone stays and the ring turns around it");
+    answer.resolve({ status: 200, data: { events: [{ kind: "update", text: "so the plan", n: 1 }] } });
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck")], [true, false], platform + ": gone once the board answers");
+    // let go: the microphone's off sound plays once, and the ring stands in the microphone's place
+    const tones = () => page.audio.heard.tones.length;
+    const before = tones();
+    page.keyup(key(" "));
+    await settle();
+    assert.equal(tones() - before, 1, platform + ": the off sound plays once at the release");
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [false, false, true], platform + ": the ring alone");
+    assert.equal(clip.getAttribute("aria-label"), D.COMING_LABEL, platform);
+    assert.equal(clip.getAttribute("title"), null, platform + ": no tooltip");
+    assert.equal(clip.getAttribute("data-tip"), null, platform + ": no hover label");
+    assert.equal(clip.inserted.length, 1, platform + ": and the ring is the one that was added");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "So the plan works.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual([has(clip, "rec"), has(clip, "stuck"), has(clip, "coming")], [false, false, false], platform + ": the paperclip is back");
+    assert.equal(clip.getAttribute("aria-label"), "attach a file", platform);
+    assert.equal(clip.getAttribute("title"), "attach a file", platform);
+    assert.equal(clip.getAttribute("data-tip"), "Attach File", platform);
+    assert.equal(page.wiring.on(), true);
+  }
+});
+
+test("a press on the ring starts nothing and its click opens no picker, and a new hold waits for the last words", async () => {
+  const end = deferred();
+  const page = await ringPage("mac", (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined));
+  page.keyup(key(" "));
+  await settle();
+  assert.ok(has(page.clip, "coming"));
+  const asked = page.board.urls().length;
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.clock.advance(D.HOLD_MS + 100);
+  await settle();
+  assert.equal(page.board.urls().length, asked, "a press on the ring starts no listening and posts nothing");
+  const click = clickEvent(page.clip);
+  page.doc.fire("click", click);
+  assert.deepEqual([click.prevented, click.stopped], [true, true], "its click is kept from the file picker");
+  // a space held while the last words are coming does not start another listening
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1);
+  end.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  assert.ok(!has(page.clip, "coming"));
+  // and a tap on the paperclip once it is back is the paperclip's own
+  const tap = clickEvent(page.clip);
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  page.doc.fire("pointerup", point());
+  page.doc.fire("click", tap);
+  assert.equal(tap.prevented, false, "the paperclip's click is its own again");
+});
+
+test("a card with no record button, the Mac's small card, shows no ring", async () => {
+  const to = { box: "f1", ta: { selectionStart: 0, selectionEnd: 0 } as any };
+  const notes: string[] = [];
+  const page: DictationPage = {
+    platform: "mac", focusedBox: () => to, clipBox: () => null, recordButton: () => null,
+    shown: () => "f1", note: (target, text) => notes.push(text),
+  };
+  const run = fakePage({ page });
+  run.wiring.setOn(true);
+  run.keydown(key(" "));
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  run.keyup(key(" "));
+  await settle();
+  assert.equal(run.clip.inserted.length, 0, "nothing was added to any button");
+  assert.deepEqual([has(run.clip, "coming"), has(run.clip, "stuck"), has(run.clip, "rec")], [false, false, false]);
+  run.clock.advance(D.END_MS);
+  await settle();
+});
+
+test("the ring's markup and rules are in both pages and the shared sheet, and the paperclip's rules leave it alone", () => {
+  const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*animation:tsqturn \.8s linear infinite/, "it turns as the tray's ring does");
+  assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*width:calc\(22 \* var\(--u\)\)/, "22 wide");
+  assert.match(tokens, /\.clipbtn:is\(\.stuck, \.coming\) svg\.recring\{opacity:1\}/);
+  assert.match(mac, /body\.focus \.box\.sel \.clipbtn:is\(\.rec, \.coming\) svg:not\(\.recring\)\{opacity:0\}/, "the Mac, in both layouts");
+  assert.match(phone, /\.clipbtn:is\(\.rec, \.coming\) svg:not\(\.recring\)\{opacity:0\}/, "the phone and the Mac's narrow window");
+  for (const page of [mac, phone]) assert.doesNotMatch(page, /\.clipbtn\.rec svg\{opacity:0\}/, "no rule hides every svg of the button");
 });
 
 test("the page is told a listening is open from its hold until its words have landed and the faint words have gone", async () => {
@@ -3248,7 +3434,7 @@ test("the record button is the paperclip faded out and the microphone faded in a
       }
       return found.join(";");
     };
-    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ".rec svg");
+    const mic = rules(at + "::after"), on = rules(at + ".rec::after"), clipOn = rules(at + ":is(.rec, .coming) svg:not(.recring)");
     // one solid shape with no outline, cut to its own bounds, so the red runs from its lowest
     // point to its highest
     const shape = decodeURIComponent(/--micshape:url\("data:image\/svg\+xml,([^"]+)"\);/.exec(mic)![1]);
@@ -3268,11 +3454,11 @@ test("the record button is the paperclip faded out and the microphone faded in a
     assert.match(mic, /opacity:0/, name + ": out of sight until it records");
     assert.match(mic, /pointer-events:none/, name + ": the press is the button's");
     assert.match(mic, /transition:opacity \.18s/, name + ": a short fade");
-    assert.match(rules(at + " svg"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
+    assert.match(rules(at + " svg:not(.recring)"), /(^|;)transition:opacity \.18s var\(--gentle\)(;|$)/, name + ": the paperclip fades the same");
     assert.equal(on, "opacity:1", name);
     assert.equal(clipOn, "opacity:0", name);
     // with reduced motion the two swap at once
-    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg, " + at + "::after{transition:none} }"), name);
+    assert.ok(page.includes("@media (prefers-reduced-motion: reduce){ " + at + " svg:not(.recring), " + at + "::after{transition:none} }"), name);
   }
   // the paperclip it stands in for is drawn at 17 on both pages
   assert.match(phone, /\.clipbtn svg\{width:calc\(17 \* var\(--u\)\); height:calc\(17 \* var\(--u\)\)\}/);
