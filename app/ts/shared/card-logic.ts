@@ -5816,6 +5816,35 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
   draftSave(draftCardOf(el));   // kept until the board has it (draftUnsent)
   return item;
 }
+// a send pressed while speech to text still had words for the box is drawn at the press with the
+// words as they stood, grey ones included, and is not tried: it is held (item.held) for its last
+// words. When they are in, this gives it its finished words as sentLaunch worked them out for the
+// first: the text, the route it is posted to, the words the board will keep, the cards it names and
+// the microphone mark; the bubble's words change in place (syncSent, sentRewording), also while
+// its flight is in the air. The draft is saved with them. False for an item that is no longer in
+// the card's list, which the caller then launches as a send of its own
+function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated: boolean, route: string){
+  if (!(el.sentItems || []).includes(item)) return false;
+  const saved = route ? sentCurseFree(text) : null;
+  const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
+  item.text = text;
+  item.route = route;
+  if (saved !== null) item.saved = saved; else delete item.saved;
+  if (refs) item.refs = refs; else delete item.refs;
+  if (dictated) item.via = "dictation"; else delete item.via;
+  delete item.held;
+  syncSent(el, el.sentItems!);
+  draftSave(draftCardOf(el));
+  return true;
+}
+// a held send whose finished message is empty: the bubble is taken away and nothing is sent
+function sentAway(el: Partial<CardParts>, item: SentItem){
+  if (!(el.sentItems || []).includes(item)) return;
+  el.sentItems = el.sentItems!.filter(m => m !== item);
+  sentSettled(el);
+  syncSent(el, el.sentItems);
+  draftSave(draftCardOf(el));
+}
 function sentSettled(el: Partial<CardParts>){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
   if (!el.sendsOut) el.sendGuard = Date.now();
