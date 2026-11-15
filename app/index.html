@@ -5978,12 +5978,15 @@ const homePick = { picking: false }, menuPick = { picking: false };
 // what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
 // card-logic.js): the last reading, a refusal said in the project note, the board read again, and the
 // folder picker's panel opened from the pill
-const FOLDER_HOST = {
-  state: () => lastState,
-  say: words => projNote(words),
-  poll: () => poll(),
-  picker: () => ({ kind: "panel", back: projPill }),
-};
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost() {
+  return {
+    state: () => lastState,
+    say: words => projNote(words),
+    poll: () => poll(),
+    picker: () => ({ kind: "panel", back: projPill }),
+  };
+}
 document.getElementById("npstart").addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -8432,7 +8435,7 @@ function* applyPass(state){
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject));
   // a project whose folder the board cannot find says so, with the way to find it
-  showFolderTrouble(state, activeProject, FOLDER_HOST);
+  showFolderTrouble(state, activeProject, folderHost());
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){
