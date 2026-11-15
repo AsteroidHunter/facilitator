@@ -7022,6 +7022,10 @@ async function readBoard(){
       try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
+      // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+      try { magicChecks(data.live && data.live.checks); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }

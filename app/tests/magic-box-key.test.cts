@@ -208,7 +208,7 @@ test("the page's own page can say left when the sealed frame keeps the key to it
   const posted: string[][] = [], on: MagicBoxKeyPageListener[] = [];
   const ctx = vm.createContext({ addEventListener: (type: string, f: (e: unknown) => void, capture?: boolean) => on.push({ type, f, capture }),
     document: { addEventListener() {}, body: null }, parent: { postMessage: (...a: string[]) => posted.push(a) } });
-  for (const code of scripts(mac).slice(1)) vm.runInContext(code, ctx);
+  for (const code of scripts(mac).slice(1, 2)) vm.runInContext(code, ctx);   // the page's own word and keys, not the kit after it
   const key = on.find(l => l.type === "keydown");
   assert.ok(key && key.capture === true, "heard in capture, ahead of the page's own listeners");
   const hit = { ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, key: "ArrowLeft", prevented: false, preventDefault() { this.prevented = true; } };
@@ -235,7 +235,7 @@ test("command+T in a page is stopped in the frame and said to the board, which m
   const posted: string[][] = [], on: MagicBoxKeyPageListener[] = [];
   const ctx = vm.createContext({ addEventListener: (type: string, f: (e: unknown) => void, capture?: boolean) => on.push({ type, f, capture }),
     document: { addEventListener() {}, body: null }, parent: { postMessage: (...a: string[]) => posted.push(a) } });
-  for (const code of scripts(mac).slice(1)) vm.runInContext(code, ctx);
+  for (const code of scripts(mac).slice(1, 2)) vm.runInContext(code, ctx);   // the page's own word and keys, not the kit after it
   const keys = on.filter(l => l.type === "keydown");
   // back, create, Escape for the expanded box (PAGE_ESCAPE), and the one that
   // says the keys for control+S (PAGE_SCROLL)

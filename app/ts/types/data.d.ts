@@ -261,6 +261,8 @@ interface BoardState {
   agentTyping?: Record<string, string>;
   // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
   crashes?: CrashNotice[];
+  // the html pages waiting to be drawn and checked before they are posted (_check_reading)
+  checks?: MagicCheckAsk[];
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
@@ -369,6 +371,7 @@ interface PhoneLive {
   agentTyping?: Record<string, string>;
   setup?: SetupReading | null;
   crashes?: CrashNotice[];
+  checks?: MagicCheckAsk[];
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
@@ -559,6 +562,10 @@ interface MagicBody {
   reason?: string;
   preview?: MagicPreview;
   widget?: string;
+  // the width a page says it is laid out at, 360 to 2000 (its box mark), and what the page
+  // kept of itself last time (the page store, _get_magic_body)
+  width?: number;
+  store?: MagicStore;
 }
 
 // a widget's record, for the page showing it (_get_magic_widget): the card, the widget's
@@ -573,6 +580,13 @@ interface MagicWidgetRecord {
   trev: number;
   state: unknown;
   srev: number;
+}
+
+// a page waiting to be drawn and checked: its id, to be fetched with (GET /magic/check), and
+// the card it is for
+interface MagicCheckAsk {
+  id: string;
+  box: string;
 }
 
 // a website's preview, for a site that will not be framed (_magic_preview): its title, its

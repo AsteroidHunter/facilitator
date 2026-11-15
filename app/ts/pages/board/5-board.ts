@@ -4873,9 +4873,11 @@ function magicMeasure(){
   if (!MB.el || MB.measuring) return;
   const room = magicRoom();
   if (!room) return magicPrepare();
-  const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
+  const across = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
   for (const [id, have] of MB.bodies){
     const key = id + ":" + have.rev;
+    // a page with a design width is laid out at it, or the box's if wider (MagicBox.designLaid), as it is shown
+    const width = have.box && have.box.width! >= MagicBox.DESIGN_MIN && have.box.width! <= MagicBox.DESIGN_MAX ? MagicBox.designLaid(have.box.width!, across) : across;
     if (!have.box || have.box.kind !== "html" || magicHeight(key, width) || have.tried === width) continue;
     have.tried = width;
     const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
@@ -4894,7 +4896,7 @@ function magicMeasure(){
       magicMeasure();
     };
     const m = MB.measuring = { frame, word, key, width, settle: 0, most: setTimeout(done, MEASURE_MOST), done };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget, { store: have.box.store }));
     document.body.appendChild(frame);
     return;
   }
@@ -9493,6 +9495,10 @@ async function poll(timed = false){
     try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+    try { magicChecks(clock.checks); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9523,6 +9529,10 @@ async function poll(timed = false){
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
   try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+  try { magicChecks(state.checks); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");

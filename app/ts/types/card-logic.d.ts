@@ -379,6 +379,23 @@ interface MagicPage {
   reads?: Promise<{ status: number; body: WidgetRecordAnswer | null }>;
   readAt?: number;
   reading?: boolean;
+  // the width it says it is laid out at, or 0, and whether the frame is drawn at it now
+  // (fitDesign); the card's revision it is and the "card@name" its store is kept under, and
+  // its saves of that store (pageStore); when it last asked to copy (pageCopy)
+  design: number;
+  fitted?: boolean;
+  rev: number | null;
+  storeAt: string | null;
+  storing: MagicStoreSave | null;
+  copies: number;
+}
+// a page's saves of its store (storeSave): one on its way, the latest asked, when the last
+// one went and the timer for the next
+interface MagicStoreSave {
+  busy: boolean;
+  next: MagicStore | null;
+  at: number;
+  timer: number;
 }
 // a widget's saves of its memory (widgetSave): one on its way, the latest asked, when
 // the last one went and the timer for the next
@@ -1138,6 +1155,8 @@ interface WidgetParams {
   text?: unknown;
   about?: unknown;
   state?: unknown;
+  // a page's store (page/store)
+  store?: unknown;
 }
 
 // what /search answers (_get_search, card_search.py): the cards found, the index's state
