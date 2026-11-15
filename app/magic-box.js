@@ -343,9 +343,341 @@
     "Object.defineProperty(window, 'facilitator', { value: Object.freeze({" +
     "ready: () => ready || (ready = ask('widget/ready', {}))," +
     "send: (text, about) => ask('widget/send', { text: String(text == null ? '' : text), about: about == null ? '' : String(about) })," +
-    "save: state => ask('widget/state', { state })," +
+    "save: state => { try { Object.defineProperty(window, Symbol.for('facilitator.saved'), { value: true, configurable: true }); } catch (_) {} return ask('widget/state', { state }); }," +
     "on: (what, fn) => { if (heard[what] && typeof fn === 'function') heard[what].push(fn); } }) });" +
     "})();";
+  // what the box gives every page, ahead of the agent's own script and styles,
+  // so a page written the plain way works in the sealed frame, on the Mac and
+  // the phone alike (the runbook's "What the box gives a page")
+  //
+  // BASE: a weak sheet, which every rule of the page beats (zero specificity,
+  // and it comes first). Pictures and drawings shrink to the box rather than
+  // run past it, and a part marked data-box="scroll" gets its own sideways
+  // scroller, so a table, a timeline or a keyboard too wide for the box scrolls
+  // inside its own frame while the page itself fits. It forces no tap size and
+  // no single column: a small button and a side-by-side layout are the page's
+  // own, and the check only warns of them (judge)
+  const BASE = "<style>:where(img,video,canvas,svg,iframe){max-width:100%}:where(img,video){height:auto}" +
+    "[data-box~=scroll]{overflow-x:auto;max-width:100%}</style>";
+  // the most of a page's kept store (its storage and its fields), as JSON; the
+  // server keeps no more (STORE_MAX in server.py) and the page sends no more
+  const STORE_MAX = 64 * 1024;
+  // PAGE_KIT: the browser's own ways, made to work where the seal takes them
+  // away. A sealed frame has no storage of its own (localStorage throws) and
+  // may not write the clipboard, so a page that saves its settings or copies its
+  // export the plain way would do nothing, and say nothing. Run ahead of the
+  // agent's script, with W the page's word and KEPT what the board kept of it
+  // last time ({local, fields}):
+  //  - localStorage and sessionStorage are stand-ins (a Proxy over a Map, with
+  //    getItem, setItem, removeItem, clear, key, length and property access),
+  //    filled from KEPT. localStorage changes go to the board a moment after
+  //    each (page/store, the whole store, the latest kept); sessionStorage lives
+  //    as long as the frame does
+  //  - a page that has touched neither storage nor facilitator.save by the time
+  //    of its first change has its fields kept by the box: every input, select
+  //    and textarea, by its id or its place, is kept as it changes and put back,
+  //    with input and change events, once the page has loaded. A field or the
+  //    page marked data-box-keep="off" is left alone. A page that uses storage
+  //    is never restored over
+  //  - navigator.clipboard.writeText and write (text), and execCommand("copy")
+  //    (the text the page's own copy handler sets, else what is selected), hand
+  //    the text to the board (page/copy), which copies it from its own window or
+  //    shows it to be copied by hand. They resolve once it is copied
+  // The board hears it only after the page's word, as a widget's requests do
+  const PAGE_KIT = `
+const early = [], waiting = new Map(); let n = 0, loaded = false, latest = null, used = false;
+const post = m => parent.postMessage(m, '*');
+addEventListener('load', () => { loaded = true; if (latest) { post(latest); latest = null; } for (const m of early.splice(0)) post(m); });
+const ask = (method, params) => new Promise((resolve, reject) => {
+  const id = 'k' + (++n).toString(36) + Math.random().toString(36).slice(2, 10);
+  const timer = setTimeout(() => { if (waiting.delete(id)) reject(new DOMException('The board did not answer', 'NotAllowedError')); }, 90000);
+  waiting.set(id, { resolve, reject, timer });
+  const m = { jsonrpc: '2.0', id, method, params };
+  if (loaded) post(m); else early.push(m);
+});
+addEventListener('message', e => {
+  const m = e.data;
+  if (e.source !== parent || !m || typeof m !== 'object' || m.jsonrpc !== '2.0' || typeof m.id !== 'string' || !waiting.has(m.id)) return;
+  const w = waiting.get(m.id); waiting.delete(m.id); clearTimeout(w.timer);
+  if (m.error) w.reject(new DOMException(String(m.error.message || 'Not allowed'), 'NotAllowedError')); else w.resolve(m.result);
+});
+const state = { local: new Map(), fields: {} };
+if (KEPT && typeof KEPT === 'object') {
+  if (KEPT.local && typeof KEPT.local === 'object') for (const k of Object.keys(KEPT.local)) state.local.set(k, String(KEPT.local[k]));
+  if (KEPT.fields && typeof KEPT.fields === 'object' && !Array.isArray(KEPT.fields)) state.fields = Object.assign({}, KEPT.fields);
+}
+const whole = () => JSON.stringify({ local: Object.fromEntries(state.local), fields: state.fields });
+let last = whole(), told = 0;
+const tell = () => {
+  clearTimeout(told);
+  told = setTimeout(() => {
+    let text; try { text = whole(); } catch (_) { return; }
+    if (text === last || new TextEncoder().encode(text).length > ${STORE_MAX - 4096}) return;
+    last = text;
+    const m = { jsonrpc: '2.0', method: 'page/store', params: { store: JSON.parse(text) } };
+    if (loaded) post(m); else latest = m;
+  }, 150);
+};
+const area = (map, remember) => {
+  const changed = () => { if (remember) tell(); };
+  const api = {
+    getItem: k => map.has(String(k)) ? map.get(String(k)) : null,
+    setItem: (k, v) => { map.set(String(k), String(v)); changed(); },
+    removeItem: k => { map.delete(String(k)); changed(); },
+    clear: () => { map.clear(); changed(); },
+    key: i => { const a = [...map.keys()]; return i >= 0 && i < a.length ? a[i] : null; }
+  };
+  return new Proxy(api, {
+    get: (t, p) => p === 'length' ? map.size : p in t ? t[p] : typeof p === 'string' && map.has(p) ? map.get(p) : undefined,
+    set: (t, p, v) => { api.setItem(p, v); return true; },
+    deleteProperty: (t, p) => { api.removeItem(p); return true; },
+    has: (t, p) => p in t || map.has(p),
+    ownKeys: () => [...map.keys()],
+    getOwnPropertyDescriptor: (t, p) => map.has(p) ? { value: map.get(p), enumerable: true, configurable: true, writable: true } : undefined
+  });
+};
+for (const [name, value] of [['localStorage', area(state.local, true)], ['sessionStorage', area(new Map(), false)]]) {
+  for (const target of [window, typeof Window === 'function' ? Window.prototype : null]) {
+    if (!target) continue;
+    try { Object.defineProperty(target, name, { configurable: true, enumerable: true, get: () => { used = true; return value; } }); } catch (_) {}
+  }
+}
+const FIELD = 'input:not([type=hidden]):not([type=file]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=password]), select, textarea';
+const off = e => !!(e && e.closest && e.closest('[data-box-keep=off]'));
+const fields = () => [...document.querySelectorAll(FIELD)].filter(e => !off(e));
+const key = (e, i) => e.id ? '#' + e.id : e.name ? '@' + e.name + ':' + i : ':' + i;
+const val = e => e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.multiple ? [...e.selectedOptions].map(o => o.value) : e.value;
+const put = (e, v) => {
+  if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked === !!v) return; e.checked = !!v; }
+  else if (e.multiple) { const a = Array.isArray(v) ? v.map(String) : []; if (JSON.stringify(val(e)) === JSON.stringify(a)) return; for (const o of e.options) o.selected = a.includes(o.value); }
+  else { if (e.value === String(v)) return; e.value = String(v); }
+  e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
+};
+let mode = 0, restoring = false, deciding = 0, soon = 0;
+const snap = () => { const f = {}; fields().forEach((e, i) => { f[key(e, i)] = val(e); }); state.fields = f; tell(); };
+const later = ms => { clearTimeout(soon); soon = setTimeout(snap, ms); };
+addEventListener('load', () => setTimeout(() => {
+  const saved = state.fields;
+  if (used || mode < 0 || !saved || !Object.keys(saved).length) return;
+  restoring = true; mode = 1;
+  try { fields().forEach((e, i) => { const k = key(e, i); if (Object.prototype.hasOwnProperty.call(saved, k)) put(e, saved[k]); }); } finally { restoring = false; }
+}, 0));
+for (const type of ['input', 'change']) addEventListener(type, e => {
+  if (!e.isTrusted || restoring || mode < 0 || !e.target || !e.target.matches || !e.target.matches(FIELD) || off(e.target)) return;
+  if (mode === 1) return later(200);
+  if (!deciding) deciding = setTimeout(() => { mode = used || window[Symbol.for('facilitator.saved')] === true ? -1 : 1; if (mode === 1) snap(); }, 600);
+}, true);
+addEventListener('click', e => { if (mode === 1 && e.isTrusted) later(250); }, true);
+const copyOut = t => ask('page/copy', { text: String(t == null ? '' : t).slice(0, 200000) }).then(() => undefined);
+const refused = () => Promise.reject(new DOMException('Reading the clipboard is not allowed here', 'NotAllowedError'));
+const board = {
+  writeText: copyOut,
+  write: items => { for (const it of items || []) if (it && it.types && it.types.includes('text/plain')) return it.getType('text/plain').then(b => b.text()).then(copyOut); return Promise.reject(new DOMException('Only text can be copied here', 'NotAllowedError')); },
+  readText: refused, read: refused, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true
+};
+for (const target of [typeof Navigator === 'function' ? Navigator.prototype : null, navigator]) {
+  if (!target) continue;
+  try { Object.defineProperty(target, 'clipboard', { configurable: true, enumerable: true, get: () => board }); } catch (_) {}
+}
+let box = null;
+for (const P of [typeof HTMLTextAreaElement === 'function' ? HTMLTextAreaElement.prototype : null, typeof HTMLInputElement === 'function' ? HTMLInputElement.prototype : null]) {
+  if (!P) continue;
+  for (const name of ['select', 'setSelectionRange']) {
+    const real = P[name]; if (typeof real !== 'function') continue;
+    Object.defineProperty(P, name, { configurable: true, writable: true, value: function () { box = this; return real.apply(this, arguments); } });
+  }
+}
+const real = Document.prototype.execCommand;
+Object.defineProperty(Document.prototype, 'execCommand', { configurable: true, writable: true, value: function execCommand(c) {
+  if (String(c).toLowerCase() !== 'copy') return real.apply(this, arguments);
+  let text = '';
+  try {
+    const dt = new DataTransfer(), ev = new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true });
+    (document.activeElement || document.body).dispatchEvent(ev);
+    if (ev.defaultPrevented) text = dt.getData('text/plain');
+  } catch (_) {}
+  const picked = e => e && typeof e.selectionStart === 'number' && e.selectionEnd > e.selectionStart;
+  const held = picked(document.activeElement) ? document.activeElement : picked(box) ? box : null;
+  if (!text && held) text = held.value.slice(held.selectionStart, held.selectionEnd);
+  if (!text) text = String(getSelection() || '');
+  if (!text) return false;
+  copyOut(text).catch(() => {});
+  return true;
+} });
+`;
+  // PAGE_CHECK: what the board's check (judge) asks of a page, run ahead of the
+  // agent's script in a hidden copy of it at one width: how far the page runs
+  // past its frame and what does, how many of its controls are small, its
+  // parts under 40 px wide and over 80, what stands past the edge, whether it
+  // is empty, and what failed to load or threw. It says it once, 700 ms after
+  // the page has loaded, as the word, a space, "check" and the JSON. The board
+  // cannot look inside a sealed frame, so a page that lied in it could make the
+  // check pass: the check guards against honest mistakes, and the seal is as
+  // it was
+  const PAGE_CHECK = `
+const R = { errors: [], res: [], csp: [] };
+const add = (a, v) => { if (a.length < 6) a.push(v); };
+addEventListener('error', e => {
+  if (e instanceof ErrorEvent) add(R.errors, String(e.message).slice(0, 140));
+  else if (e.target && e.target !== window && e.target.tagName) add(R.res, e.target.tagName.toLowerCase() + ' ' + String(e.target.currentSrc || e.target.src || e.target.href || '').slice(0, 80));
+}, true);
+addEventListener('unhandledrejection', e => add(R.errors, 'unhandled rejection ' + String(e.reason && (e.reason.message || e.reason.name) || e.reason).slice(0, 120)));
+document.addEventListener('securitypolicyviolation', e => add(R.csp, [e.effectiveDirective, String(e.blockedURI).slice(0, 80)]));
+const CTL = 'button, select, input:not([type=hidden]), textarea, [role=button], a[href], summary';
+const shown = e => { if (!e.getClientRects().length) return false; const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none'; };
+const nm = e => { const c = typeof e.className === 'string' ? e.className : (e.className && e.className.baseVal) || ''; return e.tagName.toLowerCase() + (e.id ? '#' + e.id.slice(0, 24) : '') + (c.trim() ? '.' + c.trim().split(' ')[0].slice(0, 24) : ''); };
+const report = () => {
+  const d = document.documentElement, b = document.body || d, W = innerWidth, H = innerHeight;
+  const els = [...b.querySelectorAll('*')].slice(0, 4000);
+  const sty = new Map(), S = e => { let s = sty.get(e); if (!s) { s = getComputedStyle(e); sty.set(e, s); } return s; };
+  const seen = new Map(), V = e => { if (!seen.has(e)) seen.set(e, shown(e)); return seen.get(e); };
+  const clip = new Map();
+  const clipped = e => { if (clip.has(e)) return clip.get(e); const p = e.parentElement; let r = false; if (p && p !== b && p !== d) { const s = S(p); r = s.overflowX !== 'visible' || s.position === 'fixed' || clipped(p); } clip.set(e, r); return r; };
+  const fixedIn = e => { for (let p = e; p && p !== b; p = p.parentElement) if (S(p).position === 'fixed') return true; return false; };
+  const sx = scrollX, causes = [], fixedCut = [], small = [], narrow = [], wide = {};
+  let fixed = 0, sticky = 0, cutLeft = 0, scrollers = 0, ctls = 0, ctl44 = 0;
+  els.forEach((e, i) => {
+    if (!V(e)) return;
+    const r = e.getBoundingClientRect(), s = S(e), t = e.tagName.toLowerCase();
+    if (s.position === 'fixed') { fixed++; if (r.right > W + 2 || r.left < -2) fixedCut.push(nm(e)); }
+    if (s.position === 'sticky') sticky++;
+    if (r.width > 0 && r.right + sx > W + 1 && !clipped(e) && !fixedIn(e)) {
+      const p = e.parentElement, pr = p && p !== b ? p.getBoundingClientRect() : null;
+      if (!pr || pr.right + sx <= W + 1 || clipped(p)) causes.push([nm(e), Math.round(r.width), Math.round(r.right + sx - W)]);
+    }
+    if (r.width > 0 && r.left + sx < -2 && !clipped(e) && !fixedIn(e) && s.position !== 'absolute') cutLeft++;
+    if (e.scrollWidth > e.clientWidth + 2 && e.clientWidth > 0 && (s.overflowX === 'auto' || s.overflowX === 'scroll')) scrollers++;
+    let kind = /^(canvas|svg|img|video)$/.test(t) && !(t === 'svg' && e.parentElement && e.parentElement.closest('svg')) ? 'p' : /^(input|select|textarea|button)$/.test(t) ? 'c' : '';
+    if (!kind && s.display !== 'inline' && !(e instanceof SVGElement)) for (const c of e.childNodes) if (c.nodeType === 3 && c.data.trim().length >= 4) { kind = 't'; break; }
+    if (kind && r.width < 40 && narrow.length < 40) narrow.push([i, kind, Math.round(r.width), nm(e)]);
+    if (kind && r.width >= 80 && Object.keys(wide).length < 300) wide[i] = kind;
+    if (e.matches(CTL) && !(t === 'input' && e.type === 'range')) { ctls++; if (r.height < 44) { ctl44++; if (small.length < 4) small.push([nm(e), Math.round(r.width), Math.round(r.height)]); } }
+  });
+  causes.sort((a, z) => z[2] - a[2]);
+  const text = (b.innerText || '').trim().length;
+  let area = 0;
+  for (const e of b.querySelectorAll('canvas, svg, img, video')) if (shown(e)) { const r = e.getBoundingClientRect(); area += r.width * r.height; }
+  const all = b.querySelectorAll('button, select, input:not([type=hidden]), textarea').length;
+  const rg = document.createRange(); rg.selectNodeContents(b);
+  const bs = getComputedStyle(b), num = v => parseFloat(v) || 0;
+  const height = Math.ceil(rg.getBoundingClientRect().bottom + scrollY + num(bs.paddingBottom) + num(bs.borderBottomWidth) + num(bs.marginBottom));
+  return { W, H, spill: Math.max(d.scrollWidth, b.scrollWidth) - W, causes: causes.slice(0, 4), fixedCut: fixedCut.slice(0, 3), cutLeft, fixed, sticky, scrollers,
+    ctls, ctl44, small, narrow, wide, empty: text === 0 && area < 400 && all === 0, height,
+    errors: R.errors, res: R.res, csp: R.csp };
+};
+addEventListener('load', () => setTimeout(() => {
+  let r; try { r = report(); } catch (err) { r = { fail: String(err && err.message || err).slice(0, 100) }; }
+  parent.postMessage(W + ' check ' + JSON.stringify(r), '*');
+}, 700));
+`;
+  // the places a page is checked at, each drawn as the board draws it there: the
+  // phone's drawer (tall) at the width it opens at on a 390 px phone, the Mac's
+  // box at its narrowest, at its widest beside the card, and expanded. A page
+  // that says its design width (<meta name="box" content="width=N">) is checked
+  // at that width alone, the Mac's way
+  const CHECK_PLACES = [
+    { place: "phone340", width: 340, tall: true, sized: false, height: 700 },
+    { place: "mac205", width: 205, tall: false, sized: true, height: 600 },
+    { place: "mac386", width: 386, tall: false, sized: true, height: 600 },
+    { place: "mac1296", width: 1296, tall: false, sized: true, height: 800 },
+  ];
+  // a page that says it is wide on purpose (<meta name="box" content="width=N">,
+  // N from DESIGN_MIN to DESIGN_MAX) is laid out at N and shown shrunk to fit its
+  // box, as a picture is: a copy of the board, a wide mock. Flip DESIGN_FIT to
+  // false to show it at its true size instead, with the box scrolling sideways
+  const DESIGN_MIN = 360, DESIGN_MAX = 2000;
+  const DESIGN_FIT = true;
+  // the width a page is laid out at in a box room wide, and how much of its own
+  // size it is drawn at: a page with no design width at the room's width, whole;
+  // with one, at that width or the room's if that is wider, shrunk by room over
+  // that when fitting, and drawn whole (the box scrolling) when not
+  function designLaid(design, room) {
+    return design > 0 ? Math.max(design, room) : room;
+  }
+  function designScale(design, room) {
+    return design > 0 && DESIGN_FIT && room > 0 ? room / designLaid(design, room) : 1;
+  }
+  // the board's verdict on a page from what each hidden copy said (PAGE_CHECK):
+  // reports by place, null for a copy that never answered, and the page's
+  // design width or 0. refuse: the faults that are always refused, each
+  // {code, text, fix}; warn: what looks off and is posted all the same, each
+  // {code, text}. Four faults are refused, because the page is then broken
+  // whatever its purpose: the whole page runs past the box at the phone's or
+  // the Mac's usual width (or past its own design width), the page is empty at
+  // every width, a script, stylesheet, picture or sound cannot load because the
+  // box is sealed (a relative or outside address), and a page over 1 MiB (the
+  // server's own refusal). Anything else, a small button, a part past the
+  // edge, narrow parts, a spill only in the narrowest Mac box, is a warning.
+  // The words are drafts
+  function judge(reports, design = 0) {
+    const refuse = [], warn = [];
+    const seen = Object.keys(reports).filter(k => reports[k] && !reports[k].fail);
+    const at = (k) => reports[k] && !reports[k].fail ? reports[k] : null;
+    const px = (n) => Math.round(n) + " px";
+    const names = (r) => r.causes.slice(0, 3).map(c => c[0] + " " + px(c[1]) + " wide").join(", ");
+    if (!seen.length) {
+      warn.push({ code: "unseen", text: "The check could not draw this page, so it was not checked." });
+      return { ran: false, refuse, warn, seen };
+    }
+    // the whole page past the box
+    const wide = design > 0 ? ["design"] : ["phone340", "mac386"];
+    const spilled = wide.filter(k => (at(k)?.spill ?? 0) > 4);
+    if (spilled.length) {
+      const k = spilled[0], r = at(k);
+      const where = design > 0 ? "the width it says it is (" + px(design) + ")" : k === "phone340" ? "the phone's box (340 px)" : "the Mac's box (386 px)";
+      refuse.push({ code: "spill",
+        text: "The whole page is wider than " + where + ": it runs " + px(r.spill) + " past the edge" + (r.causes.length ? " (" + names(r) + ")" : "") + ".",
+        fix: design > 0 ? "Narrow the part that sticks out, or raise width in <meta name=\"box\" content=\"width=" + design + "\">."
+          : "Let the part that sticks out wrap or shrink. A table, timeline or keyboard that is wide on purpose scrolls inside its own frame with data-box=\"scroll\" on it. A page that is wide as a whole, such as a copy of the board, says so with <meta name=\"box\" content=\"width=1440\"> in its head, and the box shows it shrunk to fit." });
+    }
+    // empty everywhere
+    if (seen.every(k => at(k).empty)) {
+      refuse.push({ code: "empty", text: "The page shows nothing: no words, no pictures, no controls.",
+        fix: "A page that loads its own script or styles from a file or an address shows nothing here, since the box is sealed. Put everything inline in the one file." });
+    }
+    // what the seal stops loading
+    const blocked = [];
+    for (const k of seen) for (const [dir, uri] of at(k).csp || [])
+      if (/^(script-src|style-src|img-src|media-src)/.test(dir) && !/^(eval|inline|data|blob|about)/.test(uri) && !blocked.includes(uri)) blocked.push(uri);
+    if (blocked.length) {
+      refuse.push({ code: "sealed", text: "Part of the page cannot load, because the box is sealed and loads nothing by an address: " + blocked.slice(0, 3).join(", ") + ".",
+        fix: "Put scripts and styles inline in the page, and pictures as data: addresses. The box allows no outside script, style, picture or sound." });
+    }
+    // warnings, each once, with the place it is worse at
+    const phone = at("phone340") || at(seen[0]);
+    const tight = at("mac205");
+    if (!spilled.length && design === 0 && tight && tight.spill > 4)
+      warn.push({ code: "narrow", text: "In the Mac's narrowest box (205 px wide) the page runs " + px(tight.spill) + " past the edge" + (tight.causes.length ? " (" + names(tight) + ")" : "") + " and scrolls sideways there. It fits at 340 and 386 px." });
+    for (const k of design > 0 ? ["design"] : ["phone340", "mac386"]) {
+      const r = at(k);
+      if (r && r.spill > 0 && r.spill <= 4) { warn.push({ code: "tiny", text: "The page runs " + px(r.spill) + " past the edge at " + r.W + " px wide." }); break; }
+    }
+    // parts squeezed on the phone, narrow there and wide in the widest box
+    const widest = at("mac1296") || at("design");
+    if (phone && widest) {
+      const gone = phone.narrow.filter(([i, kind]) => widest.wide[String(i)] === kind).map(p => p[3]);
+      if (gone.length) warn.push({ code: "squeezed", text: gone.length + " part" + (gone.length === 1 ? " is" : "s are") + " squeezed under 40 px wide at " + phone.W + " px, though " + (gone.length === 1 ? "it is" : "they are") + " wide in a large box: " + gone.slice(0, 4).join(", ") + "." });
+    }
+    if (phone && phone.ctl44 > 0)
+      warn.push({ code: "taps", text: phone.ctl44 + " of " + phone.ctls + " controls are under 44 px tall (smallest: " + phone.small.slice(0, 3).map(s => s[0] + " " + s[1] + " by " + s[2]).join(", ") + "). A finger needs about 44 px." });
+    if (phone && phone.fixed + phone.sticky > 0 && design === 0)
+      warn.push({ code: "fixed", text: phone.fixed + phone.sticky + " fixed or sticky part" + (phone.fixed + phone.sticky === 1 ? "" : "s") + ": on the phone the box scrolls, so such a part leaves the screen." });
+    const cut = [...new Set(seen.flatMap(k => at(k).fixedCut))].slice(0, 3);
+    if (cut.length || (phone && phone.cutLeft > 0)) warn.push({ code: "edge", text: "Parts stand past the box's edge where they cannot be scrolled to" + (cut.length ? ": " + cut.join(", ") : "") + "." });
+    // a height that follows the box: the page's height is its frame's in two frames of different heights
+    const follows = seen.filter(k => at(k).height === at(k).H && at(k).H > 0);
+    if (new Set(follows.map(k => at(k).H)).size >= 2) warn.push({ code: "height", text: "The page's height follows the box's (a full-height layout), so it may grow without end on the phone. Give it a height of its own." });
+    const errors = [...new Set(seen.flatMap(k => at(k).errors))];
+    if (errors.length) warn.push({ code: "error", text: "The page raised an error as it loaded: " + errors[0] + (errors.length > 1 ? " (and " + (errors.length - 1) + " more)" : "") + "." });
+    const loads = seen.flatMap(k => (at(k).csp || []).filter(([dir]) => !/^(script-src|style-src|img-src|media-src)/.test(dir)).map(c => c[0].replace(/-src.*/, "")));
+    if (loads.length) warn.push({ code: "outside", text: "The page asks for " + [...new Set(loads)].join(", ") + " from outside, which the box does not allow." });
+    if (design > 0 && phone) {
+      const share = Math.round(100 * Math.min(1, 340 / design));
+      warn.push({ code: "scaled", text: "The page is shown shrunk to fit its box (about " + share + " percent of its size at 340 px wide). Expanding the box shows it larger." });
+    }
+    const cap = (r) => ({ ...r, text: r.text.slice(0, 400) });
+    return { ran: true, refuse: refuse.map(cap), warn: warn.map(cap).slice(0, 12), seen };
+  }
   // word: when given, the page tells the board it is still itself each time it
   // finishes loading, by posting the word to it. A page that has tried to send
   // its frame elsewhere (which its holder refuses, holderDoc) loads without
@@ -359,13 +691,20 @@
   // (TAPS). widget: the page is a widget and is given its way to talk with the
   // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
   // keeps it out of sight (PAGE_HUSH)
-  function pageDoc(html, word, sized, tall, widget) {
+  // options: store, what the board kept of the page last time ({local, fields},
+  // PAGE_KIT), and check, a hidden copy for the board's check (PAGE_CHECK) which
+  // says what it measured instead of being kept. Every page with a word gets the
+  // kit (BASE for every page, PAGE_KIT for its storage, fields and copying)
+  function pageDoc(html, word, sized, tall, widget, options) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
     const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
+    const kept = options && options.store && typeof options.store === "object" ? options.store : {};
+    const kit = word ? '<script>(() => { const KEPT = ' + JSON.stringify(kept).replace(/</g, "\\u003c") + '; ' + PAGE_KIT + ' })()</script>' +
+      (options && options.check ? '<script>(() => { const W = ' + W + '; ' + PAGE_CHECK + ' })()</script>' : "") : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
-      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello +
+      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + BASE + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello + kit +
       String(html == null ? "" : html);
   }
   // the page may still send its own frame to another address, carrying
@@ -402,5 +741,6 @@
   // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, pageDoc, holderDoc, SITE_SANDBOX };
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, BASE, PAGE_KIT, PAGE_CHECK, STORE_MAX,
+    CHECK_PLACES, DESIGN_MIN, DESIGN_MAX, DESIGN_FIT, designLaid, designScale, judge, pageDoc, holderDoc, SITE_SANDBOX };
 })(globalThis);

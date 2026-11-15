@@ -306,8 +306,10 @@ test("a page says its own height only when asked, and the phone's page is as it 
   const box = api();
   const plain = box.pageDoc("<p>x</p>", "w");
   // a page of neither kind says its word and goes quiet when hidden, and nothing more
-  assert.ok(plain.endsWith('<script>addEventListener("load", () => parent.postMessage("w", "*"));(() => { const W = "w"; ' +
-    box.PAGE_HUSH + ' })()</script><p>x</p>'));
+  assert.ok(plain.includes('<script>addEventListener("load", () => parent.postMessage("w", "*"));(() => { const W = "w"; ' +
+    box.PAGE_HUSH + ' })()</script>'));
+  // then the kit every page with a word gets (PAGE_KIT), and the agent's own page
+  assert.ok(plain.endsWith('<script>(() => { const KEPT = {}; ' + box.PAGE_KIT + ' })()</script><p>x</p>'));
   assert.ok(!/ResizeObserver/.test(plain));
   const sized = box.pageDoc("<p>x</p>", "w", true);
   assert.match(sized, /parent\.postMessage\(W \+ ' ' \+ h, '\*'\)/);
@@ -2470,8 +2472,8 @@ test("the Mac's box hides every scrollbar and a page wider than it scrolls sidew
   const rule = mac.match(/html\{overflow-x:([a-z]+)\}/g);
   assert.deepEqual(rule, ["html{overflow-x:auto}"], "one sideways rule, and it scrolls");
   assert.ok(!/overflow-x:hidden|overflow:hidden/.test(mac.slice(0, mac.indexOf("<p>x</p>"))), "nothing of the board's clips the page");
-  assert.ok(!/scrollbar|overflow-x/.test(phone), "the phone's page is unchanged");
-  assert.ok(!/scrollbar|overflow-x/.test(MB.pageDoc("<p>x</p>", "w", false, true)), "and so is the phone's tall page");
+  assert.ok(!/scrollbar|html\{overflow-x/.test(phone), "the phone's page is unchanged");
+  assert.ok(!/scrollbar|html\{overflow-x/.test(MB.pageDoc("<p>x</p>", "w", false, true)), "and so is the phone's tall page");
   const html = read("index.html");
   // the box's own body still never scrolls sideways: the page scrolls inside its frame, which fills it
   assert.match(html, /#magicbox, #magicbox \*\{scrollbar-width:none\}\s*#magicbox::-webkit-scrollbar, #magicbox \*::-webkit-scrollbar\{display:none\}\s*#magicbox \.mbbody\{overflow-x:hidden\}/);
@@ -3680,4 +3682,341 @@ test("the genie is gone from both pages: no canvas, no pictures of the box, no s
   const pages = ["index.html", "m.html", "card-logic.js", "magic-box.js", "card-tokens.css"].map(read).join("\n");
   assert.doesNotMatch(pages, /genie|magicLook|mbgenie|webgl/i);
   assert.equal(api().genie, undefined);
+});
+
+// ---- the kit every page gets, and the check before posting -------------------------
+// A page in the box runs sealed: no storage, no clipboard, and a Mac box as narrow as 205 px. The box gives every page
+// what a plain page expects (PAGE_KIT, BASE) and judges it before it is posted (judge). Run from the source, with no
+// browser: the kit's own script in a bare context made of what it touches, and the judgement on made-up reports.
+
+interface KitField { type: string; id: string; name: string; value: string; checked: boolean; multiple?: boolean; events: string[];
+  matches(s: string): boolean; closest(s: string): unknown; dispatchEvent(e: { type: string }): boolean; selectionStart?: number; selectionEnd?: number }
+function kitPage(kept: object = {}, opts: { fields?: Partial<KitField>[]; selection?: string } = {}) {
+  const doc = api().pageDoc("<p>x</p>", "w", false, false, false, { store: kept });
+  const code = [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(c => c.includes("const KEPT"))!;
+  const posted: any[] = [], on: Record<string, ((e: any) => void)[]> = {}, timers: { f: () => void; live: boolean }[] = [];
+  class Navigator {}
+  class Document { execCommand(c: string) { return "real " + c; } }
+  class Window {}
+  class HTMLTextAreaElement { select() { return 1; } setSelectionRange() { return 1; } }
+  class HTMLInputElement extends HTMLTextAreaElement {}
+  class FakeEvent { type: string; constructor(type: string) { this.type = type; } }
+  class FakeClipboardEvent extends FakeEvent { clipboardData: any; defaultPrevented = false; constructor(type: string, o: any) { super(type); this.clipboardData = o.clipboardData; }
+    preventDefault() { this.defaultPrevented = true; } }
+  class FakeDataTransfer { data: Record<string, string> = {}; setData(k: string, v: string) { this.data[k] = v; } getData(k: string) { return this.data[k] || ""; } }
+  const fields: KitField[] = (opts.fields || []).map(f => ({ type: "range", id: "", name: "", value: "", checked: false, events: [], matches: () => true, closest: () => null,
+    dispatchEvent(e: { type: string }) { this.events.push(e.type); return true; }, ...f }));
+  const document: any = Object.assign(new Document(), { activeElement: null, body: {}, querySelectorAll: () => fields.slice(), copyHandlers: [] as ((e: any) => void)[] });
+  document.dispatchEvent = () => true;
+  const env: any = { parent: { postMessage: (m: unknown) => posted.push(JSON.parse(JSON.stringify(m))) }, document, navigator: new Navigator(), Navigator, Document, Window,
+    HTMLTextAreaElement, HTMLInputElement, Event: FakeEvent, ClipboardEvent: FakeClipboardEvent, DataTransfer: FakeDataTransfer, DOMException, TextEncoder,
+    getSelection: () => opts.selection || "", Math,
+    setTimeout: (f: () => void) => timers.push({ f, live: true }), clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].live = false; },
+    addEventListener: (type: string, f: (e: any) => void) => (on[type] ||= []).push(f) };
+  env.window = env;
+  const ctx = vm.createContext(env);
+  vm.runInContext(code, ctx);
+  const run = () => { for (let n = 0; n < 30; n++) { const due = timers.filter(t => t.live); if (!due.length) return; for (const t of due) { t.live = false; t.f(); } } };
+  const fire = (type: string, e: any = {}) => (on[type] || []).forEach(f => f(e));
+  const answer = (m: any, body: object) => fire("message", { source: env.parent, data: { jsonrpc: "2.0", id: m.id, ...body } });
+  const get = (name: string) => vm.runInContext(name, ctx);
+  return { posted, fields, document, ctx, run, fire, answer, get, env, on };
+}
+
+test("the kit gives every page with a word working storage, kept for it, and a plain page is never stopped by the seal", () => {
+  const p = kitPage({ local: { a: "1", n: 5 } });
+  const ls = p.get("localStorage");
+  assert.equal(ls.getItem("a"), "1", "what the board kept comes back");
+  assert.equal(ls.getItem("n"), "5", "as text, as storage keeps it");
+  ls.setItem("b", 2);
+  assert.equal(ls.b, "2");
+  ls.c = "3";
+  assert.equal(ls.getItem("c"), "3");
+  assert.equal(ls.length, 4);
+  assert.deepEqual(Object.keys(ls), ["a", "n", "b", "c"]);
+  assert.equal(ls.key(1), "n");
+  assert.equal(ls.key(9), null);
+  assert.equal(ls.getItem("nope"), null);
+  assert.equal("a" in ls && !("zz" in ls), true);
+  ls.removeItem("a");
+  delete ls.n;
+  assert.equal(ls.getItem("a"), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(ls)), { b: "2", c: "3" });
+  // the one a page keeps for the length of its own frame
+  const ss = p.get("sessionStorage");
+  ss.setItem("s", "x");
+  assert.equal(ss.getItem("s"), "x");
+  assert.notEqual(ss, ls);
+  assert.equal(p.get("typeof window.localStorage"), "object", "no SecurityError for a page that only looks");
+});
+
+test("the board is told of a page's storage once the page has loaded, the whole of it, at most every moment, and never of its session's", () => {
+  const p = kitPage({ local: { a: "1" } });
+  const ls = p.get("localStorage");
+  ls.setItem("b", "2");
+  p.run();
+  assert.equal(p.posted.length, 0, "nothing is said before the page has said its word, which the board hears first");
+  p.fire("load");
+  p.run();
+  assert.deepEqual(p.posted, [{ jsonrpc: "2.0", method: "page/store", params: { store: { local: { a: "1", b: "2" }, fields: {} } } }]);
+  ls.setItem("b", "3"); ls.setItem("b", "4");
+  p.run();
+  assert.deepEqual(p.posted.slice(1), [{ jsonrpc: "2.0", method: "page/store", params: { store: { local: { a: "1", b: "4" }, fields: {} } } }], "a run of changes is one, the latest");
+  p.get("sessionStorage").setItem("s", "x");
+  p.run();
+  assert.equal(p.posted.length, 2, "the session's is kept in the frame alone");
+  ls.setItem("b", "4");
+  p.run();
+  assert.equal(p.posted.length, 2, "a change to what is already kept says nothing");
+  ls.setItem("big", "x".repeat(70000));
+  p.run();
+  assert.equal(p.posted.length, 2, "and what would not fit the board's store is not sent");
+});
+
+const field = (f: Partial<KitField>): Partial<KitField> => ({ type: "range", ...f });
+test("a page that keeps nothing itself has its fields kept: by id or place, from its first change, and put back with events once it has loaded", () => {
+  const first = kitPage({}, { fields: [field({ id: "gap", value: "30" }), field({ type: "checkbox", name: "on", checked: false }), field({ type: "text", value: "" })] });
+  first.fire("load");
+  first.run();
+  assert.equal(first.posted.length, 0, "nothing kept before a change");
+  const [gap, on, text] = first.fields;
+  gap.value = "44";
+  first.fire("input", { isTrusted: true, target: gap });
+  first.run();
+  assert.deepEqual(first.posted.map(m => m.params.store), [{ local: {}, fields: { "#gap": "44", "@on:1": false, ":2": "" } }], "every field, by its id, its name and place, or its place");
+  text.value = "hi";
+  first.fire("change", { isTrusted: true, target: text });
+  first.run();
+  assert.equal(first.posted.length, 2);
+  assert.equal(first.posted[1].params.store.fields[":2"], "hi", "and each later change");
+  // an event the page's own script made is not a change
+  gap.value = "10";
+  first.fire("input", { isTrusted: false, target: gap });
+  first.run();
+  assert.equal(first.posted.length, 2);
+  // the next time, the values are put back, with input and change events so the page redraws, once it has loaded
+  const next = kitPage({ fields: { "#gap": "44", "@on:1": true, ":2": "hi" } }, { fields: [field({ id: "gap", value: "30" }), field({ type: "checkbox", name: "on" }), field({ type: "text", value: "" })] });
+  next.run();
+  assert.equal(next.fields[0].value, "30", "not before the page has loaded");
+  next.fire("load");
+  next.run();
+  assert.deepEqual(next.fields.map(f => [f.value, f.checked]), [["44", false], ["", true], ["hi", false]]);
+  assert.deepEqual(next.fields.map(f => f.events), [["input", "change"], ["input", "change"], ["input", "change"]]);
+  assert.equal(next.posted.length, 0, "putting them back says nothing to the board");
+  next.fields[0].value = "45";
+  next.fire("input", { isTrusted: true, target: next.fields[0] });
+  next.run();
+  assert.equal(next.posted.at(-1).params.store.fields["#gap"], "45", "and a change after that is kept at once");
+});
+
+test("fields are left alone for a page that keeps its own settings, for a field or page marked data-box-keep=off, and for a password", () => {
+  const change = (p: ReturnType<typeof kitPage>) => { const f = p.fields[0]; f.value = "9"; p.fire("load"); p.run(); p.fire("input", { isTrusted: true, target: f }); p.run(); };
+  const storage = kitPage({}, { fields: [field({ id: "a", value: "1" })] });
+  storage.get("localStorage").getItem("mine");
+  change(storage);
+  assert.equal(storage.posted.length, 0, "a page that uses storage keeps what it keeps itself");
+  const widget = kitPage({}, { fields: [field({ id: "a", value: "1" })] });
+  widget.get("(window[Symbol.for('facilitator.saved')] = true)");
+  change(widget);
+  assert.equal(widget.posted.length, 0, "and so does a widget that saves its own memory (facilitator.save)");
+  const off = kitPage({}, { fields: [field({ id: "a", value: "1", closest: (s: string) => s.includes("data-box-keep") ? {} : null })] });
+  change(off);
+  assert.equal(off.posted.length, 0, "data-box-keep=off on a field, or on the page's body, opts out");
+  // a page that read its storage at load is never restored over
+  const read = kitPage({ fields: { "#a": "5" } }, { fields: [field({ id: "a", value: "1" })] });
+  read.get("localStorage").getItem("x");
+  read.fire("load"); read.run();
+  assert.equal(read.fields[0].value, "1");
+  const FIELD = api().PAGE_KIT.match(/const FIELD = '([^']*)'/)![1];
+  assert.ok(FIELD.includes(":not([type=password])") && FIELD.includes(":not([type=file])") && FIELD.includes(":not([type=submit])"), "a password, a file and a button are not kept");
+});
+
+test("copying goes through the board: writeText, write and execCommand hand the text over and resolve only when it is copied", async () => {
+  const p = kitPage({}, { selection: "picked words" });
+  const clip = p.get("navigator.clipboard");
+  p.fire("load");
+  let done = "";
+  clip.writeText("first").then(() => { done += "a"; });
+  await Promise.resolve();
+  const ask = p.posted.find(m => m.method === "page/copy")!;
+  assert.deepEqual({ ...ask, id: "" }, { jsonrpc: "2.0", id: "", method: "page/copy", params: { text: "first" } });
+  assert.match(ask.id, /^[A-Za-z0-9_-]{8,64}$/, "an id the board's page takes");
+  assert.equal(done, "", "not resolved while the board has not copied it");
+  p.fire("message", { source: {}, data: { jsonrpc: "2.0", id: ask.id, result: {} } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(done, "", "an answer from anyone but the board is ignored");
+  p.answer(ask, { result: { copied: true } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(done, "a");
+  // refused by the board: the page's own catch runs
+  const refused = clip.writeText("second").then(() => "resolved", (e: any) => e.name);
+  await Promise.resolve();
+  p.answer(p.posted.filter(m => m.method === "page/copy")[1], { error: { code: -32005, message: "not copied" } });
+  assert.equal(await refused, "NotAllowedError");
+  // a copy of text from a clipboard item
+  const item = { types: ["text/plain"], getType: async () => ({ text: async () => "from item" }) };
+  const wrote = clip.write([item]);
+  await new Promise(r => setImmediate(r));
+  const third = p.posted.filter(m => m.method === "page/copy")[2];
+  assert.equal(third.params.text, "from item");
+  p.answer(third, { result: {} });
+  await wrote;
+  await assert.rejects(clip.readText(), /NotAllowedError|not allowed/i, "reading is not given");
+  // execCommand: the selection, and what the page's own copy handler sets; anything but copy is the browser's own
+  assert.equal(p.document.execCommand("copy"), true);
+  assert.equal(p.posted.filter(m => m.method === "page/copy").at(-1).params.text, "picked words");
+  assert.equal(p.document.execCommand("bold"), "real bold");
+  const empty = kitPage({});
+  empty.fire("load");
+  assert.equal(empty.document.execCommand("copy"), false, "nothing to copy is a false, as the browser says");
+});
+
+test("a page's own copy handler and a textarea's selection are what execCommand copies", () => {
+  const p = kitPage({});
+  p.fire("load");
+  const sent = () => p.posted.filter(m => m.method === "page/copy").map(m => m.params.text);
+  const box = { selectionStart: 2, selectionEnd: 5, value: "abcdefg" };
+  p.document.activeElement = box;
+  assert.equal(p.document.execCommand("copy"), true);
+  assert.deepEqual(sent(), ["cde"], "the selected part of the field in focus");
+  const calm = kitPage({});
+  calm.fire("load");
+  calm.document.dispatchEvent = (ev: any) => { ev.clipboardData.setData("text/plain", "from handler"); ev.preventDefault(); return false; };
+  calm.document.activeElement = null;
+  calm.document.body = { dispatchEvent: calm.document.dispatchEvent };
+  assert.equal(calm.document.execCommand("copy"), true);
+  assert.deepEqual(calm.posted.filter(m => m.method === "page/copy").map(m => m.params.text), ["from handler"]);
+});
+
+test("the base sheet is weak and forces neither a tap size nor a column; a part marked data-box=scroll scrolls inside its own frame", () => {
+  const MB = api();
+  const doc = MB.pageDoc("<p>x</p>", "w", false, true);
+  assert.ok(doc.includes(MB.BASE) && doc.indexOf(MB.BASE) < doc.indexOf("<p>x</p>"), "ahead of the agent's own styles");
+  assert.ok(MB.pageDoc("<p>x</p>").includes(MB.BASE), "for a page with no word too");
+  assert.match(MB.BASE, /:where\(img,video,canvas,svg,iframe\)\{max-width:100%\}/, "pictures shrink to fit, at zero weight");
+  assert.match(MB.BASE, /:where\(img,video\)\{height:auto\}/);
+  assert.match(MB.BASE, /\[data-box~=scroll\]\{overflow-x:auto;max-width:100%\}/);
+  assert.ok(!/min-height|min-width|44px|grid-template|flex-wrap|!important/.test(MB.BASE), "no forced tap size, no forced column, nothing that wins over the page");
+  for (const sel of MB.BASE.match(/[^{}]+(?=\{)/g)!.filter(s => !s.startsWith("<style>:where") && !s.startsWith(":where")))
+    assert.match(sel, /^\[data-box~=scroll\]$/, sel);
+});
+
+test("a design width is read for the box: the page is laid out at it or the room if wider, and drawn shrunk to fit, whole", () => {
+  const MB = api();
+  assert.equal(MB.DESIGN_FIT, true, "the choice between shrunk to fit and true size with sideways scrolling is this one flag");
+  assert.deepEqual([MB.DESIGN_MIN, MB.DESIGN_MAX], [360, 2000]);
+  assert.equal(MB.designLaid(0, 340), 340, "no design width: the room's");
+  assert.equal(MB.designScale(0, 340), 1);
+  assert.equal(MB.designLaid(1440, 340), 1440);
+  assert.ok(close(MB.designScale(1440, 340), 340 / 1440), "shrunk to the room");
+  assert.equal(MB.designLaid(1000, 1296), 1296, "a room wider than the design is laid out at the room");
+  assert.equal(MB.designScale(1000, 1296), 1, "and not drawn larger than it is");
+  assert.ok(close(MB.designScale(1440, 1296) * MB.designLaid(1440, 1296), 1296), "laid out times scale is the room's width");
+});
+
+const report = (over: Partial<MagicCheckReport> = {}): MagicCheckReport => ({ W: 340, H: 700, spill: 0, causes: [], fixedCut: [], cutLeft: 0, fixed: 0, sticky: 0, scrollers: 0,
+  ctls: 0, ctl44: 0, small: [], narrow: [], wide: {}, empty: false, height: 300, errors: [], res: [], csp: [], ...over });
+const allSeen = (by: Partial<Record<string, Partial<MagicCheckReport>>> = {}) => ({
+  phone340: report({ W: 340, H: 700, ...by.phone340 }), mac205: report({ W: 205, H: 600, ...by.mac205 }),
+  mac386: report({ W: 386, H: 600, ...by.mac386 }), mac1296: report({ W: 1296, H: 800, ...by.mac1296 }) });
+const codes = (list: MagicFinding[]) => list.map(f => f.code);
+// what the box's script answers is from another realm: a plain copy compares with plain values
+const judged = (reports: Record<string, MagicCheckReport | null>, design = 0): MagicVerdict => JSON.parse(JSON.stringify(api().judge(reports, design)));
+
+test("the check refuses a page only for a fault that breaks it whatever its purpose, and tells the way to fix each", () => {
+  const MB = api();
+  const fine = judged(allSeen());
+  assert.deepEqual([fine.ran, codes(fine.refuse), codes(fine.warn)], [true, [], []], "a page that fits is posted with nothing said");
+  // the whole page past the box at the phone's or the Mac's usual width
+  for (const place of ["phone340", "mac386"]) {
+    const v = judged(allSeen({ [place]: { spill: 56, causes: [["div.panel", 330, 56]] } }));
+    assert.deepEqual(codes(v.refuse), ["spill"], place);
+    assert.match(v.refuse[0].text, /runs 56 px past the edge \(div\.panel 330 px wide\)/);
+    assert.match(v.refuse[0].fix!, /data-box="scroll"/, "a wide part has its mark");
+    assert.match(v.refuse[0].fix!, /<meta name="box" content="width=1440">/, "and a wide page has its");
+  }
+  // empty at every width, and what the seal stops loading
+  const empty = judged(allSeen({ phone340: { empty: true }, mac205: { empty: true }, mac386: { empty: true }, mac1296: { empty: true } }));
+  assert.deepEqual(codes(empty.refuse), ["empty"]);
+  assert.equal(codes(judged(allSeen({ phone340: { empty: true } })).refuse).length, 0, "empty at one width is a page that hides itself there");
+  const sealed = judged(allSeen({ phone340: { csp: [["script-src-elem", "https://cdn.example/app.js"], ["img-src", "about:blank#x"], ["font-src", "https://f.example/a.woff2"]] } }));
+  assert.deepEqual(codes(sealed.refuse), ["sealed"]);
+  assert.match(sealed.refuse[0].text, /cdn\.example\/app\.js/);
+  assert.match(sealed.refuse[0].fix!, /inline/);
+  assert.deepEqual(codes(sealed.warn), ["outside"], "an outside font only warns");
+  assert.ok(!/img-src|about:blank/.test(sealed.refuse[0].text), "a page's own data and blob loads are never counted");
+});
+
+test("everything else the check finds only warns, and a false refusal is not made: narrow-box spill, small taps, narrow parts, errors", () => {
+  const MB = api();
+  const only205 = judged(allSeen({ mac205: { spill: 80, causes: [["div.row", 260, 80]] } }));
+  assert.deepEqual([codes(only205.refuse), codes(only205.warn)], [[], ["narrow"]], "a page that fits at 340 and 386 is posted");
+  assert.match(only205.warn[0].text, /205 px wide.*80 px.*row/);
+  const tiny = judged(allSeen({ phone340: { spill: 3 } }));
+  assert.deepEqual([codes(tiny.refuse), codes(tiny.warn)], [[], ["tiny"]], "a few pixels nobody sees");
+  const taps = judged(allSeen({ phone340: { ctls: 20, ctl44: 18, small: [["button.k", 30, 28], ["button.j", 30, 28]] } }));
+  assert.deepEqual([codes(taps.refuse), codes(taps.warn)], [[], ["taps"]], "small buttons are not forced bigger and not refused");
+  assert.match(taps.warn[0].text, /18 of 20 controls are under 44 px tall \(smallest: button\.k 30 by 28/);
+  const squeezed = judged(allSeen({ phone340: { narrow: [[4, "c", 22, "input.num"], [9, "t", 30, "span.v"]] }, mac1296: { wide: { "4": "c", "7": "t" } } }));
+  assert.deepEqual(codes(squeezed.warn), ["squeezed"], "narrow on the phone and wide in a big box, the same part");
+  assert.match(squeezed.warn[0].text, /input\.num/);
+  assert.ok(!/span\.v/.test(squeezed.warn[0].text), "a part narrow in both is not squeezed");
+  const edge = judged(allSeen({ phone340: { fixed: 2, fixedCut: ["div.panel"], cutLeft: 1 } }));
+  assert.deepEqual(codes(edge.warn), ["fixed", "edge"]);
+  const failed = judged(allSeen({ mac386: { errors: ["x is not defined"] } }));
+  assert.deepEqual([codes(failed.refuse), codes(failed.warn)], [[], ["error"]], "a page that threw but still shows something");
+  const follows = judged(allSeen({ phone340: { height: 700 }, mac386: { height: 600 } }));
+  assert.deepEqual(codes(follows.warn), ["height"], "a height that is the frame's in two frames of different heights");
+  assert.deepEqual(codes(judged(allSeen({ phone340: { height: 700 } })).warn), [], "once is the page's own height");
+});
+
+test("a page that says its design width is checked at that width alone, and warned that it is shown shrunk", () => {
+  const MB = api();
+  const copy = judged({ design: report({ W: 1440, H: 800, spill: 0 }), phone340: report({ spill: 600, W: 340 }) }, 1440);
+  assert.deepEqual(codes(copy.refuse), [], "wide on purpose is not a spill");
+  assert.deepEqual(codes(copy.warn), ["scaled"]);
+  assert.match(copy.warn[0].text, /shrunk to fit.*24 percent|24 percent.*shrunk/);
+  const over = judged({ design: report({ W: 1440, H: 800, spill: 120, causes: [["div.stage", 1560, 120]] }) }, 1440);
+  assert.deepEqual(codes(over.refuse), ["spill"]);
+  assert.match(over.refuse[0].text, /wider than the width it says it is \(1440 px\)/);
+  assert.match(over.refuse[0].fix!, /raise width/i);
+  // no hidden copy answered: it is not a refusal, and the page is told it was not checked
+  const unseen = judged({ phone340: null, mac386: { ...report(), fail: "boom" } });
+  assert.deepEqual([unseen.ran, codes(unseen.refuse), codes(unseen.warn)], [false, [], ["unseen"]]);
+});
+
+test("the check's own script says what a page measures, once, after it has loaded, and only when asked for", () => {
+  const MB = api();
+  assert.ok(!MB.pageDoc("<p>x</p>", "w", true).includes("securitypolicyviolation"), "an ordinary page carries no check");
+  const doc = MB.pageDoc("<p>x</p>", "w", true, false, false, { check: true });
+  const code = [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(c => c.includes("securitypolicyviolation"))!;
+  assert.ok(code.indexOf("const W = ") >= 0 && doc.indexOf(code) < doc.indexOf("<p>x</p>"));
+  const posted: string[] = [], on: Record<string, (() => void)[]> = {}, timers: (() => void)[] = [];
+  const els: any[] = [];
+  const body: any = { innerText: "hello", scrollWidth: 340, querySelectorAll: (s: string) => (s === "*" ? els : []), children: els };
+  const ctx = vm.createContext({ parent: { postMessage: (m: string) => posted.push(m) }, innerWidth: 340, innerHeight: 700, scrollX: 0, scrollY: 0,
+    addEventListener: (t: string, f: () => void) => (on[t] ||= []).push(f), setTimeout: (f: () => void) => timers.push(f), ErrorEvent: class {}, SVGElement: class {},
+    getComputedStyle: () => ({ paddingBottom: "0", borderBottomWidth: "0", marginBottom: "0" }),
+    document: { documentElement: { scrollWidth: 340, scrollHeight: 700 }, body, addEventListener(t: string, f: () => void) { (on[t] ||= []).push(f); },
+      createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ bottom: 123.2 }) }) } });
+  ctx.window = ctx;
+  vm.runInContext(code, ctx);
+  assert.equal(posted.length, 0);
+  on.load.forEach(f => f());
+  timers.forEach(f => f());
+  assert.equal(posted.length, 1);
+  assert.match(posted[0], /^w check \{/);
+  const said = JSON.parse(posted[0].slice("w check ".length));
+  assert.deepEqual([said.W, said.H, said.spill, said.height, said.empty, said.ctl44], [340, 700, 0, 124, false, 0]);
+  assert.deepEqual([said.errors, said.res, said.csp], [[], [], []]);
+});
+
+test("the kit is the box's own: its words and sizes, and the one place its sources live", () => {
+  const MB = api();
+  assert.equal(MB.STORE_MAX, 64 * 1024, "as much as a widget's memory");
+  assert.deepEqual(JSON.parse(JSON.stringify(MB.CHECK_PLACES.map(p => [p.place, p.width, p.tall, p.sized]))),
+    [["phone340", 340, true, false], ["mac205", 205, false, true], ["mac386", 386, false, true], ["mac1296", 1296, false, true]],
+    "the places the box draws a page at: the phone's drawer, the Mac's narrowest and widest beside the card, and expanded");
+  const code = read("magic-box.js");
+  assert.ok(!/—/.test(code), "no em dash in the box's own words");
 });

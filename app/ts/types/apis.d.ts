@@ -218,9 +218,70 @@ interface MagicBoxApi {
   // the script that mutes a page kept loaded out of sight (magicView's keep)
   PAGE_HUSH: string;
   WIDGET: string;
-  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
+  // what the box gives every page (BASE sheet, PAGE_KIT for storage, fields and copying) and
+  // the check's own script (PAGE_CHECK), the places the check draws a page at, a design
+  // width's range and how it is drawn, and the board's verdict from what each place said
+  BASE: string;
+  PAGE_KIT: string;
+  PAGE_CHECK: string;
+  STORE_MAX: number;
+  CHECK_PLACES: { place: string; width: number; tall: boolean; sized: boolean; height: number }[];
+  DESIGN_MIN: number;
+  DESIGN_MAX: number;
+  DESIGN_FIT: boolean;
+  designLaid(design: number, room: number): number;
+  designScale(design: number, room: number): number;
+  judge(reports: Record<string, MagicCheckReport | null | undefined>, design?: number): MagicVerdict;
+  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean, options?: MagicPageOptions): string;
   holderDoc(page: unknown): string;
   SITE_SANDBOX: string;
+}
+// pageDoc's options: what the board kept of a page ({local: its localStorage, fields: its
+// fields by id or place}), and whether it is a hidden copy for the check
+interface MagicPageOptions {
+  store?: MagicStore | null;
+  check?: boolean;
+}
+interface MagicStore {
+  local?: Record<string, string>;
+  fields?: Record<string, unknown>;
+}
+// what a hidden copy of a page said it measured (PAGE_CHECK), or why it could not
+interface MagicCheckReport {
+  fail?: string;
+  W: number;
+  H: number;
+  spill: number;
+  causes: [string, number, number][];
+  fixedCut: string[];
+  cutLeft: number;
+  fixed: number;
+  sticky: number;
+  scrollers: number;
+  ctls: number;
+  ctl44: number;
+  small: [string, number, number][];
+  narrow: [number, string, number, string][];
+  wide: Record<string, string>;
+  empty: boolean;
+  height: number;
+  errors: string[];
+  res: string[];
+  csp: [string, string][];
+}
+// one thing the check found: a refusal carries the fix too
+interface MagicFinding {
+  code: string;
+  text: string;
+  fix?: string;
+}
+// the board's verdict on a page (MagicBox.judge): whether any copy answered, what is
+// refused, what is only warned of, and the places that answered
+interface MagicVerdict {
+  ran: boolean;
+  refuse: MagicFinding[];
+  warn: MagicFinding[];
+  seen: string[];
 }
 
 // ---- mac-phone-view.js (MacPhoneView) -------------------------------------------------
