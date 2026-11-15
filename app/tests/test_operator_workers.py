@@ -595,20 +595,195 @@ class Workers(unittest.TestCase):
         self.assertLess(abs(first["at"] - term), 0.2)
 
     # -- restart
-    def test_a_restart_tells_the_agent_of_each_worker_it_ended(self):
+    def restarted(self, mine, **env):
+        """The operator ends and is started again on the same record: the next Lanes, its agents brought back."""
+        mine.close_all()
+        again = self.generation(**env)
+        for thread in again.reload():
+            thread.join(60)
+        return again
+
+    def told_of(self, card, workers):
+        """The message with no card attached that names a card's cut-off workers, as the fake agent (the Claude
+        agent's way) is told it."""
+        return cards.workers_cut_off_text(card, workers, "fake")
+
+    def one(self, card, name, n):
+        """A worker as the record keeps it: the stand-in numbers its tasks a1, a2, ... and its calls toolu_w1, ..."""
+        return {"card": card, "name": name, "id": "a%d" % n, "call": "toolu_w%d" % n}
+
+    def test_a_restart_names_the_cut_off_workers_of_each_card_with_their_ids_in_one_message_each(self):
         mine, lane, folder = self.started("restart")
-        card = self.worker(lane, "alpha")
-        self.assertEqual(self.workers_kept(lane), [(card, "alpha")])
-        mine.close_all()        # the operator ends: the record says running, with the worker
-        self.assertEqual(self.entry(lane)["state"], "running")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        self.assertEqual(self.workers_recorded(lane), [self.one(first, "alpha", 1), self.one(second, "beta", 2)])
+        again = self.restarted(mine)
+        self.assertEqual(again.running(), [lane], again.notes)
+        want = [self.told_of(first, [self.one(first, "alpha", 1)]), self.told_of(second, [self.one(second, "beta", 2)])]
+        self.assertTrue(until(lambda: all(t in self.prompts_seen() for t in want), 30), self.prompts_seen()[-3:])
+        told = [p for p in self.prompts_seen() if p.startswith("This message is from Facilitator's operator")]
+        self.assertEqual(told, want, "one message for each card")
+        self.assertIn("- alpha (agent ID a1)", want[0])
+        self.assertIn("with the SendMessage tool, with to set to its agent ID", want[0])
+        self.assertFalse([p for p in self.prompts_seen() if "The operator restarted, so any worker" in p])
+        self.assertFalse(hasattr(cards, "worker_ended_text"), "the old message is gone")
+        # the agent carried each one on: they run again, each for its own card, and nothing was posted meanwhile
+        self.assertTrue(until(lambda: self.workers_recorded(lane) ==
+                              [self.one(first, "alpha", 1), self.one(second, "beta", 2)], 30), self.workers_recorded(lane))
+        self.assertEqual(self.rows(first), ["ECHO: please start a background worker called alpha"])
+        self.assertEqual(self.rows(second), ["ECHO: please start a background worker called beta"])
+        # Claude Code's report at the pick-up that the quit cut each one off changed nothing and posted nothing
+        self.assertFalse([n for n in again.notes if "a worker was stopped, so nothing is posted" in n], again.notes)
+        # the record lets go of the cut-off entries once the turns that told of them end
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+
+    def test_a_worker_carried_on_after_a_restart_is_tied_to_its_card_and_its_result_is_posted_there(self):
+        mine, lane, folder = self.started("carried", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="alpha")
+        card = self.worker(lane, "alpha", "First job")
+        again = self.restarted(mine, FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="alpha")
+        self.assertTrue(until(lambda: self.told_of(card, [self.one(card, "alpha", 1)]) in self.prompts_seen(), 30))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 30))
+        # a step the resumed run makes while another card's turn runs is stamped with the Agent call that first
+        # started the worker: its request is asked on the worker's card, not the turn's
+        other = self.say(lane, "Other", "please let the worker ask")
+        self.assertTrue(until(lambda: "Worker step" in (self.board.card(card).get("reply") or ""), 40),
+                        (self.board.card(card).get("reply"), again.notes[-5:]))
+        self.assertEqual(self.reply_of(other), "ECHO: please let the worker ask")
+        self.assertNotIn("Worker step", self.board.card(other).get("reply") or "")
+        # the person's number on the worker's card passes the answer on
+        self.board.say(card, "1")
+        answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
+        self.assertTrue(until(lambda: (self.board.card(card).get("reply") or "").startswith(answered), 40),
+                        self.rows(card))
+        # its end is posted on its card, as any worker's is
+        self.end("alpha", text="Alpha finished after the quit.")
+        self.assertTrue(until(lambda: "Alpha finished after the quit." in self.rows(card), 40), self.rows(card))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10))
+        self.assertNotIn("Alpha finished after the quit.", self.rows(other))
+
+    def test_a_worker_the_agent_could_not_carry_on_is_replaced_by_a_new_one_whose_result_lands_on_the_card(self):
+        mine, lane, folder = self.started("refused")
+        card = self.worker(lane, "alpha", "First job")
+        again = self.restarted(mine, FAKE_ACP_RESUME_REFUSE="1")
+        self.assertTrue(until(lambda: self.told_of(card, [self.one(card, "alpha", 1)]) in self.prompts_seen(), 30))
+        # the SendMessage was refused, so a new worker started for the same job, for the same card
+        self.assertTrue(until(lambda: len(self.logged("worker")) == 2, 30), self.logged("worker"))
+        made = [w for w in self.workers_recorded(lane)]
+        self.assertEqual([(w["card"], w["name"]) for w in made], [(card, "alpha")])
+        self.assertNotEqual(made[0]["id"], "a1", "it is a new worker, not the old one")
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.end("alpha", text="The new alpha finished the job.")
+        self.assertTrue(until(lambda: "The new alpha finished the job." in self.rows(card), 40), self.rows(card))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10))
+
+    def test_a_worker_that_ended_stopped_before_the_quit_is_not_named_again(self):
+        mine, lane, folder = self.started("stopped-before")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        # the person asked for alpha to be stopped, and it ended stopped: nothing is posted, and it leaves the record
+        self.end("alpha", status="stopped", cycle=False)
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(second, "beta", 2)], 20))
+        again = self.restarted(mine)
+        self.assertTrue(until(lambda: self.told_of(second, [self.one(second, "beta", 2)]) in self.prompts_seen(), 30))
+        time.sleep(1)
+        self.assertFalse([p for p in self.prompts_seen() if "alpha" in p and "Facilitator quit" in p],
+                         "a worker that was stopped on purpose is not named")
+        self.assertEqual(self.rows(first), ["ECHO: please start a background worker called alpha"])
+
+    def test_a_second_quit_before_the_turn_that_told_of_them_ends_names_them_again_and_not_after(self):
+        mine, lane, folder = self.started("twice")
+        card = self.worker(lane, "alpha", "First job")
+        told = self.told_of(card, [self.one(card, "alpha", 1)])
+        # the agent is slow to carry them on: its turn is open when the operator ends again
+        again = self.restarted(mine, FAKE_ACP_CARRY_SECONDS="30")
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 30))
+        self.assertEqual((self.entry(lane) or {}).get("cut_off_workers"), [self.one(card, "alpha", 1)],
+                         "the turn is open, so the worker is still cut off as far as the record goes")
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        third = self.restarted(again)
+        self.assertTrue(until(lambda: self.prompts_seen().count(told) == 2, 30), self.prompts_seen()[-4:])
+        # one message, though the worker is in both the record's lists
+        self.assertEqual(self.prompts_seen().count(told), 2)
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 20))
+        # the worker ends, and a later quit names nothing: the entries went when that turn ended
+        self.end("alpha", text="Alpha finished.")
+        self.assertTrue(until(lambda: "Alpha finished." in self.rows(card), 40), self.rows(card))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10))
+        before = len(self.prompts_seen())
+        fourth = self.restarted(third)
+        time.sleep(2)
+        self.assertEqual(fourth.running(), [], "an agent with nothing open is not brought back")
+        self.assertEqual(len(self.prompts_seen()), before)
+
+    def test_a_record_with_only_a_card_and_a_name_for_a_worker_names_it_without_an_id(self):
+        mine, lane, folder = self.started("old-record")
+        card = self.worker(lane, "alpha", "First job")
+        mine.close_all()
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            item["workers"] = [{"card": card, "name": "alpha"}]       # as the earlier operator wrote it
+        path.write_text(json.dumps(record))
         again = self.generation()
         for thread in again.reload():
             thread.join(60)
-        self.addCleanup(again.close_all)
-        told = cards.worker_ended_text(card)
-        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
-        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+        want = self.told_of(card, [{"name": "alpha"}])
+        self.assertIn("- alpha (its agent ID is in the result of the call that started it)", want)
+        self.assertTrue(until(lambda: want in self.prompts_seen(), 30), self.prompts_seen()[-2:])
 
+    def test_the_card_the_lane_still_holds_gets_its_workers_in_the_same_hand_over_in_one_turn(self):
+        mine, lane, folder = self.started("held", FAKE_ACP_TAKES="120")
+        # the card's turn starts a worker and then takes its time: the lane still holds the card at the quit
+        card = self.say(lane, "Held job", "please start a background worker called alpha, and take your time")
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 30))
+        self.assertEqual(self.entry(lane)["working"], [card])
+        again = self.restarted(mine)
+        asked = "Card %s: Held job\n\n" % card
+        paragraph = cards.workers_paragraph([self.one(card, "alpha", 1)], "fake")
+        self.assertTrue(until(lambda: any(p.startswith(asked) for p in self.prompts_seen()[2:]), 30),
+                        self.prompts_seen()[-2:])
+        handed = [p for p in self.prompts_seen() if p.startswith(asked)][-1]
+        self.assertTrue(handed.endswith(cards.AGAIN_NOTE + "\n\n" + paragraph), handed)
+        # one turn: no separate message for that card
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith("This message is from Facilitator's operator")])
+        # and the card's answer is its reply, as for any card handed over again
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") ==
+                              "ECHO: " + paragraph.splitlines()[-1], 40), self.board.card(card).get("reply"))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [self.one(card, "alpha", 1)], 20))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+
+    def test_a_new_conversation_started_because_the_old_one_is_gone_is_told_it_cannot_reach_the_workers(self):
+        mine, lane, folder = self.started("gone")
+        card = self.worker(lane, "alpha", "Docs job")
+        mine.close_all()
+        # the agent no longer knows the conversation: a new one starts for the lane's next card
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            item["session"] = "another-session"
+        path.write_text(json.dumps(record))
+        again = self.generation()
+        again.agent, again.model = "fake", "haiku"
+        wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            for thread in again.want(wanted):
+                thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        entry = self.entry(lane)
+        self.assertNotEqual(entry["session"], "another-session")
+        told = cards.workers_cut_off_text(card, [{"name": "alpha"}], "fake", "Docs job", gone=True)
+        self.assertTrue(until(lambda: any(p.endswith(told) for p in self.prompts_seen()), 30), self.prompts_seen()[-2:])
+        message = [p for p in self.prompts_seen() if p.endswith(told)][0]
+        # what the agent is, on top, as on its first card; the agent could not reach the old workers, so it is not
+        # asked to carry any on
+        self.assertTrue(message.startswith("You are the Facilitator orchestrator"), message[:80])
+        self.assertIn('("Docs job")', message)
+        self.assertNotIn("SendMessage", message)
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("introduced") is True, 20))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
 
 if __name__ == "__main__":
     unittest.main()

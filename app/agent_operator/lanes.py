@@ -198,14 +198,15 @@ operator that starts finds the program a dead operator left running and ends it
 turns are open now (working, ids only), when it started (epoch seconds), the
 model (by its name), the effort (None when the model's own default stays), the
 mode, the agent model setting it was set up by (follows), the workers running
-now (workers: each one's card and name, below), the last token use,
+now (workers: each one's card, name and ID, below), the workers a quit cut off that
+the agent has not been told of in a turn that ended (cut_off_workers, below), the last token use,
 whether it was told what it is (introduced), the
 code name and day it was last told (told), every code name the project has had
 (names, the newest PAST_KEPT; the project's, so it carries over to a new
 conversation), the
 card it last failed on and how many times running (failures, or None), the
-card its program stopped on, why and the names of the subagents that stopped
-with it until that card is handed back (crash, or None), whether
+card its program stopped on, why and the subagents that stopped with it, each with
+its name and ID, until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
 where a handoff of its conversation stands (handoff, below, or None), and its
 state (running, stopped, failed with the reason). It holds no key and no
@@ -443,7 +444,20 @@ Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
 starts it again on the same conversation. When the operator itself ends, the
 programs are ended the same way and the record is left as it is, which says the
-agent was running and which cards it was in the middle of.
+agent was running and which cards it was in the middle of. An agent whose entry
+says end_program_first (the Claude agent) is ended in two stages: Claude Code, its
+adapter's own program, first, by TERM to it and what it started alone, while the
+adapter's input is open and it has had no signal (acp.Client.close, program_first),
+and only then the adapter and what is left. The adapter's own shutdown interrupts
+Claude Code, which takes that for a person's stop and marks every background
+worker stopped by the person, so it would later refuse to carry one on; with
+Claude Code gone first nothing receives the interrupt, and Claude Code's own
+handling of TERM marks no worker. The stop's backstop (agent_operator.end) and the
+clean-up of a dead operator's programs (Lanes.end_leftovers) do the same first
+stage. A worker is cut off in the same way by the end of an agent in any other
+manner; one that the adapter's input ending alone (an operator that died) or the
+Mac ending every process itself stopped may be refused, which the new worker the
+agent starts covers (Workers, below).
 
 When the operator starts again (reload), every agent the record says was running
 with a turn open or a request for the person's OK waiting is brought back (an
@@ -462,7 +476,23 @@ answered by the agent itself before its turn was held open for a worker, which
 the restart ended: the agent is told so, in a message with no card attached, and
 finishes the card itself (cards.py); so is it for each card the record's
 workers were started for, since the restart ended those workers too, and an
-agent whose record names workers is brought back for that alone. A card with
+agent whose record names workers (or cut-off workers it was not told of yet) is
+brought back for that alone. The workers the record names move to cut_off_workers
+as the conversation is picked up (with any left from an earlier opening, without
+doubles: by ID, else by card and name), and workers is empty; the workers of a card
+a crash hands straight back are named by that message instead. The agent is told
+of each card's, in the hand-over of the card when the lane still holds it (a
+paragraph after the line saying its earlier turn was lost), in the crash message
+when one hands the card straight back, else in one message with no card attached
+whose turn is tied to the card (cards.workers_cut_off_text): each worker named with
+its ID, and how to carry it on (the Claude agent's SendMessage to its agent ID,
+Codex's followup_task to its path), to leave one the agent or the person stopped, and
+to start a new worker on the same job where that is refused (Workers, below). The
+record lets go of a card's cut-off workers once the turn that told of them ends,
+unless the operator is ending then, so a second quit tells them again. A new
+conversation the lane starts because the old one could not be picked up
+(Orchestrator.start) keeps the field, each marked gone, and is told, in a message of its
+own, with the card's title, that it cannot reach them and has no briefs. A card with
 words waiting is left to the board, which hands it out on its own. A program that cannot come back, a folder
 that cannot be used any more and a conversation the agent no longer knows are
 each recorded as failed, with the reason.
@@ -531,7 +561,21 @@ at once and the lane takes its next card and words. Such a subagent is a
 worker, kept by the exact id of the Agent call that started it from Claude
 Code's own task messages (acp.py), never by matching text, and tied to the
 card of the turn that call was started in (or of the cycle, below); the record
-keeps each running worker's card and name (workers). When a worker ends,
+keeps each running worker's card, name and ID (workers: for the Claude agent its
+task, which is the agent ID SendMessage takes, and the Agent call that first
+started it, which the steps of a run resumed later still name; for Codex the
+subagent's thread and path), written as one starts or ends and not at all once the
+agent is being ended (Orchestrator.stopping), so the record holds exactly the
+workers a quit cut off. A Codex subagent (a call naming a thread with the activity
+started or interacted, acp.py) is one too: it keeps the agent from going off and is
+wound down before a handoff, and its end posts nothing itself, since its result
+comes through late work, below. A run resumed in a new conversation of the client
+(SendMessage) is told by a new call, which the client matches to the first one
+(acp.Client.set_resumed_calls, from the record), so it is tied to the card of the
+turn that carried it on, and its requests are asked there and its result posted
+there. Claude Code reports each worker a quit cut off as stopped when the
+conversation is picked up, which names a worker this client never started and
+changes nothing. When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
 result names the run of each end it answers: what the agent wrote last in it
 is posted on each such worker's card (_cycle_ended). An end a turn took in
@@ -917,7 +961,8 @@ class Record:
 
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of
-    work: running, with a turn open on a card, a worker running, or the
+    work: running, with a turn open on a card, a worker running, workers a quit
+    cut off that the agent has not been told of in a turn that ended yet, or the
     handoff turn under way (the record's handoff says writing: that turn has
     no card, and the card turn that made the conversation due has ended),
     which a restart would end. Read off the file, so another process can ask
@@ -930,7 +975,7 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and (e.get("working") or e.get("workers") or _stage(e) == "writing")]
+            and (e.get("working") or e.get("workers") or e.get("cut_off_workers") or _stage(e) == "writing")]
 
 
 # ---- one orchestrator -----------------------------------------------------------------
@@ -945,12 +990,15 @@ class _Hand:
     claim of an answer read off the board's state is owed to it), and asked (a
     request posted on its card let its claim go, so a card the lane no longer
     holds was not answered by the agent itself). mine is None for a message
-    with no claim (a worker the restart ended, or work that ended after its
-    turn); result is the _Result such a message's answer is posted as (_tell_late), else None."""
+    with no claim (workers the restart cut off, or work that ended after its
+    turn); result is the _Result such a message's answer is posted as (_tell_late), else None;
+    workers are the record's cut-off workers (cut_off_workers) this hand-over or message tells of,
+    which the record lets go once its turn has ended."""
 
     def __init__(self, claim, mine, text):
         self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
         self.result = None
+        self.workers = []
         self.turns = []
         self.taken = []         # blocked steps earlier turns left for the card, taken for this one's post
         self.superseded = False
@@ -1076,8 +1124,10 @@ class Orchestrator:
         self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
         self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
-        self._lost_workers = []         # cards whose workers a restart ended, to tell the agent of
+        self._cut_off_workers = []      # the record's cut-off workers this agent is still to be told of (_take_up_again)
         self._results_cv = threading.Condition(self._ask_lock)      # a result's state changed
+        self._carried = {}              # card -> the cut-off workers its next hand-over tells of (_take_up_again)
+        self._cut_off_lock = threading.Lock()   # one change of the record's cut_off_workers at a time (_let_go)
         self._own_lock = threading.Lock()
         self._own_posts = {}            # (card, the reply it followed) -> a reply the operator posted there itself
                                         # with no claim, as the board's answer named it (_mark_own, _own_ref)
@@ -1137,6 +1187,13 @@ class Orchestrator:
             failures = before.get("failures")
             if failures is not None:
                 fresh["failures"] = failures
+            # the workers the earlier conversation had running, or was already to be told were cut off, which this
+            # one cannot reach (the one before could not be picked up again, or a handoff started this one): it is
+            # told of them as of work whose brief it does not have (_take_up_again)
+            gone = [dict(one, gone=True) for one in _merged_workers(before.get("cut_off_workers"), before.get("workers"))]
+            if gone:
+                fresh["cut_off_workers"] = gone
+                self._cut_off_workers = [dict(one) for one in gone]
             if previous is not None:
                 self._keep_back(before, fresh)
             else:
@@ -1284,14 +1341,12 @@ class Orchestrator:
         # the card the program stopped on, handed straight back with what happened (_take_up_again)
         crash = entry.get("crash") if isinstance(entry.get("crash"), dict) else None
         self._crash = crash if crash is not None and crash.get("card") in self._cut_off else None
-        # the workers the restart ended: the agent is told of each one's card (_take_up_again), but for the
-        # card a crash hands straight back, whose message names them
+        # the workers the restart cut off, and any an earlier opening left untold: the agent is told of them, each
+        # with its ID (_take_up_again), but for the workers of the card a crash hands straight back, whose
+        # message names them
         crashed = self._crash.get("card") if self._crash is not None else None
-        self._lost_workers = []
-        for one in entry.get("workers") or []:
-            card = one.get("card") if isinstance(one, dict) else None
-            if isinstance(card, str) and card != crashed and card not in self._lost_workers:
-                self._lost_workers.append(card)
+        self._cut_off_workers = [one for one in _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
+                                 if one["card"] != crashed]
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1301,6 +1356,12 @@ class Orchestrator:
             if not self.stopping.is_set():
                 self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
             raise refused
+        # the record keeps them as cut off until the turn that tells of them ends, and the workers running are none
+        self._record_own(cut_off_workers=[dict(one) for one in self._cut_off_workers], workers=[])
+        # a worker carried on in this conversation starts a run of its own, named by the call that carries it on,
+        # while its steps still name the call that first started it, which the record kept
+        self.client.set_resumed_calls({one["id"]: one["call"] for one in self._cut_off_workers
+                                       if isinstance(one.get("id"), str) and isinstance(one.get("call"), str)})
         self._name_old(entry)
         if entry.get("introduced") is False:
             # the conversation never got as far as its first card: what the agent is goes with it
@@ -1551,15 +1612,26 @@ class Orchestrator:
 
     # -- the lane
     def _take_up_again(self):
-        """The cards a restart cut off. The card the lane still holds is handed
-        to the agent again; the agent is told, for each card it had answered itself
-        and held its turn open on for a worker, and for each card a worker in the
-        background was started for (the record's workers), that the worker was
-        ended. Tries until the board answers or the agent is stopped."""
+        """The cards a restart cut off, and the workers it cut off. The card the
+        lane still holds is handed to the agent again, with the workers the
+        agent started for it in the same hand-over (or, after a crash, in the
+        message that says what happened). For every other card the agent had
+        answered itself and held its turn open on for a worker, and for each
+        card workers in the background were started for (the record's
+        cut_off_workers), it is told in a message with no card attached, its
+        turn tied to the card, which names each worker with its ID and says how
+        to carry it on (cards.workers_cut_off_text); a worker it continues in
+        that turn is the card's. Workers an earlier conversation started, which
+        this one cannot reach (the record marks them gone: it could not be picked
+        up again), are told of as of work whose brief it does not have, in a
+        message of their own, with the card's title. The record keeps
+        each card's workers as cut off until the turn that tells of them ends.
+        Tries until the board answers or the agent is stopped."""
         fails = 0
+        titles = {}
         while not self.stopping.is_set():
             try:
-                claim, told = cards.cut_off_cards(self.api, self.lane, self._cut_off)
+                claim, told = cards.cut_off_cards(self.api, self.lane, self._cut_off, titles)
                 break
             except cards.BoardError as problem:
                 if self.stopping.is_set():
@@ -1571,29 +1643,49 @@ class Orchestrator:
                 fails += 1
         else:
             return
-        lost = [card for card in self._lost_workers if card not in told]
-        self._cut_off, self._lost_workers = [], []
+        by_card, gone = {}, {}
+        for one in self._cut_off_workers:
+            (gone if one.get("gone") else by_card).setdefault(one["card"], []).append(one)
+        self._cut_off, self._cut_off_workers = [], []
         crash, self._crash = self._crash, None
         # the hand-over below marks its own turn, and so does each message telling of a worker
-        self.owner.record.update(self.lane, working=[], crash=None, workers=[])
-        if claim is None and not told and not lost:
+        self.owner.record.update(self.lane, working=[], crash=None)
+        if claim is None and not told and not by_card and not gone:
             self.owner.note("did not re-send interrupted cards (lane %s): already answered or left to the board" % self.lane)
         if claim is not None and crash is not None and claim.get("box") == crash.get("card"):
-            # after a crash: what happened, and the subagents that stopped with it
+            # after a crash: what happened, and the workers that stopped with it
             self.owner.note("handed the card the agent's program stopped on straight back to it (lane %s)" % self.lane)
-            self._hand_over(claim, cards.crash_text(claim, crash.get("reason") or "", crash.get("subagents") or ()))
+            self._hand_over(claim, cards.crash_text(claim, crash.get("reason") or "", crash.get("subagents") or (),
+                                                    self.agent))
         elif claim is not None:
-            self._hand_over(claim, cards.again_text(claim))
-        for card in told + lost:
-            self._tell_worker_ended(card)
+            held = by_card.pop(claim["box"], [])
+            text = cards.again_text(claim)
+            if held:
+                text += "\n\n" + cards.workers_paragraph(held, self.agent)
+            with self._handed_lock:
+                self._carried[claim["box"]] = held
+            self._hand_over(claim, text)
+        for card in told + [c for c in by_card if c not in told]:
+            self._tell_workers_cut_off(card, by_card.get(card, []), titles.get(card), False)
+        for card, workers in gone.items():
+            self._tell_workers_cut_off(card, workers, titles.get(card), True)
 
-    def _tell_worker_ended(self, card):
-        """Tell the agent, with no card attached, that the restart ended any worker
-        it started for this card. The lane holds no claim on the card (the agent's
-        own reply let it go), so the operator posts nothing for this turn: the agent
-        finishes the card itself. The turn is open in the record until it ends, so
-        a second restart tells the agent again."""
-        hand = _Hand({"box": card}, None, cards.worker_ended_text(card))
+    def _tell_workers_cut_off(self, card, workers, title, gone):
+        """Tell the agent, with no card attached, that Facilitator quit while
+        workers it started for this card were running (cards.workers_cut_off_text;
+        workers is none for a card the agent answered itself and held its turn
+        open on for a worker). The lane holds no claim on the card (the agent's
+        own reply let it go), so the operator posts nothing for this turn: the
+        agent carries the workers on, or starts new ones, itself. The turn is
+        open in the record until it ends, so a second restart tells the agent
+        again; it is tied to the card, so a worker it continues or starts there
+        is the card's. A conversation that is not told what it is yet gets that
+        on top of the first message, as on its first card."""
+        text = cards.workers_cut_off_text(card, workers, self.agent, title, gone)
+        intro = self._intro
+        lead, told_names = self._lead(intro) if intro else (None, None)
+        hand = _Hand({"box": card}, None, lead + "\n\n" + text if lead else text)
+        hand.workers = workers
         with self._handed_lock:
             self._open_hands.add(hand)
         self.owner.record.start_turn(self.lane, card)
@@ -1603,9 +1695,25 @@ class Orchestrator:
             self._finished(hand)
             self._fail(str(problem))
             return
+        if intro:
+            self._intro = None
+            self._record_own(introduced=True, told=told_names)
         thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _let_go(self, hand):
+        """The turn that told the agent of cut-off workers ended: the record
+        lets go of them (cut_off_workers), unless the operator is ending, which
+        leaves them to be told again (_finish_told, _finish)."""
+        if not hand.workers or self.stopping.is_set():
+            return
+        with self._cut_off_lock:
+            told = {_worker_id(one) for one in hand.workers}
+            kept = [one for one in self._own().get("cut_off_workers") or []
+                    if not (isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str)
+                            and _worker_id(one) in told)]
+            self._record_own(cut_off_workers=kept)
 
     def _finish_told(self, hand, turn):
         """The turn of a message with no card attached ended: the answer to one
@@ -1634,6 +1742,7 @@ class Orchestrator:
                 self._settle([hand.result], "dropped")
             self._finished(hand)
             if not self.stopping.is_set():
+                self._let_go(hand)
                 self.owner.record.end_turn(self.lane, hand.card)
 
     def _listen(self):
@@ -1641,7 +1750,7 @@ class Orchestrator:
         call naming the receipt of the claim whose turn is open, so the board
         keeps it (see the top of this file)."""
         fails = 0
-        if self._cut_off or self._lost_workers:
+        if self._cut_off or self._cut_off_workers:
             self._take_up_again()
         while not self.stopping.is_set():
             if not self._follow():
@@ -1849,6 +1958,7 @@ class Orchestrator:
             if claim.get("ack"):
                 self._kept = (mine, claim["ack"])
             hand = _Hand(claim, mine, text)
+            hand.workers = self._carried.pop(card, [])      # the cut-off workers this hand-over tells of
             self._open_hands.add(hand)
         self._last_card = card
         self.owner.record.add_card(self.lane, card)
@@ -1977,6 +2087,7 @@ class Orchestrator:
             # still waiting included, stays in the record: it is handed over again
             self._finished(hand)
             if not self.stopping.is_set():
+                self._let_go(hand)
                 self.owner.record.end_turn(self.lane, card)
                 self.nudge()        # a setting that waited for this turn is taken before the next card
 
@@ -3478,7 +3589,8 @@ class Orchestrator:
             if (client.new_processes(workers=False) if apart else client.new_processes()) != 0:
                 return False
         with self._handed_lock:
-            if self._open_hands or self._claiming or self._kept is not None or self._cut_off or self._lost_workers:
+            if self._open_hands or self._claiming or self._kept is not None or self._cut_off \
+                    or self._cut_off_workers:
                 return False
             if hold:
                 self._off_now = True
@@ -3576,14 +3688,16 @@ class Orchestrator:
 
     def end(self, state=None):
         """End the program's whole process group and cut the listen call; record
-        the state given, if any. Safe to call twice."""
+        the state given, if any. The own program of an agent whose entry says
+        end_program_first (Claude Code) is ended before its adapter (see the top
+        of this file). Safe to call twice."""
         self.stopping.set()
         with self._ask_ready:
             self._ask_ready.notify_all()
         if self.client is not None:
             # Claude Code first, then the adapter, so its workers can carry on (acp.py, Client.close)
             self.client.close(program_first=bool((self.table.get(self.agent) or {}).get("end_program_first")))
-            if self.client.program_killed:
+            if getattr(self.client, "program_killed", None):
                 self.owner.note(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE)
         self.api.abort()
         if state is not None and self.failed is None:
@@ -3644,6 +3758,26 @@ def _stage(entry):
 
 def _whole(number):
     return isinstance(number, int) and not isinstance(number, bool)
+
+
+def _worker_id(one):
+    """What tells one record worker from another: its ID (a Claude worker's task, a Codex subagent's thread) with
+    its card, else, for a record an earlier operator left, its card and name."""
+    return (one["card"], one["id"]) if one.get("id") else (one["card"], None, one.get("name"))
+
+
+def _merged_workers(*lists):
+    """The workers in the record lists given (workers, cut_off_workers), each a dict with a card and a name, copied
+    and without doubles (a worker is the same by its ID, else by its card and name), in the order given; what is not
+    one is left out."""
+    found, seen = [], set()
+    for kept in lists:
+        for one in kept if isinstance(kept, list) else ():
+            if isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str) \
+                    and _worker_id(one) not in seen:
+                seen.add(_worker_id(one))
+                found.append(dict(one))
+    return found
 
 
 def _names(entry):
@@ -4105,7 +4239,9 @@ class Lanes:
                        and e["lane"] not in self._running and e["lane"] not in self._starting]
             # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
             # it; one with nothing open is recorded off, and starts on its next card
-            todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")]
+            todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")
+                    or e.get("cut_off_workers") or (_first_turn(e) or {}).get("workers")
+                    or (_first_turn(e) or {}).get("cut_off_workers")]
             for e in running:
                 if e not in todo:
                     self.record.update(e["lane"], state="off", reason=None)

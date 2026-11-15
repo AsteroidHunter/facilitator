@@ -896,7 +896,9 @@ class Autostart(unittest.TestCase):
         self.assertTrue(told.startswith("Card %s: Breaks once" % card), told)
         self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: the "
                       "fake agent broke). Check what you already did", told)
-        self.assertTrue(told.endswith("still needs:\n- Check the docs"), told)
+        self.assertIn("These workers were running when it stopped, and stopped with it:\n\n"
+                      "- Check the docs (agent ID asub1)\n\n", told)
+        self.assertTrue(told.endswith(cards.CUT_OFF_RULES["claude"] % (cards.CARRY_ON, cards.NEW_WORKER)), told)
         self.assertEqual([p["sessionId"] for p in self.picked_up()], [session], "not picked up again once")
         # the pop-up, the moment it was confirmed
         [notice] = self.crashes(card)

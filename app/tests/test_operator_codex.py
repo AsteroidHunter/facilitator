@@ -323,6 +323,33 @@ class Codex(unittest.TestCase):
         self.assertEqual(self.entry(lane)["workers"], [])
         self.assertEqual(self.prompts_seen().count(told), 1)
 
+    def test_a_restart_names_the_cut_off_subagent_by_its_path_and_its_later_end_is_told_on_its_own_card(self):
+        lane, mine = self.running("subagent-restart", FAKE_CODEX_LATE_DELAY="600")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        worker = {"card": card, "name": "worker", "id": "child-thread-worker", "path": "/root/worker"}
+        self.assertEqual(self.entry(lane)["workers"], [worker])
+        mine.close_all()
+        again = self.generation(FAKE_CODEX_LATE_DELAY="1")
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        # the message names the subagent by its path and says how to carry it on with followup_task
+        told = cards.workers_cut_off_text(card, [worker], "codex")
+        self.assertIn("- worker (path /root/worker)", told)
+        self.assertIn("Otherwise send it this message with followup_task, to its path:", told)
+        self.assertIn("If that fails, start a new subagent with spawn_agent on the same job", told)
+        self.assertNotIn("SendMessage", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        self.assertTrue(until(lambda: self.entry(lane)["cut_off_workers"] == [], 20), self.entry(lane))
+        # it was carried on in that turn, so it is the card's again; its end, with no turn open, wakes Codex with the
+        # card, and what Codex writes is posted there
+        wake = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: wake in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        answer = "ECHO: " + wake.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
+        self.assertTrue(until(lambda: self.entry(lane)["workers"] == [], 10))
+
     def test_an_answer_to_a_wake_is_not_posted_when_the_person_wrote_on_the_card_first(self):
         # the wake's turn takes a second; the person writes on the card meanwhile, and the board holds the
         # words back a few seconds while the person may write more, so they wait on the card as the turn ends
