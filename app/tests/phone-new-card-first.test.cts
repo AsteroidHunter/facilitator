@@ -60,7 +60,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone new card first test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." }],
   }));
 
   origin = `http://127.0.0.1:${port}`;
@@ -100,7 +100,7 @@ after(async () => {
 });
 
 test("a card made with the plus, and a card that arrives from the board, are each the first box in #cards", async () => {
-  for (let n = 1; n <= 6; n++) await api("/create?owner=facilitator", `Invented card ${n}`);
+  for (let n = 1; n <= 6; n++) await api("/create?project=facilitator", `Invented card ${n}`);
   const page: BrowserFixturePage = await browser.newPage();
   const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
@@ -126,7 +126,7 @@ test("a card made with the plus, and a card that arrives from the board, are eac
     assert.equal(afterPlus.first, `box-${made}`, "the card made with the plus is not the first box");
     assert.equal(afterPlus.board, board + 1);
 
-    const sent = (await api("/create?owner=facilitator", "Arrived from the board")).id;
+    const sent = (await api("/create?project=facilitator", "Arrived from the board")).id;
     await page.waitForFunction(id => !!document.getElementById(`box-${id}`), { timeout: 6000 }, sent);
     const afterArrival = await page.evaluate(() => {
       const cards = document.getElementById("cards");

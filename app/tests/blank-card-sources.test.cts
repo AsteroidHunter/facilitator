@@ -37,7 +37,7 @@ const SECOND = 1000, MINUTE = 60 * SECOND;
 
 interface KeptOp {
   id: string; kind: "send" | "create"; ts: number; tries: number; waiting: boolean; asked: number; state: string;
-  box?: string; text?: string; owner?: string; src?: string;
+  box?: string; text?: string; project?: string; src?: string;
 }
 interface PhoneOps {
   state: string; kind: string; id: string; fresh?: boolean; why?: string;
@@ -115,12 +115,12 @@ const noRecordNote = "The card could not be made: the board has no record of it"
 // the phone as the plus leaves it: a press that has just gone out and not got through
 async function pressed() {
   const p = phone();
-  const op = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  const op = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   op.fresh = true;
   p.ctx.runOps("create");
   await p.settle();
   assert.equal(p.sent.length, 1, "the press did not go out at once");
-  assert.match(p.sent[0], /^\/create\?owner=facilitator&op=/);
+  assert.match(p.sent[0], /^\/create\?project=facilitator&op=/);
   return { p, op };
 }
 
@@ -152,7 +152,7 @@ test("a new card's request is not sent again once the press is over 15 seconds o
   assert.equal(p.ops().length, 0);
   assert.deepEqual(p.notes, [unsureNote, noRecordNote]);
   // and the next press makes a card as it always did
-  const next = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  const next = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   next.fresh = true;
   p.ctx.runOps("create");
   await p.settle();
@@ -180,7 +180,7 @@ for (const [name, leave] of [
 }
 
 test("a new card's request kept across a reload is not sent again", async () => {
-  const p = phone([{ id: "kept-create", kind: "create", owner: "facilitator", src: "phone-plus",
+  const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 2, waiting: true, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
   p.ctx.wakeOps();
@@ -198,7 +198,7 @@ test("a new card's request kept across a reload is not sent again", async () => 
 });
 
 test("a card that did land after all is shown from the board's receipt, not made twice", async () => {
-  const p = phone([{ id: "kept-landed-create", kind: "create", owner: "facilitator", src: "phone-plus",
+  const p = phone([{ id: "kept-landed-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 1, waiting: false, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
   p.ctx.wakeOps();

@@ -70,7 +70,7 @@ test("under the lock the board loads and becomes usable, its live line is up, a 
       out.deskTicker = await h.waitFor(() => board.evaluate(() => deskTicker), t => t === 0, 20000);
 
       // a picture in a card's box
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Lock picture card");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Lock picture card");
       const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(made.id)}&kind=image&title=picture`,
                               { method: "POST", body: boardCards.picture(320, 200), headers: h.keyHeaders(info),
                                 signal: AbortSignal.timeout(30000) });
@@ -169,7 +169,7 @@ test("under the lock Quit asks \"Quit Facilitator?\" while an agent listens", { 
     await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
     const server = h.listenerPids(info.port)[0];
-    fetch(`${info.origin}/wait?owner=facilitator&timeout=120&agent=lock`, { headers: h.keyHeaders(info), signal: stop.signal })
+    fetch(`${info.origin}/wait?project=facilitator&timeout=120&agent=lock`, { headers: h.keyHeaders(info), signal: stop.signal })
       .catch(() => null);
     await h.waitFor(() => h.api(info, "GET", "/state"), s => !!(s.listening && s.listening.facilitator), 15000);
 

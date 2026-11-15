@@ -133,10 +133,10 @@ class NewProjectReply(unittest.TestCase):
     def board_lane(self, owner):
         status, board = self.page("GET", "/state")
         self.assertEqual(status, 200)
-        return [b for b in board["boxes"] if b["owner"] == owner]
+        return [b for b in board["boxes"] if b["project"] == owner]
 
     def saved_lane(self, owner):
-        return [b for b in json.loads(S.STATE_PATH.read_text())["boxes"] if b.get("owner") == owner]
+        return [b for b in json.loads(S.STATE_PATH.read_text())["boxes"] if b.get("project") == owner]
 
     def restart(self):
         S._load()
@@ -163,7 +163,7 @@ class NewProjectReply(unittest.TestCase):
         # the lane's listener has nothing to take and nothing unread
         self.assertNotIn(card["id"], S._state["inbox"])
         self.assertEqual(S._wait_poll(lane), (None, None))
-        self.assertEqual(self.page("GET", "/unread", f"owner={lane}"), (200, {"queued": 0, "claimed": 0}))
+        self.assertEqual(self.page("GET", "/unread", f"project={lane}"), (200, {"queued": 0, "claimed": 0}))
         # and a restart keeps it as it is
         self.restart()
         self.assertEqual(self.board_lane(lane)[0]["replyFull"], steps)
@@ -195,7 +195,7 @@ class NewProjectReply(unittest.TestCase):
 
     def test_a_later_omni_card_starts_empty(self):
         lane = self.add_project("newer")
-        status, made = self.page("POST", "/create", f"owner={lane}", b"omni")
+        status, made = self.page("POST", "/create", f"project={lane}", b"omni")
         self.assertEqual(status, 200, made)
         cards = {b["id"]: b for b in self.board_lane(lane)}
         self.assertEqual(len(cards), 2)
@@ -204,7 +204,7 @@ class NewProjectReply(unittest.TestCase):
         self.assertEqual(later["replyFull"], "")
         firsts = [b["replyFull"] for b in cards.values() if b["id"] != made["id"]]
         self.assertTrue(starts_like_first_reply(firsts[0], "newer"), firsts)
-        status, made = self.page("POST", "/create", "owner=facilitator", b"omni")
+        status, made = self.page("POST", "/create", "project=facilitator", b"omni")
         self.assertEqual(status, 200, made)
         self.assertEqual([b["replyFull"] for b in self.board_lane("facilitator")], [""])
 
@@ -213,11 +213,11 @@ class NewProjectReply(unittest.TestCase):
         # with an empty starting reply, and a card of its own made later
         with mock.patch.object(S, "_first_omni_reply", lambda name: ""):
             older = self.add_project("older")
-        status, made = self.page("POST", "/create", f"owner={older}", b"omni")
+        status, made = self.page("POST", "/create", f"project={older}", b"omni")
         self.assertEqual(status, 200, made)
         # taken after a restart, once the board's own migrations have run on it
         self.restart()
-        before = copy.deepcopy([b for b in S._state["boxes"] if b.get("owner") == older])
+        before = copy.deepcopy([b for b in S._state["boxes"] if b.get("project") == older])
         self.assertEqual([b["reply_full"] for b in before], ["", ""])
         newer = self.add_project("newer")
         self.restart()

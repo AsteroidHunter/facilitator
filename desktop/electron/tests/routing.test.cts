@@ -44,7 +44,7 @@ test("the routing cases of root 5.6 on today's board", { timeout: 240000 }, asyn
     await h.usable(info, "launch", began, 60000);
 
     // a card whose reply holds a web link and a document attachment
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Routing card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Routing card");
     const pdf = (await h.api(info, "POST", "/upload?name=routing-report.pdf", PDF)).url;
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id),
                 "See [the example](https://example.com/) for the details.\n\n" + pdf + "\n");

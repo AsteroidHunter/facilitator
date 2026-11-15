@@ -107,10 +107,10 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "reply variants",
     items: [{
-      id: "m1", bucket: "meta", title: "Variants", owner: "facilitator",
+      id: "m1", bucket: "meta", title: "Variants", project: "facilitator",
       context: "Fresh seed\n\n---\n\nStill authored text",
     }, {
-      id: "m2", bucket: "meta", title: "Legacy", owner: "facilitator",
+      id: "m2", bucket: "meta", title: "Legacy", project: "facilitator",
       context: "Second seed",
     }],
   }));
@@ -245,9 +245,9 @@ test("new explicit variants keep authored horizontal rules in full text", async 
 test("small-card cap measures the explicit compact variant", async () => {
   let result = await api("/send?box=m1&via=mini", { method: "POST", body: "Mini question" });
   assert.equal(result.status, 200);
-  const delivery = await api("/wait?owner=facilitator&timeout=1&agent=test");
+  const delivery = await api("/wait?project=facilitator&timeout=1&agent=test");
   assert.equal(delivery.body.box, "m1");
-  result = await api(`/ack?owner=facilitator&token=${delivery.body.ack}`, { method: "POST" });
+  result = await api(`/ack?project=facilitator&token=${delivery.body.ack}`, { method: "POST" });
   assert.equal(result.status, 200);
   const longFull = Array.from({ length: 120 }, (_, index) => `word${index}`).join(" ");
   result = await api("/reply?box=m1&short=Brief%20result", { method: "POST", body: longFull });

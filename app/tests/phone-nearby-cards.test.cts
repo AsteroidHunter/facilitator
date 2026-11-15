@@ -68,7 +68,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone nearby cards test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." }],
   }));
 
   origin = `http://127.0.0.1:${port}`;
@@ -91,7 +91,7 @@ before(async () => {
   }
   if (!ready) throw new Error(`fixture server did not start:\n${output}`);
 
-  for (let n = 1; n <= BOARD; n++) cards.push((await api("/create?owner=facilitator", `Invented card ${n}`)).id);
+  for (let n = 1; n <= BOARD; n++) cards.push((await api("/create?project=facilitator", `Invented card ${n}`)).id);
   await api(`/reply?box=${cards[0]}`, paragraphs("Long reply", 30));
 
   browser = await puppeteer.launch({

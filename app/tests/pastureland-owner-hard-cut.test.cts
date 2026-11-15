@@ -62,17 +62,17 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(serverDir, "server.py")));
   await writeFile(path.join(dataOf(serverDir), "run.config.json"), JSON.stringify({
     lanes: [
-      { owner: "facilitator", dir: serverDir },
-      { owner: PROJECT, dir: projectDir },
+      { project: "facilitator", dir: serverDir },
+      { project: PROJECT, dir: projectDir },
     ],
     navigator_lanes: [PROJECT],
   }));
   await writeFile(path.join(dataOf(serverDir), "seed.json"), JSON.stringify({
     title: "lane hard cut",
     items: [
-      { id: "0", bucket: "meta", owner: "facilitator", title: "Tool standing" },
+      { id: "0", bucket: "meta", project: "facilitator", title: "Tool standing" },
       { id: "p1", bucket: "now", title: "Ownerless card" },
-      { id: "c1", bucket: "now", owner: PROJECT, title: "Project card" },
+      { id: "c1", bucket: "now", project: PROJECT, title: "Project card" },
     ],
   }));
 
@@ -111,9 +111,9 @@ after(async () => {
 test("a configured lane is accepted and an unnamed lane is refused", async () => {
   let result = await api("/state");
   assert.equal(result.status, 200);
-  assert.equal(result.body.boxes!.find(box => box.id === "p1")!.owner, "facilitator",
+  assert.equal(result.body.boxes!.find(box => box.id === "p1")!.project, "facilitator",
     "an ownerless seed item did not default to the tool lane");
-  assert.equal(result.body.boxes!.find(box => box.id === "c1")!.owner, PROJECT);
+  assert.equal(result.body.boxes!.find(box => box.id === "c1")!.project, PROJECT);
 
   for (const field of ["busy", "pwds", "agents", "workspaces", "listening", "listenerGap"]) {
     assert.ok(Object.hasOwn(result.body[field], PROJECT), `${field} lacks the configured lane`);
@@ -122,34 +122,34 @@ test("a configured lane is accepted and an unnamed lane is refused", async () =>
   }
 
   const rejected: [string, RequestInit][] = [
-    ["/worktrees?owner=" + STRANGER, {}],
-    ["/unread?owner=" + STRANGER, {}],
-    ["/wait?owner=" + STRANGER + "&timeout=0", {}],
-    ["/fresh?owner=" + STRANGER, {}],
-    ["/ack?owner=" + STRANGER + "&token=stale", { method: "POST" }],
-    ["/create?owner=" + STRANGER, { method: "POST", body: "No lane" }],
-    ["/ws/goal?owner=" + STRANGER + "&ws=w1", { method: "POST", body: "No goal" }],
-    ["/ws/task?owner=" + STRANGER + "&ws=w1", { method: "POST", body: "No task" }],
-    ["/ws/current?owner=" + STRANGER + "&ws=w1&id=t1", { method: "POST" }],
+    ["/worktrees?project=" + STRANGER, {}],
+    ["/unread?project=" + STRANGER, {}],
+    ["/wait?project=" + STRANGER + "&timeout=0", {}],
+    ["/fresh?project=" + STRANGER, {}],
+    ["/ack?project=" + STRANGER + "&token=stale", { method: "POST" }],
+    ["/create?project=" + STRANGER, { method: "POST", body: "No lane" }],
+    ["/ws/goal?project=" + STRANGER + "&ws=w1", { method: "POST", body: "No goal" }],
+    ["/ws/task?project=" + STRANGER + "&ws=w1", { method: "POST", body: "No task" }],
+    ["/ws/current?project=" + STRANGER + "&ws=w1&id=t1", { method: "POST" }],
   ];
   for (const [route, options] of rejected) {
     result = await api(route, options);
     assert.equal(result.status, 400, `${route} accepted an unnamed lane`);
-    assert.deepEqual(result.body, { error: "unknown owner" });
+    assert.deepEqual(result.body, { error: "unknown project" });
   }
   result = await api("/laneimg/" + STRANGER + "/panel.png");
   assert.equal(result.status, 404);
 
   // the configured lane routes its own card end to end
-  result = await api("/create?owner=" + PROJECT, { method: "POST", body: "Made by the lane" });
+  result = await api("/create?project=" + PROJECT, { method: "POST", body: "Made by the lane" });
   assert.equal(result.status, 200, "the configured lane could not create a card");
 
   result = await api("/send?box=c1", { method: "POST", body: "Explicit route" });
   assert.equal(result.status, 200);
-  let delivery = await api("/wait?owner=" + PROJECT + "&timeout=1&agent=test");
+  let delivery = await api("/wait?project=" + PROJECT + "&timeout=1&agent=test");
   assert.equal(delivery.status, 200);
   assert.equal(delivery.body.box, "c1", "the lane's queued card did not claim on its own lane");
-  result = await api("/ack?owner=" + PROJECT + "&token=" + delivery.body.ack, { method: "POST" });
+  result = await api("/ack?project=" + PROJECT + "&token=" + delivery.body.ack, { method: "POST" });
   assert.equal(result.status, 200);
   result = await api("/reply?box=c1", { method: "POST", body: "Answered" });
   assert.equal(result.status, 200);
@@ -225,7 +225,7 @@ test("shipped source and examples carry no built-in project lane", async () => {
 
   const seed: FixtureBoardSeed = JSON.parse(await readFile(path.join(ROOT, "seed.example.json"), "utf8"));
   assert.deepEqual<FixtureBoardSeedItem[]>(seed.items, [], "the example seed holds a card");
-  assert.ok(seed.items.every(item => item.owner !== "pastureland"));
+  assert.ok(seed.items.every(item => item.project !== "pastureland"));
 
   for (const page of ["index.html", "page.html", "m.html"]) {
     const html = await readFile(path.join(ROOT, page), "utf8");

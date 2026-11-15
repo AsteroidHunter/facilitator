@@ -232,7 +232,7 @@ test("the board hands stillCopy every card but the one on show", () => {
   });
   vm.runInContext(take, context);
   const fade = context.boardFadeTake();
-  assert.equal(fade.owner, "beta");
+  assert.equal(fade.project, "beta");
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], stage);
   const leave = [...calls[0][1].leave];

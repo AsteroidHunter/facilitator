@@ -12,7 +12,7 @@ const LOGIC = readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 
 interface OrderCard {
   id: string;
-  owner: string;
+  project: string;
   replies?: number;
   pending?: number;
   agentTs?: number;
@@ -41,10 +41,10 @@ const now = 1_800_000_000;
 // with nothing on it
 const board: () => OrderBoard = () => ({
   boxes: [
-    { id: "a1", owner: "ash", replies: 1, agentTs: now - 60, ts: now - 60 },
-    { id: "b1", owner: "birch", replies: 0, pending: 1, agentTs: 0, ts: now - 3600 },
-    { id: "c1", owner: "cedar", replies: 2, agentTs: now - 86400, ts: now - 86400 },
-    { id: "d1", owner: "dune", replies: 0, pending: 0, agentTs: 0, ts: now },
+    { id: "a1", project: "ash", replies: 1, agentTs: now - 60, ts: now - 60 },
+    { id: "b1", project: "birch", replies: 0, pending: 1, agentTs: 0, ts: now - 3600 },
+    { id: "c1", project: "cedar", replies: 2, agentTs: now - 86400, ts: now - 86400 },
+    { id: "d1", project: "dune", replies: 0, pending: 0, agentTs: 0, ts: now },
   ],
   projects: [{ id: "elm" }],
   tabs: { order: ["elm", "dune", "cedar", "birch", "ash"], closed: [] },
@@ -65,16 +65,16 @@ test("the project the pill names stands first, and the rest follow by their newe
 test("a message moves its project at once, an agent's or the reader's, and a card made with nothing on it moves nothing", () => {
   const c = logic(), st = board(), all = c.allRowsOf(st);
   // the reader writes on cedar: it is the newest
-  st.boxes.push({ id: "c2", owner: "cedar", replies: 0, pending: 1, agentTs: 0, ts: now + 10 });
+  st.boxes.push({ id: "c2", project: "cedar", replies: 0, pending: 1, agentTs: 0, ts: now + 10 });
   assert.deepEqual([...c.projectOrder(st, all, "birch")], ["birch", "cedar", "ash", "dune", "elm"]);
   // an agent answers on dune: newer still
-  st.boxes.push({ id: "d2", owner: "dune", replies: 1, agentTs: now + 20, ts: now + 20 });
+  st.boxes.push({ id: "d2", project: "dune", replies: 1, agentTs: now + 20, ts: now + 20 });
   assert.deepEqual([...c.projectOrder(st, all, "birch")], ["birch", "dune", "cedar", "ash", "elm"]);
   // a new card on elm with no message counts nothing, however new
-  st.boxes.push({ id: "e1", owner: "elm", replies: 0, pending: 0, agentTs: 0, ts: now + 30 });
+  st.boxes.push({ id: "e1", project: "elm", replies: 0, pending: 0, agentTs: 0, ts: now + 30 });
   assert.equal(c.projectOrder(st, all, "birch").at(-1), "elm");
   // the quick card (q) never counts
-  st.boxes.push({ id: "q", owner: "elm", replies: 3, agentTs: now + 40, ts: now + 40 });
+  st.boxes.push({ id: "q", project: "elm", replies: 3, agentTs: now + 40, ts: now + 40 });
   assert.equal(c.projectOrder(st, all, "birch").at(-1), "elm");
 });
 

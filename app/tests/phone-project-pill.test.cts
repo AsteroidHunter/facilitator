@@ -165,7 +165,7 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
   const el: (id: string) => PhoneProjectPillElement = id => ({ id, addEventListener(type, fn) { (listeners[id + ":" + type] ||= []).push(fn); }, focus() {} });
   const ids: Record<string, PhoneProjectPillElement> = { projshade: el("projshade"), tikbtn: el("tikbtn"), setbtn: el("setbtn") };
   const state: PhoneProjectPillState = over.state || {
-    boxes: [{ id: "a1", owner: "orchard" }, { id: "l1", owner: "ledger" }],
+    boxes: [{ id: "a1", project: "orchard" }, { id: "l1", project: "ledger" }],
     projects: [], pwds: { orchard: "/home/robin/orchard", ledger: "/home/robin/ledger" },
     tabs: { order: ["orchard", "ledger"], closed: ["ledger"] },
   };

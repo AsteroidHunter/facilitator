@@ -125,7 +125,7 @@ class OnAServer(unittest.TestCase):
         self.serve()
         config = self.operator_key(name="Robin Example")
         out, said = self.run_helper("inspect", FACILITATOR_OPERATOR_AGENT="1", FACILITATOR_OPERATOR_LANE="demo")
-        self.assertEqual(said, {"status": "ready", "owner": "demo", "curl": f"-K {config}", "base": "http://board",
+        self.assertEqual(said, {"status": "ready", "project": "demo", "curl": f"-K {config}", "base": "http://board",
                                 "runbook": str(self.top / "skill" / "app" / "RUNBOOK.md"), "name": "Robin",
                                 "remote": True, "server": "lab"})
         self.assertNotIn(KEY, out)
@@ -135,7 +135,7 @@ class OnAServer(unittest.TestCase):
     def test_no_key_file_yet_or_no_lane_named_says_so(self):
         self.serve()
         _, said = self.run_helper("inspect", FACILITATOR_OPERATOR_AGENT="1", FACILITATOR_OPERATOR_LANE="demo")
-        self.assertEqual((said["status"], said["owner"]), ("key_refused", "demo"))
+        self.assertEqual((said["status"], said["project"]), ("key_refused", "demo"))
         self.assertIn("try again in a minute", said["detail"])
         for lane in ("", "../demo", "Demo"):
             with self.subTest(lane=lane):

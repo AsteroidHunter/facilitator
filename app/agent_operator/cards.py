@@ -636,7 +636,7 @@ def free_omni(board, lane):
     busy = state.get("busy") if isinstance(state.get("busy"), dict) else {}
     best = None
     for box in state.get("boxes") or []:
-        if not isinstance(box, dict) or box.get("owner") != lane:
+        if not isinstance(box, dict) or box.get("project") != lane:
             continue
         number = OMNI.fullmatch(str(box.get("title") or ""))
         if number is None or box.get("pendingTexts") or busy.get(lane) == box.get("id") \
@@ -662,7 +662,7 @@ def beside(state, unread, lane, card):
     busy = state.get("busy") if isinstance(state.get("busy"), dict) else {}
     messages = placed = 0
     for box in state.get("boxes") or []:
-        if not isinstance(box, dict) or box.get("owner") != lane:
+        if not isinstance(box, dict) or box.get("project") != lane:
             continue
         texts = box.get("pendingTexts") or []
         if box.get("id") == busy.get(lane):
@@ -678,7 +678,7 @@ def beside(state, unread, lane, card):
 def new_omni(board, lane, op):
     """A new Omni ticket in the lane (POST /create), made once for the operation
     id op however often it is sent. Its id; BoardError when it was not made."""
-    status, made = board.call("POST", "/create", {"owner": lane, "op": op}, body=OMNI_ASKED.encode("utf-8"))
+    status, made = board.call("POST", "/create", {"project": lane, "op": op}, body=OMNI_ASKED.encode("utf-8"))
     if status != 200 or not isinstance(made, dict) or not isinstance(made.get("id"), str):
         raise BoardError("the board answered %s to the request for a new card" % status)
     return made["id"]
@@ -752,7 +752,7 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     when no card came within wait_seconds. Raises BoardError when the board
     cannot be reached or refuses a call, and Cut when the listen call was cut
     (Board.cut)."""
-    query = {"owner": lane, "timeout": wait_seconds, "agent": agent_name}
+    query = {"project": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
     status, claim = board.call("GET", WAIT_ROUTE, query, timeout=wait_seconds + 15)
@@ -760,7 +760,7 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
         raise BoardError("the board answered %s to the listen call" % status)
     if claim.get("idle") or not claim.get("box"):
         return None
-    status, confirmed = board.call("POST", "/ack", {"owner": lane, "token": claim.get("ack") or ""})
+    status, confirmed = board.call("POST", "/ack", {"project": lane, "token": claim.get("ack") or ""})
     if status != 200 or not isinstance(confirmed, dict) or confirmed.get("ok") is not True:
         raise BoardError("the board did not take the confirmation of the card")
     return claim
@@ -786,7 +786,7 @@ def cut_off_cards(board, lane, cut_off):
     for a worker, which the restart ended. A card with words waiting is handed
     out by the board on its own, and a card the board does not show is gone.
     Raises BoardError when the board cannot be reached or refuses a call."""
-    status, fresh = board.call("GET", "/fresh", {"owner": lane, "held": "1"})
+    status, fresh = board.call("GET", "/fresh", {"project": lane, "held": "1"})
     if status != 200 or not isinstance(fresh, dict):
         raise BoardError("the board answered %s to the check for new words" % status)
     held = fresh.get("box")
@@ -1021,7 +1021,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             # words of the card the lane holds instead
             fresh = {"box": holding(board, lane)}
         else:
-            status, fresh = board.call("GET", "/fresh", {"owner": lane})
+            status, fresh = board.call("GET", "/fresh", {"project": lane})
             if status != 200 or not isinstance(fresh, dict):
                 raise BoardError("the board answered %s to the check for new words" % status)
         held = fresh.get("box")

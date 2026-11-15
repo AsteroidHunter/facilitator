@@ -327,7 +327,7 @@ function element(tag: string, cls = "") {
   return el;
 }
 
-const box = (id: string, owner: string, extra: Record<string, unknown> = {}) => ({ id, owner, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
+const box = (id: string, owner: string, extra: Record<string, unknown> = {}) => ({ id, project: owner, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
 function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
   dom.active = null;
   const ids: Record<string, CardSearchPanelElement> = {}, win: Record<string, ((e: any) => void)[]> = {}, doc: Record<string, ((e: any) => void)[]> = {}, calls: string[] = [], store = new Map<string, string>();

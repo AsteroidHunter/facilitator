@@ -91,7 +91,7 @@ before(async () => {
   if (!ready) throw new Error(`fixture server did not start:\n${output}`);
 
   // one card so the board opens on a real lane with a list under the tabs
-  assert.equal((await post("/create?owner=facilitator", "corner probe")).status, 200);
+  assert.equal((await post("/create?project=facilitator", "corner probe")).status, 200);
 
   browser = await puppeteer.launch({
     executablePath: CHROME,

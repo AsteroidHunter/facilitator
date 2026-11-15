@@ -129,17 +129,17 @@ before(async () => {
       port: 8877,
       navigator_lanes: ["example"],
       lanes: [
-        { owner: "facilitator", tmux: "one", dir: baseDir, instruction: "attach", prompt: "start" },
-        { owner: "example", tmux: "two", dir: baseDir, instruction: "attach", prompt: "start" },
+        { project: "facilitator", tmux: "one", dir: baseDir, instruction: "attach", prompt: "start" },
+        { project: "example", tmux: "two", dir: baseDir, instruction: "attach", prompt: "start" },
       ],
     }),
     seed: JSON.stringify({
       title: "Example project board",
       items: [
-        { id: "0", bucket: "meta", owner: "facilitator", title: "Board notes: drop meta thoughts here" },
-        { id: "1.1", bucket: "must", owner: "example", title: "Fix the login timeout", context: "Sessions expire." },
-        { id: "2.1", bucket: "could", owner: "example", title: "Dark mode", context: "Requested twice." },
-        { id: "3.1", bucket: "later", owner: "example", title: "Export to PDF", context: "Nice to have." },
+        { id: "0", bucket: "meta", project: "facilitator", title: "Board notes: drop meta thoughts here" },
+        { id: "1.1", bucket: "must", project: "example", title: "Fix the login timeout", context: "Sessions expire." },
+        { id: "2.1", bucket: "could", project: "example", title: "Dark mode", context: "Requested twice." },
+        { id: "3.1", bucket: "later", project: "example", title: "Export to PDF", context: "Nice to have." },
       ],
     }),
   });

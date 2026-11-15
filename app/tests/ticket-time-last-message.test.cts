@@ -140,10 +140,10 @@ const age = (where: keyof typeof PAINT, b: Partial<BoardBox>) => find(PAINT[wher
 const NOW = Date.now() / 1000;
 const MIN = 60, HOUR = 3600;
 // a card the reader has just made: the reader's message is queued and no agent has written to it
-const fresh: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "me",
+const fresh: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", project: "lane", bg: false, task: "", ball: "me",
   replies: 0, agentTs: 0, pending: 1, pendingStamps: [NOW - 7 * MIN], state: "queued", ...extra });
 // a card the agent has answered, with nothing of the reader's waiting
-const answered: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
+const answered: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", project: "lane", bg: false, task: "", ball: "you",
   replies: 1, agentTs: NOW - 2 * HOUR, pending: 0, pendingStamps: [], state: "yours", ...extra });
 
 for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {

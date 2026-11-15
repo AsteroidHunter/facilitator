@@ -110,9 +110,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Tabs And Read State",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland" },
-      { id: "q", bucket: "meta", title: "Quick chat", owner: "qchat" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland" },
+      { id: "q", bucket: "meta", title: "Quick chat", project: "qchat" },
     ],
   }));
   await startServer();
@@ -157,7 +157,7 @@ test("a tab record naming a lane this board does not have is refused whole", asy
   ]) {
     const refused = await post("/tabs", JSON.stringify(bad));
     assert.equal(refused.status, 400);
-    assert.equal(refused.body.error, "unknown owner");
+    assert.equal(refused.body.error, "unknown project");
   }
   assert.deepEqual((await state()).tabs, before, "a refused record changed the stored one");
 });
@@ -228,7 +228,7 @@ test("both records are still there after the server is restarted", async () => {
 });
 
 test("a card made after the records existed carries a read count of its own", async () => {
-  const made = await post("/create?owner=facilitator", "A card made later");
+  const made = await post("/create?project=facilitator", "A card made later");
   assert.equal(made.status, 200);
   assert.equal(await seenOf(made.body.id), 0);
   assert.equal((await post("/seen", JSON.stringify({ [made.body.id]: 1 }))).status, 200);

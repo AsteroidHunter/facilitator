@@ -117,8 +117,8 @@ function shownState(b: SnoozeFixtureCardFields){
 
 export function makeBoard(clock: SnoozeFixtureClock, cards?: SnoozeFixtureCardSeed[]){
   const boxes = (cards || [
-    { id: "1", title: "first card", owner: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 300 },
-    { id: "2", title: "second card", owner: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 600 },
+    { id: "1", title: "first card", project: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 300 },
+    { id: "2", title: "second card", project: "facilitator", ball: "you", replies: 1, agentTs: clock.sec - 600 },
   ]).map(c => ({
     bucket: "meta", done: false, parked: false, replies: 0, seen: 0, agentTs: 0, ts: clock.sec - 900,
     pending: [], ball: "you", ...c,
@@ -215,7 +215,7 @@ export function makeBoard(clock: SnoozeFixtureClock, cards?: SnoozeFixtureCardSe
 
   const phoneBox: (b: SnoozeFixtureCard) => Record<string, unknown> = b => ({
     id: b.id, bucket: b.bucket, title: b.title, replyFull: "", done: b.done, replies: b.replies,
-    olderReplies: 0, ball: b.ball, parked: b.parked, ts: b.ts, owner: b.owner,
+    olderReplies: 0, ball: b.ball, parked: b.parked, ts: b.ts, project: b.project,
     pending: b.pending.length, pendingTexts: b.pending.map(m => m.text),
     pendingStamps: b.pending.map(m => m.ts), agentTs: b.agentTs, seen: b.seen,
     writing: false, bg: false, state: b.state,

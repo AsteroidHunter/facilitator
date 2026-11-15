@@ -54,7 +54,7 @@ async function api(route: string, body?: string) {
 }
 
 async function create(title: string, owner = "facilitator") {
-  const result = await api("/create?owner=" + encodeURIComponent(owner), title);
+  const result = await api("/create?project=" + encodeURIComponent(owner), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -69,7 +69,7 @@ async function boardBox(id: string) {
 async function clearLane(owner = "facilitator") {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === owner && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === owner && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -245,8 +245,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "history arrival test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Meta notes." },
-      { id: "1.1", bucket: "now", title: "A second lane card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Meta notes." },
+      { id: "1.1", bucket: "now", title: "A second lane card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 

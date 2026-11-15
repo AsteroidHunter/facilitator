@@ -374,7 +374,7 @@ interface MacPhoneViewDraft {
 // whether Home is up and the card browsed, the list's view, and the drafts by card
 // (mac-phone-view.test.cts)
 interface MacPhoneViewState {
-  owner: string;
+  project: string;
   id: string;
   home?: boolean;
   browsing?: boolean;
@@ -548,7 +548,7 @@ interface MacGlassBarSeat {
   top: number;
   bottom: number;
   opacity: number;
-  on: { left: number; right: number; top: number; bottom: number; owner: string | undefined } | null;
+  on: { left: number; right: number; top: number; bottom: number; project: string | undefined } | null;
 }
 // one frame's reading of the lens's clean copies (copyAlignment, in the page): how far
 // the worst copy stands off where the lens's zoom puts it, and how many copies there are
@@ -654,7 +654,7 @@ interface MacProjectPillTabs {
 interface MacProjectPillCard {
   [field: string]: unknown;
   id: string;
-  owner: string;
+  project: string;
   bucket?: string;
   title?: string;
   ball: string;

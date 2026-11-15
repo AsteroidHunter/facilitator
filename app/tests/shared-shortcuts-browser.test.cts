@@ -47,7 +47,7 @@ async function api(route: string, body?: string) {
 }
 
 async function create(title: string, owner = "facilitator"): Promise<string> {
-  const result = await api("/create?owner=" + encodeURIComponent(owner), title);
+  const result = await api("/create?project=" + encodeURIComponent(owner), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -62,7 +62,7 @@ async function savedBox(id: string) {
 async function clearLane() {
   const state: BoardState = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -324,8 +324,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone shortcuts test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 
@@ -483,11 +483,11 @@ test("command and a number jumps to that project, counted along the project list
   const { page, problems } = await openPhone("/m");
   try {
     await page.waitForFunction(() => document.querySelectorAll("#projlist .projrow").length >= 2, { timeout: 5000 });
-    const bar = await page.evaluate(() => [...document.querySelectorAll("#projlist .projrow")].map(row => row.dataset.owner));
+    const bar = await page.evaluate(() => [...document.querySelectorAll("#projlist .projrow")].map(row => row.dataset.project));
     assert.deepEqual(bar, ["facilitator", "pastureland"], "the list is not the two lanes this fixture seeds");
     await chord(page, "2", "Meta");
     await page.waitForFunction(() => activeOwner === "pastureland", { timeout: 3000 });
-    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on")!.dataset.owner), "pastureland",
+    assert.equal(await page.evaluate(() => document.querySelector("#projlist .projrow.on")!.dataset.project), "pastureland",
       "the list did not check the project the number jumped to");
     await chord(page, "1", "Meta");
     await page.waitForFunction(() => activeOwner === "facilitator", { timeout: 3000 });
@@ -509,7 +509,7 @@ test("command t makes a card in the lane on show, with its name ready to be type
     await chord(page, "t", "Meta");
     const madeId = (await (await created).json()).id;
     await page.waitForFunction(id => document.querySelector<HTMLElement>(`#box-${id}.sel .title`)?.isContentEditable, { timeout: 3000 }, madeId);
-    assert.equal((await savedBox(madeId)).owner, "facilitator", "the card did not land in the lane on show");
+    assert.equal((await savedBox(madeId)).project, "facilitator", "the card did not land in the lane on show");
     await page.keyboard.type("Named from the keyboard");
     await page.keyboard.press("Enter");
     await page.waitForFunction(id => lastState?.boxes.find(box => box.id === id)?.title === "Named from the keyboard", { timeout: 3000 }, madeId);
@@ -2087,7 +2087,7 @@ test("desktop capture and component barriers retain keyboard priority", async ()
     await chord(page, "t", "Meta");
     await settle(120);
     assert.equal(creates.length, 0, "the refusal did not stop the board shortcut listener");
-    await page.evaluate(() => { ownerRefused = false; document.getElementById("owner-refused")?.remove(); });
+    await page.evaluate(() => { ownerRefused = false; document.getElementById("project-refused")?.remove(); });
 
     await page.focus(`#box-${current} textarea`);
     await page.keyboard.type("picture draft");

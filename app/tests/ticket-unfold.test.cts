@@ -191,7 +191,7 @@ const classes: (row: FakeElement) => string[] = row => row.className.split(/\s+/
 
 // a card whose change is ready to try: a completed reply awaits the reader
 const reply = { ball: "you", replies: 1, agentTs: NOW - 300, pending: 0 };
-const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "Ready to test", owner: "lane", bg: false, task: "", state: "yours",
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "Ready to test", project: "lane", bg: false, task: "", state: "yours",
   ...reply, testing: true, ...extra });
 // the same card as the board reads it once the close has landed: done, and the
 // marker lowered by _mark_box_done

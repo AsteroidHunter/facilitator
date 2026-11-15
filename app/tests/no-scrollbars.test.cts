@@ -40,11 +40,11 @@ async function api(route: string, body: string){
   return response.json();
 }
 async function claim(){
-  const response = await fetch(origin + "/wait?owner=facilitator&timeout=1&agent=no-scrollbars");
+  const response = await fetch(origin + "/wait?project=facilitator&timeout=1&agent=no-scrollbars");
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, cardId);
-  await api(`/ack?owner=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 
 before(async () => {
@@ -69,7 +69,7 @@ before(async () => {
   origin = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 160; i++){ try { if ((await fetch(origin + "/state")).ok) break; } catch {} await wait(25); }
   // one rich card, tall on both sides so the reply and both lanes overflow
-  cardId = (await api("/create?owner=facilitator", "Invented scrollbar card")).id;
+  cardId = (await api("/create?project=facilitator", "Invented scrollbar card")).id;
   for (let i = 1; i <= 10; i++)
     await api(`/send?box=${cardId}`, `Invented earlier message ${i} that the reply below answers and fills the box.`);
   await claim();
@@ -79,7 +79,7 @@ before(async () => {
     await api(`/send?box=${cardId}`, `Invented follow-up message ${i} is still waiting to be read in the box.`);
   // enough more cards that the ticket list overflows its column at 900px
   for (let i = 1; i <= 24; i++){
-    const id = (await api("/create?owner=facilitator", `Invented filler card ${i}`)).id;
+    const id = (await api("/create?project=facilitator", `Invented filler card ${i}`)).id;
     await api(`/send?box=${id}`, `Invented waiting line on filler card ${i}.`);
   }
   browser = await puppeteer.launch({ executablePath:CHROME, headless:true,

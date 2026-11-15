@@ -49,7 +49,7 @@ async function api(route: string, body?: string) {
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -486,8 +486,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone motion test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 
@@ -1146,15 +1146,15 @@ test("the project list stays where the reader scrolled it, across a poll and a r
         return r.top >= list.top + 2 && r.bottom <= list.bottom - 2 && !t.classList.contains("on");
       })!;
       row.click();
-      return row.dataset.owner;
+      return row.dataset.project;
     });
     await settle(300);
     const afterTap = await page.evaluate(() => ({
-      owner: activeOwner,
-      on: document.querySelector<HTMLElement>("#projlist .projrow.on")!.dataset.owner,
+      project: activeOwner,
+      on: document.querySelector<HTMLElement>("#projlist .projrow.on")!.dataset.project,
       open: document.body.classList.contains("projopen"),
     }));
-    assert.equal(afterTap.owner, tapped, "the tap did not change lane");
+    assert.equal(afterTap.project, tapped, "the tap did not change lane");
     assert.equal(afterTap.on, tapped);
     assert.equal(afterTap.open, false, "the list stayed open after the choice");
     assert.deepEqual(problems, []);

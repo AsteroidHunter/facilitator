@@ -138,7 +138,7 @@ class SampleProject(unittest.TestCase):
         self.assertEqual(projects, {"facilitator-sample": {"id": "facilitator-sample", "name": "facilitator-sample",
                                                            "dir": str(self.folder), "sample": True}})
         self.assertEqual(board["pwds"]["facilitator-sample"], str(self.folder))
-        cards = [b for b in board["boxes"] if b["owner"] == "facilitator-sample"]
+        cards = [b for b in board["boxes"] if b["project"] == "facilitator-sample"]
         self.assertEqual([b["title"] for b in cards], ["Omni Ticket #1"])
         self.assertIn(cards[0]["replyFull"],
                       [g.replace("{name}", "facilitator-sample") + "\n\n" + t
@@ -149,7 +149,7 @@ class SampleProject(unittest.TestCase):
         self.restart()
         self.assertEqual(self.sample(), {**made, "made": False})
         self.assertEqual(list(self.projects()[0]), ["facilitator-sample"])
-        self.assertEqual(len([b for b in self.saved()["boxes"] if b["owner"] == "facilitator-sample"]), 1)
+        self.assertEqual(len([b for b in self.saved()["boxes"] if b["project"] == "facilitator-sample"]), 1)
         # the phone reads the mark the same way
         with S._lock:
             phone = json.loads(S._phone_state(None, []))

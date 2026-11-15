@@ -70,7 +70,7 @@ async function openPhone(){
 const middle = (page: import("puppeteer-core").Page, sel: string) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
 const state: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserState> = page => page.evaluate(() => ({
   open: document.body.classList.contains("projopen"),
-  owner: activeOwner, home: homeOpen, name: document.getElementById("projname")!.textContent,
+  project: activeOwner, home: homeOpen, name: document.getElementById("projname")!.textContent,
   drawer: drawerOpen(), settings: document.getElementById("settings")!.classList.contains("open"),
 }));
 // the capsule's drawn width and whether it wears its press
@@ -218,7 +218,7 @@ test("a tap on the capsule opens the list over the row, a tap on a project switc
       const dock = document.getElementById("dock")!.getBoundingClientRect();
       return { open: document.body.classList.contains("projopen"), expanded: document.getElementById("projbtn")!.getAttribute("aria-expanded"),
         first: document.querySelector("#projmenu .projrow")!.id, bottom: menu.bottom, dockTop: dock.top,
-        rows: [...document.querySelectorAll("#projlist .projrow")].map(r => r.dataset.owner) };
+        rows: [...document.querySelectorAll("#projlist .projrow")].map(r => r.dataset.project) };
     });
     assert.equal(open.open, true);
     assert.equal(open.expanded, "true");
@@ -230,15 +230,15 @@ test("a tap on the capsule opens the list over the row, a tap on a project switc
     await settle(300);
     assert.deepEqual(await state(page), { ...before, open: false });
     // a tap on another project's row
-    const other = open.rows.find(ow => ow !== before.owner);
+    const other = open.rows.find(ow => ow !== before.project);
     await page.tap("#projbtn");
     await settle(400);
-    await page.tap(`#projlist .projrow[data-owner="${other}"]`);
+    await page.tap(`#projlist .projrow[data-project="${other}"]`);
     await settle(400);
     const after = await state(page);
-    assert.equal(after.owner, other, "the tap did not switch project");
+    assert.equal(after.project, other, "the tap did not switch project");
     assert.equal(after.open, false, "the list stayed open after the choice");
-    assert.equal(after.name, await page.$eval(`#projlist .projrow[data-owner="${other}"] .pname`, n => n.textContent),
+    assert.equal(after.name, await page.$eval(`#projlist .projrow[data-project="${other}"] .pname`, n => n.textContent),
       "the capsule does not name the project chosen");
     assert.deepEqual(problems, []);
   } finally { await page.close(); }
@@ -278,10 +278,10 @@ test("opening the list dims the page a little, and the dim fades away however th
     await back("a tap outside");
     // a project chosen in it
     await dimmed("for a choice");
-    const other = await page.$eval("#projlist .projrow:not(.on)", r => r.dataset.owner);
-    await page.tap(`#projlist .projrow[data-owner="${other}"]`);
+    const other = await page.$eval("#projlist .projrow:not(.on)", r => r.dataset.project);
+    await page.tap(`#projlist .projrow[data-project="${other}"]`);
     await back("a project was chosen");
-    assert.equal((await state(page)).owner, other);
+    assert.equal((await state(page)).project, other);
     // Escape, from a paired keyboard
     await dimmed("for Escape");
     await page.keyboard.press("Escape");

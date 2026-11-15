@@ -147,7 +147,7 @@ class Node {
 // ---- the desktop board ------------------------------------------------------------------
 const CARDS = ["a", "b", "c"];
 function card(id: string, extra?: Partial<BrowseAndReadCard>): BrowseAndReadCard {
-  return { id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+  return { id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
            replies: 1, seen: 0, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra };
 }
 
@@ -233,7 +233,7 @@ function desktop(): BrowseAndReadDesktop<Node> {
   vm.createContext(sandbox);
   vm.runInContext(LOGIC, sandbox, { filename: "card-logic.js" });
   // the board narrows the lane to the chosen workspace; here the lane is whole
-  vm.runInContext("viewPool = state => state.boxes.filter(b => b.owner === activeOwner && !b.done && !b.parked);", sandbox);
+  vm.runInContext("viewPool = state => state.boxes.filter(b => b.project === activeOwner && !b.done && !b.parked);", sandbox);
   const html = HTML.desktop;
   const parts = [
     // the home page, the board's key guard and the board's key listener
@@ -644,7 +644,7 @@ test("the step that carries the caret selects, a tab switch browses, and the hop
   assert.equal(d.doc.activeElement, d.els.b.ta);
   assert.deepEqual(d.seen, [{ b: 1 }]);
   // switching tabs is looking, like the arrows
-  d.state.boxes.push(card("o1", { owner: "other" }));
+  d.state.boxes.push(card("o1", { project: "other" }));
   d.els.o1 = { box: new Node(d.doc, "div"), ta: new Node(d.doc, "textarea"), toc: { classList: classes() }, tick() {},
     field: { formatted: () => false, want: () => false, focused: () => false } };
   d.sandbox.seenSync(d.state);
@@ -817,7 +817,7 @@ function drawnRaised(d: BrowseAndReadDesktop<Node>) {
   return !flat.some(names => names.every(name => d.body.classList.contains(name)));
 }
 function withOtherLane(d: BrowseAndReadDesktop<Node>) {
-  d.state.boxes.push(card("o1", { owner: "other" }));
+  d.state.boxes.push(card("o1", { project: "other" }));
   d.els.o1 = { box: new Node(d.doc, "div"), ta: new Node(d.doc, "textarea"), toc: { classList: classes() }, tick() {},
     field: { formatted: () => false, want: () => false, focused: () => false } };
   d.sandbox.seenSync(d.state);

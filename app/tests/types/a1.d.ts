@@ -112,7 +112,7 @@ interface CloseCardNode {
 // one card of the reading the page holds (close-card-and-ticket.test.cts)
 interface CloseCardBox {
   id: string;
-  owner: string;
+  project: string;
   bucket: string;
   state: string;
   replies: number;
@@ -208,7 +208,7 @@ interface BrowseAndReadDoc<N> extends BrowseAndReadNodeDoc<N> {
 }
 
 // a card as the test's board state holds it (card() in browse-and-read.test.cts)
-type BrowseAndReadCard = Pick<BoardBox, "id" | "owner" | "bucket" | "title" | "ball" | "replies" | "seen" | "agentTs" | "ts" | "pending" | "done" | "parked"> & { state: string };
+type BrowseAndReadCard = Pick<BoardBox, "id" | "project" | "bucket" | "title" | "ball" | "replies" | "seen" | "agentTs" | "ts" | "pending" | "done" | "parked"> & { state: string };
 
 // a card's parts in the page's els, as desktop()'s addCard builds them; a card a
 // test adds by hand has only its box, composer, field, tick and outline
@@ -299,7 +299,7 @@ interface BrowseAndReadDesktop<N> {
 // "deferred") that are no shown state (docked-sections.test.cts)
 interface DockedSectionsBox {
   id: string;
-  owner: string;
+  project: string;
   bucket: string;
   state: string;
   replies: number;
@@ -433,7 +433,7 @@ interface DockedArrowsHeader {
 // a card as the reply keys test builds it (docked-reply-keys.test.cts, card)
 interface DockedReplyKeysCard {
   id: string;
-  owner: string;
+  project: string;
   ws: string;
   state: string;
   ts: number;

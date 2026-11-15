@@ -132,7 +132,7 @@ function paneRendererFrom(html: string, clock: { now: number }) {
 
 function pool(clock: { now: number }) {
   return Array.from({ length: 20 }, (_, index) => ({
-    id: `m${index + 1}`, owner: "facilitator", ball: "me", writing: false, bg: false,
+    id: `m${index + 1}`, project: "facilitator", ball: "me", writing: false, bg: false,
     done: false, pending: 0, task: "", title: `Card ${index + 1}`, agentTs: clock.now / 1000 - 30,
   }));
 }

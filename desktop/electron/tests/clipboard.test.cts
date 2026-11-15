@@ -30,7 +30,7 @@ test("the copy button hands the block's words to the page's clipboard call", { t
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Clipboard card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Clipboard card");
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id),
                 "The block below has a copy button.\n\n```\n" + MARKER + "\n```\n");
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
@@ -79,7 +79,7 @@ test("with formatting on, a paste holding HTML lands in the row as Markdown", { 
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Paste card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Paste card");
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
     await board.evaluate(id => select(id), made.id);
     await board.evaluate(() => ComposeFormat.setEnabled(true));

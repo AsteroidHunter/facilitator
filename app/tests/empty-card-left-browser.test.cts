@@ -24,7 +24,7 @@ const SHOTS = process.env.EMPTY_CARD_SHOTS || "";
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const SEED = { title: "empty card fixture", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Invented." },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Invented." },
 ] };
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -82,7 +82,7 @@ async function stays(id: string) {
   return (await boardIds()).some(b => b.id === id);
 }
 async function agentMade(title = "") {
-  const r = await fetch(board.origin + "/create?owner=facilitator", { method: "POST", body: title });
+  const r = await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: title });
   return (await r.json()).id as string;
 }
 // what the board wrote down of the cards made and deleted, in order
@@ -144,7 +144,7 @@ const mac: Side = {
   async home(page) { await page.click("#homeico"); await pause(300); },
   async tab(page) {
     await page.click("#projpill");
-    await page.click('#projmenu .projrow[data-owner="second"]');
+    await page.click('#projmenu .projrow[data-project="second"]');
     await pause(300);
   },
   async away(page) {
@@ -204,7 +204,7 @@ const phone: Side = {
     await pause(500);
     await page.tap("#projbtn");
     await page.waitForFunction(() => projOpen(), { timeout: 5000 });
-    await page.tap('#projmenu .projrow[data-owner="second"]');
+    await page.tap('#projmenu .projrow[data-project="second"]');
     await pause(300);
   },
   async away(page) {

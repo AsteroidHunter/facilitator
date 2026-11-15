@@ -47,7 +47,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
   if (newest !== undefined) vm.runInContext(`waitNewestFirst = () => ${newest}`, sandbox);
   return { sandbox, calls };
 }
-const card = (id: string, extra: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra: Record<string, unknown>) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 function board() {

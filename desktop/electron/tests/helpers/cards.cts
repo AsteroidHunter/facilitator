@@ -13,12 +13,12 @@ function lines(what?, n?) {
 // holds its card from agents for the board's typing hold (TYPING_HOLD, 7 s, in
 // app/server.py), so the claim waits past it
 async function answered(info?, owner?, title?, message?, reply?) {
-  const made = await h.api(info, "POST", `/create?owner=${encodeURIComponent(owner)}`, title);
+  const made = await h.api(info, "POST", `/create?project=${encodeURIComponent(owner)}`, title);
   await h.api(info, "POST", "/send?box=" + encodeURIComponent(made.id), message);
-  const claim = await h.api(info, "GET", `/wait?owner=${encodeURIComponent(owner)}&timeout=20&agent=test`, undefined, 30000);
+  const claim = await h.api(info, "GET", `/wait?project=${encodeURIComponent(owner)}&timeout=20&agent=test`, undefined, 30000);
   if (!claim || claim.box !== made.id) throw new Error("the claim was not for the new card: " + JSON.stringify(claim));
-  await h.api(info, "POST", `/ack?owner=${encodeURIComponent(owner)}&token=${encodeURIComponent(claim.ack)}`);
-  await h.api(info, "GET", `/fresh?owner=${encodeURIComponent(owner)}`);
+  await h.api(info, "POST", `/ack?project=${encodeURIComponent(owner)}&token=${encodeURIComponent(claim.ack)}`);
+  await h.api(info, "GET", `/fresh?project=${encodeURIComponent(owner)}`);
   await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), reply);
   return made.id;
 }
@@ -45,7 +45,7 @@ async function pick(board?, id?) {
     lastState.boxes.some(b => b.id === cardId), id), ok => ok, 15000);
   await board.evaluate(cardId => {
     const b = lastState.boxes.find(x => x.id === cardId);
-    if (b.owner !== activeOwner || document.body.classList.contains("home")) setTab(b.owner);
+    if (b.project !== activeOwner || document.body.classList.contains("home")) setTab(b.project);
   }, id);
   await h.waitFor(() => board.evaluate(cardId => typeof els !== "undefined" && !!els[cardId], id), ok => ok, 15000);
   await board.evaluate(cardId => select(cardId), id);

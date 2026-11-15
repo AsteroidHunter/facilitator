@@ -14,8 +14,8 @@ describe("the notes panel", { skip: "feature hidden for v0" }, () => {
   const SEED = {
     title: "Notes panel fixture",
     items: [
-      { id: "3", bucket: "meta", owner: "facilitator", title: "Upload queue retries" },
-      { id: "7", bucket: "meta", owner: "facilitator", title: "Second screen budget" },
+      { id: "3", bucket: "meta", project: "facilitator", title: "Upload queue retries" },
+      { id: "7", bucket: "meta", project: "facilitator", title: "Second screen budget" },
     ],
   };
   const NOTES: [string, string | null][] = [

@@ -25,7 +25,7 @@ before(async () => {
   outer = await mkdtemp(path.join(tmpdir(), "facilitator-box-close-"));
   html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const state = boardState({ cards: 40, seed: 1223, dir: outer });
-  const open = state.boxes.filter(b => b.owner === "facilitator" && !b.done && !b.parked);
+  const open = state.boxes.filter(b => b.project === "facilitator" && !b.done && !b.parked);
   [card, other] = open.map(b => b.id);
   board = await startBoard(outer, { state });
 });

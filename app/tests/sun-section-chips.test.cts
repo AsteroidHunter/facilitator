@@ -111,7 +111,7 @@ const CARDS: Record<string, { id: string; state: string; done: boolean; parked: 
   both: { id: "m4", state: "done", done: true, parked: true },
 };
 function card(kind: string) {
-  return { bucket: "meta", owner: "facilitator", title: "card " + kind, ball: "you", replies: 1,
+  return { bucket: "meta", project: "facilitator", title: "card " + kind, ball: "you", replies: 1,
            agentTs: 1, ts: 1, pending: 0, ...CARDS[kind] };
 }
 function board(ctx: SunChipsContext) {

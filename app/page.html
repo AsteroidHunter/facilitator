@@ -1505,10 +1505,10 @@ if (LOCKED) document.body.classList.add("locked");
 function showOwnerRefusal(message){
   ownerReady = false;
   ownerRefused = true;
-  let notice = document.getElementById("owner-refused");
+  let notice = document.getElementById("project-refused");
   if (!notice){
     notice = document.createElement("div");
-    notice.id = "owner-refused";
+    notice.id = "project-refused";
     notice.style.cssText = "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;" +
       "padding:40px;background:#f4f0e8;color:#28231d;font:600 18px ui-monospace,monospace;text-align:center";
     document.body.appendChild(notice);
@@ -1517,7 +1517,7 @@ function showOwnerRefusal(message){
 }
 function clearOwnerRefusal(){
   ownerRefused = false;
-  document.getElementById("owner-refused")?.remove();
+  document.getElementById("project-refused")?.remove();
 }
 function validateActiveOwner(state){
   knownOwnerIds = new Set(Object.keys(state.pwds || {}));
@@ -1583,7 +1583,7 @@ function labelOf(state, owner){
 }
 
 function pickInRow(state, owner){
-  const row = state.boxes.filter(b => b.owner === owner);
+  const row = state.boxes.filter(b => b.project === owner);
   if (!row.length) return null;
   return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
       || row.find(awaitsYou)
@@ -1627,7 +1627,7 @@ function renderTabs(st){
     bar.textContent = "";
     for (const ow of owners){
       const t = h("button", "ptab");
-      t.dataset.owner = ow;
+      t.dataset.project = ow;
       t.appendChild(h("span", "plabel", labelOf(st, ow)));
       if (!LOCKED && !MOCK){   // no drag in the sandbox: a reorder would save a real tab order
         t.addEventListener("mousedown", e => {
@@ -1657,9 +1657,9 @@ function renderTabs(st){
     }
   }
   for (const t of bar.querySelectorAll(".ptab:not(.draft)")){
-    t.classList.toggle("on", t.dataset.owner === activeOwner);
+    t.classList.toggle("on", t.dataset.project === activeOwner);
     const lbl = t.querySelector(".plabel");
-    const want = labelOf(st, t.dataset.owner);
+    const want = labelOf(st, t.dataset.project);
     if (lbl.textContent !== want) lbl.textContent = want;
   }
 }
@@ -1745,7 +1745,7 @@ function dropReorder(){
   let left = r[i].left;
   if (slot > i) for (let j = i + 1; j <= slot; j++) left += r[j].width + t.gap;
   if (slot < i) for (let j = slot; j < i; j++) left -= r[j].width + t.gap;
-  const order = t.tabs.map(el => el.dataset.owner);
+  const order = t.tabs.map(el => el.dataset.project);
   order.splice(slot, 0, order.splice(i, 1)[0]);
   try { localStorage.setItem("taborder", JSON.stringify(order)); } catch (err) {}
   t.el.style.transition = "transform 220ms cubic-bezier(0.25, 1, 0.5, 1)";
@@ -1877,7 +1877,7 @@ function select(id, opts){
   selectedId = id; localStorage.setItem("selbox", id);
   markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) lastSel[b.project] = id;
   for (const k of Object.keys(els)){
     els[k].box.classList.toggle("sel", k === id);
     els[k].toc.classList.toggle("t-sel", k === id);
@@ -1899,7 +1899,7 @@ function updatePwd(st){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
-  const owner = st.boxes.find(x => x.id === selectedId)?.owner
+  const owner = st.boxes.find(x => x.id === selectedId)?.project
              || (activeOwner !== DRAFT ? activeOwner : null);
   const dir = (st.pwds || {})[owner] || st.pwd || "";
   const p = document.getElementById("pwdline");
@@ -1910,7 +1910,7 @@ function updatePwd(st){
 function rowsOf(state){
   const owners = [];
   for (const b of state.boxes)
-    if (b.owner !== "qchat" && !owners.includes(b.owner)) owners.push(b.owner);   // the quick chat lane never gets a tab
+    if (b.project !== "qchat" && !owners.includes(b.project)) owners.push(b.project);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
   for (const p of (state.projects || []))
     if (!owners.includes(p.id)) owners.push(p.id);
@@ -1947,7 +1947,7 @@ function nav(dx, dy, opts){
 // selected box is gone, unset, or belongs to another tab
 function applySelection(state){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
-  const pool = state.boxes.filter(b => b.owner === activeOwner);
+  const pool = state.boxes.filter(b => b.project === activeOwner);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
   if (!selectedId || !pool.some(b => b.id === selectedId)){
     const pick = pool.find(awaitsYou)
@@ -1961,7 +1961,7 @@ function applySelection(state){
 }
 
 function statusOf(b){
-  if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
+  if (b.bucket === "meta") return b.project === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
   const s = cardState(b);
@@ -1988,7 +1988,7 @@ function build(state){
       plus.addEventListener("click", async () => {
         const metaOwner = metaOwnerOf(key);
         if (!metaOwner) return;
-        const r = await fetch("/create?owner=" + metaOwner + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
+        const r = await fetch("/create?project=" + metaOwner + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
         if (r?.id) localStorage.setItem("focusbox", r.id);
         poll();
       });
@@ -2194,7 +2194,7 @@ function addRows(){
     addBtn.addEventListener("click", async () => {
       const owner = metaOwnerOf(key);
       if (!owner) return;
-      const r = await fetch("/create?owner=" + owner + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
+      const r = await fetch("/create?project=" + owner + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch(() => null);
       if (r?.id) localStorage.setItem("focusbox", r.id);  // survive the rebuild reload
       poll();  // unknown id triggers the rebuild
     });
@@ -2363,7 +2363,7 @@ async function toggleFlag(id, kind){
   if (!on && greenStays(id)) return;
   const current = lastState?.boxes.find(b => b.id === id);
   const advance = kind === "park" && !on && selectedId === id && curView() === "todo" &&
-    current && current.owner === activeOwner && !current.done && !current.parked;
+    current && current.project === activeOwner && !current.done && !current.parked;
   els[id].box.classList.remove("peek");
   await fetch("/" + kind + "?box=" + encodeURIComponent(id) + "&v=" + (on ? 0 : 1), { method: "POST" }).catch(() => {});
   if (advance && selectedId === id && curView() === "todo") selectNextDoing(id);
@@ -2443,7 +2443,7 @@ function apply(state){
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeOwner !== DRAFT){
     const sb = state.boxes.find(x => x.id === selectedId);
-    if (!sb || sb.owner !== activeOwner) deselect();
+    if (!sb || sb.project !== activeOwner) deselect();
   }
 
   // scroll anchor: whatever you're typing in (else the box under the viewport
@@ -2512,7 +2512,7 @@ function apply(state){
     el.box.classList.toggle("waiting", waiting);
     if (!waiting && cs !== "done") el.box.classList.remove("peek");
     el.box.classList.toggle("yourturn", cs !== "done" && !waiting && b.ball === "you");
-    const ws = b.writing ? '<span class="w2">' + laneName(b.owner) + ' is writing</span>'
+    const ws = b.writing ? '<span class="w2">' + laneName(b.project) + ' is writing</span>'
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat.innerHTML !== ws) el.wstat.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone on the
@@ -2525,7 +2525,7 @@ function apply(state){
       el.toc.className = "toc-entry " + (
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
-      el.toc.style.display = (FOCUS && b.owner !== activeOwner) ? "none" : "";
+      el.toc.style.display = (FOCUS && b.project !== activeOwner) ? "none" : "";
       el.toc.querySelector(".tage").textContent = age(b.ts);
     }
   }
@@ -2558,7 +2558,7 @@ function apply(state){
     } else nm.textContent = state.title;
   }
   // in focus mode the counters and outline speak for the active tab only
-  const scope = FOCUS ? state.boxes.filter(x => x.owner === activeOwner) : state.boxes;
+  const scope = FOCUS ? state.boxes.filter(x => x.project === activeOwner) : state.boxes;
   const doneN = scope.filter(x => x.done).length;
   const yours = scope.filter(awaitsYou).length;
   // the honest gap: the agent is alive and absent from the listening call
@@ -2908,7 +2908,7 @@ function awaitsYou(b){
 function poolOf(state){
   const w = curWs(state);
   return state.boxes.filter(b =>
-    b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id))
+    b.project === activeOwner && b.id !== "q" && (!w || b.ws === w.id))
     .sort((a, b) => {
       // an untouched new card stays on top; the first send drops it into the
       // waiting group; anything green (in progress) sinks below all of that
@@ -2959,19 +2959,19 @@ function renderTodos(state){
     dot.addEventListener("click", e => {
       e.stopPropagation();
       const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+      api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
     });
     const txt = h("span", "tdtext", t.text || "(unnamed)");
     txt.addEventListener("dblclick", e => {
       e.stopPropagation();
-      inlineEdit(txt, t.text, v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+      inlineEdit(txt, t.text, v => v && api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
     });
     const x = h("button", "tdx", "✕");
     x.setAttribute("aria-label", "remove this to-do");
     x.dataset.tip = "Remove To-Do";
     x.addEventListener("click", e => {
       e.stopPropagation();
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&del=1");
+      api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&del=1");
     });
     row.append(dot, txt, x);
     row.addEventListener("click", () => selectTask(t.id));
@@ -3061,7 +3061,7 @@ function renderCarousel(state){
       const meta = h("div", "tmeta");
       meta.appendChild(h("span", "tage", busy ? SPIN_FRAMES[spinFrame] : shortAge(b.agentTs)));
       // the agent whose reply landed on the card, else the lane's live agent
-      const ag = state.agents?.[b.owner];
+      const ag = state.agents?.[b.project];
       meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
       inner.appendChild(meta);
       r.appendChild(inner);
@@ -3229,7 +3229,7 @@ addEventListener("keydown", e => {
     if (MOCK) return;   // the sandbox never creates a real card
     if (!ownerReady) return;
     if (draft) return;   // a choosing tab has no lane to put a card in yet
-    fetch("/create?owner=" + activeOwner + "&src=page-key", { method: "POST" })
+    fetch("/create?project=" + activeOwner + "&src=page-key", { method: "POST" })
       .then(x => x.json())
       .then(r => { if (r?.id){ localStorage.setItem("focusbox", r.id); poll(); } })
       .catch(() => {});
@@ -3372,7 +3372,7 @@ fitStage();
       const w = lastState && curWs(lastState);
       if (!w) return;
       ta.value = "";
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v);
+      api("/ws/task?project=" + activeOwner + "&ws=" + w.id, v);
     }
   });
 }
@@ -3637,16 +3637,16 @@ document.getElementById("goaledit").addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   inlineEdit(document.getElementById("goaltext"), w.goal,
-    v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => api("/ws/goal?project=" + activeOwner + "&ws=" + w.id, v));
 });
 document.getElementById("taskedit").addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (t) inlineEdit(document.getElementById("tasktext"), t.text,
-    v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+    v => api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
   else inlineEdit(document.getElementById("tasktext"), "",
-    v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => v && api("/ws/task?project=" + activeOwner + "&ws=" + w.id, v));
 });
 document.getElementById("taskstatus").addEventListener("click", () => {
   const w = lastState && curWs(lastState);
@@ -3654,7 +3654,7 @@ document.getElementById("taskstatus").addEventListener("click", () => {
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (!t) return;
   const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-  api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+  api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
   const car = document.getElementById("carousel");
@@ -4086,7 +4086,7 @@ let docSel = null;        // the section the arrows and plain typing land on
 // never moves one
 function docPool(state){
   const w = curWs(state);
-  return state.boxes.filter(b => b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id));
+  return state.boxes.filter(b => b.project === activeOwner && b.id !== "q" && (!w || b.ws === w.id));
 }
 // the three pages read the one card state, same as the board's tabs, and the
 // same per-project choice the board's list is drawn from
@@ -4275,7 +4275,7 @@ function docSection(b){
 function docUpdate(b, parts){
   if (!parts.title.isContentEditable && parts.title.textContent !== b.title)
     parts.title.textContent = b.title;
-  const dir = (lastState && lastState.pwds ? lastState.pwds[b.owner] : "") || "";
+  const dir = (lastState && lastState.pwds ? lastState.pwds[b.project] : "") || "";
   if (parts.path.textContent !== dir) parts.path.textContent = dir;
   // an older reply is on show: leave the prose where the walk put it
   if (!(hist && hist.id === b.id)){
@@ -4440,7 +4440,7 @@ async function docCompose(text){
   // message, and the title is made from its first words
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
-  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner) + "&src=page-chat",
+  const r = await fetch("/create?project=" + encodeURIComponent(activeOwner) + "&src=page-chat",
                         { method: "POST", body: title }).then(x => x.json()).catch(() => null);
   if (!r || !r.id) return;
   const list = docTasks.load(activeOwner);
@@ -4466,7 +4466,7 @@ let docMockSeq = 0;
 
 function docMockChat(id, title, mins, st, reply){
   const t = Math.floor(Date.now() / 1000) - mins * 60;
-  return { id, owner: activeOwner, ws: "w1", title, reply,
+  return { id, project: activeOwner, ws: "w1", title, reply,
            ts: t, agentTs: t, state: st,
            done: st === "done", parked: st === "parked",
            pendingTexts: [], pending: 0, replies: 1,

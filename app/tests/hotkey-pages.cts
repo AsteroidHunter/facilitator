@@ -280,8 +280,8 @@ function macPage({ page = "board" }: { page?: string } = {}): HotkeyPagesMac {
   const editor = make("div", magic3, { cls: "cm-editor" });
   const fileEditor = make("div", editor, { cls: "cm-content", attrs: { contenteditable: "true" } });
 
-  const boxes = [{ id: "c1", owner: "one", bucket: "meta", testing: true, state: "yours" },
-    { id: "c2", owner: "one", bucket: "meta", state: "yours" }, { id: "m1", owner: "facilitator", bucket: "meta" }];
+  const boxes = [{ id: "c1", project: "one", bucket: "meta", testing: true, state: "yours" },
+    { id: "c2", project: "one", bucket: "meta", state: "yours" }, { id: "m1", project: "facilitator", bucket: "meta" }];
   // the project's page on show: its cards, or a blank page. a new tab choosing
   // its folder has no pages at all
   const pages = { one: [page === "blank" ? { id: "p2", kind: "blank" } : { id: "p1", kind: "board" }] };
@@ -387,8 +387,8 @@ function phonePage(): HotkeyPagesPhone {
   doc.document.querySelector = s => (/data-view="todo"/.test(s) ? todo : null);
   const ctx = base(doc, calls, {
     homeOpen: false, phoneDeveloperMode: false, activeOwner: "one", selectedId: "c1", browsing: false,
-    lastState: { boxes: [{ id: "c1", owner: "one", bucket: "meta", testing: true, state: "yours" },
-      { id: "c2", owner: "one", bucket: "meta", state: "yours" }] },
+    lastState: { boxes: [{ id: "c1", project: "one", bucket: "meta", testing: true, state: "yours" },
+      { id: "c2", project: "one", bucket: "meta", state: "yours" }] },
     els: { c1: a.el, c2: b.el }, tickets, settings,
   });
   Object.assign(ctx, {
@@ -398,7 +398,7 @@ function phonePage(): HotkeyPagesPhone {
     closeDrawer: () => { state.menu = null; doc.body.classList.remove("menuout"); },
     createCard: () => { ctx.closeDrawer(); calls.push(["create"]); },
     setTab: owner => calls.push(["tab", owner]),
-    chooseRow: row => calls.push(["tab", row.dataset.owner]),
+    chooseRow: row => calls.push(["tab", row.dataset.project]),
     barOwners: () => ["one", "two", "three"],
     stepCard: dir => calls.push(["navigate", dir]),
     phoneAdvance: id => calls.push(["advance", id]),

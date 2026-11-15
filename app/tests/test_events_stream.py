@@ -87,7 +87,7 @@ DESK = {
 }
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
-              "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "owner", "pending",
+              "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "engine", "writing", "state", "testing", "queuePos", "magic"},
@@ -103,7 +103,7 @@ PHONE_READING = {
 PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
-              "dockedTs", "parked", "ts", "owner", "parkedTs", "doneTs", "pending", "pendingTexts",
+              "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
               "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "magic",
               "testing", "queuePos"},
@@ -223,9 +223,9 @@ class Board(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="events-stream-run-")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "seed.json").write_text(json.dumps({"title": "events", "items": [
-            {"id": "m1", "bucket": "meta", "title": "First card", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Second card", "owner": "facilitator"},
-            {"id": "m3", "bucket": "meta", "title": "Third card", "owner": "facilitator"},
+            {"id": "m1", "bucket": "meta", "title": "First card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Second card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Third card", "project": "facilitator"},
         ]}))
         patches = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -267,7 +267,7 @@ class Board(unittest.TestCase):
         """A message on m1 and the lane's agent claiming it: the ack token."""
         status, _ = await self.page("POST", "/send", "box=m1", b"A message for the agent")
         self.assertEqual(status, 200)
-        status, got = await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+        status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, "m1"))
         return got["ack"]
 
@@ -290,7 +290,7 @@ class Rings(Board):
         async def go():
             await self.page("POST", "/send", "box=m1", b"A message for the agent")
             async def claim():
-                status, got = await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+                status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
                 self.assertEqual(got.get("box"), "m1")
             return await self.rings(claim)
         moved, sent, disk = self.run_(go())
@@ -302,7 +302,7 @@ class Rings(Board):
         async def go():
             token = await self.claim()
             async def ack():
-                self.assertEqual((await self.agent("POST", "/ack", f"owner=facilitator&token={token}"))[0], 200)
+                self.assertEqual((await self.agent("POST", "/ack", f"project=facilitator&token={token}"))[0], 200)
             return await self.rings(ack)
         moved, sent, disk = self.run_(go())
         self.assertTrue(moved, "the ack moved no version")

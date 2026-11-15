@@ -23,7 +23,7 @@ let board: BoardFixture, browser: import("puppeteer-core").Browser, profile: str
 before(async () => {
   home = mkdtempSync(path.join(tmpdir(), "facilitator-developer-mode-home-"));
   board = await startBoard({ config: { compose_format_default: false }, env: { HOME: home }, extra: ["hover-labels.js"] });
-  const made = await board.call("POST", "/create?owner=facilitator", "Issue creation task");
+  const made = await board.call("POST", "/create?project=facilitator", "Issue creation task");
   assert.equal(made.status, 200);
   cardId = JSON.parse(made.text).id;
   await board.call("POST", "/reply?box=" + cardId, "A reply to the card.");

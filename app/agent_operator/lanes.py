@@ -2054,7 +2054,7 @@ class Orchestrator:
             texts, bys = texts[len(used):], bys[len(used):]     # the answers before, still waiting for their claim
         if texts:
             try:
-                status, unread = self.api.call("GET", "/unread", {"owner": self.lane}, timeout=60)
+                status, unread = self.api.call("GET", "/unread", {"project": self.lane}, timeout=60)
             except cards.BoardError:
                 status = unread = None      # not read, or not sealed by an older board: unsure, so No
             self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True,
@@ -2868,7 +2868,7 @@ class Orchestrator:
         holds back while the person may still be writing included. True when
         the board does not say."""
         try:
-            status, unread = self.api.call("GET", "/unread", {"owner": self.lane}, timeout=30)
+            status, unread = self.api.call("GET", "/unread", {"project": self.lane}, timeout=30)
         except cards.BoardError:
             return True
         queued = unread.get("queued") if status == 200 and isinstance(unread, dict) else None

@@ -38,7 +38,7 @@ function world() {
   } };
   return { ctx, nodes, requests, store };
 }
-const box: (extra?: Partial<DockedSectionsBox>) => DockedSectionsBox = extra => ({ id: 'a', owner: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
+const box: (extra?: Partial<DockedSectionsBox>) => DockedSectionsBox = extra => ({ id: 'a', project: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
   ts: 1, ball: 'you', done: false, parked: false, docked: false, pending: 0, ...extra });
 const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 

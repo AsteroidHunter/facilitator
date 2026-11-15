@@ -197,7 +197,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("nothing changed", async () => {}, a => assert.deepEqual(a.cards, []));
 
   // an agent listening, and then gone again: the presence fields, no save
-  const wait = fetch(board.origin + "/wait?owner=facilitator&timeout=2&agent=desk-lean-test").then(r => r.json());
+  const wait = fetch(board.origin + "/wait?project=facilitator&timeout=2&agent=desk-lean-test").then(r => r.json());
   await new Promise(r => setTimeout(r, 300));
   await measured("an agent listening", async () => {}, a => assert.ok(a.set.includes("listening"), "listening did not come"));
   assert.equal(got.listening.facilitator, true);
@@ -207,7 +207,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   assert.equal(got.listening.facilitator, false);
 
   let made!: { id: string };
-  await measured("a new card", async () => { made = await post("/create?owner=facilitator", ""); }, a => {
+  await measured("a new card", async () => { made = await post("/create?project=facilitator", ""); }, a => {
     assert.deepEqual(a.cards, [made.id]);
     assert.equal(typeof a.after![made.id], "string", "the new card came without its place");
   });
@@ -215,14 +215,14 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
     assert.deepEqual(a.cards, [made.id]);
     assert.ok(a.set.includes("queued"), "the queue count did not come");
   });
-  const claim = await (await fetch(board.origin + "/wait?owner=facilitator&timeout=0&agent=desk-lean-test")).json();
+  const claim = await (await fetch(board.origin + "/wait?project=facilitator&timeout=0&agent=desk-lean-test")).json();
   assert.equal(claim.box, made.id);
   await measured("a reply", () => post(`/reply?box=${made.id}`, "An answer, in a few words.\n\nAnd a second paragraph."), a => {
     assert.ok(a.cards.includes(made.id));
   });
   assert.equal(got.boxes.find(b => b.id === made.id)!.replyFull, "An answer, in a few words.\n\nAnd a second paragraph.");
   await measured("a title", () => post(`/title?box=${made.id}`, "Renamed for the desk test"), a => assert.deepEqual(a.cards, [made.id]));
-  const open = got.boxes.filter(b => !b.done && !b.parked && b.id !== made.id && b.owner === "facilitator").map(b => b.id);
+  const open = got.boxes.filter(b => !b.done && !b.parked && b.id !== made.id && b.project === "facilitator").map(b => b.id);
   await measured("a card done", () => post(`/done?box=${open[0]}&v=1`), a => assert.deepEqual(a.cards, [open[0]]));
   await measured("a card parked", () => post(`/park?box=${open[1]}&v=1`), a => assert.deepEqual(a.cards, [open[1]]));
   await measured("a magic box filled and opened", () => post(`/magic?box=${made.id}&kind=text`, "What the box shows."), a => {
@@ -261,7 +261,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   await measured("the job stopped", () => post(`/working?box=${open[3]}&v=0`), a => assert.ok(a.cards.includes(open[3])));
   await measured("a reply read", () => post("/seen", JSON.stringify({ [made.id]: 1 })), () => {});
   await measured("the empty card closed away", async () => {
-    made = await post("/create?owner=facilitator", "");
+    made = await post("/create?project=facilitator", "");
     got = await p.read();
     await post(`/close?box=${made.id}`);
   }, a => assert.deepEqual(a.gone, [made.id]));
@@ -291,7 +291,7 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
 test("the page is handed a copy: nothing written into it reaches the reading held", async () => {
   const p = page();
   const first: DeskLeanReadsReading = await p.read();
-  const target = first.boxes.find(b => b.owner === "facilitator" && !b.done)!;
+  const target = first.boxes.find(b => b.project === "facilitator" && !b.done)!;
   await post(`/magic?box=${target.id}&kind=text`, "A box to write into.");
   const a: DeskLeanReadsReading = await p.read();
   await sameAsWhole(a, "before the writes");

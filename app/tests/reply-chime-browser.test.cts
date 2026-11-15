@@ -107,7 +107,7 @@ async function open({ armed = true, prep, storage = null, viewport = VIEW }: Rep
 }
 
 async function create(owner: string): Promise<string> {
-  return (await fx.post("/create?owner=" + encodeURIComponent(owner), `Chime card ${++made}`)).id;
+  return (await fx.post("/create?project=" + encodeURIComponent(owner), `Chime card ${++made}`)).id;
 }
 
 const turnOf = (page: import("puppeteer-core").Page, id: string) => page.evaluate(
@@ -139,7 +139,7 @@ const front = (page: import("puppeteer-core").Page, focus: boolean, visible = tr
 const touch: (page: import("puppeteer-core").Page) => Promise<void> = page => page.mouse.click(VIEW.width / 2, 18);   // empty bar: a click and nothing else
 
 async function show(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
+  await page.click(`#tabbar .ptab[data-project="${owner}"]`);
   await page.waitForFunction(o => activeOwner === o, {}, owner);
 }
 

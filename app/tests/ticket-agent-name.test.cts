@@ -56,15 +56,15 @@ async function stopServer() {
 // `id` (the lane's older cards are answered first), and answers it
 async function answerAs(name: string, id: string, text = "an invented answer") {
   for (let i = 0; i < 12; i++) {
-    const wait = await (await fetch(`${origin}/wait?owner=facilitator&timeout=3&agent=${encodeURIComponent(name)}`)).json();
+    const wait = await (await fetch(`${origin}/wait?project=facilitator&timeout=3&agent=${encodeURIComponent(name)}`)).json();
     if (wait.idle) throw new Error("no queued card to claim for " + id);
-    assert.equal((await post("/ack?owner=facilitator&token=" + encodeURIComponent(wait.ack))).status, 200);
+    assert.equal((await post("/ack?project=facilitator&token=" + encodeURIComponent(wait.ack))).status, 200);
     assert.equal((await post("/reply?box=" + wait.box, wait.box === id ? text : "drained")).status, 200);
     if (wait.box === id) return;
   }
   throw new Error("card " + id + " was never claimed");
 }
-const create: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).body.id;
+const create: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).body.id;
 // a card with a message waiting for the lane's agent
 const ask: (title: string) => Promise<string> = async title => {
   const id = await create(title);
@@ -89,7 +89,7 @@ before(async () => {
   await copyFile(path.join(ROOT, "agent_names.py"), path.join(fixtureDir, "agent_names.py"));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Agent name fixture",
-    items: [{ id: "0", bucket: "meta", owner: "facilitator", title: "Standing meta" }],
+    items: [{ id: "0", bucket: "meta", project: "facilitator", title: "Standing meta" }],
   }));
   await startServer();
 });
@@ -119,15 +119,15 @@ test("each card keeps its own agent when the lane's listener changes", async () 
 
 test("a name that says no class stays as given, and work going on changes nothing until the reply", async () => {
   const id = await ask("Plain card");
-  const wait = await (await fetch(`${origin}/wait?owner=facilitator&timeout=3&agent=claude-code`)).json();
+  const wait = await (await fetch(`${origin}/wait?project=facilitator&timeout=3&agent=claude-code`)).json();
   assert.equal(wait.box, id);
-  assert.equal((await post("/ack?owner=facilitator&token=" + encodeURIComponent(wait.ack))).status, 200);
+  assert.equal((await post("/ack?project=facilitator&token=" + encodeURIComponent(wait.ack))).status, 200);
   assert.equal((await post("/working?box=" + id + "&v=1")).status, 200);
   // progress updates were removed: a stale one is refused and credits nobody
   assert.equal((await post("/progress?box=" + id, "working on it")).status, 400);
   assert.equal((await boxOf(id)).agent, "", "work going on is not a reply");
   // another agent arrives on the lane before the reply lands: the claim's agent is credited
-  await fetch(`${origin}/wait?owner=facilitator&timeout=1&agent=astra`);
+  await fetch(`${origin}/wait?project=facilitator&timeout=1&agent=astra`);
   assert.equal((await post("/reply?box=" + id, "done now")).status, 200);
   assert.equal((await boxOf(id)).agent, "claude-code");
   assert.equal((await post("/working?box=" + id + "&v=0")).status, 200);

@@ -44,17 +44,17 @@ async function api(route: string, body: string){
   return response.json();
 }
 async function claim(id: string, owner = "facilitator"){
-  const response = await fetch(origin + `/wait?owner=${owner}&timeout=1&agent=slide-stop`);
+  const response = await fetch(origin + `/wait?project=${owner}&timeout=1&agent=slide-stop`);
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, id);
-  await api(`/ack?owner=${owner}&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=${owner}&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 
 // a card with one earlier exchange and a message sent since that the agent has
 // taken: the reply the caller delivers next is the answer to that message
 async function seededCard(title: string): Promise<string>{
-  const id = (await api("/create?owner=facilitator", title)).id;
+  const id = (await api("/create?project=facilitator", title)).id;
   await api(`/send?box=${id}`, "Invented earlier message.");
   await claim(id);
   await api(`/reply?box=${id}`, paragraphs("First reply", 30));
@@ -78,7 +78,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets")))
     await copyFile(path.join(ROOT, "assets", name), path.join(fixtureDir, "assets", name));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({ title:"Invented slide stop fixture",
-    items:[{ id:"1.1", bucket:"now", title:"Invented second lane card", owner:"pastureland" }] }));
+    items:[{ id:"1.1", bucket:"now", title:"Invented second lane card", project:"pastureland" }] }));
   child = spawn(PYTHON, [path.join(fixtureDir, "server.py")], { cwd:fixtureDir,
     env:{ ...process.env, FACILITATOR_TEST_PORT:String(port), FACILITATOR_LOG_DIR:path.join(fixtureDir, "logs") },
     stdio:["ignore", "pipe", "pipe"] });
@@ -207,7 +207,7 @@ async function openPage(surface: keyof typeof SURFACES, id: string, opts: { redu
 
 // a card that shows a long reply to its first message
 async function answeredCard(title: string, owner = "facilitator"): Promise<string>{
-  const id = (await api(`/create?owner=${owner}`, title)).id;
+  const id = (await api(`/create?project=${owner}`, title)).id;
   await api(`/send?box=${id}`, "Invented earlier message.");
   await claim(id, owner);
   await api(`/reply?box=${id}`, paragraphs("First reply", 30));
@@ -326,8 +326,8 @@ for (const surface of ["desktop", "phone"] as const) {
     if (surface === "phone"){
       await page.tap("#projbtn");
       await wait(400);
-      await page.tap('#projlist .projrow[data-owner="pastureland"]');
-    } else await page.click('#tabbar .ptab[data-owner="pastureland"]');
+      await page.tap('#projlist .projrow[data-project="pastureland"]');
+    } else await page.click('#tabbar .ptab[data-project="pastureland"]');
     await wait(2000);
     assertOpensAtHead(await page.evaluate(() => window.__slide.stop()), "tab");
     await page.close();

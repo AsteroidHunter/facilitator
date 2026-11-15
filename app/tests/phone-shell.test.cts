@@ -53,7 +53,7 @@ async function api(route: string, body: string) {
   return { status: response.status, body: await response.json() };
 }
 async function create(title: string): Promise<string> {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -161,7 +161,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "run.config.json"), JSON.stringify({ compose_format_default: true }));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone shell test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Meta." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Meta." }],
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {

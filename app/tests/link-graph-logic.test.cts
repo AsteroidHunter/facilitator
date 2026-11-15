@@ -24,7 +24,7 @@ const same = (actual: unknown, expected: unknown, message?: string) => assert.de
 const DAY = 86400;
 const T0 = Date.UTC(2026, 8, 14, 15, 0) / 1000;   // Mon Sep 14 2026, 15:00 UTC
 const card = (id: string, owner: string, section: string, made: number | null, changed: number | null, extra = {}) =>
-  ({ id, title: "Card " + id, owner, section, made, changed, branch: null, status: null, ...extra });
+  ({ id, title: "Card " + id, project: owner, section, made, changed, branch: null, status: null, ...extra });
 // a plan made on day 0, its phase one on day 3 and results on day 9 in another
 // lane, a side idea, and a card in a third lane the board names nowhere
 const ANSWER = {
@@ -84,7 +84,7 @@ test("a link with no good time is drawn at the later of its cards' made times, o
   assert.equal(bare.edges[0].at, null);
   assert.equal(bare.nodes[0].section, "doing");
   const odd = L.model({ cards: [{ id: "c", section: "elsewhere" }], links: [] });
-  same([odd.nodes[0].section, odd.nodes[0].owner, odd.nodes[0].title], ["doing", "facilitator", ""]);
+  same([odd.nodes[0].section, odd.nodes[0].project, odd.nodes[0].title], ["doing", "facilitator", ""]);
   same(L.model(null).nodes, [], "no answer is an empty model");
 });
 
@@ -185,7 +185,7 @@ test("the axis's marks are at least the gap apart and fall on hours, days, Monda
 });
 
 test("the find box wants every word somewhere in the title, the number or the lane", () => {
-  const n = { id: "m584", title: "Backlinks between cards", owner: "facilitator" } as GraphNode;
+  const n = { id: "m584", title: "Backlinks between cards", project: "facilitator" } as GraphNode;
   assert.equal(L.matches(n, ""), true);
   assert.equal(L.matches(n, "   "), true);
   assert.equal(L.matches(n, "backlinks"), true);

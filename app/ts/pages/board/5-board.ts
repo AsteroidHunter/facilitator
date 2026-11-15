@@ -172,10 +172,10 @@ function onboardingWatch(state: BoardReading){
 function showOwnerRefusal(message: string){
   ownerReady = false;
   ownerRefused = true;
-  let notice = document.getElementById("owner-refused");
+  let notice = document.getElementById("project-refused");
   if (!notice){
     notice = document.createElement("div");
-    notice.id = "owner-refused";
+    notice.id = "project-refused";
     notice.style.cssText = "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;" +
       "padding:40px;background:#f4f0e8;color:#28231d;font:600 18px ui-monospace,monospace;text-align:center";
     document.body.appendChild(notice);
@@ -184,7 +184,7 @@ function showOwnerRefusal(message: string){
 }
 function clearOwnerRefusal(){
   ownerRefused = false;
-  document.getElementById("owner-refused")?.remove();
+  document.getElementById("project-refused")?.remove();
 }
 function validateActiveOwner(state: BoardReading){
   knownOwnerIds = new Set<string>(Object.keys(state.pwds || {}));
@@ -446,7 +446,7 @@ function laneWorktrees(owner: string): Promise<LaneWorktrees>{
     return Promise.resolve({ current: "", names: [] });
   if (wtLanes[owner]) return Promise.resolve(wtLanes[owner]);
   if (!wtPending[owner]){
-    wtPending[owner] = fetch("/worktrees?owner=" + encodeURIComponent(owner))
+    wtPending[owner] = fetch("/worktrees?project=" + encodeURIComponent(owner))
       .then(r => r.json())
       .then(r => { wtLanes[owner] = { current: r.current || "", names: r.names || [] };
                    return wtLanes[owner]; })
@@ -459,9 +459,9 @@ function laneWorktrees(owner: string): Promise<LaneWorktrees>{
 // otherwise the lane's standing branch, which is what an empty field means
 function branchLabel(b: BoardBox){
   if (b.worktree) return b.worktree;
-  const lane = wtLanes[b.owner];
+  const lane = wtLanes[b.project];
   if (lane) return lane.current;
-  laneWorktrees(b.owner);   // fill it for the next poll
+  laneWorktrees(b.project);   // fill it for the next poll
   return "";
 }
 // whether this lane has anything for the bar's fork to offer. an empty list is
@@ -509,11 +509,11 @@ function boardFadeTake(){
   for (const k of Object.keys(els)) if (!els[k].box.classList.contains("sel")) hidden.push(els[k].box);
   const still = stillCopy(stage, { leave: hidden });
   still.copy.classList.add("boardghost");
-  return { ...still, owner: activeOwner };
+  return { ...still, project: activeOwner };
 }
 // the new project is drawn: the copy goes up and the two fades start together
 function boardFadeLand(fade: ReturnType<typeof boardFadeTake>){
-  if (!fade || activeOwner === fade.owner || homeOpen || draft) return;
+  if (!fade || activeOwner === fade.project || homeOpen || draft) return;
   const body = document.body, stage = document.getElementById("stage");
   if (!stage || body.classList.contains("pageblank")) return;   // a blank page fades on its own
   // a switch that lands during a fade takes the copy before it down first,
@@ -556,7 +556,7 @@ function setTab(owner: string){
   // recorded and take the first card
   if (lastState && selectedId){
     const shown = lastState.boxes.find(b => b.id === selectedId);
-    if (shown && shown.owner === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
+    if (shown && shown.project === activeOwner && shown.id !== "q") keepLastCard(activeOwner, shown.id);
   }
   activeOwner = owner; localStorage.setItem("activeproj", owner);
   const pick = lastState && pickInRow(lastState, owner);
@@ -719,7 +719,7 @@ function renderProjList(st: BoardReading, owners: string[]){
     for (const [i, ow] of owners.entries()){
       const row = h("button", "projrow");
       row.type = "button";
-      row.dataset.owner = ow;
+      row.dataset.project = ow;
       // its place in the list, which is its Command + number up to 9
       const num = h("span", "pnum", String(i + 1));
       num.setAttribute("aria-hidden", "true");
@@ -736,7 +736,7 @@ function renderProjList(st: BoardReading, owners: string[]){
   // only one left learns here that it goes pale
   const alone = owners.length < 2;
   for (const row of projList.querySelectorAll(".projrow")){
-    const ow = row.dataset.owner!, on = ow === activeOwner && !homeOpen && !draft;
+    const ow = row.dataset.project!, on = ow === activeOwner && !homeOpen && !draft;
     row.classList.toggle("on", on);
     row.setAttribute("aria-current", String(on));
     row.classList.toggle("unread", laneUnread(st, ow));
@@ -765,7 +765,7 @@ function renderHomeList(st: BoardReading, owners: string[]){
     for (const [i, ow] of owners.entries()){
       const row = h("button", "homerow");
       row.type = "button";
-      row.dataset.owner = ow;
+      row.dataset.project = ow;
       const num = h("span", "homenum", String(i + 1));
       num.setAttribute("aria-hidden", "true");
       row.appendChild(num);
@@ -777,7 +777,7 @@ function renderHomeList(st: BoardReading, owners: string[]){
   }
   const alone = owners.length < 2;
   for (const row of homeRows.querySelectorAll(".homerow")){
-    const unread = laneUnread(st, row.dataset.owner!);
+    const unread = laneUnread(st, row.dataset.project!);
     if (row.classList.contains("unread") !== unread){ row.classList.toggle("unread", unread); homeFitSoon(); }
     const kill = row.querySelector(".projx")!;
     kill.classList.toggle("off", alone);
@@ -791,7 +791,7 @@ function renderHomeList(st: BoardReading, owners: string[]){
 homeRows.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
   const row = e.target.closest?.(".homerow");
   if (!row || projCarried) return;
-  if (row.dataset.owner) chooseProject(row.dataset.owner);
+  if (row.dataset.project) chooseProject(row.dataset.project);
 });
 document.getElementById("homenew")!.addEventListener("click", () => pickFolder(homePick));
 // the rows fade at the box's top and bottom edges as the ticket list's sections
@@ -825,14 +825,14 @@ function renderSuggestions(st: BoardReading){
     for (const ow of owners){
       const b = h("button", "psug");
       b.type = "button";
-      b.dataset.owner = ow;
+      b.dataset.project = ow;
       // no data-label: a faint name holds no room for its bold self (see .psug)
       b.appendChild(h("span", "plabel", labelOf(st, ow)));
       b.addEventListener("click", () => chooseProject(ow));
       bar.appendChild(b);
     }
   }
-  for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.owner!));
+  for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.project!));
 }
 // a project chosen by a click on its row or its faint name. the open project's
 // own row, with home shut, lets go of the selected card on screen, which stays
@@ -890,7 +890,7 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
   const row = e.target.closest?.(".projrow");
   if (!row || projCarried) return;
   if (row.id === "projnew"){ closeProjMenu(); pickFolder(menuPick); return; }
-  if (row.dataset.owner) chooseProject(row.dataset.owner);
+  if (row.dataset.project) chooseProject(row.dataset.project);
 });
 // the cross on the row under the pointer, and on that row alone
 projMenu.addEventListener<"mouseover", Targeted<MouseEvent, MaybeElement>>("mouseover", e => {
@@ -976,7 +976,7 @@ function carryFrom(list: HTMLElement, box: HTMLElement, row: string){
     if (e.button !== 0 || LOCKED) return;
     const el = e.target.closest?.(row);
     if (!el) return;
-    projCarry = { el, ow: el.dataset.owner!, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
+    projCarry = { el, ow: el.dataset.project!, x: e.clientX, y: e.clientY, lifted: false, out: false, list, box };
   });
 }
 carryFrom(projList, projMenu, ".projrow");
@@ -1633,7 +1633,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // tasks are all somewhere else and are not touched by any of this.
 const pageKey: (ow: string) => string = ow => "activepage." + ow;
 let pageMenu: { pid: string; dot: HTMLElement | null } | null = null;     // {pid, dot} while the right-click menu is open
-let pageWarn: { pid: string; owner: string; from: Element | null } | null = null;     // {pid, owner, from} while the confirmation is up
+let pageWarn: { pid: string; project: string; from: Element | null } | null = null;     // {pid, owner, from} while the confirmation is up
 let pageBusy = false;    // one create or one delete at a time
 // the settings page is up, and covers the board the same way (see settings, near
 // the end of this script)
@@ -1653,7 +1653,7 @@ let setOpen = false;
 // had read the board even once drawn as a dot until the window was reloaded,
 // since the reading that should have retired it is exactly the one that no
 // longer names it.
-let pageHold: { owner: string; id: string; rev: number } | null = null;     // {owner, id, rev}
+let pageHold: { project: string; id: string; rev: number } | null = null;     // {owner, id, rev}
 
 function pagesOf(state: BoardReading | null, owner: string): BoardPage[]{
   const list = (state && state.pages && state.pages[owner]) || [];
@@ -1665,7 +1665,7 @@ function pagesOf(state: BoardReading | null, owner: string): BoardPage[]{
 function pageRow(state: BoardReading | null, owner: string){
   const ow = owner || activeOwner!;
   const list = pagesOf(state, ow);
-  if (!pageHold || pageHold.owner !== ow) return list;
+  if (!pageHold || pageHold.project !== ow) return list;
   if (list.some(p => p.id === pageHold!.id)){
     pageHold = null;        // the reading carries it; the hold has nothing left to do
     return list;
@@ -1715,13 +1715,13 @@ async function addPage(){
   pageBusy = true;
   const ow = activeOwner!;
   try {
-    const r = await fetch("/pages/new?owner=" + encodeURIComponent(ow), { method: "POST" })
+    const r = await fetch("/pages/new?project=" + encodeURIComponent(ow), { method: "POST" })
       .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.id) return;
     // the revision the page landed at: readings below it are older than the
     // page, readings at or above it settle whether it is still there. A board
     // that names no revision leaves -1, which the first reading clears
-    pageHold = { owner: ow, id: r.id, rev: Number.isFinite(r.rev) ? r.rev : -1 };
+    pageHold = { project: ow, id: r.id, rev: Number.isFinite(r.rev) ? r.rev : -1 };
     writePageId(ow, r.id);      // the new page is the one being looked at at once
     if (lastState) apply(lastState);
     await poll();
@@ -1741,11 +1741,11 @@ async function dropPage(pid: string){
     const row = pageRow(lastState, ow);
     const at = row.findIndex(p => p.id === pid);
     const wasOn = curPage(lastState, ow)?.id === pid;
-    const r = await fetch("/pages/del?owner=" + encodeURIComponent(ow) +
+    const r = await fetch("/pages/del?project=" + encodeURIComponent(ow) +
         "&id=" + encodeURIComponent(pid), { method: "POST" })
       .then(x => x.json()).catch<null>(() => null);
     if (!r || !r.ok) return false;
-    if (pageHold && pageHold.owner === ow && pageHold.id === pid) pageHold = null;
+    if (pageHold && pageHold.project === ow && pageHold.id === pid) pageHold = null;
     if (wasOn){
       // the one after it takes over; the one before it when it was last in the
       // row; nothing at all when it was the only one
@@ -1802,7 +1802,7 @@ function openPageMenu(pid: string, x: number, y: number, dot: HTMLElement){
 // ---- the window a deletion goes through ------------------------------------
 function openPageWarn(pid: string, from: Element | null){
   if (!pageRow(lastState, activeOwner!).some(p => p.id === pid)) return;
-  pageWarn = { pid, owner: activeOwner!,
+  pageWarn = { pid, project: activeOwner!,
                from: from || (document.activeElement !== document.body ? document.activeElement : null) };
   document.body.classList.add("pagewarn");
   document.getElementById("pagewarnno")!.focus();
@@ -1853,7 +1853,7 @@ addEventListener("blur", () => shutPageMenu());
 // what the row held on the last draw, so a page that has just joined it can be
 // told from one that was already there. Keyed by project: switching projects
 // swaps the whole row at once and that is not something arriving
-let pageDrawn: { owner: string | null; ids: string[] } = { owner: null, ids: [] };
+let pageDrawn: { project: string | null; ids: string[] } = { project: null, ids: [] };
 const gentleMotion = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // a mark that grows in: it is put on the page with no width and no ink, and
 // handed back its own size on the next frame, so the pill widens under it
@@ -1916,7 +1916,7 @@ function renderPages(state: BoardReading){
   const cur = curPage(state, activeOwner!);
   // a page removed in another window takes its menu and its question with it
   if (pageMenu && !row.some(p => p.id === pageMenu!.pid)) shutPageMenu();
-  if (pageWarn && (pageWarn.owner !== activeOwner || !row.some(p => p.id === pageWarn!.pid)))
+  if (pageWarn && (pageWarn.project !== activeOwner || !row.some(p => p.id === pageWarn!.pid)))
     shutPageWarn();
   const blank = !onBoardPage(state);
   if (blank && editMode) setEditMode(false);   // there is no board here to arrange
@@ -1941,7 +1941,7 @@ function renderPages(state: BoardReading){
     pill.dataset.sig = sig;
     // only a row this project was already showing can have gained a page; a
     // first draw and a project switch both put their marks down as they are
-    const had = pageDrawn.owner === activeOwner ? pageDrawn.ids : null;
+    const had = pageDrawn.project === activeOwner ? pageDrawn.ids : null;
     // the row is reconciled by page, not rebuilt. A mark whose page is still
     // there is the same element afterwards: it keeps the keys if it had them,
     // and it is never taken out and put back, because a focused element that
@@ -1967,7 +1967,7 @@ function renderPages(state: BoardReading){
       if (want !== dot) pill.insertBefore(dot, want);   // never moves one already in place
       mark = dot;
     });
-    pageDrawn = { owner: activeOwner, ids: row.map(p => p.id) };
+    pageDrawn = { project: activeOwner, ids: row.map(p => p.id) };
   }
   // the mark of the page being looked at is written on its own, so switching
   // pages never rebuilds the row under the dot that was just pressed
@@ -2109,7 +2109,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   setBrowsing(!chosen);
   if (chosen) markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) keepLastCard(b.owner, id);
+  if (b) keepLastCard(b.project, id);
   // a chosen card is read now, so its tab drops its bold on the click, not up
   // to a poll later. the bar itself is only rebuilt when its lanes change
   if (lastState) renderTabs(lastState);
@@ -2195,7 +2195,7 @@ function updatePwd(st?: BoardReading | null){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
-  const owner = st.boxes.find(x => x.id === selectedId)?.owner
+  const owner = st.boxes.find(x => x.id === selectedId)?.project
              || (activeOwner !== DRAFT ? activeOwner : null);
   const dir = (st.pwds || {})[owner!] || st.pwd || "";
   const p = document.getElementById("pwdline")!;
@@ -2237,7 +2237,7 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
 // selected box is gone, unset, or belongs to another tab
 function applySelection(state: BoardReading){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
-  const pool = state.boxes.filter(b => b.owner === activeOwner);
+  const pool = state.boxes.filter(b => b.project === activeOwner);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
   if (!selectedId || !pool.some(b => b.id === selectedId)){
     // prefer a card from the tab being looked at, and only fall back to the
@@ -2267,7 +2267,7 @@ function applySelection(state: BoardReading){
 }
 
 function statusOf(b: BoardBox){
-  if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
+  if (b.bucket === "meta") return b.project === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
   const s = cardState(b);
@@ -3050,7 +3050,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       wtmenu.classList.toggle("open", open);
       wtpick.setAttribute("aria-expanded", open ? "true" : "false");
       if (!open) return;
-      const wt = await laneWorktrees(b.owner);
+      const wt = await laneWorktrees(b.project);
       wtmenu.textContent = "";
       for (const n of wt.names){
         const row = h("button", null, n);
@@ -3156,7 +3156,7 @@ function landFocus(){
 // card before this answer got here, and then no later draw is left to land on it
 async function newCard(owner: string, how: string){
   // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
-  const r = await fetch("/create?owner=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
+  const r = await fetch("/create?project=" + encodeURIComponent(owner) + "&src=" + how, { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (!r?.id){ createRefused(r); return; }
   handMadeNote(r.id);   // left with nothing typed, it is removed (handMadeLeave)
@@ -3195,7 +3195,7 @@ handMadeView = {
   shown: () => {
     const on: string[] = [];
     if (homeOpen) return on;
-    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.owner === activeOwner; };
+    const here = (id: string) => { const b = lastState?.boxes.find(x => x.id === id); return !b || b.project === activeOwner; };
     const making = localStorage.getItem("focusbox");
     if (shownId && here(shownId)) on.push(shownId);
     if (making && here(making)) on.push(making);
@@ -3555,7 +3555,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeOwner !== DRAFT){
     const sb = state.boxes.find(x => x.id === selectedId);
-    if (!sb || sb.owner !== activeOwner) deselect();
+    if (!sb || sb.project !== activeOwner) deselect();
   }
   yield;
 
@@ -3645,7 +3645,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // so the class is written only on the flip, which happens once per lane when
     // its names land. an open list on a lane that has just lost its names is
     // shut in the same breath, since the thing that opened it is going away
-    const hasWt = laneHasBranches(b.owner);
+    const hasWt = laneHasBranches(b.project);
     if (el.hasWt !== hasWt){
       el.hasWt = hasWt;
       el.branch.classList.toggle("norepo", !hasWt);
@@ -3688,7 +3688,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const waiting = cs !== "done" && (b.writing || b.pending > 0);
     el.box.classList.toggle("waiting", waiting);
     if (!waiting && cs !== "done") el.box.classList.remove("peek");
-    const ws = b.writing ? '<span class="w2">' + laneName(b.owner) + ' is writing</span>'
+    const ws = b.writing ? '<span class="w2">' + laneName(b.project) + ' is writing</span>'
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat!.innerHTML !== ws) el.wstat!.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone. a click on
@@ -3704,7 +3704,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
       if (el.toc.className !== tocClass) el.toc.className = tocClass;
-      const tocShow = (FOCUS && b.owner !== activeOwner) ? "none" : "";
+      const tocShow = (FOCUS && b.project !== activeOwner) ? "none" : "";
       if (el.toc.style.display !== tocShow) el.toc.style.display = tocShow;
       writeAge(el, b);
     }
@@ -3733,7 +3733,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     } else nm.textContent = state.title;
   }
   // the per-section counts still speak for the active tab only
-  const scope = FOCUS ? state.boxes.filter(x => x.owner === activeOwner) : state.boxes;
+  const scope = FOCUS ? state.boxes.filter(x => x.project === activeOwner) : state.boxes;
   for (const [key] of SECTIONS){
     secEls[key].cnt.textContent = scope.filter(x => statusOf(x) === key).length;
     const visible = [...tocGroups[key].children]
@@ -4683,7 +4683,7 @@ function magicCard(shut?: boolean){
   if (!FOCUS || !lastState || !shownId || cls.contains("home") || cls.contains("editmode") || phoneWanted) return null;
   const b = lastState.boxes.find(x => x.id === shownId);
   const open = !!(b && b.magic && b.magic.open);
-  return b && b.owner === activeOwner && !b.done && open === !shut ? b : null;
+  return b && b.project === activeOwner && !b.done && open === !shut ? b : null;
 }
 function magicSync(){
   if (!MB.el) return;
@@ -4825,7 +4825,7 @@ function magicAhead(){
 // project switch asks again (magicAhead, by way of magicMeasure)
 function magicPrepare(){
   if (!MB.el || !lastState || MB.measuring || MB.view!.kept().some(k => !k.said && k.age < 5000)) return;
-  const mine = lastState.boxes.filter(x => x.owner === activeOwner && !x.done && x.magic && x.magic.open && x.magic.kind === "html");
+  const mine = lastState.boxes.filter(x => x.project === activeOwner && !x.done && x.magic && x.magic.open && x.magic.kind === "html");
   mine.sort((a, b) => !!a.parked as unknown as number - (!!b.parked as unknown as number));
   const wanted = new Set(mine.slice(0, MAGIC_KEEP).map(x => x.id + ":" + x.magic!.rev));
   for (const x of mine.slice(0, MAGIC_KEEP)){
@@ -8048,7 +8048,7 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
 async function miniCreate(){
   if (!ownerReady) return;
-  const r = await fetch("/create?owner=facilitator&src=mac-small-card-key", { method: "POST" })
+  const r = await fetch("/create?project=facilitator&src=mac-small-card-key", { method: "POST" })
     .then(x => x.json()).catch<null>(() => null);
   if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
   else createRefused(r);
@@ -8164,7 +8164,7 @@ addEventListener("keydown", e => {
 function renderMiniCards(state: BoardReading){
   const host = document.getElementById("magic2");
   if (!host) return;
-  const cards = state.boxes.filter(b => b.owner === "facilitator" && viewFilterFor(b, "todo"));
+  const cards = state.boxes.filter(b => b.project === "facilitator" && viewFilterFor(b, "todo"));
   let list = host.querySelector(":scope > .mlist");
   if (!list){
     host.textContent = "";           // drops the "magic box 2" placeholder text
@@ -8503,7 +8503,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText! });
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
-    const ag = state.agents?.[b.owner!];
+    const ag = state.agents?.[b.project!];
     meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
     inner.appendChild(meta);
     r.appendChild(inner);
@@ -8829,9 +8829,9 @@ function chimeRing(){
 function chimeWanted(turned: BoardBox[]){
   const front = document.visibilityState === "visible" && document.hasFocus();
   const phone = window.macPhoneHost?.current();
-  const shown = phone ? (phone.home ? null : phone.owner) :
+  const shown = phone ? (phone.home ? null : phone.project) :
     (homeOpen || activeOwner === DRAFT ? null : activeOwner);
-  return turned.some(b => !front || (b.owner || "facilitator") !== shown);
+  return turned.some(b => !front || (b.project || "facilitator") !== shown);
 }
 
 // every reading goes through here. A card seen before turned when its turnTs
@@ -9549,7 +9549,7 @@ function boardResponseCard(){
   if (!FOCUS || !boardKeysLive() || miniFocused || p3Zoom || !el ||
       cls.contains("setopen") ||
       el.wtmenu?.classList.contains("open")) return null;
-  return { id: selectedId!, owner: activeOwner!, el };
+  return { id: selectedId!, project: activeOwner!, el };
 }
 // the magic box in place of the card's response, while the person has clicked
 // into it (#magicbox.held; a click on the card gives the keys back): its words
@@ -9575,9 +9575,9 @@ function boardMagicScrollCard(){
   if (!card || !boardMagicHeld() || !MB.el.classList.contains("on") || MB.id === null) return null;
   // an agent's page is scrolled through the page itself (magicView's pageScroller)
   const page = MB.view!.pageScroller();
-  if (page) return { id: "magic:" + MB.id, owner: card.owner, el: page };
+  if (page) return { id: "magic:" + MB.id, project: card.project, el: page };
   if (!MB.scroller) MB.scroller = { replyview: MB.body!, box: MB.el };
-  return { id: "magic:" + MB.id, owner: card.owner, el: MB.scroller };
+  return { id: "magic:" + MB.id, project: card.project, el: MB.scroller };
 }
 // the card's response piped out beside it (pipeSync), in the card's place while
 // it holds the keys (pipeHold), by a click in it or the keys: its words scroll
@@ -9588,7 +9588,7 @@ function pipeHeld(){
 function pipeScrollCard(){
   const card = boardResponseCard();
   if (!card || !pipeHeld() || PIPE.id === null) return null;
-  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.part! };
+  return { id: "pipe:" + PIPE.id, project: card.project, el: PIPE.part! };
 }
 // and while it is out with the keys still on the card, typing in its box, on
 // its title or on the card itself: it is the card's response, so its words
@@ -9603,7 +9603,7 @@ function pipeScrollTyped(){
     PIPE.typedFor = card.el;
     PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
   }
-  return { id: "pipe:" + PIPE.id, owner: card.owner, el: PIPE.typed! };
+  return { id: "pipe:" + PIPE.id, project: card.project, el: PIPE.typed! };
 }
 // a key typed in an agent's page, which the board never hears from a sealed
 // frame, as magicView hands it over (the page says it, MagicBox.pageDoc): the
@@ -10903,7 +10903,7 @@ activityStart();
     if (s < 86400) return say(Math.floor(s / 3600), "hour");
     return say(Math.floor(s / 86400), "day");
   };
-  const showBin: (cards: { id: string; title: string; owner: string; ts: number }[]) => void = cards => {
+  const showBin: (cards: { id: string; title: string; project: string; ts: number }[]) => void = cards => {
     binList.textContent = "";
     if (!cards.length){
       const row = h("div", "setrow binrow");
@@ -10916,7 +10916,7 @@ activityStart();
       row.dataset.id = c.id;
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
-        h("small", "sethelp", (lastState ? labelOf(lastState, c.owner) : c.owner) + ", deleted " + binAgo(c.ts)));
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
       const restore = h("button", "binrestore");
       restore.type = "button";
       restore.setAttribute("aria-label", "Restore");
@@ -11176,16 +11176,16 @@ document.getElementById("goaledit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   inlineEdit(document.getElementById("goaltext")!, w.goal,
-    v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => api("/ws/goal?project=" + activeOwner + "&ws=" + w.id, v));
 });
 document.getElementById("taskedit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (t) inlineEdit(document.getElementById("tasktext")!, t.text,
-    v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+    v => api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
   else inlineEdit(document.getElementById("tasktext")!, "",
-    v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => v && api("/ws/task?project=" + activeOwner + "&ws=" + w.id, v));
 });
 document.getElementById("taskstatus")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
@@ -11193,7 +11193,7 @@ document.getElementById("taskstatus")!.addEventListener("click", () => {
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (!t) return;
   const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-  api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+  api("/ws/task?project=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
   const car = document.getElementById("carousel")!;
@@ -11258,14 +11258,14 @@ function graphBundle(){
 // answers false and the sheet stays up
 function openLinkedCard(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
-  if (!b || !els[id] || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return false;
-  if (tabClosed(b.owner)) reopenTab(b.owner);
-  else if (homeOpen || b.owner !== activeOwner) setTab(b.owner);
-  if (activeOwner !== b.owner || homeOpen) return false;
-  const ws = ((lastState!.workspaces || {})[b.owner] || []).find(w => w.id === b.ws);
+  if (!b || !els[id] || !validActiveOwnerIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return false;
+  if (tabClosed(b.project)) reopenTab(b.project);
+  else if (homeOpen || b.project !== activeOwner) setTab(b.project);
+  if (activeOwner !== b.project || homeOpen) return false;
+  const ws = ((lastState!.workspaces || {})[b.project] || []).find(w => w.id === b.ws);
   if (ws && curWs(lastState!)?.id !== ws.id){ selectedWs = ws.id; selectedTask = taskFilter = null; }
   if (!onBoardPage()){
-    const board = pageRow(lastState, b.owner).find(p => p.kind !== "blank");
+    const board = pageRow(lastState, b.project).find(p => p.kind !== "blank");
     if (board) setPage(board.id);
   }
   const section = cardSection(b);
@@ -11276,7 +11276,7 @@ function openLinkedCard(id: string){
 // a card a message names by [[title]] opens as one picked on the links sheet does, and the list
 // under [[ offers the cards this window can open (card-logic.js)
 cardLinkOpen = openLinkedCard;
-cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveOwnerIds.has(b.owner!) && (!LOCKED || b.owner === LOCKED));
+cardLinkCards = () => (lastState?.boxes || []).filter(b => validActiveOwnerIds.has(b.project!) && (!LOCKED || b.project === LOCKED));
 // back and forward step through the cards this window has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 // the bar has no links mark for the release (the sheet's code stays), so
@@ -11434,14 +11434,14 @@ function closeSearch(back = true){
 function openFound(r: SearchHit | null){
   closeSearch(false);
   const b = r && lastState?.boxes.find(x => x.id === r.card);
-  if (!b || !validActiveOwnerIds.has(b.owner) || (LOCKED && b.owner !== LOCKED)) return;
+  if (!b || !validActiveOwnerIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return;
   const view = cardSection(b);
-  if (b.owner !== activeOwner || homeOpen || draft){
-    setTicketViewOf(b.owner, view);
-    lastSel[b.owner] = b.id;   // the project opens on this card rather than the one it was left on
-    if (tabClosed(b.owner)) reopenTab(b.owner);
-    else setTab(b.owner);
-    if (activeOwner !== b.owner || homeOpen) return;
+  if (b.project !== activeOwner || homeOpen || draft){
+    setTicketViewOf(b.project, view);
+    lastSel[b.project] = b.id;   // the project opens on this card rather than the one it was left on
+    if (tabClosed(b.project)) reopenTab(b.project);
+    else setTab(b.project);
+    if (activeOwner !== b.project || homeOpen) return;
   } else if (view && view !== curView()) setView(view);
   if (els[b.id]) select(b.id);
 }
@@ -12325,7 +12325,7 @@ if ("serviceWorker" in navigator){
 {
   const view = MacPhoneView;
   const adapter: PhoneViewAdapter = {
-    capture: () => ({ owner: activeOwner, id: selectedId, browsing, home: homeOpen,
+    capture: () => ({ project: activeOwner, id: selectedId, browsing, home: homeOpen,
       rev: lastState?.rev, view: curView(), lastSel: { ...lastSel },
       drafts: view.readDrafts(els) }),
     ready: state => !!lastState && ownerReady &&
@@ -12334,9 +12334,9 @@ if ("serviceWorker" in navigator){
       Object.values(els).some(el => el.ta?.attachmentPending || trayBusy(el) || el.trayHold || el.sendsOut || el.sentHeld?.length),
     restore(state) {
       Object.assign(lastSel, state.lastSel);
-      if (validActiveOwnerIds.has(state.owner) && (!LOCKED || LOCKED === state.owner)) setTab(state.owner!);
+      if (validActiveOwnerIds.has(state.project) && (!LOCKED || LOCKED === state.project)) setTab(state.project!);
       setTicketViewOf(activeOwner, state.view);
-      if (state.id && els[state.id] && lastState!.boxes.some(b => b.id === state.id && b.owner === activeOwner)) {
+      if (state.id && els[state.id] && lastState!.boxes.some(b => b.id === state.id && b.project === activeOwner)) {
         select(state.id, { browse: true }); setBrowsing(state.browsing);
       } else deselect();
       setHome(state.home);

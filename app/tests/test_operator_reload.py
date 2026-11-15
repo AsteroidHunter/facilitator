@@ -432,7 +432,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(self.entry(lane)["working"], [card])
         self.assertTrue(self.board.holds_claim(lane))
         self.assertFalse(self.board.card(card).get("reply"))
-        status, fresh = self.board.call("GET", "/fresh?owner=%s&held=1" % lane)
+        status, fresh = self.board.call("GET", "/fresh?project=%s&held=1" % lane)
         self.assertEqual((status, fresh.get("box")), (200, card))
         receipt = fresh["ack"]
 

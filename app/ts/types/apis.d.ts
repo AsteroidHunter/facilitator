@@ -253,7 +253,7 @@ interface PhoneViewParts {
 // card on show and whether it is being browsed, whether the home page is up, the
 // reading's revision, the list's view, each project's last card, and the drafts
 interface PhoneViewState {
-  owner: string | null;
+  project: string | null;
   id: string | null;
   browsing: boolean;
   home: boolean;
@@ -982,7 +982,7 @@ interface FolderPickerApi {
 interface GraphNode {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   section: string;
   made: number | null;
   changed: number | null;

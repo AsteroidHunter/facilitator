@@ -6,7 +6,7 @@
 // a card of the board's /state, as the probes read it (app/server.py, _ui_state)
 interface ProbeBox {
   id: string;
-  owner: string;
+  project: string;
   replies: number;
 }
 // the board's last /state (lastState)

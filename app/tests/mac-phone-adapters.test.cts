@@ -22,7 +22,7 @@ function adapter(phone: boolean) {
   const shelf: Record<string, PhoneViewDraft> = {}, stored = new Map<string, string>(), handlers = {};
   const ctx = vm.createContext({ els, shelf, parent: { macPhoneProject: null, chimeMuted: () => false },
     activeOwner: 'alpha', selectedId: 'a', browsing: true, homeOpen: false, lastSel: { alpha: 'a' },
-    lastState: { rev: 10, boxes: [{ id: 'a', owner: 'alpha' }, { id: 'b', owner: 'beta' }, { id: 'c', owner: 'beta' }] },
+    lastState: { rev: 10, boxes: [{ id: 'a', project: 'alpha' }, { id: 'b', project: 'beta' }, { id: 'c', project: 'beta' }] },
     ownerReady: true, validActiveOwnerIds: new Set(['alpha', 'beta']), validOwners: new Set(['alpha', 'beta']),
     LOCKED: null, draft: null, composing: false, pendingFocus: null, autoNext: null, ops: [],
     document: { querySelector: () => null, getElementById: () => ({}) },
@@ -118,7 +118,7 @@ for (const isPhone of [false, true]) {
   });
   test(`${name} rejects deleted projects and missing cards without losing other drafts`, () => {
     const f = adapter(isPhone), state = f.adapter.capture();
-    state.owner = 'deleted'; state.id = 'deleted'; state.drafts.a.value = 'kept';
+    state.project = 'deleted'; state.id = 'deleted'; state.drafts.a.value = 'kept';
     f.adapter.restore(state);
     assert.equal(f.ctx.activeOwner, 'alpha');
     assert.equal(f.ctx.selectedId, null);
@@ -127,7 +127,7 @@ for (const isPhone of [false, true]) {
   test(`${name} keeps project-locked windows on their own project`, () => {
     const f = adapter(isPhone), state = f.adapter.capture();
     if (isPhone) f.ctx.parent.macPhoneProject = 'alpha'; else f.ctx.LOCKED = 'alpha';
-    state.owner = 'beta'; state.id = 'b';
+    state.project = 'beta'; state.id = 'b';
     f.adapter.restore(state);
     assert.equal(f.ctx.activeOwner, 'alpha');
     assert.equal(f.ctx.selectedId, null);

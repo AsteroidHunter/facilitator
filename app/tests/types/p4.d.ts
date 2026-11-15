@@ -348,7 +348,7 @@ interface PhoneProjectPillElement {
 // the board newFolder() in phone-project-pill.test.cts hands the page: the cards, the
 // lanes' folders and the tab bar
 interface PhoneProjectPillState {
-  boxes: { id: string; owner: string }[];
+  boxes: { id: string; project: string }[];
   projects: unknown[];
   pwds: Record<string, string>;
   tabs: BoardTabs;
@@ -461,7 +461,7 @@ interface PhoneSendRetryKeptOp {
   waiting: boolean;
   asked: number;
   state: string;
-  owner?: string;
+  project?: string;
   src?: string;
 }
 // an unsent message's row as m.html's sentOf gives it in phone-send-retry-window.test.cts:
@@ -550,7 +550,7 @@ interface PhoneSentCatchUpPage {
 // whether the card list or the settings are out
 interface PhoneRowBrowserState {
   open: boolean;
-  owner: string;
+  project: string;
   home: boolean;
   name: string | null;
   drawer: boolean;

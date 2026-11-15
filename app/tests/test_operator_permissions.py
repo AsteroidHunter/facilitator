@@ -237,7 +237,7 @@ class Permissions(unittest.TestCase):
     # -- with no turn open
     def test_a_request_with_no_turn_open_goes_to_a_free_omni_ticket_or_a_new_one(self):
         lane, _ = self.running("omni", FAKE_ACP_PERMISSION="both", FAKE_ACP_PERMISSION_LATER="1")
-        omni = next(b["id"] for b in self.board.state()["boxes"] if b.get("owner") == lane
+        omni = next(b["id"] for b in self.board.state()["boxes"] if b.get("project") == lane
                     and b["title"] == "Omni Ticket #1")
         card = self.say(lane, "Later", "please ask later")
         self.reply_is(card, "ECHO: please ask later")
@@ -252,7 +252,7 @@ class Permissions(unittest.TestCase):
         self.assertEqual(self.board.call("POST", "/done?box=%s&v=1" % omni, "", page=True)[0], 200)
         again = self.say(lane, "Later again", "please ask later")
         self.reply_is(again, "ECHO: please ask later")
-        made = until(lambda: next((b for b in self.board.state()["boxes"] if b.get("owner") == lane
+        made = until(lambda: next((b for b in self.board.state()["boxes"] if b.get("project") == lane
                                    and b["title"] == "Omni Ticket #2"), None), 20)
         self.assertTrue(made, "no new Omni ticket")
         self.asked(made["id"])
@@ -552,7 +552,7 @@ class Beside(unittest.TestCase):
         quiet = {"id": "m3", "pendingTexts": [], "queuePos": 0}
         reminded = {"id": "m4", "pendingTexts": [], "queuePos": 2}
         later = dict(held, pendingTexts=["a question", "and more"], pendingStates=["delivered", "sent"])
-        elsewhere = {"id": "m9", "owner": "another", "pendingTexts": ["x"], "queuePos": 1}
+        elsewhere = {"id": "m9", "project": "another", "pendingTexts": ["x"], "queuePos": 1}
         for boxes, queued, expected, case in (
                 ((asking, held, quiet, elsewhere), 1, False, "nothing else waits"),
                 ((asking, later, quiet), 2, False, "a message on the held card after its claim"),
@@ -561,7 +561,7 @@ class Beside(unittest.TestCase):
                 ((asking, held, reminded), 3, True, "more than the cards with no message account for"),
                 ((asking, held), None, True, "no count")):
             with self.subTest(case):
-                state = {"busy": {"lane": "m2"}, "boxes": [dict({"owner": "lane"}, **box) for box in boxes]}
+                state = {"busy": {"lane": "m2"}, "boxes": [dict({"project": "lane"}, **box) for box in boxes]}
                 unread = {"queued": queued, "claimed": 1} if queued is not None else {}
                 self.assertEqual(cards.beside(state, unread, "lane", "m1"), expected)
 

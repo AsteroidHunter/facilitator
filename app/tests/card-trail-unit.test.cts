@@ -94,7 +94,7 @@ function windowOn(session: FakeStorage, ids: string[] = ["a", "b", "c", "d", "e"
       cardTrailSaw();
       return true;
     };
-    cardLinkCards = () => lastState.boxes.filter(b => __page.lanes.has(b.owner));
+    cardLinkCards = () => lastState.boxes.filter(b => __page.lanes.has(b.project));
   `, sandbox);
   const win: TrailWindow = {
     sandbox, page, sent, local,
@@ -108,7 +108,7 @@ function windowOn(session: FakeStorage, ids: string[] = ["a", "b", "c", "d", "e"
     canForward: () => sandbox.cardTrailCanForward(),
     trail: () => JSON.parse(JSON.stringify(vm.runInContext("cardTrailRead()", sandbox))),
     cards(list, owner = "facilitator") {
-      sandbox.lastState = { boxes: list.map(id => ({ id, title: "Card " + id, owner })) };
+      sandbox.lastState = { boxes: list.map(id => ({ id, title: "Card " + id, project: owner })) };
     },
   };
   win.cards(ids);
@@ -218,7 +218,7 @@ test("the card the steps stand on, met again past a gone card, is no step", asyn
 test("a card in a project this window does not show is passed over", async () => {
   const w = windowOn(storage());
   w.sandbox.lastState = { boxes: [
-    { id: "a", owner: "facilitator" }, { id: "g1", owner: "garden" }, { id: "b", owner: "facilitator" }] };
+    { id: "a", project: "facilitator" }, { id: "g1", project: "garden" }, { id: "b", project: "facilitator" }] };
   await w.show("a"); await w.show("g1"); await w.show("b");
   // a window pulled out for one project, or the Mac's narrow view, shows fewer projects
   w.page.lanes = new Set(["facilitator"]);

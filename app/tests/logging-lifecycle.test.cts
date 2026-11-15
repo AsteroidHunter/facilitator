@@ -45,8 +45,8 @@ async function fixture(name: string) {
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "lifecycle fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "1.1", bucket: "now", title: "A lane card", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A lane card", project: "pastureland" },
     ],
   }));
   return { dir, app, logs: path.join(dir, "logs") };

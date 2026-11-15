@@ -25,8 +25,8 @@ function between(html: string, start: string, end: string) {
 // a1 and b1 wait on the reader, so they are what alpha and beta open on when
 // nothing is remembered: the one card each project kept landing on
 const boxes = [
-  { id: "a1", owner: "alpha", state: "yours" }, { id: "a2", owner: "alpha" }, { id: "a3", owner: "alpha" },
-  { id: "b1", owner: "beta", state: "yours" }, { id: "b2", owner: "beta" }, { id: "c1", owner: "gamma" },
+  { id: "a1", project: "alpha", state: "yours" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
+  { id: "b1", project: "beta", state: "yours" }, { id: "b2", project: "beta" }, { id: "c1", project: "gamma" },
 ].map(b => ({ replies: 0, ...b }));
 const owners = ["alpha", "beta", "gamma"];
 

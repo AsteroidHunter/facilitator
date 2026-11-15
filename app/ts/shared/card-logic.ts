@@ -327,7 +327,7 @@ function cardLinkMatches(cards: readonly HostBox[], query: string, selfId: strin
     const at = title.toLowerCase().indexOf(wanted);
     if (at < 0) continue;
     found.push({ id: card.id, title, rank: at === 0 ? 0 : /[\s\p{P}]/u.test(title[at - 1]) ? 1 : 2,
-      lane: card.owner === lane ? 0 : 1, ts: card.ts || 0 });
+      lane: card.project === lane ? 0 : 1, ts: card.ts || 0 });
   }
   found.sort((a, b) => a.rank - b.rank || a.lane - b.lane || b.ts - a.ts || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
   const seen = new Set<string>();
@@ -342,7 +342,7 @@ let cardLinkQuiet: { ta: HTMLTextAreaElement; from: number; query: string } | nu
 function cardLinkCardsNow(){
   if (cardLinkCards) return cardLinkCards();
   const state = lastState;
-  return state && state.boxes ? state.boxes.filter(b => b.owner !== "qchat" && !sampleLane(state, b.owner!)) : [];
+  return state && state.boxes ? state.boxes.filter(b => b.project !== "qchat" && !sampleLane(state, b.project!)) : [];
 }
 function cardLinkList(){
   let list = document.getElementById("cardlinkpick");
@@ -400,7 +400,7 @@ function cardLinkRefresh(ta: HTMLTextAreaElement, id: () => string | null){
   const caret = ta.selectionStart, text = ta.value;
   const where = caret != null && caret === ta.selectionEnd && ComposeFormat.focused(ta) ? cardLinkQuery(text, caret) : null;
   const self = id();
-  const rows = where ? cardLinkMatches(cardLinkCardsNow(), where.query, self, self ? stateBoxOf(self)?.owner : null) : [];
+  const rows = where ? cardLinkMatches(cardLinkCardsNow(), where.query, self, self ? stateBoxOf(self)?.project : null) : [];
   if (!where || !rows.length){ cardLinkClose(); return; }
   const quiet = cardLinkQuiet;
   if (quiet && quiet.ta === ta && quiet.from === where.from && quiet.query === where.query){ cardLinkClose(); return; }
@@ -1609,7 +1609,7 @@ function responseScrollSource(target: MaybeElement | null, el: ScrollParts){
 // response still connected and laid out.
 function responseScrollStands(was: ResponseScrollPress, card: ScrollCard | null){
   const view = card && card.el && card.el.replyview;
-  return !!view && card.id === was.id && card.owner === was.owner && card.el === was.el &&
+  return !!view && card.id === was.id && card.project === was.project && card.el === was.el &&
     was.doc.activeElement === was.focus && was.doc.visibilityState !== "hidden" &&
     !(card.el.box && card.el.box.isConnected === false) && view.isConnected !== false &&
     view.clientHeight > 0;
@@ -1680,7 +1680,7 @@ function responseScrollKey(event: Pick<ScrollKey, "target" | "repeat" | "prevent
   if (event.repeat) return true;
   const at = performance.now();
   const doc = view.ownerDocument;
-  const press = { id: card.id, owner: card.owner, el: card.el, doc, focus: doc.activeElement, at };
+  const press = { id: card.id, project: card.project, el: card.el, doc, focus: doc.activeElement, at };
   const last = responseLastPress;
   const up = !!last && last.released != null && at - last.at < RESPONSE_TAP_MS &&
     responseScrollStands(last, card);
@@ -2189,7 +2189,7 @@ function omniEntry(text: string | null | undefined){
 function omniNextNumber(boxes: HostBox[] | null | undefined, owner: string){
   let top = 0;
   for (const b of boxes || []){
-    if ((b.owner || "facilitator") !== owner) continue;
+    if ((b.project || "facilitator") !== owner) continue;
     const info = omniTicket(b.title);
     if (info && info.number > top) top = info.number;
   }
@@ -2391,7 +2391,7 @@ function omniRetitleCard(id: string, shown: string, name: string){
   let title = name;
   if (omniEntry(name)){
     const b = stateBoxOf(id);
-    title = "Omni Ticket #" + omniNextNumber(lastState && lastState.boxes, (b && b.owner) || "facilitator");
+    title = "Omni Ticket #" + omniNextNumber(lastState && lastState.boxes, (b && b.project) || "facilitator");
   }
   const land = () => { omniFace(el, title); omniRowsFace(id, title); };
   if (!plan){ if (omniTicket(title)) land(); return; }
@@ -2741,18 +2741,18 @@ function viewPool(state: HostState, real = false){ return viewPoolFor(state, cur
 // together, but only after delivery AND a reading that shows the move. Until
 // then the old list still contains the card. A different card, project or
 // chosen list cancels the follow; merely paging the names does not.
-let sentViewFollow: { id: string; owner: string; revision: number } | null = null;
+let sentViewFollow: { id: string; project: string; revision: number } | null = null;
 function captureSentView(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
   const owner = activeOwner, revision = ticketViewRevision;
-  const eligible = selectedId === id && b?.owner === owner &&
+  const eligible = selectedId === id && b?.project === owner &&
     curView() === "docked" && cardSection(b) === "docked";
   // This callback is transient, including on a phone operation: JSON storage
   // omits functions, so a receipt after a reload cannot revive a view change.
   return () => {
     if (eligible && selectedId === id && activeOwner === owner &&
         ticketViewRevision === revision){
-      sentViewFollow = { id, owner, revision };
+      sentViewFollow = { id, project: owner, revision };
       // A reading can beat its send's acknowledgement. Ask the page to draw
       // that already-known move now instead of waiting for another poll.
       const current = lastState?.boxes.find(x => x.id === id);
@@ -2765,8 +2765,8 @@ function syncSentView(state: HostState){
   const follow = sentViewFollow;
   if (!follow) return null;
   const b = state.boxes.find(x => x.id === follow.id);
-  if (selectedId !== follow.id || activeOwner !== follow.owner ||
-      ticketViewRevision !== follow.revision || !b || b.owner !== follow.owner){
+  if (selectedId !== follow.id || activeOwner !== follow.project ||
+      ticketViewRevision !== follow.revision || !b || b.project !== follow.project){
     sentViewFollow = null;
     return null;
   }
@@ -2774,7 +2774,7 @@ function syncSentView(state: HostState){
   if (section === "docked") return null;
   sentViewFollow = null;
   if (section !== "todo") return null;
-  setTicketViewOf(follow.owner, section);
+  setTicketViewOf(follow.project, section);
   return follow.id;
 }
 
@@ -2825,7 +2825,7 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
   const stamp: Record<number, "dockedTs" | "parkedTs" | "doneTs"> = { 1: "dockedTs", 2: "parkedTs", 3: "doneTs" };
   const newest = !!waitNewestFirst();
   return state.boxes.filter(b =>
-    b.owner === activeOwner && b.id !== "q" && (!keep || keep(b)))
+    b.project === activeOwner && b.id !== "q" && (!keep || keep(b)))
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
@@ -2854,14 +2854,14 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
 // once. it is held for the project
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
-let heldOrder: { owner: string; newest: boolean; cards: Map<string, HostBox> } | null = null;
+let heldOrder: { project: string; newest: boolean; cards: Map<string, HostBox> } | null = null;
 // heldOrderRedraw: how a page draws its list again once it has caught up
 let heldOrderRedraw: (() => void) | null = null;
 
 // the cards held where they were sent on, for the project on screen, or none
 function heldCards(){
   const held = heldOrder;
-  if (!held || held.owner !== activeOwner) return null;
+  if (!held || held.project !== activeOwner) return null;
   if (held.newest !== !!waitNewestFirst()){ heldOrder = null; return null; }
   return held.cards;
 }
@@ -2869,10 +2869,10 @@ function heldCards(){
 function holdListOrder(id: string){
   if (!lastState || !activeOwner) return;
   const b = lastState.boxes.find(x => x.id === id);
-  if (!b || b.owner !== activeOwner) return;
+  if (!b || b.project !== activeOwner) return;
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
-  if (!heldOrder || heldOrder.owner !== activeOwner)
-    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
+  if (!heldOrder || heldOrder.project !== activeOwner)
+    heldOrder = { project: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
   if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
 }
 // the card takes its real place, drawn at once
@@ -2902,7 +2902,7 @@ function sampleLane(state: HostState | null, owner: string | null){
 function allRowsOf(state: HostState){
   let owners: string[] = [];
   for (const b of state.boxes)
-    if (b.owner !== "qchat" && !owners.includes(b.owner!)) owners.push(b.owner!);   // the quick chat lane never gets a tab
+    if (b.project !== "qchat" && !owners.includes(b.project!)) owners.push(b.project!);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
   for (const p of (state.projects || []))
     if (!owners.includes(p.id)) owners.push(p.id);
@@ -2922,7 +2922,7 @@ function laneMessageTimes(state: HostState){
   const at = new Map<string, number>();
   for (const b of state.boxes){
     if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
-    at.set(b.owner!, Math.max(at.get(b.owner!) || 0, b.ts || 0, b.agentTs || 0));
+    at.set(b.project!, Math.max(at.get(b.project!) || 0, b.ts || 0, b.agentTs || 0));
   }
   return at;
 }
@@ -3104,7 +3104,7 @@ function readOnArrival(el: Partial<CardParts>, b: HostBox, inUse: boolean){
 // so a lane the reader has finished with never asks again
 function laneUnread(state: HostState | null, owner: string){
   return !!state && state.boxes.some(b =>
-    b.owner === owner && b.id !== "q" && cardState(b) === "yours" &&
+    b.project === owner && b.id !== "q" && cardState(b) === "yours" &&
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
@@ -3136,7 +3136,7 @@ function keepLastCard(owner: string, id: string){
 // the card a project opens on: the one it was left on, else the first card in
 // its row waiting on the reader, else its first card
 function pickInRow(state: HostState, owner: string){
-  const row = state.boxes.filter(b => b.owner === owner && b.id !== "q");
+  const row = state.boxes.filter(b => b.project === owner && b.id !== "q");
   if (!row.length) return null;
   return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
       || row.find(awaitsYou)
@@ -5773,7 +5773,7 @@ function sentCursesRead(){
 function cardIdForTitle(title: string, lane: string | null | undefined): string | null{
   if (!title.trim() || title === "…") return null;
   const same = (lastState?.boxes || []).filter(b => b.title === title);
-  const card = same.find(b => b.owner === lane) || same[0];
+  const card = same.find(b => b.project === lane) || same[0];
   return card ? card.id : title === title.trim() ? "" : null;
 }
 // the cards a page's own send names, before the board has saved it, as the board will find
@@ -5785,7 +5785,7 @@ function sentRefsFor(text: string, id: string | null){
   if (!text.includes("[[")) return null;
   const state = lastState;
   if (!state || !state.boxes) return null;
-  const lane = id ? stateBoxOf(id)?.owner : null, found: CardRefs = {};
+  const lane = id ? stateBoxOf(id)?.project : null, found: CardRefs = {};
   CardMarkdown.render(text, title => {
     const card = cardIdForTitle(title, lane);
     if (card !== null) found[title] = card;
@@ -6403,9 +6403,9 @@ function dropSent(el: Partial<CardParts> | null){
 // the bubbles over it glide up as they do to make room for a new message, and closes
 // the same way as it fades out. on is the page's last reading, b the card as that
 // reading gives it
-function agentTypingOn(state: { agentTyping?: Record<string, string> } | null, b: { id: string; owner?: string }){
+function agentTypingOn(state: { agentTyping?: Record<string, string> } | null, b: { id: string; project?: string }){
   const named = state ? state.agentTyping : null;
-  return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
+  return !!named && typeof named === "object" && named[b.project || "facilitator"] === b.id;
 }
 function sentTyping(el: Partial<CardParts> | null, on: boolean, b: { id: string; replyId?: string; writing?: boolean }){
   if (!el) return;
@@ -8331,7 +8331,7 @@ function setFlag(id: string, kind: string, want: boolean){
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
     typeof curView === "function" && curView() === section &&
-    current && current.owner === activeOwner &&
+    current && current.project === activeOwner &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
   // A destination replaces an earlier destination, including a request still
@@ -9406,7 +9406,7 @@ async function histStep(id: string | null, dir: number){   // +1 steps older, -1
   if (!step){ histExit(id); return; }
   hist = { id, step, list };
   const el = els[id];
-  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  const refs = histRefs(list, step, stateBoxOf(id)?.project);
   el.reply.innerHTML = fmt(list[list.length - step], refs);
   el.reply.dataset.refs = refsKey(refs);
   scrollCardTop(el);   // the answer's own scroller back to its top
@@ -9426,7 +9426,7 @@ function histFollow(id: string){
   const el = els[id];
   if (!hist || hist.id !== id || !hist.list || !el) return;
   const { list, step } = hist;
-  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  const refs = histRefs(list, step, stateBoxOf(id)?.project);
   if ((el.reply.dataset.refs || "") !== refsKey(refs)){
     el.reply.innerHTML = fmt(list[list.length - step], refs);
     el.reply.dataset.refs = refsKey(refs);

@@ -106,14 +106,14 @@ test("saved cards keep lanes that no config or project names", async () => {
   const state = {
     title: "saved board",
     boxes: [
-      { id: "0", bucket: "meta", title: "Tool standing", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Tool standing", project: "facilitator",
         pending: [], replies: 0, done: false, ball: "you", reply: "", state: "new" },
-      { id: "m10", bucket: "meta", title: "Orchard note", owner: "orchard",
+      { id: "m10", bucket: "meta", title: "Orchard note", project: "orchard",
         pending: [], replies: 0, done: false, ball: "you", reply: "", state: "new" },
-      { id: "m11", bucket: "now", title: "Almanac task", owner: "almanac",
+      { id: "m11", bucket: "now", title: "Almanac task", project: "almanac",
         pending: [{ mid: 5, text: "queued", ts: 1 }], replies: 0, done: false,
         ball: "me", reply: "", state: "queued" },
-      { id: "m12", bucket: "meta", title: "Beacon note", owner: "beacon",
+      { id: "m12", bucket: "meta", title: "Beacon note", project: "beacon",
         pending: [], replies: 0, done: false, ball: "you", reply: "", state: "new" },
     ],
     projects: [], inbox: ["m11"],
@@ -129,19 +129,19 @@ test("saved cards keep lanes that no config or project names", async () => {
         assert.ok(Object.hasOwn(st.body[field], ow), `${field} lacks the saved lane ${ow}`);
 
     for (const ow of invented) {
-      assert.equal((await api(server.origin, `/worktrees?owner=${ow}`)).status, 200,
+      assert.equal((await api(server.origin, `/worktrees?project=${ow}`)).status, 200,
         `/worktrees refused the saved lane ${ow}`);
-      assert.equal((await api(server.origin, `/unread?owner=${ow}`)).status, 200,
+      assert.equal((await api(server.origin, `/unread?project=${ow}`)).status, 200,
         `/unread refused the saved lane ${ow}`);
-      const created = await api(server.origin, `/create?owner=${ow}`, { method: "POST", body: "New card" });
+      const created = await api(server.origin, `/create?project=${ow}`, { method: "POST", body: "New card" });
       assert.equal(created.status, 200, `/create refused the saved lane ${ow}`);
     }
 
-    const delivery = await api(server.origin, "/wait?owner=almanac&timeout=1&agent=test");
+    const delivery = await api(server.origin, "/wait?project=almanac&timeout=1&agent=test");
     assert.equal(delivery.status, 200);
     assert.equal(delivery.body.box, "m11", "the queued card did not route on its own lane");
 
-    const owners = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.owner));
+    const owners = new Set((await api<BoardState>(server.origin, "/state")).body.boxes.map(b => b.project));
     for (const ow of invented) assert.ok(owners.has(ow), `a saved card lost its lane ${ow}`);
   } finally {
     await server.stop();
@@ -152,7 +152,7 @@ test("a saved paused flag from an older board is dropped on start", async () => 
   const state = {
     title: "saved board",
     boxes: [
-      { id: "0", bucket: "meta", title: "Tool standing", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Tool standing", project: "facilitator",
         pending: [], replies: 0, done: false, ball: "you", reply: "", state: "new" },
     ],
     projects: [], inbox: [],
@@ -164,10 +164,10 @@ test("a saved paused flag from an older board is dropped on start", async () => 
     const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     assert.ok(!Object.hasOwn(st.body, "paused"), "/state still carries a paused flag");
-    const wait = await api(server.origin, "/wait?owner=facilitator&timeout=1&agent=test");
+    const wait = await api(server.origin, "/wait?project=facilitator&timeout=1&agent=test");
     assert.equal(wait.status, 200);
     assert.deepEqual(wait.body, { idle: true }, "a saved paused flag still changed the wait answer");
-    const created = await api(server.origin, "/create?owner=facilitator", { method: "POST", body: "New card" });
+    const created = await api(server.origin, "/create?project=facilitator", { method: "POST", body: "New card" });
     assert.equal(created.status, 200);
     const saved = JSON.parse(await readFile(path.join(dataOf(server.dir), "state.json"), "utf8"));
     assert.ok(!Object.hasOwn(saved, "paused"), "state.json still carries the paused flag after a save");
@@ -180,7 +180,7 @@ test("a saved end flag from an older board is dropped on start", async () => {
   const state = {
     title: "saved board",
     boxes: [
-      { id: "0", bucket: "meta", title: "Tool standing", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Tool standing", project: "facilitator",
         pending: [], replies: 0, done: false, ball: "you", reply: "", state: "new" },
     ],
     projects: [], inbox: [],
@@ -192,12 +192,12 @@ test("a saved end flag from an older board is dropped on start", async () => {
     const st = await api<BoardState>(server.origin, "/state");
     assert.equal(st.status, 200);
     assert.ok(!Object.hasOwn(st.body, "end"), "/state still carries an end flag");
-    const wait = await api(server.origin, "/wait?owner=facilitator&timeout=1&agent=test");
+    const wait = await api(server.origin, "/wait?project=facilitator&timeout=1&agent=test");
     assert.equal(wait.status, 200);
     assert.deepEqual(wait.body, { idle: true }, "a saved end flag still changed the wait answer");
     const ended = await api(server.origin, "/end", { method: "POST" });
     assert.equal(ended.status, 404, "the board still answers a POST to /end");
-    const created = await api(server.origin, "/create?owner=facilitator", { method: "POST", body: "New card" });
+    const created = await api(server.origin, "/create?project=facilitator", { method: "POST", body: "New card" });
     assert.equal(created.status, 200);
     const saved = JSON.parse(await readFile(path.join(dataOf(server.dir), "state.json"), "utf8"));
     assert.ok(!Object.hasOwn(saved, "end"), "state.json still carries the end flag after a save");
@@ -207,10 +207,10 @@ test("a saved end flag from an older board is dropped on start", async () => {
 });
 
 test("a fresh start shows only facilitator and any config lane", async () => {
-  const config = { lanes: [{ owner: "facilitator" }, { owner: "example" }] };
+  const config = { lanes: [{ project: "facilitator" }, { project: "example" }] };
   const seed = {
     title: "Fresh board",
-    items: [{ id: "0", bucket: "meta", title: "Tool standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Tool standing card", project: "facilitator" }],
   };
   const server = await startServer({ config, seed });
   try {
@@ -223,11 +223,11 @@ test("a fresh start shows only facilitator and any config lane", async () => {
     for (const field of OWNER_MAPS)
       assert.ok(Object.hasOwn(st.body[field], "example"), `${field} lacks the config lane example`);
     assert.equal(
-      (await api(server.origin, "/create?owner=example", { method: "POST", body: "Card" })).status,
+      (await api(server.origin, "/create?project=example", { method: "POST", body: "Card" })).status,
       200, "the config lane example is not an accepted lane");
     assert.deepEqual(st.body.boxes.map(b => b.id).sort(), ["0"],
       "a fresh board carries a card the seed did not name");
-    assert.ok(st.body.boxes.every(b => b.owner === "facilitator"),
+    assert.ok(st.body.boxes.every(b => b.project === "facilitator"),
       "a fresh card is owned by a project lane");
     assert.ok(!st.body.boxes.some(b => /pastureland|release/i.test(b.title)),
       "a standing card names a project");

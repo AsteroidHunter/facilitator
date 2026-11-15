@@ -252,7 +252,7 @@ const boardState: (boxes: ReturnType<typeof boardCard>[]) => { boxes: ReturnType
 
 const boardCard = (id: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
-  ball: "me", parked: false, ts: 1, context: "", owner: "facilitator",
+  ball: "me", parked: false, ts: 1, context: "", project: "facilitator",
   pending: 0, pendingTexts: [], pendingStamps: [], ws: null, task: null,
   worktree: "", agentTs: 0, engine: "claude", writing: false, bg: false,
   state: "new", queuePos: 0,

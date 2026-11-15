@@ -140,7 +140,7 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   const reading: BoardState = json(await board.call("GET", "/state"));
   assert.equal(reading.pwds["facilitator-sample"], made.path);
   assert.deepEqual(reading.projects, [{ id: "facilitator-sample", name: "facilitator-sample", dir: made.path, sample: true }]);
-  assert.deepEqual(reading.boxes.filter(b => b.owner === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
+  assert.deepEqual(reading.boxes.filter(b => b.project === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
 
   // the closing card's save, an email given being the yes
   const answers = { name: "Ada Lovelace", email: "ada@example.org", emailYes: true,

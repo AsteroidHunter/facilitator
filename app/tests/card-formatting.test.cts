@@ -249,7 +249,7 @@ test("index main and mini card prose have real DOM and style parity", async () =
       document.body.appendChild(main);
       const miniRoot = document.getElementById("magic2")!;
       renderMiniCards({ boxes: [{
-        id: "format-proof", owner: "facilitator", title: "proof",
+        id: "format-proof", project: "facilitator", title: "proof",
         done: false, parked: false, replies: 1, reply: "legacy fallback must not render",
         replyFull: source, replyShort: source,
         pending: 1, pendingTexts: [source], pendingStamps: [0],

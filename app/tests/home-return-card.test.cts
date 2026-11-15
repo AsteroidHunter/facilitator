@@ -21,11 +21,11 @@ function between(html: string, start: string, end: string) {
 // alpha: a1 is the card the page would pick on its own (it awaits a reply), a2
 // and a3 are quiet. beta has b1 and b2. "q" is the question card, never kept.
 const boxes = [
-  { id: "a1", owner: "alpha", state: "yours" }, { id: "a2", owner: "alpha" }, { id: "a3", owner: "alpha" },
-  { id: "b1", owner: "beta" }, { id: "b2", owner: "beta" }, { id: "q", owner: "alpha" },
+  { id: "a1", project: "alpha", state: "yours" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
+  { id: "b1", project: "beta" }, { id: "b2", project: "beta" }, { id: "q", project: "alpha" },
 ].map(b => ({ replies: 0, ...b }));
 
-function fixture(kind: string, { selected, lastSel = {}, home = true, owner = "alpha" }: { selected?: string | null; lastSel?: Record<string, string>; home?: boolean; owner?: string } = {}) {
+function fixture(kind: string, { selected, lastSel = {}, home = true, project: owner = "alpha" }: { selected?: string | null; lastSel?: Record<string, string>; home?: boolean; project?: string } = {}) {
   const store = new Map<string, string>(), calls: string[][] = [];
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,

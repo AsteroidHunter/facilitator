@@ -339,7 +339,7 @@ interface OnboardingSkillFolders {
 // one lane of the run.config.json onboarding-skill.test's fixture writes: its `owner` and
 // its folder
 interface OnboardingSkillLane {
-  owner: string;
+  project: string;
   dir: string;
 }
 // one answer onboarding-skill.test's raw request reads off the board's own port: its

@@ -36,11 +36,11 @@ async function api(route: string, body: string){
   return response.json();
 }
 async function claim(id: string){
-  const response = await fetch(origin + "/wait?owner=facilitator&timeout=1&agent=read-fade");
+  const response = await fetch(origin + "/wait?project=facilitator&timeout=1&agent=read-fade");
   assert.equal(response.status, 200);
   const delivery = await response.json();
   assert.equal(delivery.box, id);
-  await api(`/ack?owner=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
+  await api(`/ack?project=facilitator&token=${encodeURIComponent(delivery.ack)}`, "");
 }
 
 before(async () => {
@@ -75,7 +75,7 @@ after(async () => {
 
 // a card with one message that an agent has picked up, so the panel says Read
 async function readCard(kind: string, text: string): Promise<string>{
-  const id = (await api("/create?owner=facilitator", `Invented read mark card ${kind}`)).id;
+  const id = (await api("/create?project=facilitator", `Invented read mark card ${kind}`)).id;
   await api(`/send?box=${id}`, text);
   await claim(id);
   return id;

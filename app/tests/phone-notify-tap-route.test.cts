@@ -90,7 +90,7 @@ before(async () => {
   require("./fixture-auth.cts").copyBridgeFiles(fixtureDir);
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "tap reports fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {

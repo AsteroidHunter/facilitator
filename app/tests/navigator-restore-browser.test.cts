@@ -73,8 +73,8 @@ async function reload(page: import("puppeteer-core").Page){
   await ready(page);
 }
 async function selectProject(page: import("puppeteer-core").Page, id: string){
-  await page.waitForSelector(`#tabbar .ptab[data-owner="${id}"]`);
-  await page.click(`#tabbar .ptab[data-owner="${id}"]`);
+  await page.waitForSelector(`#tabbar .ptab[data-project="${id}"]`);
+  await page.click(`#tabbar .ptab[data-project="${id}"]`);
   await page.waitForFunction(owner => activeOwner === owner, {}, id);
   await new Promise(resolve => setTimeout(resolve, 600));
 }
@@ -121,9 +121,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Navigator restore fixture",
     items: [
-      { id: "0", bucket: "meta", owner: "facilitator", title: "Welcome card" },
-      { id: "1", bucket: "meta", owner: "website", title: "Website card" },
-      { id: "2", bucket: "meta", owner: "pastureland", title: "Pastureland card" },
+      { id: "0", bucket: "meta", project: "facilitator", title: "Welcome card" },
+      { id: "1", bucket: "meta", project: "website", title: "Website card" },
+      { id: "2", bucket: "meta", project: "pastureland", title: "Pastureland card" },
     ],
   }));
   const lanes = [];
@@ -131,7 +131,7 @@ before(async () => {
     const dir = path.join(fixtureDir, "projects", owner);
     await mkfile(path.join(dir, owner + "-internal", "notes.md"), "# " + owner + " notes\n");
     await mkfile(path.join(dir, owner + "-wiki", "home.md"), "# " + owner + " wiki\n");
-    lanes.push({ owner, dir, tmux: "x-" + owner, instruction: "x", prompt: "x" });
+    lanes.push({ project: owner, dir, tmux: "x-" + owner, instruction: "x", prompt: "x" });
   }
   await writeFile(path.join(dataOf(fixtureDir), "run.config.json"), JSON.stringify({
     log_level: "info", lanes, navigator_lanes: ["website", "pastureland", "facilitator"],

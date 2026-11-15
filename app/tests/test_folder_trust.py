@@ -300,7 +300,7 @@ class FolderTrust(unittest.TestCase):
             S._save()
         self.claude({str(self.home / "cc"): {"hasTrustDialogAccepted": True}})
         for lane in ("kept", "fresh", "cc"):
-            status, made = self.call("POST", "/create", "owner=" + lane, b"A question")
+            status, made = self.call("POST", "/create", "project=" + lane, b"A question")
             self.assertEqual(status, 200, made)
             self.assertEqual(self.call("POST", "/send", "box=" + made["id"], b"what do you think")[0], 200)
         S._typed_at.clear()

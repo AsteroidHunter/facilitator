@@ -13,7 +13,7 @@ before(async () => {
   const { targetInfos } = await session.send("Target.getTargets");
   assert.ok(targetInfos.some(t => t.type === "page"), "no existing test-browser window; creation stopped");
   board = await startBoard();
-  const created = await board.call("POST", "/create?owner=facilitator", "Shortcut fixture card");
+  const created = await board.call("POST", "/create?project=facilitator", "Shortcut fixture card");
   assert.equal(created.status, 200); id = JSON.parse(created.text).id;
 });
 after(async () => {

@@ -43,7 +43,7 @@ before(async () => {
   const state = boardState({ cards: 6, dir: outer });
   // one card to a lane for each case, so each agent's claim is the card sent to
   const lanes: Record<string, string> = { m1: "facilitator", m2: "pastureland", m3: "tokens" };
-  for (const b of state.boxes) b.owner = lanes[b.id] || "wiki";
+  for (const b of state.boxes) b.project = lanes[b.id] || "wiki";
   board = await startBoard(outer, {
     state,
     // these cases are about readings, not the typing hold (typing-hold.test.cjs),
@@ -65,9 +65,9 @@ async function post(route: string, body = ""){
 }
 // the lane's agent takes the card and confirms it has the messages: Read
 async function agentReads(owner: string, box: string){
-  const got = await (await fetch(`${board.origin}/wait?owner=${owner}&timeout=3&agent=catchup`)).json();
+  const got = await (await fetch(`${board.origin}/wait?project=${owner}&timeout=3&agent=catchup`)).json();
   assert.equal(got.box, box, `the agent took another card: ${JSON.stringify(got)}`);
-  await post(`/ack?owner=${owner}&token=${got.ack}`);
+  await post(`/ack?project=${owner}&token=${got.ack}`);
 }
 
 // the page: readings, sends and receipts as m.html has them, and the pass over

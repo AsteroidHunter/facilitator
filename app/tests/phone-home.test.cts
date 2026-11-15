@@ -742,16 +742,16 @@ test("on the phone the house in the project list opens home, the pill and the ti
     assert.equal(await page.$eval(".tk-legend", l => l.textContent), "Daily7-day average", "the legend stays");
 
     // a project chosen in the list: that project's board, its row checked, the house not
-    const owner = await page.$eval("#projlist .projrow:last-child", t => t.dataset.owner);
+    const owner = await page.$eval("#projlist .projrow:last-child", t => t.dataset.project);
     await page.tap("#projbtn");
     await page.waitForFunction(() => document.body.classList.contains("projopen"), { timeout: 3000 });
     await settle(300);
-    await page.tap(`#projlist .projrow[data-owner="${owner}"]`);
+    await page.tap(`#projlist .projrow[data-project="${owner}"]`);
     await settle(300);
     const back = await page.evaluate(() => ({
       body: document.body.classList.contains("home"),
       pressed: document.getElementById("homeico")!.getAttribute("aria-pressed"),
-      seated: document.querySelector<HTMLElement>("#projlist .projrow.on")?.dataset.owner,
+      seated: document.querySelector<HTMLElement>("#projlist .projrow.on")?.dataset.project,
       home: getComputedStyle(document.getElementById("home")!).display,
       card: getComputedStyle(document.getElementById("cards")!).visibility,
       stored: localStorage.getItem("homeopen") }));

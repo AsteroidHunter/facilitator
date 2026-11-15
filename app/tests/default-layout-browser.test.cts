@@ -126,15 +126,15 @@ function assertRects(actual: Record<string, Record<string, number>>, expected: R
 async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);
   const details = await page.evaluate(() => ({
-    classes:document.body.className, owner:activeOwner,
+    classes:document.body.className, project:activeOwner,
     page:localStorage.getItem("activepage." + activeOwner),
     stage:getComputedStyle(document.getElementById("stage")!).visibility,
   }));
   assert.deepEqual(actual, expected, JSON.stringify(details));
 }
 async function selectProject(page: import("puppeteer-core").Page, id: string){
-  await page.waitForSelector(`#tabbar .ptab[data-owner="${id}"]`);
-  await page.click(`#tabbar .ptab[data-owner="${id}"]`);
+  await page.waitForSelector(`#tabbar .ptab[data-project="${id}"]`);
+  await page.click(`#tabbar .ptab[data-project="${id}"]`);
   await page.waitForFunction(owner => activeOwner === owner, {}, id);
 }
 
@@ -154,7 +154,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets")))
     await copyFile(path.join(ROOT, "assets", name), path.join(fixtureDir, "assets", name));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
-    title:"Default layout fixture", items:[{ id:"0", bucket:"meta", owner:"facilitator", title:"Welcome card" }],
+    title:"Default layout fixture", items:[{ id:"0", bucket:"meta", project:"facilitator", title:"Welcome card" }],
   }));
   child = spawn(PYTHON, [path.join(fixtureDir, "server.py")], {
     cwd:fixtureDir, env:{ ...process.env, HOME:fixtureDir, FACILITATOR_TEST_PORT:String(port),

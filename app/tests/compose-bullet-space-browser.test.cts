@@ -57,7 +57,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), 'run.config.json'), JSON.stringify({ compose_format_default: true }));
   await writeFile(path.join(dataOf(fixtureDir), 'seed.json'), JSON.stringify({
     title: 'Sequential bullet typing fixture',
-    items: [{ id: '0', bucket: 'meta', title: 'Fixture metadata', owner: 'facilitator', context: 'Invented content.' }],
+    items: [{ id: '0', bucket: 'meta', title: 'Fixture metadata', project: 'facilitator', context: 'Invented content.' }],
   }));
   origin = 'http://127.0.0.1:' + port;
   child = spawn(PYTHON, [path.join(fixtureDir, 'server.py')], {
@@ -101,7 +101,7 @@ async function open(platform: { name: string; viewport: import("puppeteer-core")
   const state = await (await fetch(origin + '/state')).json();
   for (const box of state.boxes)
     if (box.id !== '0' && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
-  const { id } = await api('/create?owner=facilitator', 'Invented typing fixture');
+  const { id } = await api('/create?project=facilitator', 'Invented typing fixture');
   await api(`/reply?box=${id}`, 'A fixture reply.');
   const page: BrowserFixturePage = await browser.newPage();
   await page.setViewport(platform.viewport);

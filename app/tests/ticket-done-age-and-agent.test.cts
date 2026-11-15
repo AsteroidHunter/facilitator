@@ -160,7 +160,7 @@ const ticket = (where: keyof typeof PAINT, pool: Partial<BoardBox>[], view: stri
 
 const NOW = Date.now() / 1000;
 const live: (name: string) => Record<string, LaneAgent> = name => ({ lane: { name, alive: true } });
-const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", project: "lane", bg: false, task: "", ball: "you",
   replies: 1, pending: 0, agentTs: NOW - 401 * 86400, state: "yours", ...extra });
 const done: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => card({ done: true, state: "done", ...extra });
 

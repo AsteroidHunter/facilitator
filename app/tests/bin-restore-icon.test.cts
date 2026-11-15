@@ -39,7 +39,7 @@ function drawRows() {
     fetch: (url: string, opt: RequestInit) => { fetched.push([url, opt && opt.method]); return Promise.resolve({}); } };
   vm.createContext(ctx);
   vm.runInContext(html.slice(start, end) + "\nthis.showBin = showBin;", ctx);
-  ctx.showBin([{ id: "m7", title: "A card", owner: "x", ts: Date.now() / 1000 }]);
+  ctx.showBin([{ id: "m7", title: "A card", project: "x", ts: Date.now() / 1000 }]);
   return { list, fetched };
 }
 

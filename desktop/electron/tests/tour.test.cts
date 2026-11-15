@@ -92,7 +92,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
                                                 [route, body]);
     const cards: any[] = [];
     for (const title of ["Tour card one", "Tour card two"]) {
-      const made = await h.api(info, "POST", "/create?owner=facilitator", title);
+      const made = await h.api(info, "POST", "/create?project=facilitator", title);
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "An answer for " + title + ".");
       cards.push(made.id);
     }
@@ -150,7 +150,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
 
     await item("a card's picture opens in its viewer and Escape closes it", async () => {
       const url = (await h.api(info, "POST", "/upload?name=tour-picture.png", png(96, 64))).url;
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Picture card");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Picture card");
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A picture:\n\n![tour](" + url + ")\n");
       await pick(made.id);
       const img = board.locator("#box-" + made.id + " img.shot").first();
@@ -193,7 +193,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     });
 
     await item("the Bin: a card moved there is listed in Settings, and restored", async () => {
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Card for the Bin");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Card for the Bin");
       await until(id => typeof els !== "undefined" && !!els[id], made.id, 15000);
       const binned = await pagePost("/bin?box=" + encodeURIComponent(made.id));
       if (binned !== 200) throw new Error("the Bin refused the card: " + binned);

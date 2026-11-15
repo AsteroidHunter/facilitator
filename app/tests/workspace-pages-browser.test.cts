@@ -202,10 +202,10 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [
-      { id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" },
-      { id: "m40", bucket: "meta", title: "Sanding the oar handle", owner: "facilitator" },
-      { id: "t0", bucket: "meta", title: "Standing note for the project lane", owner: "pastureland" },
-      { id: "n1", bucket: "now", title: "Rope ladder, second rung", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" },
+      { id: "m40", bucket: "meta", title: "Sanding the oar handle", project: "facilitator" },
+      { id: "t0", bucket: "meta", title: "Standing note for the project lane", project: "pastureland" },
+      { id: "n1", bucket: "now", title: "Rope ladder, second rung", project: "pastureland" },
     ],
   }));
   await startServer();
@@ -230,7 +230,7 @@ beforeEach(async () => {
   }
   for (const [owner, list] of Object.entries(pages)) {
     for (const page of list) {
-      if (page.id !== "pg1") await post(`/pages/del?owner=${owner}&id=${page.id}`);
+      if (page.id !== "pg1") await post(`/pages/del?project=${owner}&id=${page.id}`);
     }
   }
 });
@@ -770,7 +770,7 @@ test("a page deleted in another window before this one has read the board goes",
 
     // another window removes it while this one still holds it, and only then
     // is this one allowed to read the board at all
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${made}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${made}`)).status, 200);
     await wire.release();
 
     await until(async () => (await pillShape(page)).dots.length === 1);
@@ -794,7 +794,7 @@ test("a page deleted in another window before this one has read the board goes",
 
 test("the same race on a project's only page leaves an empty canvas, not a ghost", async () => {
   // the project is emptied first, so the page made below is the only one it has
-  assert.equal((await post("/pages/del?owner=facilitator&id=pg1")).status, 200);
+  assert.equal((await post("/pages/del?project=facilitator&id=pg1")).status, 200);
   const { page, problems, context } = await openBoard();
   const wire = await holdReadings(page);
   try {
@@ -806,7 +806,7 @@ test("the same race on a project's only page leaves an empty canvas, not a ghost
     await until(async () => wire.held() > 0);
     assert.equal((await pillShape(page)).dots.length, 1, "the only page was not shown");
 
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${made}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${made}`)).status, 200);
     await wire.release();
 
     await until(async () => (await pillShape(page)).dots.length === 0);

@@ -112,7 +112,7 @@ class Base(unittest.TestCase):
         time.tzset()
         self.dir = Path(tempfile.mkdtemp(prefix="green-doing-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "green to doing", "items": [
-            {"id": bid, "bucket": "meta", "title": f"Card {bid}", "owner": "facilitator"} for bid in self.CARDS]}))
+            {"id": bid, "bucket": "meta", "title": f"Card {bid}", "project": "facilitator"} for bid in self.CARDS]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
             SEED_PATH=self.dir / "seed.json", MAGIC_DIR=self.dir / "magic-boxes",
@@ -155,7 +155,7 @@ class Base(unittest.TestCase):
         the board has answered."""
         async def listen():
             done = asyncio.Event()
-            task = asyncio.ensure_future(ask(self.app, "GET", "/wait", "owner=facilitator&timeout=2&agent=claude",
+            task = asyncio.ensure_future(ask(self.app, "GET", "/wait", "project=facilitator&timeout=2&agent=claude",
                                              b"", CURL, until=done))
             try:
                 return await asyncio.wait_for(asyncio.shield(task), 5)
@@ -166,7 +166,7 @@ class Base(unittest.TestCase):
         return got
 
     def answer(self, got, words=b"Handled it."):
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.agent("POST", "/reply", f"box={got['box']}", words)
 
     # -- what the board holds
@@ -422,7 +422,7 @@ class Pending(Moves):
         self.page("POST", "/send", f"box={bid}", words)
         got = self.wait()
         self.assertEqual(got["box"], bid)
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         return got
 
     def rows(self, bid):

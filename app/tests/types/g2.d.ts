@@ -180,7 +180,7 @@ interface CardPropsState {
 // them off as such a board), the rest as the board keeps it
 interface CardPropsCard {
   id: string;
-  owner: string;
+  project: string;
   ts: number;
   made?: number;
   changed?: number;
@@ -369,7 +369,7 @@ interface CardSearchPanelElement {
 // how a page is made (page): the board's state, the project its window is locked to,
 // the project on show, whether Home is up, and the projects closed
 interface CardSearchPanelPageOptions {
-  state?: { pwds: Record<string, string>; boxes: { id: string; owner: string; [field: string]: unknown }[] };
+  state?: { pwds: Record<string, string>; boxes: { id: string; project: string; [field: string]: unknown }[] };
   LOCKED?: string;
   activeOwner?: string;
   homeOpen?: boolean;

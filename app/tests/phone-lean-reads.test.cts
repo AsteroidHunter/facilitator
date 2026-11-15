@@ -44,8 +44,8 @@ before(async () => {
       // these cases are about lean reads, not the typing hold
       // (typing-hold.test.cjs), so a message sent here is free to go out at once
       ["TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0"],
-      [`            box["title"] = _entered_title(box.get("owner", "facilitator"), text)\n        _log("title", bid, box["title"])`,
-       `            box["title"] = _entered_title(box.get("owner", "facilitator"), text)\n` +
+      [`            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n        _log("title", bid, box["title"])`,
+       `            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n` +
        `        if box["title"] == "Moved to the end":\n` +
        `            _state["boxes"].remove(box)\n` +
        `            _state["boxes"].append(box)\n` +
@@ -218,7 +218,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
   await sameAsWhole(p, "first reading");
   assert.equal((await p.read()).changed, false);
   const start = p.lastState.boxes;
-  const open = start.filter(b => !b.done && !b.parked && b.owner === "facilitator").map(b => b.id);
+  const open = start.filter(b => !b.done && !b.parked && b.project === "facilitator").map(b => b.id);
   const step = async (label: string, change: () => Promise<unknown>, expect: (got: PhoneLeanReadsPageAnswer) => void) => {
     await change();
     const got = await p.read();
@@ -239,7 +239,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
     assert.deepEqual(got.cards, ["m651"]);
   });
   let made: { id: string };
-  await step("a new card", async () => { made = await post("/create?owner=facilitator&op=lean-make-0001", ""); }, got => {
+  await step("a new card", async () => { made = await post("/create?project=facilitator&op=lean-make-0001", ""); }, got => {
     assert.deepEqual(got.cards, [made.id]);
     assert.equal(typeof got.after![made.id], "string", "the new card came without its place");
     assert.equal(got.ids, false);
@@ -247,13 +247,13 @@ test("the page takes only the changed cards and draws the board a whole reading 
   });
   const three: string[] = [];
   await step("three new cards, two of them one after the other", async () => {
-    for (const owner of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?owner=${owner}`, "")).id);
+    for (const owner of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?project=${owner}`, "")).id);
   }, got => {
     assert.deepEqual([...got.cards].sort(), [...three].sort());
     assert.equal(got.after![three[1]], three[0], "the second wiki card was not placed after the first");
   });
   await step("a card in an empty lane, first on the board", async () => {
-    three.push((await post("/create?owner=spare", "")).id);
+    three.push((await post("/create?project=spare", "")).id);
   }, got => {
     assert.equal(got.after![three.at(-1)!], "");
   });
@@ -397,7 +397,7 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   for (const b of (await whole()).boxes) if (b.pending) await post(`/dismiss?box=${b.id}`);
   const p = page(), late = page();
   await p.read();
-  const target = p.lastState.boxes.find(b => b.owner === "facilitator" && !b.done && !b.parked).id;
+  const target = p.lastState.boxes.find(b => b.project === "facilitator" && !b.done && !b.parked).id;
   const mine = () => plain(p.lastState.boxes.find(b => b.id === target));
   const moved = (before: Record<string, unknown>, after: Record<string, unknown>) => Object.keys(after).filter(k => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
   const step = async (label: string, change: () => Promise<unknown>, states: string[]) => {
@@ -414,11 +414,11 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   await late.read();
   let token: string;
   await step("the message handed over, not yet confirmed", async () => {
-    const got = (await get<{ box: string; ack: string }>("/wait?owner=facilitator&timeout=3&agent=marks")).body;
+    const got = (await get<{ box: string; ack: string }>("/wait?project=facilitator&timeout=3&agent=marks")).body;
     assert.equal(got.box, target, JSON.stringify(got));
     token = got.ack;
   }, ["sent"]);
-  const acked = await step("the claim confirmed", () => post(`/ack?owner=facilitator&token=${token}`), ["delivered"]);
+  const acked = await step("the claim confirmed", () => post(`/ack?project=facilitator&token=${token}`), ["delivered"]);
   assert.deepEqual(acked, ["pendingStates"], "the ack moved more than the message's state, so this is not the state alone");
   // a page that last read before the hand-over takes the hand-over and the ack in one reading
   const caught = await late.read();
@@ -432,7 +432,7 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   assert.equal(refused.status, 400);
   await sameAsWhole(p, "a refused progress update over the claim");
   await step("a second message while the claim is held", () => post(`/send?box=${target}`, "Invented second message"), ["delivered", "sent"]);
-  const folded = await step("the second message folded into the confirmed claim", () => get("/fresh?owner=facilitator"),
+  const folded = await step("the second message folded into the confirmed claim", () => get("/fresh?project=facilitator"),
     ["delivered", "delivered"]);
   assert.ok(folded.includes("pendingStates"), `the fold did not move the states: ${folded}`);
   await step("the answer lands", () => post(`/reply?box=${target}`, "Invented answer"), []);

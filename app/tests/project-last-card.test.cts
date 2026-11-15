@@ -29,8 +29,8 @@ function fixture() {
     activeOwner: "alpha", selectedId: null, shownId: null, browsing: false,
     lastSel: {}, validActiveOwnerIds: new Set(["alpha", "beta", "gamma"]),
     lastState: { boxes: [
-      { id: "a1", owner: "alpha" }, { id: "a2", owner: "alpha" }, { id: "a3", owner: "alpha" },
-      { id: "b1", owner: "beta" }, { id: "b2", owner: "beta" }, { id: "c1", owner: "gamma" }],
+      { id: "a1", project: "alpha" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
+      { id: "b1", project: "beta" }, { id: "b2", project: "beta" }, { id: "c1", project: "gamma" }],
       projects: [], tabs: { order: ["alpha", "beta", "gamma"], closed: [] } },
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) } as Pick<Storage, "getItem" | "setItem" | "removeItem">,
     document: { querySelectorAll: () => [], querySelector: () => null },

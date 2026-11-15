@@ -86,7 +86,7 @@ class Case(unittest.TestCase):
         S._state.clear()
         S._state.update({
             "rev": 1, "next_bid": 2, "next_pgid": 2, "inbox": [], "projects": [], "push_subs": [],
-            "boxes": [{"id": "m1", "bucket": "meta", "title": TITLE, "owner": "facilitator", "done": False,
+            "boxes": [{"id": "m1", "bucket": "meta", "title": TITLE, "project": "facilitator", "done": False,
                        "docked": False, "parked": False, "replies": 0, "seen": 0, "pending": [],
                        "ball": "me", "ts": 1.0, "state": "new", "reply": "", "hb": 0}],
             "busy": {"facilitator": None}, "claimed": {"facilitator": []},
@@ -231,17 +231,17 @@ class Lanes(Case):
             self.assertEqual(self.call("POST", "/project", "name=" + PROJECT.replace(" ", "+"),
                                        body=str(self.home).encode()), 200)
         slug = S._state["projects"][0]["id"]
-        self.assertEqual(self.call("POST", "/pages/new", "owner=" + slug), 200)
+        self.assertEqual(self.call("POST", "/pages/new", "project=" + slug), 200)
         lines = self.fresh()
         [made] = [line for line in lines if line["kind"] == "project"]
         self.assertEqual(made["projects"], 1)
         self.assertNotIn("box", made)
         self.assertNotIn("folder", made)
         [page] = [line for line in lines if line["kind"] == "page+"]
-        self.assertEqual(page["owner"], "project")
+        self.assertEqual(page["project"], "project")
         rows = [json.loads(row) for row in S.TRANSCRIPT_PATH.read_text().splitlines()]
         self.assertEqual(rows[0]["box"], slug, "the transcript row lost the lane it belongs to")
-        self.assertEqual(rows[1]["owner"], slug)
+        self.assertEqual(rows[1]["project"], slug)
         self.assertEqual(S._owner_word("facilitator"), "facilitator")
 
 

@@ -69,7 +69,7 @@ async function launch({ seed, files = [], onlyBin = false, env = {} }: RespHarne
 
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify(seed || {
     title: "Responsive workspace fixture",
-    items: [{ id: "0", bucket: "meta", owner: "facilitator", title: "Welcome card" }],
+    items: [{ id: "0", bucket: "meta", project: "facilitator", title: "Welcome card" }],
   }));
 
   // an absolute interpreter, since the server's own PATH may hold nothing else

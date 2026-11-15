@@ -27,7 +27,7 @@ async function post(route: string, body = "") {
   assert.equal(answer.status, 200, `${route}: ${JSON.stringify(answer.body)}`);
   return answer.body;
 }
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const desk: (id: string) => Promise<BoardBox> = async id => (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
 const phone: (id: string) => Promise<PhoneBox> = async id => (await api<PhoneState>("/m/state?since=")).body.boxes!.find(b => b.id === id)!;
 const saved: (id: string) => Promise<any> = async id => JSON.parse(await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8")).boxes.find((b: any) => b.id === id);
@@ -46,7 +46,7 @@ before(async () => {
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   copyBridgeFiles(fixtureDir);
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
-    title: "Docked fixture", items: [{ id: "seed", bucket: "now", title: "Seed card", owner: "facilitator" }],
+    title: "Docked fixture", items: [{ id: "seed", bucket: "now", title: "Seed card", project: "facilitator" }],
   }));
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {
     cwd: fixtureDir,
@@ -69,7 +69,7 @@ after(async () => {
 });
 
 test("seeded and newly created cards start in Doing with Docked false and no time", async () => {
-  const result = await post("/create?owner=facilitator", "Created card");
+  const result = await post("/create?project=facilitator", "Created card");
   assert.equal(result.card.docked, false, "create's immediate card includes docked");
   assert.equal(result.card.dockedTs, 0);
   for (const id of ["seed", result.id]) {

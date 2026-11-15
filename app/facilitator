@@ -399,11 +399,32 @@ def bridge_log(kind, level="info", **fields):
         pass
 
 
-def load_config():
-    """The parsed run.config.json; a broken one ends the command with one plain line."""
+def move_project_field(dry=False):
+    """The one-time rename of a lane's `owner` to `project` in run.config.json,
+    made before the file is read, so no check below refuses a file the board
+    would move itself at its next start. Says so in one line when it moved
+    something; with dry it writes nothing and says what it would move, and
+    returns the number of lanes the file's reading must treat as moved."""
+    try:
+        import data_folder
+    except ImportError:
+        return 0
+    lanes = data_folder.move_project_field(DATA, write=not dry)[0]
+    if lanes:
+        print(f'{CONFIG.name}: {lanes} lane{"" if lanes == 1 else "s"} {"would now name" if dry else "now name"} '
+              'their project "project" (was "owner").')
+    return lanes if dry else 0
+
+
+def load_config(dry=False):
+    """The parsed run.config.json; a broken one ends the command with one plain line.
+    A lane that names its project `owner`, as older versions wrote it, is renamed
+    `project` in the file first; with dry the file is left as it is and read as it
+    would be after the move."""
     if not CONFIG.exists():
         sys.exit(f"no {CONFIG.name} in {DATA}; run ./install.sh, or copy app/run.config.example.json "
                  "there and fill in real lanes")
+    unwritten = move_project_field(dry)
     try:
         text = CONFIG.read_text()
     except UnicodeDecodeError:
@@ -427,11 +448,14 @@ def load_config():
         sys.exit(f'{CONFIG.name}: "port" must be from 1 to 65534, the board using it and the one above, not {port}')
     if "lanes" in cfg and not isinstance(cfg["lanes"], list):
         sys.exit(f'{CONFIG.name}: "lanes" must be a list, not {json_kind(cfg["lanes"])}')
-    retired = sorted({lane.get("owner") for lane in cfg.get("lanes", [])
-                      if isinstance(lane, dict) and lane.get("owner") in RETIRED_OWNERS})
+    if unwritten:
+        import data_folder
+        cfg["lanes"] = data_folder.project_named(cfg["lanes"])[0]
+    retired = sorted({lane.get("project") for lane in cfg.get("lanes", [])
+                      if isinstance(lane, dict) and lane.get("project") in RETIRED_OWNERS})
     if retired:
-        names = ", ".join(repr(owner) for owner in retired)
-        sys.exit(f"{CONFIG.name} requires owner migration: retired owner {names} is not allowed")
+        names = ", ".join(repr(project) for project in retired)
+        sys.exit(f"{CONFIG.name} requires project migration: retired project {names} is not allowed")
     return cfg
 
 
@@ -450,15 +474,15 @@ def json_kind(value):
 
 
 def check_lanes(cfg):
-    """Lanes must be objects with an `owner`. The server reads a lane's dir;
+    """Lanes must be objects with a `project`. The server reads a lane's dir;
     the tmux, instruction and prompt older lanes carry are not read."""
     if "lanes" not in cfg:
         sys.exit(f'{CONFIG.name} has no "lanes"; copy run.config.example.json and fill in real lanes')
     for index, lane in enumerate(cfg["lanes"], 1):
         if not isinstance(lane, dict):
             sys.exit(f"{CONFIG.name}: lane {index} must be an object, not {json_kind(lane)}")
-        if not isinstance(lane.get("owner"), str) or not lane["owner"]:
-            sys.exit(f'{CONFIG.name}: lane {index} has no "owner"')
+        if not isinstance(lane.get("project"), str) or not lane["project"]:
+            sys.exit(f'{CONFIG.name}: lane {index} has no "project"')
 
 
 def agent_key():
@@ -2116,9 +2140,9 @@ def cmd_run(args):
     the phone's link is pointed at the new pair with it. On a checkout with a
     phone password the link is then left on, silently when it is, and in one
     line when it cannot be."""
-    cfg = load_config()
-    check_lanes(cfg)
     dry = "--dry-run" in args
+    cfg = load_config(dry)
+    check_lanes(cfg)
     # a .venv on a 3.14 too old to block the compromised eMudhra keys is moved
     # onto APP_PYTHON before anything starts the board on it; one a running
     # board is on is left to restart
@@ -2223,9 +2247,9 @@ def cmd_restart(args):
     extra = [a for a in args[1:] if a != "--dry-run"]
     if extra:
         sys.exit("restart takes --dry-run and nothing else; got " + " ".join(extra))
-    cfg = load_config()
-    port = cfg["port"]
     dry = "--dry-run" in args
+    cfg = load_config(dry)
+    port = cfg["port"]
 
     # on a Facilitator Uno board, the program is copied in from the cloned folder
     # before anything else, by that folder's own command; a copy that fails says so
@@ -2402,7 +2426,7 @@ def cmd_stop(args):
     extra = [a for a in args[1:] if a not in ("--dry-run", "--force")]
     if extra:
         sys.exit("stop takes --dry-run, --force and nothing else; got " + " ".join(extra))
-    cfg = load_config()
+    cfg = load_config("--dry-run" in args)
     # while the app runs, stop asks it to quit, which stops the board (with the
     # terminal's and the page's own questions, never the agents one); from the
     # app's own terminal that would end the very shell, so it says how instead
@@ -3999,7 +4023,7 @@ def cmd_app(args):
         app = desktop_app()
         if not app["installed"]:
             sys.exit(f"{APP_TITLE} is not installed for this folder; run facilitator app install first.")
-        bring_in_new_copy(app, int(load_config()["port"]), "--dry-run" in args, always=True)
+        bring_in_new_copy(app, int(load_config("--dry-run" in args)["port"]), "--dry-run" in args, always=True)
         return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)

@@ -124,7 +124,7 @@ function paintTicketPane(pane: HTMLElement, pool: HostBox[], view: string, state
     inner.appendChild(ttl);
     const meta = h("div", "tmeta");
     meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id, b) : shortAge(b.agentTs!)));
-    const ag = state.agents?.[b.owner!];
+    const ag = state.agents?.[b.project!];
     meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
     inner.appendChild(meta);
     r.appendChild(inner);
@@ -706,7 +706,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const card: OnboardingCard = { spec, el: makeCard(spec), pending: [], replyTimer: 0, held: null, replies: 0, pages: [], asking: null, askingAt: null };
     const el = card.el;
     lastState.boxes.push({ id: spec.id, replyKind: "agent", replyId: null, answered: null, writing: false,
-                           owner: activeOwner, title: spec.title, ball: "you", replies: 1, pending: 0,
+                           project: activeOwner, title: spec.title, ball: "you", replies: 1, pending: 0,
                            agentTs: RUN_BEGAN, ts: RUN_BEGAN });
     if (spec.questions){
       // the first question is the card's first page

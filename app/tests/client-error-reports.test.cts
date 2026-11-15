@@ -87,7 +87,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "client reports fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(fixtureDir, "server.py")], {
@@ -523,7 +523,7 @@ test("only the three phone operation routes expose a numeric server duration", a
   const ordinary = await fetch(origin + "/state");
   assert.equal(ordinary.headers.get("x-facilitator-duration-ms"), null);
   await ordinary.arrayBuffer();
-  for (const route of ["/create?owner=facilitator", "/send?box=0"]) {
+  for (const route of ["/create?project=facilitator", "/send?box=0"]) {
     const response = await fetch(origin + route, { method: "POST", body: "invented timing fixture" });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("x-facilitator-duration-ms")!, /^\d+$/);

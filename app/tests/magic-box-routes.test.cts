@@ -103,7 +103,7 @@ test("a box keeps no line style: there is one line, so nothing is chosen, kept o
   await board.restart();
   assert.deepEqual(await keys("0"), ["kind", "open", "rev", "ts"]);
   // new boxes on one card and another of its own: the same
-  const other = (await (await fetch(`${board.origin}/create?owner=facilitator`, { method: "POST", body: "" })).json()).id;
+  const other = (await (await fetch(`${board.origin}/create?project=facilitator`, { method: "POST", body: "" })).json()).id;
   for (let i = 0; i < 6; i++) {
     const id = i % 2 ? other : "0";
     await close(id);
@@ -187,7 +187,7 @@ test("a box outlives a restart", async () => {
 });
 
 test("a card that is removed takes its box with it", async () => {
-  const made = await (await fetch(`${board.origin}/create?owner=facilitator`, { method: "POST", body: "" })).json();
+  const made = await (await fetch(`${board.origin}/create?project=facilitator`, { method: "POST", body: "" })).json();
   await open(made.id, "text", "short lived");
   assert.ok((await files()).some(name => name.startsWith(made.id + "-")));
   assert.equal((await fetch(`${board.origin}/close?box=${made.id}`, { method: "POST" })).status, 200);

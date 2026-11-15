@@ -176,7 +176,7 @@ interface HotkeyPagesKey {
 // card, and its state
 interface HotkeyPagesBox {
   id: string;
-  owner: string;
+  project: string;
   bucket: string;
   testing?: boolean;
   state?: string;
@@ -281,7 +281,7 @@ interface HotkeyPagesPhone {
 // and the texts still waiting to be sent, the rest as the server sends it
 interface BrowserFixtureBoardCard {
   id: string;
-  owner: string;
+  project: string;
   done?: boolean;
   parked?: boolean;
   pendingTexts?: string[];

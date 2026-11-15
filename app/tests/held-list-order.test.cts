@@ -76,7 +76,7 @@ function logicWith(state: { boxes: Record<string, unknown>[] }, selected: string
   };
   return page;
 }
-const card = (id: string, extra?: object) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra?: object) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 // three cards waiting on the reader, oldest first, and one the agent is on
 const lane = () => ({ boxes: [
@@ -372,7 +372,7 @@ test("the jump to the card that has waited longest reads the real order, and the
 
 test("the hold belongs to its project, and a change of the waiting order lets it go", () => {
   const state = lane();
-  state.boxes.push(card("x", { owner: "other", agentTs: 3 }), card("y", { owner: "other", agentTs: 4 }));
+  state.boxes.push(card("x", { project: "other", agentTs: 3 }), card("y", { project: "other", agentTs: 4 }));
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");

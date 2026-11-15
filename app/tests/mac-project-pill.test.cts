@@ -104,7 +104,7 @@ function fixture(over: MacProjectPillOptions = {}) {
   homeGlass.rect = () => box(1040, 200, 360, 600);
   homeBox.rect = () => box(1040, 200, 360, 660);
   const now = Date.now() / 1000, day = 86400;
-  const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 30 * day, agentTs: 0, ...extra });
+  const card = (id: string, owner: string, extra = {}) => ({ id, project: owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 30 * day, agentTs: 0, ...extra });
   const state: MacProjectPillState = over.state || {
     boxes: [
       card("f1", "facilitator", { ts: now - 60, pending: 1 }),                       // the reader's message, a minute
@@ -164,8 +164,8 @@ function fixture(over: MacProjectPillOptions = {}) {
   run(between("const homePick =", "// ---- the home page"));
   context.renderTabs(state);
   const rows = () => list.children;
-  const row: (ow: string) => MacProjectPillElement | undefined = ow => rows().find(r => r.dataset.owner === ow);
-  const homeRow: (ow: string) => MacProjectPillElement | undefined = ow => homeRows.children.find(r => r.dataset.owner === ow);
+  const row: (ow: string) => MacProjectPillElement | undefined = ow => rows().find(r => r.dataset.project === ow);
+  const homeRow: (ow: string) => MacProjectPillElement | undefined = ow => homeRows.children.find(r => r.dataset.project === ow);
   // rows stand edge to edge, 32px each, from 51px down; home's 40px each, from 200px down
   const place = () => {
     rows().forEach((r, i) => { r.rect = () => box(54, 51 + 32 * i, 208, 32); });
@@ -174,14 +174,14 @@ function fixture(over: MacProjectPillOptions = {}) {
   place();
   const win = (type: string, extra = {}) => { for (const fn of windowListeners[type] || []) fn({ buttons: 1, button: 0, preventDefault() {}, stopImmediatePropagation() {}, ...extra }); };
   return { context, state, ids, body, menu, list, fresh, homeBox, homeGlass, homeRows, homeEmpty, homeNew, homeRow, writes, opens, fetches, calls, pickers, store, rows, row, place, win,
-    homeNames: () => homeRows.children.map(r => r.dataset.owner),
+    homeNames: () => homeRows.children.map(r => r.dataset.project),
     homeNumbers: () => homeRows.children.map(r => r.querySelector(".homenum")!.textContent),
     get: code => vm.runInContext(code, context),
     open: () => ids.projpill.fire("click"),
     isOpen: () => body.classes.has("projopen"),
-    names: () => rows().map(r => r.dataset.owner),
-    checked: () => rows().filter(r => r.classes.has("on")).map(r => r.dataset.owner),
-    suggestions: () => ids.tabbar.children.map(b => b.dataset.owner),
+    names: () => rows().map(r => r.dataset.project),
+    checked: () => rows().filter(r => r.classes.has("on")).map(r => r.dataset.project),
+    suggestions: () => ids.tabbar.children.map(b => b.dataset.project),
     pill: () => ids.projname.textContent,
     doc: (type, e) => { for (const fn of docListeners[type] || []) fn(e); },
   } satisfies MacProjectPillFixtureCalls;
@@ -197,7 +197,7 @@ test("the pill names the open project, and its list holds every open project, th
   // the board's saved order sets nothing
   assert.deepEqual(f.state.tabs.order, ["facilitator", "moonbase", "alder-workshop", "wayside", "marlow"]);
   // unread projects are heavier, as their tabs were
-  assert.deepEqual(f.rows().filter(r => r.classes.has("unread")).map(r => r.dataset.owner), ["marlow", "moonbase", "alder-workshop"]);
+  assert.deepEqual(f.rows().filter(r => r.classes.has("unread")).map(r => r.dataset.project), ["marlow", "moonbase", "alder-workshop"]);
   // "Open a new folder" is the list's last row, after the projects
   assert.equal(f.menu.children.at(-1), f.fresh);
   assert.match(html, /<button id="projnew" class="projrow" type="button">[\s\S]*?<span class="pname">Open a new folder<\/span>(<\/span>)?<\/button>/);
@@ -396,14 +396,14 @@ test("the faint names are the pill's list after the project the pill names, in i
   // never more than 4, the newest first
   const now = Date.now() / 1000;
   for (const [i, ow] of ["p1", "p2", "p3", "p4", "p5"].entries())
-    f.state.boxes.push({ id: ow + "c", owner: ow, ball: "you", replies: 1, agentTs: now - 100 * (i + 1), ts: 0 });
+    f.state.boxes.push({ id: ow + "c", project: ow, ball: "you", replies: 1, agentTs: now - 100 * (i + 1), ts: 0 });
   f.context.renderTabs(f.state);
   assert.deepEqual(f.suggestions(), ["facilitator", "p1", "p2", "p3"]);
 });
 
 test("the order counts the reader's messages and the agents' replies alike, unread or not; a card made and never written on counts nothing", () => {
   const now = Date.now() / 1000, day = 86400;
-  const c = (id: string, owner: string, replies: number, at: number) => ({ id, owner, ball: "you", replies, agentTs: at, ts: 0 });
+  const c = (id: string, owner: string, replies: number, at: number) => ({ id, project: owner, ball: "you", replies, agentTs: at, ts: 0 });
   const state: MacProjectPillState = { projects: [], tabs: { order: ["e", "d", "c", "b", "a"], closed: [] }, boxes: [
     c("a1", "a", 0, now - day), c("b1", "b", 1, now - 20 * day), c("b2", "b", 1, now - 21 * day),
     c("c1", "c", 1, now - 9 * day), c("d1", "d", 0, now - 2 * day), c("e1", "e", 0, 0) ] };
@@ -415,15 +415,15 @@ test("the order counts the reader's messages and the agents' replies alike, unre
   f.get("seenReplies.c1 = 1"); f.context.renderTabs(state);
   assert.deepEqual(f.suggestions(), ["d", "c", "b", "e"]);
   // the reader's own message, still waiting for its answer, counts as a reply does
-  state.boxes.push({ id: "e2", owner: "e", ball: "me", replies: 0, agentTs: 0, ts: now - 60, pending: 1 });
+  state.boxes.push({ id: "e2", project: "e", ball: "me", replies: 0, agentTs: 0, ts: now - 60, pending: 1 });
   f.context.renderTabs(state);
   assert.deepEqual(f.names(), ["a", "e", "d", "c", "b"]);
   // so does one an agent answered: the card's time is its newest message, the reader's or the agent's
-  state.boxes.push({ id: "b3", owner: "b", ball: "me", replies: 1, agentTs: now - 30 * day, ts: now - 30, pending: 1 });
+  state.boxes.push({ id: "b3", project: "b", ball: "me", replies: 1, agentTs: now - 30 * day, ts: now - 30, pending: 1 });
   f.context.renderTabs(state);
   assert.deepEqual(f.names(), ["a", "b", "e", "d", "c"]);
   // a card only made just now, with no message on it, moves nothing
-  state.boxes.push({ id: "c2", owner: "c", ball: "me", replies: 0, agentTs: 0, ts: now, pending: 0 });
+  state.boxes.push({ id: "c2", project: "c", ball: "me", replies: 0, agentTs: 0, ts: now, pending: 0 });
   f.context.renderTabs(state);
   assert.deepEqual(f.names(), ["a", "b", "e", "d", "c"]);
   // the list, home's list and the faint names stay one order
@@ -447,7 +447,7 @@ test("switching projects moves only the two projects involved; every other row a
   const f = fixture();
   const now = Date.now() / 1000;
   for (const [i, ow] of ["p1", "p2", "p3"].entries())
-    f.state.boxes.push({ id: ow + "c", owner: ow, ball: "me", replies: 0, ts: now - 7200 * (i + 1), agentTs: 0, pending: 1 });
+    f.state.boxes.push({ id: ow + "c", project: ow, ball: "me", replies: 0, ts: now - 7200 * (i + 1), agentTs: 0, pending: 1 });
   for (const ow of ["p1", "p2", "p3"]) f.context.validActiveOwnerIds.add(ow);
   f.context.renderTabs(f.state);
   const all = f.names();
@@ -493,9 +493,9 @@ test("resting on a row fades in its cross alone; the cross closes only that proj
   const f = fixture();
   f.open();
   f.row("wayside")!.children[1].fire("mouseover");
-  assert.deepEqual(f.rows().filter(r => r.classes.has("hot")).map(r => r.dataset.owner), ["wayside"]);
+  assert.deepEqual(f.rows().filter(r => r.classes.has("hot")).map(r => r.dataset.project), ["wayside"]);
   f.row("moonbase")!.fire("mouseover");
-  assert.deepEqual(f.rows().filter(r => r.classes.has("hot")).map(r => r.dataset.owner), ["moonbase"], "never a column of crosses");
+  assert.deepEqual(f.rows().filter(r => r.classes.has("hot")).map(r => r.dataset.project), ["moonbase"], "never a column of crosses");
   f.menu.listeners.mouseleave[0]();
   assert.equal(f.rows().some(r => r.classes.has("hot")), false);
   // the cross is out of the row's flow and takes the row's press for itself
@@ -590,7 +590,7 @@ test("home's list holds the pill list's projects in its order and numbers, a car
   assert.equal(r.querySelector(".homename")!.textContent, "wayside");
   assert.equal(r.querySelector(".homenum")!.attributes["aria-hidden"], "true");
   // the unread names take the bold in both
-  const unread: (rows: MacProjectPillElement[]) => string[] = rows => rows.filter(x => x.classes.has("unread")).map(x => x.dataset.owner);
+  const unread: (rows: MacProjectPillElement[]) => string[] = rows => rows.filter(x => x.classes.has("unread")).map(x => x.dataset.project);
   assert.deepEqual(unread(f.homeRows.children), unread(f.rows()));
   assert.ok(unread(f.homeRows.children).length > 0);
   // held on home and carried two rows down: it lifts where it stands and nothing moves
@@ -608,7 +608,7 @@ test("home's list holds the pill list's projects in its order and numbers, a car
   assert.equal(f.context.homeOpen, true, "the release is not a choice");
   assert.deepEqual(f.homeNames(), ["marlow", "facilitator", "moonbase", "wayside", "alder-workshop"]);
   // a message that lands moves its project in both lists, renumbered, the pill's project still first
-  f.state.boxes.push({ id: "a2", owner: "alder-workshop", ball: "me", replies: 0, agentTs: 0, ts: Date.now() / 1000, pending: 1 });
+  f.state.boxes.push({ id: "a2", project: "alder-workshop", ball: "me", replies: 0, agentTs: 0, ts: Date.now() / 1000, pending: 1 });
   f.context.renderTabs(f.state);
   assert.deepEqual(f.homeNames(), ["marlow", "alder-workshop", "facilitator", "moonbase", "wayside"]);
   assert.deepEqual(f.names(), f.homeNames(), "the pill's list follows");
@@ -629,7 +629,7 @@ test("the cross on a home row closes that project in both lists, and a project t
   assert.equal(f.homeRow("marlow")!.querySelector(".projx")!.classes.has("off"), true);
   // a new project joins both under the next number
   const g = fixture({ homeOpen: true });
-  g.state.boxes.push({ id: "g1", owner: "garden", bucket: "must", title: "g1", ball: "you", replies: 0, ts: 0, agentTs: 0 });
+  g.state.boxes.push({ id: "g1", project: "garden", bucket: "must", title: "g1", ball: "you", replies: 0, ts: 0, agentTs: 0 });
   g.state.tabs.order.push("garden"); g.context.validActiveOwnerIds.add("garden");
   g.context.renderTabs(g.state);
   assert.deepEqual(g.homeNames(), g.names()); assert.equal(g.homeNames().at(-1), "garden");
@@ -955,7 +955,7 @@ test("home's box shows at every count from none up, says so when there is none, 
   assert.deepEqual(none.homeNames(), []);
   assert.equal(none.homeEmpty.hidden, false, "none open: the box says so");
   assert.match(html, /<p id="homeempty" hidden>No active projects just yet \.\.\.<\/p>/);
-  none.state.boxes.push({ id: "g1", owner: "garden", bucket: "must", title: "g1", ball: "you", replies: 0, ts: 0, agentTs: 0 });
+  none.state.boxes.push({ id: "g1", project: "garden", bucket: "must", title: "g1", ball: "you", replies: 0, ts: 0, agentTs: 0 });
   none.state.tabs.order.push("garden"); none.context.validActiveOwnerIds.add("garden");
   none.context.renderTabs(none.state);
   assert.deepEqual(none.homeNames(), ["garden"]);
@@ -1030,12 +1030,12 @@ test("each row has its number in the monospace face and a greyer ink, as tall as
   assert.match(html, /<button id="projnew" class="projrow" type="button"><span class="pline"><span class="pnum" aria-hidden="true">\+<\/span><span class="pname">Open a new folder<\/span><\/span><\/button>/);
   // a new message renumbers: the numbers follow the list, as Command + 1 to 9 do
   const now = Date.now() / 1000;
-  f.state.boxes.push({ id: "w2", owner: "wayside", ball: "you", replies: 1, agentTs: now, ts: now });
+  f.state.boxes.push({ id: "w2", project: "wayside", ball: "you", replies: 1, agentTs: now, ts: now });
   f.context.renderTabs(f.state);
-  assert.deepEqual(f.rows().map(r => [numOf(r)!.textContent, r.dataset.owner]),
+  assert.deepEqual(f.rows().map(r => [numOf(r)!.textContent, r.dataset.project]),
     [["1", "marlow"], ["2", "wayside"], ["3", "facilitator"], ["4", "moonbase"], ["5", "alder-workshop"]]);
   // ten projects make the column two digits wide
-  for (let i = 0; i < 6; i++) { f.state.boxes.push({ id: "x" + i, owner: "extra" + i, ball: "you", replies: 0, ts: now, agentTs: 0 }); }
+  for (let i = 0; i < 6; i++) { f.state.boxes.push({ id: "x" + i, project: "extra" + i, ball: "you", replies: 0, ts: now, agentTs: 0 }); }
   f.context.renderTabs(f.state);
   assert.equal(f.rows().length, 11); assert.equal(numOf(f.rows()[10])!.textContent, "11"); assert.equal(f.menu.style["--pnum"], "2ch");
 });
@@ -1086,7 +1086,7 @@ test("the magnifier, the speaker, the bug and the squid stand the house's gap to
 // saved order, and still no list names it
 function sampleBoard({ mark = true, others = ["orchard", "quarry", "rookery"] } = {}) {
   const now = Date.now() / 1000;
-  const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 60, agentTs: 0, ...extra });
+  const card = (id: string, owner: string, extra = {}) => ({ id, project: owner, bucket: "must", title: id, ball: "you", replies: 0, ts: now - 60, agentTs: 0, ...extra });
   const lane: (ow: string) => MacProjectPillLane = ow => ({ id: ow, name: ow, dir: "/Users/me/" + ow, ...(mark && ow === "facilitator-sample" ? { sample: true } : {}) });
   const all = ["facilitator-sample", ...others];
   return {

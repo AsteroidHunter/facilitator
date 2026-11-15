@@ -51,7 +51,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets"))) await copyFile(path.join(ROOT, "assets", name), path.join(fixture, "assets", name));
   await writeFile(path.join(dataOf(fixture), "seed.json"), JSON.stringify({
     title: "next card fixture",
-    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, owner: "facilitator", context: "" })),
+    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, project: "facilitator", context: "" })),
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(PYTHON, [path.join(fixture, "server.py")], {
@@ -65,9 +65,9 @@ before(async () => {
   // answered first card first, so the oldest reply is on top and the list reads 1.1 down to 1.5
   for (const id of CARDS) {
     assert.equal((await post(`/send?box=${id}`, "a question")).status, 200);
-    const claim = await (await fetch(`${origin}/wait?owner=facilitator&timeout=5`)).json();
+    const claim = await (await fetch(`${origin}/wait?project=facilitator&timeout=5`)).json();
     assert.equal(claim.box, id);
-    assert.equal((await post(`/ack?owner=facilitator&token=${encodeURIComponent(claim.ack)}`)).status, 200);
+    assert.equal((await post(`/ack?project=facilitator&token=${encodeURIComponent(claim.ack)}`)).status, 200);
     assert.equal((await post(`/reply?box=${id}&ctx=Invented+fixture`, `Answer for card ${id}. The beds are marked out.`)).status, 200);
     await pause(30);
   }

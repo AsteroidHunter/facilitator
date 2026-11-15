@@ -4,7 +4,7 @@
 
 // a card as the page reads it off its reading (lastState): /state's (BoardBox), or one
 // of the sandbox's made-up chats (docMockChat, ?mock=1), which carries only these fields
-type PageBox = Partial<BoardBox> & Pick<BoardBox, "id" | "owner" | "ws" | "title" | "reply" | "ts" | "agentTs" |
+type PageBox = Partial<BoardBox> & Pick<BoardBox, "id" | "project" | "ws" | "title" | "reply" | "ts" | "agentTs" |
   "state" | "done" | "parked" | "pendingTexts" | "pending" | "replies" | "ball">;
 // a card as cardState reads it: a card of the reading, or a copy of one whose state is
 // taken off (state: null), so the state is worked out again from its flags (queueState)

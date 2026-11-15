@@ -72,7 +72,7 @@ test("the board's own page and a call with no browser in it still get through", 
   assert.equal((await call("GET", "/state", { "User-Agent": "curl/8.7.1" })).status, 200);
   const curled = await call("POST", "/send?box=0", { "User-Agent": "curl/8.7.1" }, "from an agent");
   assert.equal(curled.status, 200, curled.text);
-  assert.equal((await call("GET", "/unread?owner=facilitator")).status, 200);
+  assert.equal((await call("GET", "/unread?project=facilitator")).status, 200);
   assert.match(await thread(), /from an agent/);
 
   // the same board reached by its other loopback name

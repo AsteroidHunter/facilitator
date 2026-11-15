@@ -84,7 +84,7 @@ async function marks(id: string) {
   return { texts: b.pendingTexts, states: b.pendingStates, noted: b.notedTexts };
 }
 async function claim(agent: string) {
-  const got = await api(`/wait?owner=facilitator&timeout=3&agent=${agent}`);
+  const got = await api(`/wait?project=facilitator&timeout=3&agent=${agent}`);
   assert.ok(got.body.box, `no claim: ${JSON.stringify(got.body)}`);
   return got.body;
 }
@@ -107,10 +107,10 @@ before(async () => {
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "delivery fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "m1", bucket: "meta", title: "Invented first card", owner: "facilitator" },
-      { id: "m2", bucket: "meta", title: "Invented second card", owner: "facilitator" },
-      { id: "m3", bucket: "meta", title: "Invented third card", owner: "facilitator" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "m1", bucket: "meta", title: "Invented first card", project: "facilitator" },
+      { id: "m2", bucket: "meta", title: "Invented second card", project: "facilitator" },
+      { id: "m3", bucket: "meta", title: "Invented third card", project: "facilitator" },
     ],
   }));
   await startServer();
@@ -120,7 +120,7 @@ before(async () => {
   for (const id of ["m1", "m2", "m3"]) {
     await post(`/send?box=${id}`, "Invented warm up message.");
     const got = await claim("warmup");
-    await post(`/ack?owner=facilitator&token=${got.ack}`);
+    await post(`/ack?project=facilitator&token=${got.ack}`);
     await post(`/reply?box=${got.box}`, "Invented warm up answer.");
   }
 });
@@ -139,12 +139,12 @@ test("a message is sent until its claim is confirmed, delivered after, and taken
   assert.equal(got.box, "m1");
   assert.deepEqual((await marks("m1")).states, ["sent"], "a hand-off nobody confirmed counts as delivered");
   // the listener's receipt
-  await post(`/ack?owner=facilitator&token=${got.ack}`);
+  await post(`/ack?project=facilitator&token=${got.ack}`);
   assert.deepEqual((await marks("m1")).states, ["delivered"], "a confirmed claim does not mark its message delivered");
   // a message landing while the agent works is only sent, until /fresh hands it over
   await post("/send?box=m1", "Invented second message.");
   assert.deepEqual((await marks("m1")).states, ["delivered", "sent"]);
-  const fresh = await api("/fresh?owner=facilitator");
+  const fresh = await api("/fresh?project=facilitator");
   assert.deepEqual(fresh.body.messages, ["Invented second message."]);
   assert.deepEqual((await marks("m1")).states, ["delivered", "delivered"], "a message /fresh handed over is not delivered");
   // a stale progress update is refused and marks nothing
@@ -153,7 +153,7 @@ test("a message is sent until its claim is confirmed, delivered after, and taken
   assert.equal(refused.status, 400);
   assert.deepEqual((await marks("m1")).states, ["delivered", "delivered", "sent"],
     "a refused progress update moved a delivery mark");
-  await api("/fresh?owner=facilitator");
+  await api("/fresh?project=facilitator");
   assert.deepEqual((await marks("m1")).states, ["delivered", "delivered", "delivered"]);
   // another card of the lane is untouched by this claim
   await post("/send?box=m3", "Invented message on another card.");
@@ -168,7 +168,7 @@ test("a message is sent until its claim is confirmed, delivered after, and taken
     ["Invented first message.", "Invented second message.", "Invented third message."]);
   // clear the other card for the tests after this one
   const other = await claim("states");
-  await post(`/ack?owner=facilitator&token=${other.ack}`);
+  await post(`/ack?project=facilitator&token=${other.ack}`);
   await post(`/reply?box=${other.box}`, "Invented answer to the other card.");
 });
 
@@ -176,7 +176,7 @@ test("a refused note leaves its claim's messages delivered; a saved note's are r
   await post("/send?box=m2", "Invented message a note covers.");
   const got = await claim("notes");
   assert.equal(got.box, "m2");
-  await post(`/ack?owner=facilitator&token=${got.ack}`);
+  await post(`/ack?project=facilitator&token=${got.ack}`);
   assert.deepEqual((await marks("m2")).states, ["delivered"]);
   const refused = await api("/note?box=m2", { method: "POST", body: "Invented interim note." });
   assert.equal(refused.status, 400);
@@ -195,7 +195,7 @@ test("a refused note leaves its claim's messages delivered; a saved note's are r
     noted: ["Invented message a note covers."] });
   const again = await claim("notes");
   assert.equal(again.box, "m2");
-  await post(`/ack?owner=facilitator&token=${again.ack}`);
+  await post(`/ack?project=facilitator&token=${again.ack}`);
   assert.deepEqual((await marks("m2")).states, ["delivered"]);
   await post("/reply?box=m2", "Invented completed answer.");
   const after = await card("m2");
@@ -219,7 +219,7 @@ test("a hand-off nobody confirms comes back sent, and the next confirmed claim d
   assert.deepEqual((await marks("m3")).states, ["sent"], "an unconfirmed hand-off left its message delivered");
   const got = await claim("real");
   assert.equal(got.box, "m3");
-  await post(`/ack?owner=facilitator&token=${got.ack}`);
+  await post(`/ack?project=facilitator&token=${got.ack}`);
   assert.deepEqual((await marks("m3")).states, ["delivered"]);
   await post("/reply?box=m3", "Invented answer after the bounce.");
 });
@@ -231,7 +231,7 @@ test("the phone's reading carries the same marks, and a receipt moves its revisi
   assert.deepEqual(one.pendingStates, ["sent"]);
   assert.deepEqual(one.notedTexts, []);
   const got = await claim("phone");
-  await post(`/ack?owner=facilitator&token=${got.ack}`);
+  await post(`/ack?project=facilitator&token=${got.ack}`);
   // the phone reads by revision, so a receipt it could not see would never be drawn
   const later = (await api<PhoneState>(`/m/state?since=${before.rev}`)).body;
   assert.equal(later.changed, true, "the receipt did not move the revision the phone reads by");

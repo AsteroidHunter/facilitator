@@ -35,7 +35,7 @@ async function post(route: string, body = "") {
   return r.body;
 }
 // the card as the page's own create makes it: nameless, with the page's headers
-const made = async () => (await post("/create?owner=facilitator")).id as string;
+const made = async () => (await post("/create?project=facilitator")).id as string;
 const boxes = async () => (await call("GET", "/state")).body.boxes as { id: string; title: string; done: boolean }[];
 const phoneIds = async () => ((await call("GET", "/m/state")).body.boxes as { id: string }[]).map(b => b.id);
 const saved = async () => JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
@@ -74,7 +74,7 @@ test("a title is kept, whoever typed it", async () => {
   assert.equal(box.title, "A name typed by hand");
   assert.equal(box.done, false, "it was closed to done");
   // a card an agent titled when it made it is the same
-  const byAgent = (await post("/create?owner=facilitator", "Made by an agent")).id as string;
+  const byAgent = (await post("/create?project=facilitator", "Made by an agent")).id as string;
   assert.equal(await asked(byAgent), "kept");
   assert.ok(await present(byAgent));
 });
@@ -144,7 +144,7 @@ test("typing ever reported on the card, from any page, keeps it past the typing 
 });
 
 test("a report on a card an agent made marks nothing and saves nothing", async () => {
-  const byAgent = (await (await agentKeyed("/create?owner=facilitator")).json()).id as string;
+  const byAgent = (await (await agentKeyed("/create?project=facilitator")).json()).id as string;
   const before = (await call("GET", "/state")).body.rev;
   await post(`/typing?box=${byAgent}`);
   assert.equal((await call("GET", "/state")).body.rev, before);
@@ -173,7 +173,7 @@ test("a card an agent has touched is kept: its context strip, a link, its worktr
 });
 
 test("only a card a page made is removed: an agent's nameless card and one from before the mark stay", async () => {
-  const byAgent = (await (await agentKeyed("/create?owner=facilitator")).json()).id as string;
+  const byAgent = (await (await agentKeyed("/create?project=facilitator")).json()).id as string;
   assert.equal(await asked(byAgent), "kept", "an agent's nameless card was deleted when a page asked");
   const byPage = await made();
   const old = await made();

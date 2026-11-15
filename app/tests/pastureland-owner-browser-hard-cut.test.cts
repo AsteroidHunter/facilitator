@@ -20,7 +20,7 @@ let origin: string;
 
 const box = (id: string, owner: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
-  ball: "you", parked: false, ts: 0, context: "", owner,
+  ball: "you", parked: false, ts: 0, context: "", project: owner,
   pending: 0, pendingTexts: [], pendingStamps: [], ws: "w1", task: null,
   worktree: "", agentTs: 0, engine: "claude", writing: false, bg: false,
   state: "new", queuePos: 0,
@@ -166,7 +166,7 @@ async function preparedPage(storage: Record<string, string>, options: { holdStat
 function ownerRequests(requests: string[], owner: string) {
   return requests.filter(raw => {
     const url = new URL(raw);
-    return url.searchParams.get("owner") === owner ||
+    return url.searchParams.get("project") === owner ||
       url.searchParams.get("lane") === owner ||
       url.pathname === "/laneimg/" + owner || url.pathname.startsWith("/laneimg/" + owner + "/");
   });
@@ -190,7 +190,7 @@ for (const pageName of ["index.html", "page.html"]) {
       const result = await page.evaluate(() => ({
         runtimeOwner: activeOwner,
         storedOwner: localStorage.getItem("activeproj"),
-        staleTabs: document.querySelectorAll('#tabbar [data-owner="missing-lane"]').length,
+        staleTabs: document.querySelectorAll('#tabbar [data-project="missing-lane"]').length,
       }));
       assert.deepEqual(result, { runtimeOwner: "facilitator", storedOwner: null, staleTabs: 0 });
       assert.equal(ownerRequests(requests, "missing-lane").length, 0,
@@ -207,12 +207,12 @@ for (const pageName of ["index.html", "page.html"]) {
       const stateResponse = page.waitForResponse(
         response => new URL(response.url()).pathname === "/state");
       await page.goto(`${origin}/${pageName}?project=nowhere`, { waitUntil: "domcontentloaded" });
-      await page.waitForSelector("#owner-refused");
+      await page.waitForSelector("#project-refused");
       await stateResponse;
       const result = await page.evaluate(() => ({
-        message: document.getElementById("owner-refused")?.textContent || "",
+        message: document.getElementById("project-refused")?.textContent || "",
         lane: document.body.dataset.lane || "",
-        laneTabs: document.querySelectorAll('#tabbar [data-owner="nowhere"]').length,
+        laneTabs: document.querySelectorAll('#tabbar [data-project="nowhere"]').length,
       }));
       assert.match(result.message, /Project "nowhere" is not available/);
       assert.equal(result.lane, "", "the refused lane was rendered as an active lane");
@@ -230,7 +230,7 @@ for (const pageName of ["index.html", "page.html"]) {
       await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(owner => activeOwner === owner, { timeout: 5000 }, PROJECT);
       const tabs = await page.evaluate(
-        owner => document.querySelectorAll(`#tabbar [data-owner="${owner}"]`).length, PROJECT);
+        owner => document.querySelectorAll(`#tabbar [data-project="${owner}"]`).length, PROJECT);
       assert.ok(tabs > 0, "a valid project lane was not offered as a tab");
     } finally {
       await page.close();

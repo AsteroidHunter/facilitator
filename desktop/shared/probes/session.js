@@ -46,15 +46,15 @@
     const byLane = new Map();
     for (const b of lastState.boxes) {
       if (!els[b.id] || !(b.replies > 0)) continue;
-      if (!byLane.has(b.owner)) byLane.set(b.owner, []);
-      byLane.get(b.owner).push(b);
+      if (!byLane.has(b.project)) byLane.set(b.project, []);
+      byLane.get(b.project).push(b);
     }
     const picks = [];
     for (let i = 0; picks.length < 20 && [...byLane.values()].some(list => i < list.length); i++)
       for (const list of byLane.values()) if (i < list.length && picks.length < 20) picks.push(list[i]);
     let scrolled = 0, tallest = 0;
     for (const b of picks) {
-      if (activeOwner !== b.owner) { setTab(b.owner); await sleep(1000); }
+      if (activeOwner !== b.project) { setTab(b.project); await sleep(1000); }
       select(b.id);
       await sleep(3000);
       const view = els[b.id] && els[b.id].replyview;

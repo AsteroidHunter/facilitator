@@ -24,7 +24,7 @@ function between(page: string, start: string, end: string) {
 // the first place in the board's saved order
 function board({ mark = true } = {}) {
   const lanes = ["facilitator-sample", "orchard", "quarry", "rookery"];
-  const card = (id: string, owner: string, extra = {}) => ({ id, owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
+  const card = (id: string, owner: string, extra = {}) => ({ id, project: owner, bucket: "must", title: id, ball: "you", replies: 0, ts: 1, agentTs: 0, ...extra });
   return {
     boxes: [card("s1", "facilitator-sample", { replies: 1, agentTs: 2 }), card("o1", "orchard"), card("c1", "qchat"), card("q1", "quarry")],
     projects: lanes.map(ow => ({ id: ow, name: ow, dir: "/Users/me/" + ow, ...(mark && ow === "facilitator-sample" ? { sample: true } : {}) })),
@@ -83,7 +83,7 @@ function phone({ state, activeOwner = "facilitator-sample", store = {} }: { stat
   vm.runInContext(between(PHONE, "function validateOwners(state){", "// a card asked for by a notification"), c);
   vm.runInContext(between(PHONE, "function barOwners(st){", "function projOpen(){"), c);
   c.setTab = ow => { moves.push(ow); c.activeOwner = ow; };
-  return { c, ids, moves, saved, list: () => ids.projlist.children.map(r => r.dataset.owner) };
+  return { c, ids, moves, saved, list: () => ids.projlist.children.map(r => r.dataset.project) };
 }
 
 test("the phone's project list and its number keys go without the sample, and the phone never opens it", () => {

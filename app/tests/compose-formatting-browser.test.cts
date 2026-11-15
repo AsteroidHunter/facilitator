@@ -68,7 +68,7 @@ async function api(route: string, body?: string) {
 }
 
 async function card(title: string, reply: string) {
-  const made = await api("/create?owner=facilitator", title);
+  const made = await api("/create?project=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
@@ -85,7 +85,7 @@ async function sentTexts(id: string) {
 async function clearLane() {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -225,9 +225,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "compose formatting fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator",
         context: "Invented content for the fixture board." },
-      { id: "1.1", bucket: "now", title: "A card in the other lane", owner: "pastureland",
+      { id: "1.1", bucket: "now", title: "A card in the other lane", project: "pastureland",
         context: "Its own lane." },
     ],
   }));
@@ -425,7 +425,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     const before = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.setSelectionRange(5, 16);
-      return { owner: activeOwner, view: curView(), card: selectedId,
+      return { project: activeOwner, view: curView(), card: selectedId,
                page: curPage(lastState, activeOwner)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
@@ -435,7 +435,7 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await settle(200);
     const after = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
-      return { owner: activeOwner, view: curView(), card: selectedId,
+      return { project: activeOwner, view: curView(), card: selectedId,
                page: curPage(lastState, activeOwner)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
@@ -665,7 +665,7 @@ test("the small card beside the big one formats and sends the same way", async (
 
 test("the board's own file navigator and the card row keep separate words and separate undo", async () => {
   // the panel mounts on the lane that carries one, so the card is made there too
-  const made = await api("/create?owner=pastureland", "Panel and row");
+  const made = await api("/create?project=pastureland", "Panel and row");
   const id = made.body.id;
   await api(`/reply?box=${id}`, "A reply to answer.");
   const { page, problems } = await open("/?project=pastureland", DESKTOP);

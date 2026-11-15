@@ -194,9 +194,9 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
     const titleEditable = await h.waitFor(() => pageValue(board, id =>
       !!document.querySelector("#box-" + id + " .title")?.isContentEditable, madeId), ok => ok, 5000).catch(() => false);
     out.commandT = { ...(await sawKey(board, { key: "t", meta: true })), id: madeId,
-                     owner: (await boxOf(info, madeId)).owner, titleEditable };
+                     project: (await boxOf(info, madeId)).project, titleEditable };
     assert.equal(out.commandT.seen, true);
-    assert.equal(out.commandT.owner, "facilitator");
+    assert.equal(out.commandT.project, "facilitator");
 
     // Tab in a title being renamed moves to the card's composer (card-logic.js:2470)
     if (!titleEditable) await board.evaluate(id => editTitle(id), madeId);
@@ -265,7 +265,7 @@ test("the board keys root 5.5 names reach the page and the board acts on them", 
     assert.equal(first, owners[0]);
 
     // Control-S held scrolls the selected card's long response
-    const long = await h.api(info, "POST", "/create?owner=facilitator", "A long answer");
+    const long = await h.api(info, "POST", "/create?project=facilitator", "A long answer");
     const lines = Array.from({ length: 160 }, (_, i) => `Line ${i + 1} of a long answer that needs scrolling.`);
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(long.id), lines.join("\n\n") + "\n");
     await pick(board, long.id);
@@ -416,7 +416,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       assert.ok(s.seen && s.defaultPrevented === true && sOpen, JSON.stringify(out.bubbleKeys));
 
       // 2. with "Format text while typing" on, the typing walk's keys in the row
-      const plain = await h.api(info, "POST", "/create?owner=facilitator", "Typing walk card");
+      const plain = await h.api(info, "POST", "/create?project=facilitator", "Typing walk card");
       await boardCards.pick(board, plain.id);
       await board.evaluate(() => ComposeFormat.setEnabled(true));
       await h.waitFor(() => pageValue(board, id => { const f = ComposeFormat.fieldOf(els[id].ta); return !!f && f.formatted(); },
@@ -549,8 +549,8 @@ test("an expanded box's widget gets Control+Shift+Right, and the selected card d
     const board = await h.boardPage(app, info.origin, 60000);
     const problems = h.watchProblems(board);
     await h.usable(info, "launch", began, 60000);
-    const first = await h.api(info, "POST", "/create?owner=facilitator", "Widget key card");
-    const second = await h.api(info, "POST", "/create?owner=facilitator", "Widget key neighbour");
+    const first = await h.api(info, "POST", "/create?project=facilitator", "Widget key card");
+    const second = await h.api(info, "POST", "/create?project=facilitator", "Widget key neighbour");
     const page = "<!doctype html><body tabindex=0><p>flipper</p><script>" +
       "addEventListener('keydown',e=>parent.postMessage({widgetHeard:{key:e.key,ctrl:e.ctrlKey,shift:e.shiftKey}},'*'));" +
       "document.body.focus();</script></body>";
@@ -604,7 +604,7 @@ test("an input method's Enter sends nothing and its Escape leaves Settings open"
     const sends: any[] = [];
     board.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/send") sends.push(r.url()); });
     const cdp = await board.context().newCDPSession(board);
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Input method card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Input method card");
     await boardCards.pick(board, made.id);
     await board.evaluate(id => els[id].ta.focus(), made.id);
     await board.keyboard.type("half ");
@@ -673,7 +673,7 @@ test("in the page view, Down and Up walk the sections; Option-Shift-Right reache
       const board = await h.boardPage(app, info.origin, 60000);
       await h.usable(info, "launch", began, 60000);
       for (const title of ["First section card", "Second section card"]) {
-        const made = await h.api(info, "POST", "/create?owner=facilitator", title);
+        const made = await h.api(info, "POST", "/create?project=facilitator", title);
         await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A reply for " + title + ".");
       }
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);

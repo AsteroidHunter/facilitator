@@ -35,7 +35,7 @@ async function api(route: string, options: RequestInit = {}) {
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", { method: "POST", body: title });
+  const result = await api("/create?project=facilitator", { method: "POST", body: title });
   assert.equal(result.status, 200);
   return result.body.id;
 }

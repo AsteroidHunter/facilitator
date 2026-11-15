@@ -89,7 +89,7 @@ class Set(Base):
         row = self.listed()[0]
         self.assertEqual((row["id"], row["text"], row["next"], row["after"]["box"], row["zone"]),
                          (said["id"], "Start the dots build", "2026-11-10T17:00:00-07:00", "m2", "America/Phoenix"))
-        status, lane = self.agent("GET", "/schedules/all", "owner=facilitator")
+        status, lane = self.agent("GET", "/schedules/all", "project=facilitator")
         self.assertEqual([(r["box"], r["id"]) for r in lane["schedules"]], [("m1", said["id"])])
 
     def test_the_same_request_again_is_the_one_kept(self):
@@ -182,7 +182,7 @@ class Mark(Base):
         sid = self.follow()[1]["id"]
         self.later(30 * MINUTE)
         self.mark()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["box"], got["messages"], got["message_agent"]), ("m1", [], []))
         entry = dict(got["reminder_messages"][0])
         self.assertIsInstance(entry.pop("ts"), float)
@@ -343,7 +343,7 @@ class Latest(Base):
         row = self.listed()[0]
         self.assertEqual((row["id"], row["next"], row["overdue"], row["upcoming"]),
                          (sid, None, self.iso(self.now), []))
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         meta = got["reminder_messages"][0]
         self.assertEqual((meta["followUp"], meta["last"], meta["next"], meta["markedBy"], meta["due"]),
                          ("late", False, None, None, "2026-11-10T17:00:00-07:00"))
@@ -358,7 +358,7 @@ class Latest(Base):
         self.now = ts.local(2026, 11, 20, 9, 0)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.tick(), 0)
-        self.assertEqual(self.wait("owner=facilitator&timeout=2&agent=claude")[1]["reminder_messages"][0]["late"],
+        self.assertEqual(self.wait("project=facilitator&timeout=2&agent=claude")[1]["reminder_messages"][0]["late"],
                          int(9 * DAY + 16 * HOUR))
 
     def test_a_new_latest_time_tells_it_again(self):
@@ -455,7 +455,7 @@ class Deleted(Base):
         self.assertEqual(self.page("POST", "/close", "box=m2")[1]["action"], "deleted")
         self.assertEqual(self.tick(), 1)
         self.assertTrue(self.texts()[0].startswith(f'Follow-up {sid}: "Second card" was deleted'))
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         meta = got["reminder_messages"][0]
         self.assertEqual((meta["followUp"], meta["last"], meta["markedBy"]), ("deleted", True, None))
 

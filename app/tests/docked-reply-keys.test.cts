@@ -16,7 +16,7 @@ function between(source: string, start: string, end: string) {
 }
 const block = (source: string, start: string) => between(source, start, '\n}\n') + '\n}\n';
 const modes = ['Mac', 'narrow Mac', 'phone'];
-const card = (id: string, extra: Partial<DockedReplyKeysCard> = {}): DockedReplyKeysCard => ({ id, owner: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
+const card = (id: string, extra: Partial<DockedReplyKeysCard> = {}): DockedReplyKeysCard => ({ id, project: 'one', ws: 'work', state: 'queued', ts: 10, ...extra });
 function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
   const desktop = mode === 'Mac', html = read(desktop ? 'index.html' : 'm.html');
   const nodes = new Map(), stored = new Map(), timers = new Map(), panes = new Map(), keyListeners: ((e: DockedReplyKeysKeyEvent) => void)[] = [];
@@ -158,7 +158,7 @@ for (const mode of modes) {
     });
   }
   test(`${mode}: a nonempty Docked list cannot capture the reply's next key`, async () => {
-    const f = fixture(mode, [card('other-docked', { docked: true }), card('foreign', { ws: 'elsewhere' }), card('other-project', { owner: 'two' })]);
+    const f = fixture(mode, [card('other-docked', { docked: true }), card('foreign', { ws: 'elsewhere' }), card('other-project', { project: 'two' })]);
     await f.send(); f.update(); f.key(1);
     assert.equal(f.ctx.selectedId, 'after');
   });

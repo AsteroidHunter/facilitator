@@ -103,9 +103,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [
-      { id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" },
-      { id: "n1", bucket: "now", title: "Rope ladder, second rung", owner: "pastureland" },
-      { id: "q", bucket: "meta", title: "Quick chat", owner: "qchat" },
+      { id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" },
+      { id: "n1", bucket: "now", title: "Rope ladder, second rung", project: "pastureland" },
+      { id: "q", bucket: "meta", title: "Quick chat", project: "qchat" },
     ],
   }));
   await startServer();
@@ -127,7 +127,7 @@ test("every project is migrated onto one board page and nothing else", async () 
 
 test("the plus adds a blank page to that project alone", async () => {
   const others = (await state()).pages.pastureland;
-  const made: { status: number; body: WorkspacePagesAdded } = await post("/pages/new?owner=facilitator");
+  const made: { status: number; body: WorkspacePagesAdded } = await post("/pages/new?project=facilitator");
   assert.equal(made.status, 200);
   assert.equal(made.body.ok, true);
   assert.match(made.body.id, /^pg\d+$/);
@@ -138,33 +138,33 @@ test("the plus adds a blank page to that project alone", async () => {
 });
 
 test("page ids are never reused, so a stale selection cannot land on a new page", async () => {
-  const first = (await post("/pages/new?owner=pastureland")).body.id;
-  const second = (await post("/pages/new?owner=pastureland")).body.id;
+  const first = (await post("/pages/new?project=pastureland")).body.id;
+  const second = (await post("/pages/new?project=pastureland")).body.id;
   assert.notEqual(first, second);
-  assert.equal((await post(`/pages/del?owner=pastureland&id=${first}`)).status, 200);
-  const third = (await post("/pages/new?owner=pastureland")).body.id;
+  assert.equal((await post(`/pages/del?project=pastureland&id=${first}`)).status, 200);
+  const third = (await post("/pages/new?project=pastureland")).body.id;
   assert.notEqual(third, first, "a deleted page's id came back");
   assert.notEqual(third, second);
-  assert.equal((await post(`/pages/del?owner=pastureland&id=${second}`)).status, 200);
-  assert.equal((await post(`/pages/del?owner=pastureland&id=${third}`)).status, 200);
+  assert.equal((await post(`/pages/del?project=pastureland&id=${second}`)).status, 200);
+  assert.equal((await post(`/pages/del?project=pastureland&id=${third}`)).status, 200);
   assert.deepEqual((await pagesOf("pastureland")).map(p => p.id), ["pg1"]);
 });
 
 test("a lane nobody has heard of, a page nobody has, and a missing id are all refused", async () => {
   const before = (await state()).pages;
-  for (const route of ["/pages/new?owner=no-such-lane", "/pages/new?owner=", "/pages/new"]) {
+  for (const route of ["/pages/new?project=no-such-lane", "/pages/new?project=", "/pages/new"]) {
     const refused = await post(route);
     assert.equal(refused.status, 400, `${route} was accepted`);
-    assert.deepEqual(refused.body, { error: "unknown owner" });
+    assert.deepEqual(refused.body, { error: "unknown project" });
   }
-  for (const route of ["/pages/del?owner=no-such-lane&id=pg1", "/pages/del?id=pg1"]) {
+  for (const route of ["/pages/del?project=no-such-lane&id=pg1", "/pages/del?id=pg1"]) {
     const refused = await post(route);
     assert.equal(refused.status, 400, `${route} was accepted`);
-    assert.deepEqual(refused.body, { error: "unknown owner" });
+    assert.deepEqual(refused.body, { error: "unknown project" });
   }
-  for (const route of ["/pages/del?owner=facilitator&id=pg999",
-                       "/pages/del?owner=facilitator&id=",
-                       "/pages/del?owner=facilitator"]) {
+  for (const route of ["/pages/del?project=facilitator&id=pg999",
+                       "/pages/del?project=facilitator&id=",
+                       "/pages/del?project=facilitator"]) {
     const refused = await post(route);
     assert.equal(refused.status, 400, `${route} was accepted`);
     assert.deepEqual(refused.body, { error: "unknown page" });
@@ -176,28 +176,28 @@ test("a project cannot be filled with more pages than the switcher can show", as
   const room = 24 - (await pagesOf("qchat")).length;
   const made = [];
   for (let i = 0; i < room; i++) {
-    const answer = await post("/pages/new?owner=qchat");
+    const answer = await post("/pages/new?project=qchat");
     assert.equal(answer.status, 200);
     made.push(answer.body.id);
   }
-  const refused = await post("/pages/new?owner=qchat");
+  const refused = await post("/pages/new?project=qchat");
   assert.equal(refused.status, 400);
   assert.deepEqual(refused.body, { error: "too many pages" });
   assert.equal((await pagesOf("qchat")).length, 24);
-  for (const id of made) assert.equal((await post(`/pages/del?owner=qchat&id=${id}`)).status, 200);
+  for (const id of made) assert.equal((await post(`/pages/del?project=qchat&id=${id}`)).status, 200);
   assert.deepEqual((await pagesOf("qchat")).map(p => p.id), ["pg1"]);
 });
 
 test("deleting a page keeps every card, every message and every workspace", async () => {
   const sent = await api("/send?box=n1", { method: "POST", body: "the rung is the third one" });
   assert.equal(sent.status, 200);
-  assert.equal((await api("/ws/goal?owner=pastureland&ws=w1",
+  assert.equal((await api("/ws/goal?project=pastureland&ws=w1",
     { method: "POST", body: "finish the ladder" })).status, 200);
-  assert.equal((await api("/ws/task?owner=pastureland&ws=w1",
+  assert.equal((await api("/ws/task?project=pastureland&ws=w1",
     { method: "POST", body: "cut the rungs" })).status, 200);
   const before = await state();
-  const extra = (await post("/pages/new?owner=pastureland")).body.id;
-  assert.equal((await post(`/pages/del?owner=pastureland&id=${extra}`)).status, 200);
+  const extra = (await post("/pages/new?project=pastureland")).body.id;
+  assert.equal((await post(`/pages/del?project=pastureland&id=${extra}`)).status, 200);
   const after = await state();
   assert.deepEqual(after.boxes.map(b => b.id), before.boxes.map(b => b.id));
   assert.deepEqual(after.boxes.find(b => b.id === "n1")!.pendingTexts,
@@ -211,12 +211,12 @@ test("the board page itself may go, and the project is then left with no pages",
   assert.ok(ids.includes("pg1"), "the board page had already gone");
   let last;
   for (const id of ids) {
-    last = await post(`/pages/del?owner=facilitator&id=${id}`);
+    last = await post(`/pages/del?project=facilitator&id=${id}`);
     assert.equal(last.status, 200, `${id} could not be removed`);
   }
   assert.deepEqual(last!.body.pages, []);
   assert.deepEqual(await pagesOf("facilitator"), []);
-  assert.ok((await state()).boxes.some(b => b.owner === "facilitator"),
+  assert.ok((await state()).boxes.some(b => b.project === "facilitator"),
     "a project with no pages lost its cards");
 });
 
@@ -241,12 +241,12 @@ test("an emptied project stays empty over a restart; only an unmigrated one is g
 });
 
 test("a page added to a project outlives the restart, in the order it was added", async () => {
-  const one = (await post("/pages/new?owner=facilitator")).body.id;
-  const two = (await post("/pages/new?owner=facilitator")).body.id;
+  const one = (await post("/pages/new?project=facilitator")).body.id;
+  const two = (await post("/pages/new?project=facilitator")).body.id;
   await restart();
   assert.deepEqual((await pagesOf("facilitator")).map(p => p.id), ["pg1", one, two]);
   assert.deepEqual((await pagesOf("facilitator")).map(p => p.kind), ["board", "blank", "blank"]);
-  for (const id of [one, two]) assert.equal((await post(`/pages/del?owner=facilitator&id=${id}`)).status, 200);
+  for (const id of [one, two]) assert.equal((await post(`/pages/del?project=facilitator&id=${id}`)).status, 200);
 });
 
 test("a new project lane opens on its own board page, separate from every other", async () => {
@@ -255,7 +255,7 @@ test("a new project lane opens on its own board page, separate from every other"
   assert.equal(made.status, 200);
   const lane = made.body.id;
   assert.deepEqual((await pagesOf(lane)).map(p => p.kind), ["board"]);
-  const added = await post(`/pages/new?owner=${lane}`);
+  const added = await post(`/pages/new?project=${lane}`);
   assert.equal(added.status, 200);
   assert.equal((await pagesOf(lane)).length, 2);
   assert.equal((await pagesOf("pastureland")).length, 1,

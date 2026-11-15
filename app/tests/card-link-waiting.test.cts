@@ -35,7 +35,7 @@ async function get<T = any>(route: string): Promise<T> {
   assert.equal(r.status, 200, `${route}: ${r.text}`);
   return JSON.parse(r.text);
 }
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const cardOf: (id: string) => Promise<WaitCard> = async id =>
   (await get<{ boxes: WaitCard[] }>("/state")).boxes.find(b => b.id === id)!;
 const linkedTo = async (id: string) => (await get<{ links: WaitLink[] }>(`/links?box=${id}`)).links.map(l => l.id);
@@ -186,15 +186,15 @@ test("a waiting title and the link it becomes outlast a restart", async () => {
       return JSON.parse(r.text);
     };
     const cardNow = async (id: string) => (await call("GET", "/state")).boxes.find((b: WaitCard) => b.id === id) as WaitCard;
-    const source = (await call("POST", "/create?owner=facilitator", "Restart waiter")).id;
+    const source = (await call("POST", "/create?project=facilitator", "Restart waiter")).id;
     await call("POST", `/send?box=${source}`, "waiting for [[Made after a restart]]");
     await lone.restart();
     assert.deepEqual((await cardNow(source)).pendingRefs, [{ "Made after a restart": "" }]);
-    const made = (await call("POST", "/create?owner=facilitator", "Made after a restart")).id;
+    const made = (await call("POST", "/create?project=facilitator", "Made after a restart")).id;
     assert.deepEqual((await cardNow(source)).pendingRefs, [{ "Made after a restart": made }]);
     assert.deepEqual((await call("GET", `/links?box=${source}`)).links.map((l: WaitLink) => l.id), [made]);
 
-    const claimed = await call("GET", "/wait?owner=facilitator&agent=opus", undefined, lone.keyed());
+    const claimed = await call("GET", "/wait?project=facilitator&agent=opus", undefined, lone.keyed());
     assert.equal(claimed.box, source);
     await call("POST", `/reply?box=${source}`, "done");
     assert.deepEqual((await cardNow(source)).answered!.map(m => m.refs), [{ "Made after a restart": made }],

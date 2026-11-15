@@ -91,7 +91,7 @@ describe("the server", () => {
     await copyFile(path.join(ROOT, "m-manifest.json"), path.join(dir, "m-manifest.json"));
     await writeFile(path.join(dataOf(dir), "seed.json"), JSON.stringify({
       title: "Kettle Drum",
-      items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
+      items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" }],
     }));
     // two notes, one attached to the seeded card, written by the feature when it was on
     await startServer("server-on.py");
@@ -133,7 +133,7 @@ describe("the server", () => {
   test("a save keeps the stored quicknotes list byte for byte, even with the card it names closed", async () => {
     const before = await json("/state");
     assert.equal((await call("POST", "/close?box=0")).status, 200, "the card was not closed");
-    assert.equal((await call("POST", "/create?owner=facilitator", "Rope ladder, second rung")).status, 200);
+    assert.equal((await call("POST", "/create?project=facilitator", "Rope ladder, second rung")).status, 200);
     assert.ok((await json("/state")).rev > before.rev, "no save happened");
     await stopServer();
     const after = await stateText();

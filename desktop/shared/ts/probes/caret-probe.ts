@@ -125,7 +125,7 @@
   try {
     let id = selectedId;
     if (!id || !els[id]) {
-      const b = lastState!.boxes.find(x => x.owner === activeOwner && els[x.id]);
+      const b = lastState!.boxes.find(x => x.project === activeOwner && els[x.id]);
       if (b) { select(b.id); id = b.id; }
     }
     if (!id || !els[id]) throw new Error("no card to type in");

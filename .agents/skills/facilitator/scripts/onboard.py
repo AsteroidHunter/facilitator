@@ -306,7 +306,7 @@ def operator_lane(rec):
     room = Path(rec["home"]) / "operator" / "lanes"
     config = room / (owner + ".curl")
     if not config.is_file():
-        return result("key_refused", owner=owner, detail="the operator holds no key for this lane yet: "
+        return result("key_refused", project=owner, detail="the operator holds no key for this lane yet: "
                                                          "try again in a minute", **common)
     try:
         said = json.loads((room / (owner + ".json")).read_text())
@@ -314,7 +314,7 @@ def operator_lane(rec):
         said = None
     name = first_name(said.get("name")) if isinstance(said, dict) else None
     named = {"name": name} if name else {}
-    return result("ready", owner=owner, curl=f"-K {config}", base=remote_base(rec), runbook=str(RUNBOOK),
+    return result("ready", project=owner, curl=f"-K {config}", base=remote_base(rec), runbook=str(RUNBOOK),
                   **named, **common)
 
 
@@ -341,7 +341,7 @@ def inspect(args):
                available=sorted(state["busy"]))
         return
     owner = matches[0]
-    common = {"owner": owner, "port": port(), "runbook": str(RUNBOOK)}
+    common = {"project": owner, "port": port(), "runbook": str(RUNBOOK)}
     # the key file goes with the runbook once the board has made it: a board
     # older than the key, still running after an update, makes none and asks
     # for none, and curl -K on a missing file stops before it calls

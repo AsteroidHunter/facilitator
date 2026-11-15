@@ -53,7 +53,7 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets"))) await copyFile(path.join(ROOT, "assets", name), path.join(fixture, "assets", name));
   await writeFile(path.join(dataOf(fixture), "seed.json"), JSON.stringify({
     title: "tab order fixture",
-    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, owner: "facilitator", context: "" })),
+    items: CARDS.map(id => ({ id, bucket: "meta", title: `Card ${id}`, project: "facilitator", context: "" })),
   }));
   origin = `http://127.0.0.1:${port}`;
   child = spawn(PYTHON, [path.join(fixture, "server.py")], {

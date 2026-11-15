@@ -61,7 +61,7 @@ async function state(): Promise<BoardState> {
 // one card in a lane, put into the shape the view it belongs to needs
 async function makeCard(owner: string, shape: string, n: number) {
   const title = `${owner} ${shape} ${n}`;
-  const made = await post(`/create?owner=${encodeURIComponent(owner)}`, title);
+  const made = await post(`/create?project=${encodeURIComponent(owner)}`, title);
   assert.equal(made.status, 200, `card ${title} was refused`);
   if (shape === "deferred") assert.equal((await post(`/park?box=${made.body.id}&v=1`)).status, 200);
   if (shape === "done") assert.equal((await post(`/done?box=${made.body.id}&v=1`)).status, 200);
@@ -131,7 +131,7 @@ const openTab: (page: import("puppeteer-core").Page) => Promise<string> = page =
 const stored = (page: import("puppeteer-core").Page, owner: string) => page.evaluate(key => localStorage.getItem(key), "tikview." + owner);
 
 async function clickTab(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
+  await page.click(`#tabbar .ptab[data-project="${owner}"]`);
   await settle(350);
   assert.equal(await openTab(page), owner, `the bar did not switch to ${owner}`);
 }
@@ -142,7 +142,7 @@ async function clickTab(page: import("puppeteer-core").Page, owner: string) {
 async function tapTab(page: import("puppeteer-core").Page, owner: string) {
   await page.tap("#projbtn");
   await settle(400);
-  const selector = `#projlist .projrow[data-owner="${owner}"]`;
+  const selector = `#projlist .projrow[data-project="${owner}"]`;
   await page.$eval(selector, t => t.scrollIntoView({ block: "nearest" }));
   await settle(150);
   const spot = await page.$eval(selector,
@@ -232,7 +232,7 @@ before(async () => {
     // project's empty default Omni card so its view/order assertions stay about
     // those five fixture cards rather than the product's lane-opening default.
     const initial = (await state()).boxes.find(box =>
-      box.owner === made.body.id && box.title === "Omni Ticket #1");
+      box.project === made.body.id && box.title === "Omni Ticket #1");
     assert.ok(initial, `lane ${name} did not receive its default Omni card`);
     assert.equal((await post(`/close?box=${initial.id}`)).status, 200);
   }

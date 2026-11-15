@@ -50,7 +50,7 @@ async function startServer(config: Record<string, unknown> | null): Promise<Comp
   if (config !== null) await writeFile(path.join(dataOf(dir), "run.config.json"), JSON.stringify(config));
   await writeFile(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "compose format default fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing card", project: "facilitator" }],
   }));
 
   const origin = "http://127.0.0.1:" + port;
@@ -75,7 +75,7 @@ async function startServer(config: Record<string, unknown> | null): Promise<Comp
     child.kill("SIGKILL");
     throw new Error("server did not start:\n" + output);
   }
-  const made = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: "A card to type on" });
+  const made = await fetch(origin + "/create?project=facilitator", { method: "POST", body: "A card to type on" });
   const card = (await made.json()).id;
   await fetch(origin + `/reply?box=${card}`, { method: "POST", body: "A reply to answer." });
   return { origin, card };

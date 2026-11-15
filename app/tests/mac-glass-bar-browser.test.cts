@@ -41,7 +41,7 @@ const seat: (page: import("puppeteer-core").Page) => Promise<MacGlassBarSeat> = 
   const o = on && on.getBoundingClientRect();
   return { left: l.left, right: r.right, top: l.top, bottom: l.bottom,
     opacity: Number(getComputedStyle(document.querySelector("#tabrow .seatlens")!).opacity),
-    on: o && { left: o.left, right: o.right, top: o.top, bottom: o.bottom, owner: on.id === "homeico" ? "home" : on.dataset.owner } };
+    on: o && { left: o.left, right: o.right, top: o.top, bottom: o.bottom, project: on.id === "homeico" ? "home" : on.dataset.project } };
 });
 function onName(s: MacGlassBarSeat, label: string) {
   assert.ok(s.on, label + ": no name is open");
@@ -52,12 +52,12 @@ function onName(s: MacGlassBarSeat, label: string) {
   assert.equal(s.opacity, 1, label + ": the seat is not shown");
 }
 async function show(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
+  await page.click(`#tabbar .ptab[data-project="${owner}"]`);
   await page.waitForFunction(o => activeOwner === o, {}, owner);
 }
 
 async function tabBox(page: import("puppeteer-core").Page, owner: string) {
-  return page.$eval(`#tabbar .ptab[data-owner="${owner}"]`, el => {
+  return page.$eval(`#tabbar .ptab[data-project="${owner}"]`, el => {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, width: r.width };
   });
@@ -93,13 +93,13 @@ test("the cross visible at press latches reorder, while a pending dwell cannot c
     await show(page, garden); await seatStill(page);
     let from = await tabBox(page, garden), to = await tabBox(page, ledger);
     await page.mouse.move(from.x, from.y);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`)!.classList.contains("armed"), {}, garden);
+    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-project="${ow}"]`)!.classList.contains("armed"), {}, garden);
     await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 8 });
     assert.equal(await page.evaluate(() => tabDrag.mode), "reorder");
     await page.mouse.up();
     await page.waitForFunction(() => !tabGlide); await seatStill(page);
     assert.equal(await page.evaluate(() => activeOwner), garden);
-    const afterOrder = await page.$$eval("#tabbar .ptab:not(.closed)", tabs => tabs.map(t => t.dataset.owner));
+    const afterOrder = await page.$$eval("#tabbar .ptab:not(.closed)", tabs => tabs.map(t => t.dataset.project));
     assert.ok(afterOrder.indexOf(garden) > afterOrder.indexOf(ledger));
     await page.mouse.move(20, 100); from = await tabBox(page, garden); to = await tabBox(page, orchard);
     await page.mouse.move(from.x, from.y); await page.mouse.down();
@@ -344,7 +344,7 @@ test("names sit directly on the page and one 32px lens slides and resizes to the
       const o = document.querySelector("#tabbar .taboval")!, r = o.getBoundingClientRect();
       return { glass: o.classList.contains("qn-glass"), h: r.height, face: getComputedStyle(o).backgroundColor,
         shadow: getComputedStyle(o).boxShadow, backdrop: getComputedStyle(o).backdropFilter,
-        names: [...o.querySelectorAll(".ptab")].map(t => t.dataset.owner), order: rowsOf(lastState),
+        names: [...o.querySelectorAll(".ptab")].map(t => t.dataset.project), order: rowsOf(lastState),
         plusAfter: o.nextElementSibling && o.nextElementSibling.classList.contains("ptabplus") };
     });
     assert.equal(oval.glass, false, "the long glass surface remains");
@@ -359,7 +359,7 @@ test("names sit directly on the page and one 32px lens slides and resizes to the
     onName(await seat(page), "on the first project");
 
     // One lens changes position and width; its local map follows the width.
-    await page.click(`#tabbar .ptab[data-owner="${ledger}"]`);
+    await page.click(`#tabbar .ptab[data-project="${ledger}"]`);
     await frame(page);
     const moving = await page.evaluate(() => {
       const s = document.querySelector("#tabrow .tabseat")!;
@@ -371,7 +371,7 @@ test("names sit directly on the page and one 32px lens slides and resizes to the
     assert.equal(moving.lenses, 1); assert.equal(moving.halves, 0);
     await seatStill(page);
     const landed = await seat(page);
-    assert.equal(landed.on!.owner, ledger);
+    assert.equal(landed.on!.project, ledger);
     onName(landed, "after the slide");
 
     // a repaint of the bar with nothing changed sets nothing moving
@@ -407,10 +407,10 @@ test("Home and project button activation move the same selection lens", async ()
     assert.equal(home.same, true); assert.equal(home.lenses, 1); assert.equal(home.duplicateHome, 1);
     assert.equal(home.glass, false); assert.equal(home.face, "rgba(0, 0, 0, 0)"); assert.equal(home.shadow, "none");
     assert.equal(home.pressed, "true"); assert.deepEqual(home.copy, home.paths); assert.equal(home.plus, false);
-    const first = await page.$eval("#tabbar .ptab:not(.closed)", t => t.dataset.owner);
+    const first = await page.$eval("#tabbar .ptab:not(.closed)", t => t.dataset.project);
     // Home keeps board shortcuts disabled. Native focused-button activation
     // is the supported keyboard path here; do not add a new global route.
-    await page.focus(`#tabbar .ptab[data-owner="${first}"]`); await page.keyboard.press("Enter");
+    await page.focus(`#tabbar .ptab[data-project="${first}"]`); await page.keyboard.press("Enter");
     await page.waitForFunction(ow => !homeOpen && activeOwner === ow, {}, first); await seatStill(page);
     onName(await seat(page), "project button keyboard return");
     assert.deepEqual(await corner(), { radius: "10px", clear: "10px", round: false }, "the lens on a name is not a 10px box");
@@ -442,12 +442,12 @@ test("a name closed before the open one leaves the oval and the seat stays on it
     await show(page, ledger);
     await seatStill(page);
     await page.evaluate(o => closeTab(o), garden);
-    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)!).display === "none", {}, garden);
+    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-project="${o}"]`)!).display === "none", {}, garden);
     await frame(page);
     await seatStill(page);
     onName(await seat(page), "after a name before it closed");
     await page.evaluate(o => reopenTab(o), garden);
-    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-owner="${o}"]`)!).display !== "none", {}, garden);
+    await page.waitForFunction(o => getComputedStyle(document.querySelector(`#tabbar .ptab[data-project="${o}"]`)!).display !== "none", {}, garden);
   } finally { await context.close(); }
 });
 

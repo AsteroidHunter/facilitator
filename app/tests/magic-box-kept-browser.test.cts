@@ -20,11 +20,11 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "kept page browser fixture", items: [
-  { id: "k1", bucket: "now", title: "Typing card", owner: "facilitator" },
-  { id: "k2", bucket: "now", title: "Sound card", owner: "facilitator" },
-  { id: "k3", bucket: "now", title: "Words card", owner: "facilitator" },
-  { id: "k4", bucket: "now", title: "Other project card", owner: "pastureland" },
-  { id: "k5", bucket: "now", title: "Beep card", owner: "facilitator" },
+  { id: "k1", bucket: "now", title: "Typing card", project: "facilitator" },
+  { id: "k2", bucket: "now", title: "Sound card", project: "facilitator" },
+  { id: "k3", bucket: "now", title: "Words card", project: "facilitator" },
+  { id: "k4", bucket: "now", title: "Other project card", project: "pastureland" },
+  { id: "k5", bucket: "now", title: "Beep card", project: "facilitator" },
 ] };
 // a widget the person types in, which notes every key it hears
 const TYPE = `<!doctype html><textarea id=field></textarea><script>

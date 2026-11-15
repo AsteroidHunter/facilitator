@@ -78,7 +78,7 @@ function phone() {
   }
   const seen: Record<string, number>[] = [];
   const noop = () => {};
-  const card = (id: string, owner: string) => ({ id, owner, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+  const card = (id: string, owner: string) => ({ id, project: owner, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
     replies: 1, seen: 0, agentTs: 1, ts: 1, pending: 0, done: false, parked: false });
   const state = { boxes: [card("a", "lane"), card("b", "lane"), card("c", "lane"), card("o1", "other")] };
   els.o1 = { box: node("box-o1"), ta: node("ta-o1") };
@@ -97,7 +97,7 @@ function phone() {
     },
     syncPhoneHistory: noop, wearEditor: noop, openAtHead: noop, seatScroll: noop,
     renderTabs: noop, reachLater: noop, apply: noop,
-    pickInRow: (st: typeof state, owner: string) => st.boxes.find(b => b.owner === owner),
+    pickInRow: (st: typeof state, owner: string) => st.boxes.find(b => b.project === owner),
     menuOut: () => null,
     // less motion asked for, so a project switch is the plain cut and the
     // crossfade's copy (which needs a real page) is never taken

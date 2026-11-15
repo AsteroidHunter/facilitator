@@ -177,8 +177,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [
-      { id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" },
-      { id: "t0", bucket: "meta", title: "Standing note for the project lane", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" },
+      { id: "t0", bucket: "meta", title: "Standing note for the project lane", project: "pastureland" },
     ],
   }));
   await startServer();
@@ -201,7 +201,7 @@ beforeEach(async () => {
     return;
   }
   for (const [owner, list] of Object.entries(pages)) {
-    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?owner=${owner}&id=${p.id}`);
+    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?project=${owner}&id=${p.id}`);
   }
 });
 
@@ -220,7 +220,7 @@ test("a page added in another window leaves a held mark held, and only the new o
     await watchEntrance(page);
 
     // another window adds a page; this one only ever sees it on a poll
-    const made = await post("/pages/new?owner=facilitator");
+    const made = await post("/pages/new?project=facilitator");
     assert.equal(made.status, 200);
     await until(async () => (await rowNow(page)).length === 4);
     await settle(500);
@@ -258,7 +258,7 @@ test("a page deleted in another window leaves a held mark held, and nothing grow
     await watchEntrance(page);
 
     const gone = before[1].page;
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${gone}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${gone}`)).status, 200);
     await until(async () => (await rowNow(page)).length === 2);
     await settle(500);
 
@@ -286,7 +286,7 @@ test("a mark says where it now stands after a page before it goes", async () => 
     assert.deepEqual(before.map(r => r.label),
       ["Board page 1 of 3", "Blank page 2 of 3", "Blank page 3 of 3"]);
 
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${before[0].page}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${before[0].page}`)).status, 200);
     await until(async () => (await rowNow(page)).length === 2);
     await settle(400);
     const after = await rowNow(page);
@@ -310,7 +310,7 @@ test("the mark the keys are on survives a whole run of outside changes", async (
     // leaving the same element
     const made = [];
     for (let i = 0; i < 3; i++) {
-      const r = await post("/pages/new?owner=facilitator");
+      const r = await post("/pages/new?project=facilitator");
       assert.equal(r.status, 200);
       made.push(r.body.id);
       await until(async () => (await rowNow(page)).some(x => x.page === r.body.id));
@@ -319,7 +319,7 @@ test("the mark the keys are on survives a whole run of outside changes", async (
       assert.equal(now.probe, "held", `the keys were lost on add ${i}: ` + JSON.stringify(now));
     }
     for (const id of made) {
-      assert.equal((await post(`/pages/del?owner=facilitator&id=${id}`)).status, 200);
+      assert.equal((await post(`/pages/del?project=facilitator&id=${id}`)).status, 200);
       await until(async () => !(await rowNow(page)).some(x => x.page === id));
       await settle(250);
       const now = await focusedNow(page);
@@ -341,13 +341,13 @@ test("the plus keeps the keys through an outside row change as well", async () =
       return document.activeElement!.className;
     });
     assert.equal(held, "pageadd");
-    const made = await post("/pages/new?owner=facilitator");
+    const made = await post("/pages/new?project=facilitator");
     await until(async () => (await rowNow(page)).length === 2);
     await settle(400);
     const now = await focusedNow(page);
     assert.equal(now.probe, "plus", "an outside add took the keys off the plus");
     assert.equal(now.cls, "pageadd");
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${made.body.id}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${made.body.id}`)).status, 200);
     await until(async () => (await rowNow(page)).length === 1);
     await settle(400);
     assert.equal((await focusedNow(page)).probe, "plus",

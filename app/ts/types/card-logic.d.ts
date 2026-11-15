@@ -552,7 +552,7 @@ type ScrollParts = { replyview: HTMLElement | MagicScroller["replyview"]; box?: 
 // project and its parts
 interface ScrollCard {
   id: string;
-  owner: string;
+  project: string;
   el: ScrollParts;
 }
 // a press of control+s (responseScrollKey): what it was on, the page and the focus it
@@ -1233,7 +1233,7 @@ interface ReportSheet {
 interface CrashNotice {
   id: number;
   box: string;
-  owner: string;
+  project: string;
   restartable: boolean;
   text: string;
   report: ReportFieldsIn;

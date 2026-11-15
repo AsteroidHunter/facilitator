@@ -39,20 +39,20 @@ const phoneIds = async () => (await call<{ boxes: { id: string }[] }>("GET", "/m
 const binList = async () => (await call<{ cards: BinServerRow[]; keepDays: number }>("GET", "/bin")).body;
 const saved: () => Promise<BinServerSaved> = async () => JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
 const magicFiles = async () => (await readdir(path.join(board.data, "magic-boxes")).catch(() => [])).filter(n => !n.startsWith("."));
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 // the lane's agent claims and fetches as an agent does, with no browser headers
 const agentGet: (route: string) => Promise<{ status: number; body: any }> = async route => {
   const r = await fetch(board.origin + route);
   return { status: r.status, body: await r.json() };
 };
-const wait = async () => (await agentGet("/wait?owner=facilitator&timeout=1&agent=claude")).body;
+const wait = async () => (await agentGet("/wait?project=facilitator&timeout=1&agent=claude")).body;
 
 // an agent's whole turn on one card: claim, confirm, read what is fresh, answer
 async function answer(id: string, words: string) {
   const claim = await wait();
   assert.equal(claim.box, id, JSON.stringify(claim));
-  await post(`/ack?owner=facilitator&token=${claim.ack}`);
-  await agentGet("/fresh?owner=facilitator");
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
+  await agentGet("/fresh?project=facilitator");
   await post(`/reply?box=${id}`, words);
 }
 
@@ -74,7 +74,7 @@ test("a deleted card leaves the board, the phone and the agents, and keeps every
   assert.ok(!(await deskIds()).includes(id), "/state no longer shows it");
   assert.ok(!(await phoneIds()).includes(id), "/m/state no longer shows it");
   assert.ok((await deskIds()).includes(keep), "the other card stays");
-  assert.deepEqual((await call("GET", "/unread?owner=facilitator")).body.queued, 0, "its queued message is off the queue");
+  assert.deepEqual((await call("GET", "/unread?project=facilitator")).body.queued, 0, "its queued message is off the queue");
   assert.equal((await wait()).idle, true, "no agent is handed it");
   assert.equal((await call("POST", `/send?box=${id}`, "to a binned card")).status, 400);
   assert.equal((await call("POST", `/magic?box=${id}&kind=text`, "x")).status, 400);
@@ -83,7 +83,7 @@ test("a deleted card leaves the board, the phone and the agents, and keeps every
   assert.equal(bin.keepDays, 30);
   const row = bin.cards.find(c => c.id === id)!;
   assert.equal(row.title, "Card to delete");
-  assert.equal(row.owner, "facilitator");
+  assert.equal(row.project, "facilitator");
   assert.equal(row.section, "docked");
   assert.ok(Math.abs(row.until - row.ts - 30 * 86400) < 1);
   const state = await saved();
@@ -117,7 +117,7 @@ test("a deleted card leaves the board, the phone and the agents, and keeps every
   const claim = await wait();
   assert.equal(claim.box, id);
   assert.deepEqual(claim.messages, ["a second message, still queued"]);
-  await post(`/ack?owner=facilitator&token=${claim.ack}`);
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
   await post(`/reply?box=${id}`, "second answer");
 });
 
@@ -128,20 +128,20 @@ test("a card deleted while an agent holds it frees the lane and loses no message
   await post(`/send?box=${other}`, "other message");
   const claim = await wait();
   assert.equal(claim.box, id);
-  await post(`/ack?owner=facilitator&token=${claim.ack}`);
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
   await post(`/bin?box=${id}`);
-  const fresh = (await agentGet("/fresh?owner=facilitator")).body;
+  const fresh = (await agentGet("/fresh?project=facilitator")).body;
   assert.ok(!JSON.stringify(fresh).includes("held message"), "nothing of it is handed on");
   assert.equal((await call("POST", `/reply?box=${id}`, "late answer")).status, 400, "no answer lands on it");
   const next = await wait();
   assert.equal(next.box, other, "the lane is free for the next card");
-  await post(`/ack?owner=facilitator&token=${next.ack}`);
+  await post(`/ack?project=facilitator&token=${next.ack}`);
   await post(`/reply?box=${other}`, "answered");
   await post(`/bin/restore?box=${id}`);
   const again = await wait();
   assert.equal(again.box, id);
   assert.deepEqual(again.messages, ["held message"]);
-  await post(`/ack?owner=facilitator&token=${again.ack}`);
+  await post(`/ack?project=facilitator&token=${again.ack}`);
   await post(`/reply?box=${id}`, "answered after all");
 });
 
