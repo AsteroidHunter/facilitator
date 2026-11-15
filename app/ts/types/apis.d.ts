@@ -568,13 +568,11 @@ interface DictationClock {
 }
 // the microphone's two sounds: one when it turns on, one when it turns off (playCue)
 type DictationCue = "on" | "off";
-// the one note of a microphone sound: a sine tone that starts at f and glides to glideTo
-// over glideTime seconds, rises linearly to peak over attack seconds, then falls to
-// silence by len seconds
+// one note of a microphone sound: a sine tone at f that starts t seconds into the sound,
+// rises linearly to peak over attack seconds, then falls to silence by len seconds
 interface CueNote {
   f: number;
-  glideTo: number;
-  glideTime: number;
+  t: number;
   peak: number;
   attack: number;
   len: number;
@@ -585,7 +583,7 @@ interface CueNote {
 // own context to rest once nothing plays
 interface DictationCues {
   play(kind: DictationCue): void;
-  prime(idle: boolean): void;
+  prime(): void;
   settle(): void;
 }
 // a hold's state: nothing pressed, pressed and not yet a hold, a hold
@@ -864,7 +862,7 @@ interface DictationApi {
   LOUD_DB: number;
   HEARD_MS: number;
   CUE_LEVEL: number;
-  CUE_NOTES: Record<DictationCue, CueNote>;
+  CUE_NOTES: Record<DictationCue, CueNote[]>;
   line(kind: string, platform: DictationPlatform, provider?: string): string | null;
   playCue(ctx: BaseAudioContext, kind: DictationCue, when: number): number;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;

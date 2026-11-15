@@ -134,9 +134,11 @@ into it. tidy removes the folders of other pins once no agent uses them; the
 operator says which ones its agents use (lanes.py).
 
 The sign-in is read from Claude Code itself, `claude auth status --json`, in
-the clean environment, for at most SIGN_IN_SECONDS, and the answer is kept for
-SIGN_IN_KEPT seconds. Only a Claude plan's sign-in (loggedIn true, authMethod
-claude.ai) lets the agent start: API keys are never used.
+the clean environment, for at most SIGN_IN_SECONDS, and an answer of yes is kept
+for SIGN_IN_KEPT seconds: a refusal (not signed in, signed in another way, an API
+key, or not read) is never kept, so the next start asks again and finds a sign-in
+made since. Only a Claude plan's sign-in (loggedIn true, authMethod claude.ai)
+lets the agent start: API keys are never used.
 
 Codex's sign-in is read the same way from the Codex that came with its package,
 `codex login status`, run as Codex's own program (no Node). Codex's docs say it prints the
@@ -253,7 +255,7 @@ CHIPS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}
 TRIPLES = {"darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin",
            "linux-arm64": "aarch64-unknown-linux-musl", "linux-x64": "x86_64-unknown-linux-musl"}
 
-_signed_in = {}             # Claude Code's path -> (time.monotonic() it was read, the refusal or None)
+_signed_in = {}             # a program's path -> (time.monotonic() a yes was read, None); only yes is kept
 _signed_in_lock = threading.Lock()
 
 
@@ -690,20 +692,33 @@ def claude_code(entry, folder):
     return None
 
 
+def _kept_yes(key):
+    """Whether a yes was read from the program at key less than SIGN_IN_KEPT seconds ago."""
+    with _signed_in_lock:
+        kept = _signed_in.get(key)
+        return kept is not None and time.monotonic() - kept[0] < SIGN_IN_KEPT
+
+
+def _keep_yes(key, why):
+    """Keep an answer of yes (why None) for SIGN_IN_KEPT seconds. Any other answer is
+    dropped: a person who signs in right after a refusal is believed at the next start."""
+    with _signed_in_lock:
+        if why is None:
+            _signed_in[key] = (time.monotonic(), None)
+        else:
+            _signed_in.pop(key, None)
+
+
 def read_sign_in(program, environ=None, seconds=SIGN_IN_SECONDS):
     """Why Claude Code at program may not start an agent, in plain words, or None
     when it is signed in with a Claude plan. Its docs say of auth status: "Exits
-    with code 0 if logged in, 1 if not." Each answer is kept for SIGN_IN_KEPT
-    seconds."""
+    with code 0 if logged in, 1 if not." An answer of yes is kept for SIGN_IN_KEPT
+    seconds; any other answer is asked again at the next call (_kept_yes)."""
     key = str(program)
-    now = time.monotonic()
-    with _signed_in_lock:
-        kept = _signed_in.get(key)
-        if kept is not None and now - kept[0] < SIGN_IN_KEPT:
-            return kept[1]
+    if _kept_yes(key):
+        return None
     why = _ask_sign_in(key, environ, seconds)
-    with _signed_in_lock:
-        _signed_in[key] = (time.monotonic(), why)
+    _keep_yes(key, why)
     return why
 
 
@@ -746,17 +761,13 @@ def codex_native(entry, folder):
 
 def read_codex_sign_in(program, environ=None, seconds=SIGN_IN_SECONDS):
     """Why Codex, its own program at program, may not start an agent, in plain
-    words, or None when it is signed in with ChatGPT. Each answer is kept for
-    SIGN_IN_KEPT seconds."""
+    words, or None when it is signed in with ChatGPT. An answer of yes is kept for
+    SIGN_IN_KEPT seconds; any other answer is asked again at the next call."""
     key = str(program)
-    now = time.monotonic()
-    with _signed_in_lock:
-        kept = _signed_in.get(key)
-        if kept is not None and now - kept[0] < SIGN_IN_KEPT:
-            return kept[1]
+    if _kept_yes(key):
+        return None
     why = _ask_codex_sign_in(key, environ, seconds)
-    with _signed_in_lock:
-        _signed_in[key] = (time.monotonic(), why)
+    _keep_yes(key, why)
     return why
 
 

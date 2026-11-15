@@ -1,6 +1,4 @@
 
-// sounds from the box pages play through silent mode (iOS 17 and later)
-try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
 // THE PAGE DOES NOT START WITHOUT ITS CODE, AND DOES NOT SIT ON THE GLOBE
 // WITHOUT IT. The three shared files named below are what the rest of this
 // script is written in (the others are only used when a feature is opened, or
@@ -73,6 +71,10 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the phone's audio is left to the browser ("auto") as the page starts: WebKit keeps the
+// last type set in the app's web process past a reload, and an earlier copy of this page
+// set "playback" as it loaded, under which a press's audio stops other apps' music
+try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes
@@ -6020,12 +6022,14 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
                                                          error: "speech problem kind: " + report } : null),
   // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
-  // already silences the microphone's sounds
+  // already silences the microphone's sounds. the phone's audio is the recording's while the
+  // microphone is open, and handed back once it closes ("auto"), so other apps' audio, music,
+  // plays on beside the page the rest of the time
   beforeMic: () => {
     soundRead();
     try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
   },
-  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {} },
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
   // each piece of audio posted while the person talks counts toward the active minutes
@@ -6212,6 +6216,15 @@ ComposeFormat.preload();
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
+}
+// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
+// when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
+// to sign in from the Facilitator app on the Mac and has no button
+{
+  const signIns = agentSignInRows({ read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null) });
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
+  signIns.read();
 }
 // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this

@@ -944,14 +944,22 @@
 
   // ---- the microphone's two sounds ---------------------------------------------
   // A soft sound when the microphone turns on and another when it turns off:
-  // one sine tone each, in the reply chime's shape, a short linear rise and then
-  // a fall to nothing, at the chime's output level (CUE_LEVEL). On glides from
-  // C5 up to G5 and is over in 0.23 s; off glides from G5 down to C5 and is
-  // over in 0.36 s.
+  // three sine tones each, a breath apart, each in the reply chime's shape, a
+  // short linear rise and then a fall to nothing, at the chime's output level
+  // (CUE_LEVEL). On blooms upward, C5, E5 and G5, and is over in 0.24 s; off
+  // fades downward, G5, E5 and C5, and is over in 0.38 s.
   const CUE_LEVEL = 0.6;
-  const CUE_NOTES: Record<DictationCue, CueNote> = {
-    on: { f: 523.25, glideTo: 783.99, glideTime: 0.1, peak: 0.14, attack: 0.02, len: 0.21 },
-    off: { f: 783.99, glideTo: 523.25, glideTime: 0.16, peak: 0.14, attack: 0.02, len: 0.34 },
+  const CUE_NOTES: Record<DictationCue, CueNote[]> = {
+    on: [
+      { f: 523.25, t: 0, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 659.26, t: 0.03, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 783.99, t: 0.06, peak: 0.075, attack: 0.03, len: 0.16 },
+    ],
+    off: [
+      { f: 783.99, t: 0, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 659.26, t: 0.04, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 523.25, t: 0.08, peak: 0.07, attack: 0.025, len: 0.28 },
+    ],
   };
   // a sound asked for while its context is still starting is played if the context
   // runs within this long, and dropped after it, never held for later
@@ -961,24 +969,28 @@
   const CUE_LEAD = 0.01;
   const CUE_LINGER = 0.3;
 
-  // One sound from `when` on `ctx`: its tone rises from silence to its peak and
-  // falls to nothing, 20 ms later silent. Answers its length in seconds.
+  // One sound from `when` on `ctx`: each of its tones starts its own offset
+  // after `when`, rises from silence to its peak and falls to nothing, 20 ms
+  // later silent. Answers its length in seconds, to the last tone's silence.
   function playCue(ctx: BaseAudioContext, kind: DictationCue, when: number) {
-    const n = CUE_NOTES[kind];
     const out = ctx.createGain();
     out.gain.value = CUE_LEVEL;
     out.connect(ctx.destination);
-    const osc = ctx.createOscillator(), g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(n.f, when);
-    osc.frequency.exponentialRampToValueAtTime(n.glideTo, when + n.glideTime);
-    g.gain.setValueAtTime(0, when);
-    g.gain.linearRampToValueAtTime(n.peak, when + n.attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, when + n.len);
-    g.gain.linearRampToValueAtTime(0, when + n.len + 0.02);
-    osc.connect(g); g.connect(out);
-    osc.start(when); osc.stop(when + n.len + 0.03);
-    return n.len + 0.02;
+    let end = 0;
+    for (const n of CUE_NOTES[kind]) {
+      const start = when + n.t;
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(n.peak, start + n.attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + n.len);
+      g.gain.linearRampToValueAtTime(0, start + n.len + 0.02);
+      osc.connect(g); g.connect(out);
+      osc.start(start); osc.stop(start + n.len + 0.03);
+      end = Math.max(end, n.t + n.len + 0.02);
+    }
+    return end;
   }
 
   // The page's two sounds. They play on the audio context the page keeps for its
@@ -988,8 +1000,13 @@
   // is put to rest once nothing plays (settle). The page's sound switch (muted)
   // silences them, and a muted page starts no audio for them. Whatever goes wrong
   // with a sound is let go: a listening never depends on one.
+  // A phone's audio is taken for a sound only as it plays (take), so it is heard
+  // through the phone's silent mode, and handed back once it is over (handBack), so
+  // other apps' audio, music, plays on beside the page the rest of the time: a
+  // context merely started inside a press takes nothing. A sound made while the
+  // microphone is open plays in the recording's session, which is left as it is.
   function cues(win: Window & typeof globalThis, clock: DictationClock, page: DictationPage): DictationCues {
-    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0;
+    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false;
     const muted = () => {
       try { return !!(page.muted && page.muted()); } catch (error) { return false; }
     };
@@ -1008,6 +1025,26 @@
     const started = (c: AudioContext) => {
       try { if (c.state !== "running") Promise.resolve(c.resume()).catch(() => {}); } catch (error) {}
     };
+    function take() {
+      try {
+        const session = win.navigator.audioSession;
+        if (!session || session.type === "play-and-record") return;
+        session.type = "playback";
+        took = true;
+      } catch (error) {}
+    }
+    function handBack() {
+      if (backTimer) clock.cancel(backTimer);
+      backTimer = 0;
+      if (!took) return;
+      const rest = busyUntil - clock.now();
+      if (rest > 0) { backTimer = clock.wait(rest, handBack); return; }
+      took = false;
+      try {
+        const session = win.navigator.audioSession;
+        if (session && session.type === "playback") session.type = "auto";
+      } catch (error) {}
+    }
     function settle() {
       unrest();
       if (!own || own.state !== "running") return;
@@ -1016,13 +1053,9 @@
       try { own.suspend().catch(() => {}); } catch (error) {}
     }
     return {
-      prime(idle) {
+      prime() {
         if (muted()) return;
         unrest();
-        if (idle) {
-          // so the sound is not silenced by a phone's silent mode
-          try { if (win.navigator.audioSession) win.navigator.audioSession.type = "playback"; } catch (error) {}
-        }
         const c = context();
         if (c) started(c);
       },
@@ -1033,9 +1066,11 @@
         const go = () => {
           try {
             unrest();
+            take();
             const len = playCue(c, kind, c.currentTime + CUE_LEAD);
             busyUntil = clock.now() + (CUE_LEAD + len + CUE_LINGER) * 1000;
           } catch (error) {}
+          handBack();
         };
         if (c.state === "running") { go(); return; }
         const asked = clock.now();
@@ -1098,9 +1133,8 @@
       },
       provider: () => using,
     });
-    // the page's sounds started inside a press, or a held key's repeat; the phone's audio is
-    // set to playback only while no listening is on, since a listening is on record
-    const primeSounds = () => sounds.prime(talk.state() === "idle");
+    // the page's sounds started inside a press, or a held key's repeat
+    const primeSounds = () => sounds.prime();
     const space = spaceHold({
       clock,
       armed: () => {

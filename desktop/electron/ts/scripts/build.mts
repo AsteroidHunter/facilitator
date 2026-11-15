@@ -87,9 +87,10 @@ const VERSION = (() => {
 // pages read by chromium's own file loader, beside the archive (deviation 15)
 const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
 const PAGE_NAMES = PAGES.map(([, name]) => name);
-// the first-open screen's page, its sheet, script and the board's mark, in a folder of their own
-// beside the archive (Resources/setup/), where the page finds xterm's files at ../terminal/vendor
-const SETUP_FILES = ["setup.html", "setup.css", "setup.js", "mark.png"];
+// the first-open screen's page, its sheet, script and the board's mark, and the sign-in box's script and
+// sheet (which Settings on the board's page has the app hand it too, settings-sign-in.ts), in a folder of
+// their own beside the archive (Resources/setup/), where the page finds xterm's files at ../terminal/vendor
+const SETUP_FILES = ["setup.html", "setup.css", "setup.js", "sign-in-box.js", "sign-in-box.css", "mark.png"];
 const SETUP_STAGE = path.join(OUT, "staging", "setup");
 // the terminal's page, the shared folder whole (terminal/ beside the archive), and
 // node-pty's runtime files (node-pty/ beside it), whose spawn-helper must stay
@@ -458,7 +459,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // npm's setting for this folder, which the app never reads either
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
              /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/,
-             /^\/src\/setup\/(setup\.(html|css|js)|mark\.png)$/],
+             /^\/src\/setup\/(setup\.(html|css|js)|sign-in-box\.(css|js)|mark\.png)$/],
     download: electronDownload(),
     out,
   });

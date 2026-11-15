@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Facilitator</title>
 <link id="xtermcss" rel="stylesheet">
+<link rel="stylesheet" href="sign-in-box.css">
 <link rel="stylesheet" href="setup.css">
 </head>
 <body>
@@ -19,12 +20,12 @@
   <div id="action" hidden><button id="again" type="button"></button><button id="report" type="button" hidden>Report to developer</button></div>
   <p id="reportdone" aria-live="polite"></p>
 </div>
-<div id="signwrap"><div id="signterm" class="termbox"></div>
-  <div id="signaction" hidden><button id="signbutton" type="button"></button></div>
+<div id="signwrap"><div id="signhost"></div>
   <div id="signask" hidden><p id="signquestion"></p><button id="signyes" type="button"></button><button id="signno" type="button"></button></div>
 </div>
 </div>
 </div></div>
+<script src="sign-in-box.js"></script>
 <script src="setup.js"></script>
 </body>
 </html>

@@ -176,23 +176,47 @@ type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: 
 // agent answered yes its name, label, program with the words that sign in, and where its sign-in
 // stands (ok, signed-out, api-key, other-way or unread)
 type RunHelper = (words: string[], env: EnvVars) => Promise<string>;
-interface SignInAgent { name: string; label: string; argv: string[]; state: string }
+interface SignInAgent { name: string; label: string; argv: string[] | null; state: string; used?: boolean }
 interface SignInAnswer { env: Environment; agents: SignInAgent[] }
 // what the sign-in runner is given: the board folder, the operator's environment, the shells the
 // programs run in, how it speaks to the page and writes into the install box, the log, the
 // sign-in command's runner (the real one when none is given), what it does once every agent is
 // dealt with and the box has slid out, and when the command cannot run at all (its error); and
-// how long the done line shows before the next agent or the slide out (the layout's when none)
+// how long the done line shows before the next agent or the slide out (the layout's when none).
+// Settings gives it the words after --folder that name its agent (words), no question after a failure
+// (offerSkip false), no install box (writeInstall none), its own log kind and the x's spoken words
 interface SignInRunnerOptions {
   folder: string;
   env: EnvVars;
   shells: InstanceType<import("../shells").Api["Shells"]>;
   send: (message: SetupMessage) => void;
-  writeInstall: (text: string) => void;
+  writeInstall?: ((text: string) => void) | null;
   log?: Logger;
   runHelper?: RunHelper;
   onFinished: () => void;
   onBroken: (detail: string) => void;
+  holdMs?: number;
+  words?: string[];
+  offerSkip?: boolean;
+  logKind?: string;
+  closeWords?: string;
+}
+// what Settings' sign-in is made with (settings-sign-in.js): the board folder, the environment the
+// operator is started with, how its shells are made (given the hooks that hear their output and
+// exits), how it speaks to the board's page, the log, how a sign-in page is opened outside the app,
+// whether an ipc event is the board's own page, and where the box's own files (setup/) and xterm's
+// (terminal/vendor) are; a test may give the operator's sign-in command's runner of its own and how
+// long the done line shows
+interface SettingsSignInOptions {
+  folder: string;
+  env: () => EnvVars;
+  makeShells: (hooks: { onData: (id: number, text: string) => void; onExit: (id: number, code: number, signal: number) => void }) => InstanceType<import("../shells").Api["Shells"]>;
+  send: (message: SetupMessage) => void;
+  log: Logger;
+  openOutside: OpenOutside;
+  fromBoard: (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => boolean;
+  files: { box: string; vendor: string };
+  runHelper?: RunHelper;
   holdMs?: number;
 }
 // the app's own failure reports as the views use them (failure-report.js): the report shown

@@ -10849,6 +10849,25 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
+  // Agents, one row for each agent above Model saying whether it is signed in (agentSignInRows in
+  // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
+  // Agents and when Agents is chosen, and again after a sign-in; never on a timer. in the Mac app a row
+  // that is not signed in has Sign in, which opens the app's sign-in box in the row (the app hands the
+  // page facilitatorApp.signIn); in a browser the row says to sign in from the app. Settings closing
+  // ends a sign-in under way
+  const signIns = agentSignInRows({
+    read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null),
+    bridge: (window.facilitatorApp && window.facilitatorApp.signIn) || null,
+    focusPage: () => view.page.focus(),
+  });
+  // for the app's test channel (settings-signin): the box in the row read back and pressed
+  if (window.facilitatorApp && window.facilitatorApp.signIn){
+    const hooks = window as unknown as AgentSignInTestHooks;
+    hooks.settingsSignInLines = () => signIns.lines();
+    hooks.settingsSignInBegin = name => signIns.begin(name);
+    hooks.settingsSignInPress = () => signIns.press();
+    hooks.settingsSignInStop = () => signIns.stop();
+  }
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10974,11 +10993,14 @@ activityStart();
       showModel();
       readModels();
       showHandoff();
+      if (view.page.shows("agents")) signIns.read();
       readProfile();
       readBin();
       if (speechItem) speechItem.read();
     },
+    onSection(id){ if (id === "agents") signIns.read(); },
     onClose(){
+      signIns.close();
       model.close();
       setOpen = false;
       document.body.classList.remove("setopen");
@@ -11776,9 +11798,11 @@ addEventListener("keydown", e => {
   }
 
   let cur: CaretField | null = null, isField = false;
+  // a terminal (the sign-in box in an agent's row in Settings) draws its own cursor: the hidden field
+  // xterm types through is never given the block, which would stay behind once the terminal hides its own
   const trackable: (el: CaretField) => CaretField | null = el => {
     if (!el || el.nodeType !== 1) return null;
-    if (el.tagName === "TEXTAREA") return el;
+    if (el.tagName === "TEXTAREA") return el.closest(".xterm") ? null : el;
     if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
     return el.closest<HTMLElement>("[contenteditable]");
   };

@@ -100,6 +100,8 @@ function run() {
   const { keyHeaders, readState } = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS } = require("./window-pass");
   const { UpdateRestart } = require("./update-restart");
+  const { SettingsSignIn } = require("./settings-sign-in");
+  const { Shells } = require("./shells");
 
   const APP_QUIT_WAIT_MS = 12000;   // root S3: APP_QUIT_WAIT
   const UNLOAD_WAIT_MS = 1500;      // root S3: UNLOAD_WAIT
@@ -173,6 +175,7 @@ function run() {
   let agentHost = null;   // runs the board's agents (agent-host.js)
   let appUpdate = null;   // a release build's own update (app-update.js)
   let updateRestart = null;   // the person's Restart now on the "Update ready" pop-up (update-restart.js)
+  let settingsSignIn = null; // the person's Sign in on an agent's row in Settings (settings-sign-in.js)
   let windowPass = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
   let lockRetries = 0;              // new passes tried since the board last loaded
@@ -760,6 +763,7 @@ function run() {
     const deadline = Date.now() + APP_QUIT_WAIT_MS;
     // noted as soon as known: the log is written by the guard, which is quitting too
     if (setup) setup.endAll(deadline).catch(() => {});
+    if (settingsSignIn) settingsSignIn.endAll(deadline).catch(() => {});
     const shellsEnded = (terminal ? terminal.endAll(deadline) : Promise.resolve(null)).then(shells => {
       if (shells && shells.ended) log({ kind: "quit", stage: "shells", ended: shells.ended, left: shells.left });
       return shells;
@@ -795,6 +799,7 @@ function run() {
     if (appUpdate) appUpdate.stop();
     if (terminal) terminal.endAllNow();
     if (setup) setup.endAllNow();
+    if (settingsSignIn) settingsSignIn.endAllNow();
     if (tray) tray.destroy();
     if (agentHost) agentHost.close();
   });
@@ -967,6 +972,29 @@ function run() {
     const { ipcMain } = require("electron");
     ipcMain.handle("facilitator-update-restart", event =>
       (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
+    // signing in again from Settings, in the agent's row (board/board-preload.js, settings-sign-in.js): the
+    // program runs here, in shells of its own, and only the board's own page is answered. it ends when the
+    // page leaves (a load of another address or a reload, the page's process ending) and when the app quits
+    let signInPty = null;
+    const signInPtyPath = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "node-pty";
+    settingsSignIn = new SettingsSignIn({
+      folder: config.folder || "",
+      env: agentEnv,
+      makeShells: hooks => new Shells({
+        pty: { spawn: (...args) => (signInPty || (signInPty = require(signInPtyPath))).spawn(...args) },
+        env: process.env, locale: app.getSystemLocale(), version: app.getVersion(), log, ...hooks,
+      }),
+      send: message => { if (!w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send("facilitator-settings-signin", message); },
+      log,
+      openOutside: createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log }),
+      fromBoard: event => share.fromBoard(event),
+      files: { box: app.isPackaged ? path.join(process.resourcesPath, "setup") : path.join(__dirname, "setup"),
+               vendor: path.join(shared, "terminal", "vendor") },
+    });
+    w.webContents.on("did-start-navigation", (event, url, inPlace, isMainFrame) => {
+      if (isMainFrame && !inPlace && settingsSignIn) settingsSignIn.end();
+    });
+    w.webContents.on("render-process-gone", () => { if (settingsSignIn) settingsSignIn.end(); });
     terminal = new TerminalPanel(w, {
       origin: () => origin || "http://127.0.0.1:0",
       keyHeaders: () => keyHeaders(config.folder),
@@ -1109,9 +1137,10 @@ function run() {
             } else if (op === "signin-type") {
               if (!setup.signIn || !setup.signIn.write(text)) throw new Error("no sign-in program is running");
             } else if (op === "signin-lines") {
-              return { t, lines: await page("window.signInLines ? window.signInLines() : []"), ...setup.facts() };
+              return { t, lines: await page("window.signInLines ? window.signInLines() : []"),
+                       title: await page('window.signInTitle ? window.signInTitle() : ""'), ...setup.facts() };
             } else if (op === "signin-press") {
-              await page('document.getElementById("signbutton").click()');
+              await page('document.querySelector("#signhost .sib-btn").click()');
             } else if (op === "signin-yes") {
               await page('document.getElementById("signyes").click()');
             } else if (op === "signin-no") {
@@ -1120,6 +1149,26 @@ function run() {
               return { t, places: await page("window.setupPlaces ? window.setupPlaces() : null"), ...setup.facts() };
             }
             return { t, ...setup.facts() };
+          },
+          // the sign-in in an agent's row in Settings as a person drives it: where it stands, keys typed
+          // into the sign-in program, the box in the row read back, its button pressed, and the x
+          "settings-signin": async ({ op, text }) => {
+            const t = Date.now();
+            if (!settingsSignIn) throw new Error("this run has no settings sign-in");
+            const page = (script) => w.webContents.mainFrame.executeJavaScript(script);
+            if (op === "type") {
+              if (!settingsSignIn.write(text)) throw new Error("no sign-in program is running");
+            } else if (op === "lines") {
+              return { t, lines: await page("window.settingsSignInLines ? window.settingsSignInLines() : []"), ...settingsSignIn.facts() };
+            } else if (op === "begin") {
+              // text is "claude" or "codex": the channel's parser checks it
+              await page(`window.settingsSignInBegin ? window.settingsSignInBegin(${JSON.stringify(text)}) : null`);
+            } else if (op === "press") {
+              await page("window.settingsSignInPress ? window.settingsSignInPress() : null");
+            } else if (op === "stop") {
+              await page("window.settingsSignInStop ? window.settingsSignInStop() : null");
+            }
+            return { t, ...settingsSignIn.facts() };
           },
           // an answer for the page's next "Leave site?", which a test run never shows,
           // and the questions asked so far

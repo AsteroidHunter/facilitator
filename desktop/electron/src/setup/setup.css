@@ -7,6 +7,10 @@
   --inter:"Inter", -apple-system, sans-serif;
   --boxw:520px; --boxh:530px; --gap:16px; --k:2.16}
 *{box-sizing:border-box}
+/* a button's focus is the page's own black outline, never the Mac's blue ring: a press of Tab, or a focus the
+   page gives after a failure, shows it */
+button{outline:none}
+button:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
 html,body{margin:0; height:100%; overflow:hidden}
 body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); cursor:default}
 #stage{height:100%; display:flex; align-items:center; justify-content:center; padding:18px 14px}
@@ -37,13 +41,14 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 /* xterm draws its own scrollbar: none is shown, as on the mock; the wheel and trackpad still scroll */
 .termbox .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
 
-/* the sign-in box: beside the install box, its height set by the page to the install box's at every moment;
-   hidden until the page slides it in. in a window too narrow for two it takes the install box's place, which
-   is hidden once it is covered */
+/* the sign-in box (sign-in-box.css, made in #signhost): beside the install box, its height set by the page to
+   the install box's at every moment; hidden until the page slides it in. in a window too narrow for two it
+   takes the install box's place, which is hidden once it is covered */
 #signwrap{position:absolute; top:0; left:calc(100% + var(--pair-gap)); width:100%; display:flex; flex-direction:column;
   visibility:hidden}
 #signwrap.shown{visibility:visible}
-#signterm{flex:none; height:var(--boxh); min-height:120px}
+#signhost{flex:none; display:flex; flex-direction:column}
+#signhost .sib-box{flex:none; height:var(--boxh); min-height:120px}
 #pair.narrow #signwrap{left:0}
 #pair.covered #boxwrap{visibility:hidden}
 #pair.sliding #boxwrap, #pair.sliding #signwrap{transition:transform var(--slide-ms) var(--slide-ease)}
@@ -52,15 +57,13 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #notstarted{flex:none; margin:12px 0 0; text-align:center}
 #action{flex:none; display:flex; justify-content:center; margin-top:12px}
 #action[hidden]{display:none}
-#again, #signbutton{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
-#again:active, #signbutton:active{opacity:.85}
-#again:disabled, #signbutton:disabled{opacity:.5}
+#again{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
+#again:active{opacity:.85}
+#again:disabled{opacity:.5}
 
-/* under the sign-in box, as under the install box: the button that runs the sign-in again; and in its place
+/* under the sign-in box, as under the install box, stands its button (in the box's own sheet); in its place
    after a failure where another chosen agent remains, the question whether to continue without this one, with
    Yes and No, as tall as the button's row so nothing under the box moves */
-#signaction{flex:none; display:flex; justify-content:center; margin-top:12px}
-#signaction[hidden]{display:none}
 #signask{flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:12px}
 #signask[hidden]{display:none}
 #signquestion{margin:0 4px 0 0; font:13px/1.4 var(--inter); color:var(--ink)}

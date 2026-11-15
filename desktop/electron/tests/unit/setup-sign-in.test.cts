@@ -13,7 +13,7 @@ const { spawnSync }: typeof import("node:child_process") = require("node:child_p
 const { after, test }: typeof import("node:test") = require("node:test");
 const pty: typeof import("node-pty") = require("node-pty");
 const { Shells }: import("../../ts/shells").Api = require("../../src/shells");
-const { SignInRunner, readAnswer }: import("../../ts/setup-sign-in").Api = require("../../src/setup-sign-in");
+const { SignInRunner, readAnswer, operatorCommand }: import("../../ts/setup-sign-in").Api = require("../../src/setup-sign-in");
 const { SIGN_IN_WORDS }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-electron-signin-")));
@@ -87,6 +87,24 @@ process.stdin.on("data", (chunk) => {
 });
 process.stdin.on("end", () => process.exit(130));
 `;
+// the operator's own program as the app runs it for the download (data/.venv/bin/python3 -B agent_operator.py sign-in
+// --folder DIR --download NAME): it prints the agents step's two lines and leaves the copy there, or, with
+// download.fails, a warning line and exit 1; it writes down the words it was run with
+const OPERATOR = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const bin = ${JSON.stringify(bin)};
+const words = process.argv.slice(2);
+fs.appendFileSync(path.join(bin, "download.runs"), JSON.stringify(words) + "\\n");
+const name = words[words.length - 1];
+const label = name === "codex" ? "Codex" : "Claude Code";
+process.stdout.write("Downloading Facilitator's copy of " + label + ".\\n");
+if (fs.existsSync(path.join(bin, "download.fails"))) { process.stdout.write("\u26a0 Facilitator's copy of " + label + " could not be downloaded: no network.\\n"); process.exit(1); }
+fs.writeFileSync(path.join(bin, "copy.downloaded"), "x");
+process.stdout.write("Facilitator's copy of " + label + " is ready.\\n");
+`;
+fs.mkdirSync(path.join(scratch, "data", ".venv", "bin"), { recursive: true });
+fs.writeFileSync(path.join(scratch, "data", ".venv", "bin", "python3"), OPERATOR, { mode: 0o755 });
 const PROGRAMS = { claude: path.join(bin, "claude"), codex: path.join(bin, "codex") };
 fs.writeFileSync(PROGRAMS.claude, CLAUDE, { mode: 0o755 });
 fs.writeFileSync(PROGRAMS.codex, CODEX, { mode: 0o755 });
@@ -127,7 +145,10 @@ function stateOf(name: string): string {
 
 // what a run of the runner needs: the shells with real programs, a stand-in operator command, and
 // everything the runner says, written down
-function harness({ chosen = ["claude", "codex"], helper = null as null | ((words: string[]) => Promise<string>), holdMs = 5 } = {}) {
+// agent: Settings' way of using the runner, for that one agent (--agent words, no question after a failure, no
+// install box, the log's lines Settings'); the operator then answers for it alone, with no program (argv null)
+// until its copy is downloaded, which the stand-in operator program below does
+function harness({ chosen = ["claude", "codex"], helper = null as null | ((words: string[]) => Promise<string>), holdMs = 5, agent = "" } = {}) {
   const sent: SetupMessage[] = [];
   const install: string[] = [];
   const logs: LogLine[] = [];
@@ -138,6 +159,12 @@ function harness({ chosen = ["claude", "codex"], helper = null as null | ((words
     asked.push(words);
     assert.strictEqual(env, HELPER_ENV, "the sign-in command is started with the environment the runner was given");
     if (helper) return helper(words);
+    if (words[0] === "--agent") {
+      assert.equal(words[1], agent);
+      const there = fs.existsSync(mark("copy.downloaded"));
+      return JSON.stringify({ env: HELPER_ENV, agents: [{ name: agent, label: LABELS[agent], argv: there ? [PROGRAMS[agent as "claude"], ...WORDS[agent]] : null,
+                                                          state: there ? stateOf(agent) : "signed-out", used: true }] });
+    }
     if (words[0] === "--without") {
       if (left.length < 2) throw new Error("Facilitator needs one of Claude Code and Codex to go on.");
       left.splice(left.indexOf(words[1]), 1);
@@ -150,8 +177,10 @@ function harness({ chosen = ["claude", "codex"], helper = null as null | ((words
     onData: (id, text) => { runner.data(id, text); },
     onExit: (id, code, signal) => { runner.exited(id, code, signal); },
   });
-  runner = new SignInRunner({ folder: scratch, env: HELPER_ENV, shells, send: m => sent.push(m), writeInstall: text => install.push(text), log: line => logs.push(line),
-                              runHelper, onFinished: () => { outcome.finished += 1; }, onBroken: detail => outcome.broken.push(detail), holdMs });
+  runner = new SignInRunner({ folder: scratch, env: HELPER_ENV, shells, send: m => sent.push(m), log: line => logs.push(line),
+                              runHelper, onFinished: () => { outcome.finished += 1; }, onBroken: detail => outcome.broken.push(detail), holdMs,
+                              ...(agent ? { words: ["--agent", agent], offerSkip: false, logKind: "settings", closeWords: SIGN_IN_WORDS.close }
+                                        : { writeInstall: text => install.push(text) }) });
   const types = () => sent.map(m => m.type);
   const last = <K extends SetupMessage["type"]>(type: K) => [...sent].reverse().find(m => m.type === type) as Extract<SetupMessage, { type: K }> | undefined;
   const text = () => sent.filter(m => m.type === "signin-data").map(m => (m as { text: string }).text).join("");
@@ -165,7 +194,8 @@ function harness({ chosen = ["claude", "codex"], helper = null as null | ((words
 }
 
 function fresh() {
-  gone("claude.signed-in", "claude.api-key", "claude.runs", "claude.env.json", "codex.signed-in", "codex.api-key", "codex.runs", "codex.env.json", "codex.mode");
+  gone("claude.signed-in", "claude.api-key", "claude.runs", "claude.env.json", "codex.signed-in", "codex.api-key", "codex.runs", "codex.env.json", "codex.mode",
+       "copy.downloaded", "download.fails", "download.runs");
 }
 
 test("Enter signs in: Claude Code first, then Codex in the same box, one at a time, then the box is told to slide out and the end is said once the page says it has", { timeout: 60000 }, async () => {
@@ -425,4 +455,185 @@ test("a sign-in command that cannot run, an answer it cannot read, or a program 
   for (const answer of [null, {}, { env: {}, agents: "x" }, { env: { A: 1 }, agents: [] }, { env: {}, agents: [{ name: "x" }] },
                         { env: {}, agents: [{ name: "x", label: "X", argv: [], state: "ok" }] }]) assert.throws(() => readAnswer(JSON.stringify(answer)), /could not read/);
   assert.deepEqual(readAnswer(JSON.stringify({ env: { HOME: "/h" }, agents: [{ name: "x", label: "X", argv: ["/x"], state: "ok" }] })).agents.length, 1);
+});
+
+// ---- Settings' use of the runner, for one agent in its row ----
+
+test("Settings: every ask names the agent, the box is sent the x's spoken words, a failure asks no question, and the log's lines are Settings' own", { timeout: 60000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  const h = harness({ agent: "claude" });
+  assert.equal(await h.runner.begin(), "opening");
+  assert.deepEqual({ ...h.sent[0] }, { type: "signin-open", title: "Sign in to Claude Code", lines: [SIGN_IN_WORDS.waiting.claude, SIGN_IN_WORDS.freePlan],
+                                       button: "Open the page again", close: "Close the sign-in" });
+  h.runner.start({ cols: 44, rows: 20 });
+  await until(() => h.text().includes("Paste code here"));
+  h.runner.write("bad\r");
+  await until(() => h.types().includes("signin-end"));
+  // no other agent is asked about, and the box asks no question whether to continue without this one
+  assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again" });
+  assert.equal(h.runner.facts().question, null);
+  assert.deepEqual(h.asked, [["--agent", "claude"], ["--agent", "claude"]], "the begin and the read after the program, both about the one agent");
+  // Try again resets the box with the same words, x included
+  h.runner.again({ cols: 44, rows: 20 });
+  await until(() => h.types().includes("signin-reset"));
+  assert.equal((h.last("signin-reset") as { close?: string }).close, "Close the sign-in");
+  await until(() => runs("claude") === 2);
+  h.runner.write("\r");
+  await until(() => h.types().includes("signin-end") && (h.last("signin-end") as { ok: boolean }).ok);
+  assert.deepEqual(h.install, [], "there is no install box to write into");
+  await until(() => h.types().includes("signin-close"));
+  assert.equal(h.runner.closed(), true);
+  assert.equal(h.outcome.finished, 1);
+  const mine = h.logs.filter(l => l.kind === "settings" || l.kind === "setup");
+  assert.deepEqual(mine.map(l => `${l.kind} ${l.event}`), ["settings sign-in-started", "settings sign-in-ended", "settings sign-in-started", "settings sign-in-ended"]);
+  assert.deepEqual(Object.keys(mine[1]).sort(), ["agent", "code", "event", "kind", "state"]);
+  assert.ok(!JSON.stringify(h.logs).includes("one-time"), "the box's output is never logged");
+});
+
+test("Settings: a program already signed in has nothing to open, and the page is told it is signed in", { timeout: 30000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  fs.writeFileSync(mark("claude.signed-in"), "x");
+  const h = harness({ agent: "claude" });
+  assert.equal(await h.runner.begin(), "nothing");
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.outcome.finished, 1);
+});
+
+test("Settings: end() ends the program now, with no failure line, its exit not counted, nothing read afterwards and one log line", { timeout: 60000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  const h = harness({ agent: "claude" });
+  await h.begun();
+  await until(() => h.text().includes("Paste code here"));
+  const id = h.shells.list()[0].id;
+  h.runner.end();
+  assert.equal(h.runner.facts().phase, "ended");
+  assert.equal(h.runner.active(), false);
+  await until(() => h.shells.list().length === 0, 15000);
+  assert.equal(h.sent.some(m => m.type === "signin-end"), false, "no failure line");
+  assert.equal(h.runner.exited(id, 130), false, "its exit is not counted");
+  assert.equal(h.runner.write("x"), false);
+  assert.equal(h.asked.length, 1, "the operator was not asked again: only the begin's ask");
+  assert.deepEqual(h.logs.filter(l => l.kind === "settings").map(l => l.event), ["sign-in-started", "sign-in-stopped"]);
+  assert.equal(h.runner.start({ cols: 40, rows: 20 }), false);
+  // a second end changes nothing
+  h.runner.end();
+  assert.equal(h.logs.filter(l => l.event === "sign-in-stopped").length, 1);
+});
+
+test("Settings: end() while the operator is being asked after the program ended drops that answer, and one while the done line shows stops the hold", { timeout: 60000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  let release: (text: string) => void = () => {};
+  let asks = 0;
+  const h = harness({ agent: "claude", helper: words => {
+    asks += 1;
+    if (asks === 1) return Promise.resolve(JSON.stringify({ env: HELPER_ENV, agents: [{ name: "claude", label: "Claude Code", argv: [PROGRAMS.claude, "auth", "login"], state: "signed-out" }] }));
+    return new Promise<string>(done => { release = done; });
+  } });
+  await h.begun();
+  await until(() => h.text().includes("Paste code here"));
+  h.runner.write("\r");
+  await until(() => h.runner.facts().phase === "checking");
+  h.runner.end();
+  release(JSON.stringify({ env: HELPER_ENV, agents: [{ name: "claude", label: "Claude Code", argv: [PROGRAMS.claude, "auth", "login"], state: "ok" }] }));
+  await sleep(60);
+  assert.equal(h.sent.some(m => m.type === "signin-end"), false, "a late answer is dropped");
+  assert.equal(h.runner.facts().phase, "ended");
+  // the done line's hold: the timer is cleared
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  const g = harness({ agent: "claude", holdMs: 200 });
+  await g.begun();
+  await until(() => g.text().includes("Paste code here"));
+  g.runner.write("\r");
+  await until(() => g.types().includes("signin-end"));
+  g.runner.end();
+  await sleep(300);
+  assert.equal(g.types().includes("signin-close"), false);
+  assert.equal(g.outcome.finished, 0);
+});
+
+test("Settings: with no copy downloaded the operator's download runs in the same box first, its own lines showing, and the sign-in follows without the box being cleared", { timeout: 60000 }, async () => {
+  fresh();
+  const h = harness({ agent: "claude" });
+  assert.equal(await h.runner.begin(), "opening");
+  h.runner.start({ cols: 44, rows: 20 });
+  assert.equal(h.runner.facts().phase, "preparing");
+  await until(() => runs("claude") === 1);
+  await until(() => h.text().includes("Opening browser to sign in"));
+  assert.ok(h.text().includes("Downloading Facilitator's copy of Claude Code."));
+  assert.ok(h.text().includes("Facilitator's copy of Claude Code is ready."));
+  assert.ok(h.text().indexOf("is ready.") < h.text().indexOf("Opening browser to sign in"), "the download's lines come before the sign-in's");
+  assert.equal(h.types().includes("signin-reset"), false, "the box is not cleared between them");
+  // what ran: the operator's program with the download words, in the board folder's own Python
+  const ran = fs.readFileSync(mark("download.runs"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+  assert.deepEqual(ran, [["-B", path.join(scratch, "app", "agent_operator", "agent_operator.py"), "sign-in", "--folder", path.join(scratch, "data", "operator"), "--download", "claude"]]);
+  assert.deepEqual(operatorCommand(scratch, ["--download", "claude"]).argv.slice(3), ran[0].slice(2).length ? ["sign-in", "--folder", path.join(scratch, "data", "operator"), "--download", "claude"] : []);
+  // the program is the sign-in now: keys reach it and the operator decides
+  await until(() => h.runner.facts().phase === "running");
+  h.runner.write("\r");
+  await until(() => h.types().includes("signin-end"));
+  assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: true, line: "✓ Signed in to Claude Code." });
+  await until(() => h.types().includes("signin-close"));
+  assert.equal(h.runner.closed(), true);
+  assert.deepEqual(h.logs.filter(l => l.kind === "settings").map(l => l.event), ["sign-in-started", "sign-in-ended"]);
+});
+
+test("Settings: a download that fails ends with the sign-in could not start and Try again, which runs it again; the box shows the download's own warning", { timeout: 60000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("download.fails"), "x");
+  const h = harness({ agent: "claude" });
+  await h.begun();
+  await until(() => h.types().includes("signin-end"));
+  assert.ok(h.text().includes("could not be downloaded: no network."));
+  assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ The sign-in could not start.", button: "Try again" });
+  assert.equal(runs("claude"), 0, "the sign-in did not start");
+  assert.equal(h.runner.facts().phase, "failed");
+  // Try again: the box is cleared and the download is run again, this time well
+  fs.rmSync(mark("download.fails"));
+  h.runner.again({ cols: 44, rows: 20 });
+  await until(() => h.types().includes("signin-reset"));
+  await until(() => runs("claude") === 1);
+  assert.equal(fs.readFileSync(mark("download.runs"), "utf8").split("\n").filter(Boolean).length, 2);
+  h.runner.write("\r");
+  await until(() => h.types().includes("signin-close"));
+  assert.equal(h.runner.closed(), true);
+  assert.ok(!JSON.stringify(h.logs.filter(l => l.kind === "settings")).includes("no network"), "the download's words are the box's, not the log's");
+});
+
+test("Settings: where the operator cannot be asked at all the box still opens and says the sign-in could not start, with Try again, which asks again; what it said goes to the log alone", { timeout: 60000 }, async () => {
+  fresh();
+  fs.writeFileSync(mark("copy.downloaded"), "x");
+  let working = false;
+  const h = harness({ agent: "claude", helper: async () => {
+    if (!working) throw new Error("the operator program could not run: Secret detail 42");
+    return JSON.stringify({ env: HELPER_ENV, agents: [{ name: "claude", label: "Claude Code", argv: [PROGRAMS.claude, "auth", "login"], state: stateOf("claude") }] });
+  } });
+  assert.equal(await h.runner.begin(), "opening");
+  assert.deepEqual({ ...h.sent[0] }, { type: "signin-open", title: "Sign in to Claude Code", lines: [SIGN_IN_WORDS.waiting.claude, SIGN_IN_WORDS.freePlan],
+                                       button: "Open the page again", close: "Close the sign-in" });
+  assert.equal(h.outcome.broken.length, 0, "no onBroken: the setup's own word for it is not Settings'");
+  h.runner.start({ cols: 44, rows: 20 });
+  await until(() => h.types().includes("signin-end"));
+  assert.deepEqual({ ...h.last("signin-end") }, { type: "signin-end", ok: false, line: "⚠ The sign-in could not start.", button: "Try again" });
+  assert.ok(!JSON.stringify(h.sent).includes("Secret detail"), "the operator's words never reach the page");
+  assert.ok(JSON.stringify(h.logs).includes("Secret detail 42"), "they are in the log");
+  // the operator answers now: Try again asks again and signs in
+  working = true;
+  h.runner.again({ cols: 44, rows: 20 });
+  await until(() => h.runner.facts().phase === "running");
+  await until(() => h.text().includes("Paste code here"));
+  h.runner.write("\r");
+  await until(() => h.types().includes("signin-close"));
+  assert.equal(h.runner.closed(), true);
+});
+
+test("an answer with no program is read only where an agent is named; setup's reading still refuses it", () => {
+  const body = JSON.stringify({ env: { HOME: "/h" }, agents: [{ name: "claude", label: "Claude Code", argv: null, state: "signed-out" }] });
+  assert.throws(() => readAnswer(body), /could not read/);
+  assert.equal(readAnswer(body, true).agents[0].argv, null);
+  assert.throws(() => readAnswer(JSON.stringify({ env: {}, agents: [{ name: "claude", label: "Claude Code", argv: [], state: "ok" }] }), true), /could not read/);
 });
