@@ -257,3 +257,17 @@ test("a project that is no longer in question reads the board again and says not
   assert.deepEqual(said, []);
   assert.equal(polled, 1);
 });
+
+test("the board's page and the phone's both draw the line on a reading and style it, and the pages carry no other copy of it", () => {
+  const root: string = require("node:path").resolve(__dirname, "..");
+  for (const page of ["index.html", "m.html"]){
+    const html: string = fs.readFileSync(require("node:path").join(root, page), "utf8");
+    assert.match(html, /showFolderTrouble\(state, activeProject!?, folderHost\(\)\);/, page + " does not draw the line");
+    assert.match(html, /#foldernote\{/, page + " has no rule for the line");
+    assert.match(html, /#foldernote \.fnbtns\{/, page + " has no rule for its buttons");
+    assert.match(html, /body\.home #foldernote/, page + " shows the line on the home page");
+    assert.equal((html.match(/function folderHost\(\)/g) || []).length, 1, page);
+    // the sentences are the shared code's alone
+    assert.doesNotMatch(html, /Can't find this project's folder/, page);
+  }
+});
