@@ -40,7 +40,13 @@ would.
   command   setup's agents command records the answers, downloads each chosen copy and only
             then checks the sign-in (words in Terminal, none in the app, exit 3 either way);
             the sign-in command gives the app each chosen agent's own copy to run, the clean
-            environment to run it in and where each one's sign-in stands
+            environment to run it in and where each one's sign-in stands; its three more forms
+            serve the board and Settings and take every agent, used or not: --states says where
+            each stands and whether the board uses it (never an environment or a path), --agent
+            gives one agent's line with no program while its copy is not downloaded and turns an
+            agent not used on when it is signed in (and records nothing otherwise), and --download
+            downloads that copy; each refuses a name that is not an agent
+  kept      only a yes is kept for a minute: a refusal of any kind is asked again at the next call
   operator  a start the board wants and a reload both download into the
             operator's folder, and a refusal goes to the operator's log; nothing
             newer having come, the lane is not tried again
@@ -520,14 +526,39 @@ class SignIn(Scratch):
         self.assertNotIn("CLAUDE_CODE_ENTRYPOINT", seen)
         self.assertIn("HOME=%s" % self.home, seen)
 
-    def test_an_answer_is_kept_for_a_minute(self):
-        program = self.claude(SIGNED_OUT)
-        first = agents.read_sign_in(program, self.env)
-        self.assertEqual(agents.read_sign_in(program, self.env), first)
+    def test_a_yes_is_kept_for_a_minute(self):
+        program = self.claude(SIGNED_IN)
+        self.assertIsNone(agents.read_sign_in(program, self.env))
+        self.assertIsNone(agents.read_sign_in(program, self.env))
         self.assertEqual(len(self.claude_runs()), 1)
         with mock.patch.object(agents, "SIGN_IN_KEPT", 0):
             agents.read_sign_in(program, self.env)
         self.assertEqual(len(self.claude_runs()), 2)
+
+    def test_a_refusal_is_asked_again_at_the_next_call(self):
+        # not signed in, signed in another way, an API key and an answer not read are never kept: a
+        # person who signs in right after one is believed at the next start
+        for answer in (SIGNED_OUT, API_KEY, {"out": "Welcome!\n{", "code": 0}):
+            program = self.claude(answer)
+            runs = len(self.claude_runs())
+            first = agents.read_sign_in(program, self.env)
+            self.assertIsNotNone(first)
+            self.assertEqual(agents.read_sign_in(program, self.env), first)
+            self.assertEqual(len(self.claude_runs()), runs + 2, answer)
+        program = self.claude(SIGNED_OUT)
+        self.assertIsNotNone(agents.read_sign_in(program, self.env))
+        Path(program).write_text(self.claude_text(SIGNED_IN))           # the person signs in
+        self.assertIsNone(agents.read_sign_in(program, self.env))       # the next call sees it at once
+        Path(program).write_text(self.claude_text(SIGNED_OUT))
+        self.assertIsNone(agents.read_sign_in(program, self.env))       # and a yes is kept after that
+
+    def test_a_yes_that_turns_into_a_refusal_after_the_minute_is_a_refusal(self):
+        program = self.claude(SIGNED_IN)
+        self.assertIsNone(agents.read_sign_in(program, self.env))
+        Path(program).write_text(self.claude_text(SIGNED_OUT))
+        with mock.patch.object(agents, "SIGN_IN_KEPT", 0):
+            self.assertIsNotNone(agents.read_sign_in(program, self.env))
+        self.assertIsNotNone(agents.read_sign_in(program, self.env))    # and that refusal is not kept
 
     def test_a_start_reads_the_sign_in_after_the_install_and_refuses_an_api_key(self):
         node = self.node_at("/named/bin/node", "v22.22.2")
@@ -599,14 +630,30 @@ class CodexSignIn(Scratch):
             self.assertEqual(got.get("CODEX_HOME"), home)
             self.assertEqual(got["HOME"], str(self.home))
 
-    def test_an_answer_is_kept_for_a_minute(self):
-        program = self.codex(CODEX_SIGNED_OUT)
-        first = agents.read_codex_sign_in(program, self.env)
-        self.assertEqual(agents.read_codex_sign_in(program, self.env), first)
+    def test_a_yes_is_kept_for_a_minute(self):
+        program = self.codex(CHATGPT)
+        self.assertIsNone(agents.read_codex_sign_in(program, self.env))
+        self.assertIsNone(agents.read_codex_sign_in(program, self.env))
         self.assertEqual(len(self.codex_runs()), 1)
         with mock.patch.object(agents, "SIGN_IN_KEPT", 0):
             agents.read_codex_sign_in(program, self.env)
         self.assertEqual(len(self.codex_runs()), 2)
+
+    def test_a_refusal_is_asked_again_at_the_next_call(self):
+        for answer in (CODEX_SIGNED_OUT, CODEX_API_KEY, {"err": "Logged in using access token\n", "code": 0},
+                       {"err": "Welcome!\n", "code": 0}):
+            program = self.codex(answer)
+            runs = len(self.codex_runs())
+            first = agents.read_codex_sign_in(program, self.env)
+            self.assertIsNotNone(first)
+            self.assertEqual(agents.read_codex_sign_in(program, self.env), first)
+            self.assertEqual(len(self.codex_runs()), runs + 2, answer)
+        program = self.codex(CODEX_SIGNED_OUT)
+        self.assertIsNotNone(agents.read_codex_sign_in(program, self.env))
+        Path(program).write_text(self.codex_text(CHATGPT))              # the person signs in
+        self.assertIsNone(agents.read_codex_sign_in(program, self.env))
+        Path(program).write_text(self.codex_text(CODEX_SIGNED_OUT))
+        self.assertIsNone(agents.read_codex_sign_in(program, self.env))     # a yes is kept after that
 
     def test_a_start_downloads_codex_reads_its_sign_in_and_names_its_program(self):
         node = self.node_at("/named/bin/node", "v22.22.2")
@@ -1017,6 +1064,11 @@ class SignInCommand(Scratch):
         self.install_control(makes=[PROGRAM, CLAUDE.format(platform=PLATFORM), CODEX_PROGRAM],
                              claude=self.claude_text(SIGNED_OUT), texts={CODEX_PROGRAM: self.codex_text(CODEX_SIGNED_OUT)})
         self.environ = {"HOME": str(self.home), "PATH": str(self.path_dir), "LANG": "C"}
+        # the person's own program is looked for on this scratch PATH and in the scratch home only,
+        # never in the places on this machine
+        patch = mock.patch.object(agents, "PERSON_PLACES", ("~/.local/bin",))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def setup_for(self, **answers):
         """The answers recorded and the copies of the agents answered yes downloaded."""
@@ -1238,6 +1290,277 @@ class SignInCommand(Scratch):
         before = sorted(str(p.relative_to(self.operator)) for p in self.operator.rglob("*"))
         self.asked()
         self.assertEqual(sorted(str(p.relative_to(self.operator)) for p in self.operator.rglob("*")), before)
+
+    # -- --states: where every agent stands and whether the board uses it, for the board's Settings
+
+    def states(self, *tail, environ=None):
+        code, text = self.run_command("--folder", str(self.operator), "--states", *tail, environ=environ)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("\n"), 1, text)        # one line of JSON
+        return json.loads(text), text
+
+    def tree(self):
+        return sorted(str(p.relative_to(self.operator)) for p in self.operator.rglob("*"))
+
+    def test_states_with_no_record_lists_both_with_claude_code_first(self):
+        said, _ = self.states()
+        self.assertEqual(said, {"agents": [{"name": "claude", "label": "Claude Code", "state": "signed-out", "used": True},
+                                           {"name": "codex", "label": "Codex", "state": "signed-out", "used": True}]})
+        # a table in the other order is still told in the order of agents.CHOICE
+        with mock.patch.object(agents, "KNOWN", {"codex": self.known["codex"], "claude": self.known["claude"]}):
+            self.assertEqual([a["name"] for a in self.states()[0]["agents"]], ["claude", "codex"])
+        # a record that lists them the other way round, too
+        agents.write_chosen(self.operator, {"codex": True, "claude": True})
+        self.assertEqual([a["name"] for a in self.states()[0]["agents"]], ["claude", "codex"])
+
+    def test_states_list_every_agent_and_say_which_the_board_uses(self):
+        agents.write_chosen(self.operator, {"claude": False, "codex": True})
+        said, _ = self.states()
+        self.assertEqual([(a["name"], a["used"]) for a in said["agents"]], [("claude", False), ("codex", True)])
+        agents.write_chosen(self.operator, {"claude": True, "codex": False})
+        self.assertEqual([(a["name"], a["used"]) for a in self.states()[0]["agents"]],
+                         [("claude", True), ("codex", False)])
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        self.assertEqual([a["used"] for a in self.states()[0]["agents"]], [True, True])
+        # with no record both are used, as the board takes it
+        (self.operator / "agents" / agents.CHOSEN_FILE).unlink()
+        self.assertEqual([a["used"] for a in self.states()[0]["agents"]], [True, True])
+
+    def test_an_agent_the_board_does_not_use_is_read_like_any_other(self):
+        # a copy of it, or the person's own program, gives its state; only "used" tells them apart
+        self.setup_for(claude=False)
+        self.says(codex=CODEX_SIGNED_OUT)
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        said, _ = self.states()
+        self.assertEqual([(a["name"], a["state"], a["used"]) for a in said["agents"]],
+                         [("claude", "ok", False), ("codex", "signed-out", True)])
+        self.assertEqual(self.claude_runs(), ["auth status --json"])
+
+    def test_each_state_is_that_of_the_copy_as_the_real_programs_answer(self):
+        self.setup_for()
+        cases = [(SIGNED_IN, CHATGPT, ("ok", "ok")),
+                 (SIGNED_OUT, CODEX_SIGNED_OUT, ("signed-out", "signed-out")),
+                 (API_KEY, CODEX_API_KEY, ("other-way", "api-key")),
+                 ({"out": json.dumps({"loggedIn": True, "authMethod": "console"}), "code": 0},
+                  {"err": "Logged in using access token\n", "code": 0}, ("other-way", "other-way")),
+                 ({"out": "Welcome!\n{", "code": 0}, {"err": "Error checking login status: broken\n", "code": 1},
+                  ("unread", "unread"))]
+        for claude, codex, want in cases:
+            self.says(claude, codex)
+            said, _ = self.states()
+            self.assertEqual(tuple(a["state"] for a in said["agents"]), want, (claude, codex))
+        self.assertEqual(set(said["agents"][0]), {"name", "label", "state", "used"})
+
+    def test_states_without_a_copy_are_those_of_the_persons_own_program(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        executable(self.path_dir / "codex", self.codex_text(CODEX_API_KEY))
+        self.assertEqual([a["state"] for a in self.states()[0]["agents"]], ["ok", "api-key"])
+        self.assertEqual((self.claude_runs(), self.codex_runs()), (["auth status --json"], ["login status"]))
+        # one in the scratch home's own place is found as well
+        (self.path_dir / "claude").unlink()
+        executable(self.home / ".local" / "bin" / "claude", self.claude_text(SIGNED_OUT))
+        self.assertEqual([a["state"] for a in self.states()[0]["agents"]], ["signed-out", "api-key"])
+        self.assertEqual(self.install_calls(), [])          # nothing is downloaded to tell the state
+
+    def test_a_copy_is_asked_before_the_persons_own_program(self):
+        self.setup_for()
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        executable(self.path_dir / "codex", self.codex_text(CHATGPT))
+        self.assertEqual([a["state"] for a in self.states()[0]["agents"]], ["signed-out", "signed-out"])
+
+    def test_states_with_neither_a_copy_nor_a_program_are_signed_out(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        said, _ = self.states()
+        self.assertEqual([a["state"] for a in said["agents"]], ["signed-out", "signed-out"])
+        self.assertEqual((self.claude_runs(), self.codex_runs()), ([], []))
+
+    def test_states_never_print_an_environment_or_a_program(self):
+        self.setup_for()
+        loud = dict(self.environ, ANTHROPIC_API_KEY="sk-never", CODEX_HOME="/the/codex/home", USER="somebody")
+        said, text = self.states(environ=loud)
+        self.assertEqual(set(said), {"agents"})
+        for entry in said["agents"]:
+            self.assertEqual(set(entry), {"name", "label", "state", "used"})
+        for private in ("env", "argv", "program", str(self.operator), str(self.dir), str(self.home), "sk-never",
+                        "/the/codex/home", "somebody", "agents/claude", "agents/codex"):
+            self.assertNotIn(private, text)
+
+    def test_states_change_nothing_in_the_operator_folder(self):
+        self.setup_for()
+        before = self.tree()
+        self.states()
+        self.assertEqual(self.tree(), before)
+        # nor does it record a choice of its own when there is none
+        shutil.rmtree(str(self.operator / "agents"))
+        self.states()
+        self.assertEqual(self.tree(), [])
+
+    # -- --agent NAME: what Settings runs to sign in to one agent
+
+    def one(self, name, environ=None):
+        code, text = self.run_command("--folder", str(self.operator), "--agent", name, environ=environ)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count("\n"), 1, text)
+        return json.loads(text)
+
+    def test_agent_gives_setups_line_for_that_one_agent(self):
+        self.setup_for()
+        said = self.one("codex")
+        programs = self.programs()
+        self.assertEqual(set(said), {"env", "agents"})
+        self.assertEqual(said["agents"], [{"name": "codex", "label": "Codex", "argv": [str(programs["codex"]), "login"],
+                                           "state": "signed-out", "used": True}])
+        self.assertEqual(self.claude_runs(), [])            # the other agent is not asked
+        self.says(SIGNED_IN, CHATGPT)
+        said = self.one("claude")
+        self.assertEqual(said["agents"], [{"name": "claude", "label": "Claude Code",
+                                           "argv": [str(programs["claude"]), "auth", "login"], "state": "ok",
+                                           "used": True}])
+        # the environment is the operator's clean one, as setup's line has it
+        loud = dict(self.environ, ANTHROPIC_API_KEY="sk-never", CODEX_HOME="/h")
+        env = self.one("claude", environ=loud)["env"]
+        self.assertEqual(env, {name: loud[name] for name in acp.KEEP if name in loud})
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_agent_has_no_program_while_its_copy_is_not_downloaded(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        said = self.one("claude")
+        self.assertEqual(said["agents"], [{"name": "claude", "label": "Claude Code", "argv": None, "state": "signed-out",
+                                           "used": True}])
+        self.assertIn("HOME", said["env"])
+        # the state is that of the person's own program then, as --states says it
+        executable(self.path_dir / "claude", self.claude_text(SIGNED_IN))
+        self.assertEqual(self.one("claude")["agents"][0], {"name": "claude", "label": "Claude Code", "argv": None,
+                                                             "state": "ok", "used": True})
+        self.assertEqual(self.install_calls(), [])          # asking never downloads
+
+    def test_agent_with_no_record_is_asked_of_both_and_records_nothing(self):
+        self.assertEqual(self.one("codex")["agents"][0]["argv"], None)
+        executable(self.path_dir / "codex", self.codex_text(CHATGPT))
+        self.assertEqual(self.one("codex")["agents"][0]["state"], "ok")
+        self.assertIsNone(agents.chosen(self.operator))     # both were used already: nothing to add
+        self.assertFalse((self.operator / "agents" / agents.CHOSEN_FILE).exists())
+
+    def test_agent_refuses_a_name_that_is_not_an_agent_and_asks_nothing(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": False})
+        for name in ("gemini", "", "claude --states", "x" * 100):
+            code, text = self.run_command("--folder", str(self.operator), "--agent", name)
+            self.assertEqual(code, 1, name)
+            self.assertEqual(text.count("\n"), 1, name)
+            self.assertTrue(text.startswith("Facilitator does not know an agent named "), text)
+            self.assertLess(len(text), 100)
+        code, text = self.run_command("--folder", str(self.operator), "--agent", "gemini")
+        self.assertEqual((code, text), (1, 'Facilitator does not know an agent named "gemini".\n'))
+        self.assertEqual((self.claude_runs(), self.codex_runs()), ([], []))
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": False})
+
+    def test_agent_on_an_unused_agent_that_is_signed_in_turns_it_on_before_it_prints(self):
+        self.setup_for(claude=False)
+        agents.install("claude", self.known["claude"], self.operator)      # a copy came before the sign-in
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+        self.says(SIGNED_IN, CODEX_SIGNED_OUT)
+        said = self.one("claude")
+        self.assertEqual(said["agents"], [{"name": "claude", "label": "Claude Code",
+                                           "argv": [str(self.programs()["claude"]), "auth", "login"],
+                                           "state": "ok", "used": True}])
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
+        self.assertEqual(stat.S_IMODE((self.operator / "agents" / agents.CHOSEN_FILE).stat().st_mode), 0o600)
+        # and the board's read then says it is used
+        self.assertEqual([a["used"] for a in self.states()[0]["agents"]], [True, True])
+
+    def test_agent_turns_an_unused_agent_on_by_the_persons_own_program_too(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": False})
+        executable(self.path_dir / "codex", self.codex_text(CHATGPT))
+        said = self.one("codex")
+        self.assertEqual(said["agents"], [{"name": "codex", "label": "Codex", "argv": None, "state": "ok", "used": True}])
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
+
+    def test_agent_records_nothing_for_an_unused_agent_that_is_not_signed_in(self):
+        self.setup_for(claude=False)
+        agents.install("claude", self.known["claude"], self.operator)
+        before = self.tree()
+        refused = [(SIGNED_OUT, "signed-out"), (API_KEY, "other-way"),
+                   ({"out": json.dumps({"loggedIn": True, "authMethod": "console"}), "code": 0}, "other-way"),
+                   ({"out": "Welcome!\n{", "code": 0}, "unread")]
+        for answer, state in refused:
+            self.says(answer, None)
+            said = self.one("claude")
+            self.assertEqual((said["agents"][0]["state"], said["agents"][0]["used"]), (state, False), answer)
+            self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True}, answer)
+        self.assertEqual(self.tree(), before)
+        # no copy and no program of the person's own is signed-out, and nothing either
+        shutil.rmtree(str(self.operator / "agents" / "claude"))
+        said = self.one("claude")
+        self.assertEqual((said["agents"][0]["argv"], said["agents"][0]["state"], said["agents"][0]["used"]),
+                         (None, "signed-out", False))
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+
+    def test_agent_changes_nothing_for_an_agent_that_is_used_already(self):
+        self.setup_for()
+        self.says(SIGNED_IN, CHATGPT)
+        before = (self.operator / "agents" / agents.CHOSEN_FILE).read_bytes()
+        self.assertEqual([self.one(n)["agents"][0]["used"] for n in agents.CHOICE], [True, True])
+        self.assertEqual((self.operator / "agents" / agents.CHOSEN_FILE).read_bytes(), before)
+
+    def test_a_record_that_cannot_be_written_stops_the_turning_on_with_one_line(self):
+        self.setup_for(claude=False)
+        agents.install("claude", self.known["claude"], self.operator)
+        self.says(SIGNED_IN, None)
+        with mock.patch.object(agents, "write_chosen", side_effect=PermissionError(13, "Permission denied")):
+            code, text = self.run_command("--folder", str(self.operator), "--agent", "claude")
+        self.assertEqual((code, text), (1, "Could not record the answer: Permission denied.\n"))
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})
+
+    # -- --download NAME: Facilitator's copy of one agent, in the box
+
+    def test_download_prints_setups_two_lines_and_the_copy_is_there_afterwards(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        code, text = self.run_command("--folder", str(self.operator), "--download", "codex")
+        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Codex.\nFacilitator's copy of Codex is ready.\n"))
+        self.assertEqual([Path(c["cwd"]).parent.name for c in self.install_calls()], ["codex"])
+        self.assertTrue(self.programs()["codex"].is_file())
+        self.assertFalse(self.programs()["claude"].exists())
+        # the next --agent finds a program to run
+        self.assertEqual(self.one("codex")["agents"][0]["argv"], [str(self.programs()["codex"]), "login"])
+        # a copy that is there is not downloaded again
+        code, text = self.run_command("--folder", str(self.operator), "--download", "codex")
+        self.assertEqual((code, text), (0, "Facilitator's copy of Codex is ready.\n"))
+        self.assertEqual(len(self.install_calls()), 1)
+
+    def test_a_download_that_fails_prints_its_warning_and_exits_1(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        self.install_control(fail=True)
+        code, text = self.run_command("--folder", str(self.operator), "--download", "claude")
+        self.assertEqual(code, 1)
+        self.assertEqual(text.splitlines(), ["Downloading Facilitator's copy of Claude Code.",
+                                             "\N{WARNING SIGN} Facilitator's copy of Claude Code could not be downloaded: "
+                                             "@fake/acp could not be downloaded (the server said 404)."])
+        self.assertFalse(self.programs()["claude"].exists())
+        self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
+
+    def test_download_works_for_an_agent_the_board_does_not_use_and_records_nothing(self):
+        agents.write_chosen(self.operator, {"claude": False, "codex": True})
+        code, text = self.run_command("--folder", str(self.operator), "--download", "claude")
+        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Claude Code.\n"
+                                           "Facilitator's copy of Claude Code is ready.\n"))
+        self.assertTrue(self.programs()["claude"].is_file())
+        self.assertEqual([Path(c["cwd"]).parent.name for c in self.install_calls()], ["claude"])
+        self.assertEqual(agents.chosen(self.operator), {"claude": False, "codex": True})   # only a sign-in turns it on
+
+    def test_download_refuses_a_name_that_is_not_an_agent_and_downloads_nothing(self):
+        agents.write_chosen(self.operator, {"claude": True, "codex": True})
+        code, text = self.run_command("--folder", str(self.operator), "--download", "gemini")
+        self.assertEqual((code, text), (1, 'Facilitator does not know an agent named "gemini".\n'))
+        self.assertEqual(self.install_calls(), [])
+
+    def test_the_new_forms_with_other_words_are_usage_and_nothing_is_run(self):
+        for words in (["--folder", "x", "--states", "y"], ["--folder", "x", "--agent"], ["--folder", "x", "--download"],
+                      ["--states", "--folder", "x"], ["--folder", "", "--states"], ["--folder", "x", "--agent", "claude", "y"],
+                      ["--folder", "x", "--states", "--agent"]):
+            code, text = self.run_command(*words)
+            self.assertEqual((code, text), (2, "usage: agent_operator.py sign-in --folder DIR [--without claude|codex]\n"), words)
+        self.assertEqual((self.claude_runs(), self.codex_runs(), self.install_calls()), ([], [], []))
 
 
 class Leftovers(Scratch):

@@ -818,6 +818,21 @@ Endpoints:
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
                                at once, and so does one of autohandoff (handoff)
+  GET  /agent-sign-ins      -> {agents: [{name, label, state, used}]}: where
+                               the sign-in of every agent stands, Claude Code
+                               first, for Settings, Agents: state is ok,
+                               signed-out, api-key, other-way or unread, and
+                               used says whether the board uses the agent (the
+                               person said yes at setup, or was never asked).
+                               Read by the operator's own sign-in command
+                               (sign-in --states), on Facilitator's copy of the
+                               agent or the person's own program; one read runs
+                               at a time, and a request that comes while one
+                               runs waits for it and gets its answer; nothing is
+                               kept. A read that fails answers each agent
+                               unread and logs one error line with the reason,
+                               never the output. Answered on the Mac and to the
+                               phone as /agent-models is
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -14826,6 +14841,105 @@ def _get_agent_models(q: Query, _):
     return 200, {"models": agent_names.model_choices(agents)}
 
 
+# Settings > Agents, the rows that say whether each agent is signed in, and whether the board
+# uses it (GET /agent-sign-ins). The board never reads a sign-in itself: it asks the operator's
+# own sign-in command, which reads each agent as the operator does when it starts one
+# (app/agent_operator/agent_operator.py, sign-in --states), run on the board's Python
+# with the board's environment, which the guard or `facilitator run` gave it, as the
+# operator got its own. One read runs at a time; a request that comes while one runs
+# waits for it and gets its answer, and nothing is kept once it is done.
+AGENT_SIGN_IN_SECONDS = 50                   # the longest a read may take
+AGENT_SIGN_IN_STATES = ("ok", "signed-out", "api-key", "other-way", "unread")
+_agent_sign_in_lock = threading.Lock()
+_agent_sign_in_read: dict | None = None      # the read running now: {"done": Event, "answer": list}
+
+
+def _agent_sign_in_all_unread() -> list:
+    """Every agent as unread, Claude Code first, each with whether the board uses it (answered
+    yes at setup, both when setup never asked, as /agent-models picks them). CRASH_AGENTS holds
+    the two agents' names as the board says them."""
+    said = operator_link.chosen_agents(DATA) if operator_link is not None else None
+    return [{"name": name, "label": label, "state": "unread", "used": said is None or said[name]}
+            for name, label in CRASH_AGENTS.items()]
+
+
+def _agent_sign_in_unread(reason: str) -> list:
+    """A read that failed: one error line with the reason, never what the operator printed,
+    and every agent the board uses as unread."""
+    _error("agentsignin", reason=reason)
+    return _agent_sign_in_all_unread()
+
+
+def _agent_sign_in_shaped(text: str):
+    """The agents list of the operator's one line of JSON, or None when it is not of the shape
+    {"agents": [{"name", "label", "state", "used"}]} with names and states the board knows."""
+    try:
+        said = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(said, dict) or set(said) != {"agents"} or not isinstance(said["agents"], list):
+        return None
+    for entry in said["agents"]:
+        if (not isinstance(entry, dict) or set(entry) != {"name", "label", "state", "used"}
+                or entry["name"] not in CRASH_AGENTS or not isinstance(entry["label"], str)
+                or entry["state"] not in AGENT_SIGN_IN_STATES or not isinstance(entry["used"], bool)):
+            return None
+    if len({entry["name"] for entry in said["agents"]}) != len(said["agents"]):
+        return None
+    return said["agents"]
+
+
+def _agent_sign_in_run() -> list:
+    """One read: the operator's sign-in --states, on this Python and in this environment."""
+    program = CLONE / "app" / "agent_operator" / "agent_operator.py"
+    if not program.is_file():
+        return []                       # a copy of the board with no operator has no agent to ask about
+    try:
+        done = subprocess.run([sys.executable, "-B", str(program), "sign-in", "--folder", str(DATA / "operator"),
+                               "--states"], cwd=str(CLONE), capture_output=True, text=True, errors="replace",
+                              timeout=AGENT_SIGN_IN_SECONDS, stdin=subprocess.DEVNULL, env=dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return _agent_sign_in_unread("the operator gave no answer within %d seconds" % AGENT_SIGN_IN_SECONDS)
+    except (OSError, subprocess.SubprocessError) as e:
+        return _agent_sign_in_unread("the operator could not be run (%s)" % (getattr(e, "strerror", None)
+                                                                             or type(e).__name__))
+    if done.returncode != 0:
+        return _agent_sign_in_unread("the operator exited with status %d" % done.returncode)
+    agents = _agent_sign_in_shaped(done.stdout)
+    if agents is None:
+        return _agent_sign_in_unread("the operator's answer was not of the shape the board reads")
+    return agents
+
+
+def _agent_sign_ins() -> list:
+    """The answer of the read running now, started by this call when none is: a caller that
+    comes while one runs waits for it, and no answer outlives its read."""
+    global _agent_sign_in_read
+    with _agent_sign_in_lock:
+        read = _agent_sign_in_read
+        leader = read is None
+        if leader:
+            read = _agent_sign_in_read = {"done": threading.Event(), "answer": []}
+    if leader:
+        try:
+            read["answer"] = _agent_sign_in_run()
+        except BaseException:
+            read["answer"] = _agent_sign_in_all_unread()    # the callers waiting get an answer too
+            raise
+        finally:
+            with _agent_sign_in_lock:
+                _agent_sign_in_read = None
+            read["done"].set()
+    else:
+        read["done"].wait(AGENT_SIGN_IN_SECONDS + 10)
+    return read["answer"]
+
+
+def _get_agent_sign_ins(q: Query, _):
+    """GET /agent-sign-ins: where the sign-in of each agent the board uses stands."""
+    return 200, {"agents": _agent_sign_ins()}
+
+
 # Settings > Agents > Auto-handoff: the percent of a conversation's context
 # window at or above which the operators hand a project's conversation off to
 # a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
@@ -18289,6 +18403,7 @@ ROUTES = [
     Route("/settings", _endpoint(_get_settings), methods=["GET"]),
     Route("/settings", _endpoint(_post_settings, "text"), methods=["POST"]),
     Route("/agent-models", _endpoint(_get_agent_models), methods=["GET"]),
+    Route("/agent-sign-ins", _endpoint(_get_agent_sign_ins), methods=["GET"]),
     # the curse word switch and list, for the pages' own swap at the press
     Route("/expletives", _endpoint(_get_expletives), methods=["GET"]),
     Route("/spotify/session", _endpoint(_get_spotify_session), methods=["GET"]),
