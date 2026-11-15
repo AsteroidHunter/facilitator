@@ -863,6 +863,20 @@ class Lines(unittest.TestCase):
         done = self.finish(Scripted(held=None, filed="done"), [Turn("An answer", "max_tokens")])
         self.assertIsNone(done["filed"])
 
+    def test_a_turn_cut_short_whose_words_land_on_a_card_put_away_is_named_unless_the_claim_said_so(self):
+        # what a turn cut short wrote is posted as it is, and lands where the person put the card
+        for stop in ("max_tokens", "max_turn_requests", "refusal", "cancelled"):
+            with self.subTest(stop):
+                done = self.finish(Scripted(filed="deferred"), [Turn("half an ans", stop)])
+                self.assertEqual((done["reply"], done["filed"]), ("half an ans", "deferred"))
+        # the claim said so already, in the same section: nothing more to tell
+        done = self.finish(Scripted(filed="done"), [Turn("half an ans", "max_tokens")], filed="done")
+        self.assertEqual((done["reply"], done["filed"]), ("half an ans", None))
+        # posted with the claim a request for an OK let go: named the same way
+        done = cards.finish_card(Scripted(held=None, filed="docked"), "lane", {"box": "m1", "title": "A card"},
+                                 lambda: Turn("half an ans", "max_tokens"), lambda text: None, released=lambda: True)
+        self.assertEqual((done["reply"], done["filed"]), ("half an ans", "docked"))
+
     def test_a_request_for_an_ok_is_posted_to_bring_its_card_back_to_doing_and_no_other_line_is(self):
         board = Scripted(held=None)
         cards.post_ask(board, "m1", "May I run it?", op="a" * 16)

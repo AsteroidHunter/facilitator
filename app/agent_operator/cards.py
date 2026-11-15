@@ -897,20 +897,21 @@ def let_go(board, lane, card, text, claim=None, report=None):
     on a newer claim made by words that came since. report, when given, is
     (where it failed, the raw error) of a failure the reply says (an agent
     that could not start): the board then shows "Report to developer" under
-    the reply. True when it was posted,
+    the reply. The board's answer when it was posted (a dict, so true, which
+    names the section the post landed in, filed, when there is one),
     False when the lane holds no claim on the card, or not that one (it was
     answered, or taken back). Raises Refused when the board turns the text
     down, and BoardError when it cannot be reached."""
     if not claim:
         if holding(board, lane) != card:
             return False
-        _refused_unless_ok(*_post(board, card, text, report=report))
-        return True
-    status, posted = _post(board, card, text, claim, report)
-    if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
-        return False
+        status, posted = _post(board, card, text, report=report)
+    else:
+        status, posted = _post(board, card, text, claim, report)
+        if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
+            return False
     _refused_unless_ok(status, posted)
-    return True
+    return posted
 
 
 def release(board, card, claim=None):
@@ -1018,9 +1019,10 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     (the card was handed over again), and unposted, the blocked steps no post
     carried, and held, how many replies the agent wrote that were not posted because new
     words came, and filed, the section the reply's post landed in (done, docked or
-    deferred) when the person put the card there and no line of this claim told the
-    agent so (the claim's own, or the words that came after it), else None: the caller
-    then tells the agent, in a message of its own, which it decides on (FILED_AFTER).
+    deferred), a turn cut short's too, when the person put the card there and no line
+    of this claim told the agent so (the claim's own, or the words that came after it),
+    else None: the caller then tells the agent, in a message of its own, which it
+    decides on (FILED_AFTER).
     Raises BoardError when the board cannot be reached or refuses a
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
@@ -1028,6 +1030,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             "again": False, "unposted": [], "held": 0, "filed": None}
     taken = []
     shown = _named(claim.get("filed"))    # the section the agent was last told the card stands in
+
+    def landed(posted):
+        # the section a post of what the agent wrote landed in, kept when no line told the agent of it
+        section = _named(posted.get("filed")) if isinstance(posted, dict) else None
+        if section and section != shown:
+            done["filed"] = section
 
     def steps():
         if owed is not None and not done.get("owed"):
@@ -1064,8 +1072,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
 
             def put(words):
                 if unheld:
-                    _line(board, card, words)
-                    return True
+                    return _line(board, card, words)
                 return let_go(board, lane, card, words)
             for text in texts:
                 try:
@@ -1076,6 +1083,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
                     done["unposted"] = found        # the card was answered, or taken back
                     return done
                 done["reply"] = text
+                landed(posted)
                 if text == reply and lines:
                     done["unposted"] = found        # the reply went alone: the steps are still to be posted
                 elif told:
@@ -1126,9 +1134,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
                 done["reply"] = reply + ("\n\n" + lines if lines else "")
                 if told:
                     notice.posted(told)
-                landed = _named(posted.get("filed"))
-                if landed and landed != shown:
-                    done["filed"] = landed
+                landed(posted)
                 return done
             done["unposted"] = []
             problem = (posted or {}).get("error") if isinstance(posted, dict) else None
