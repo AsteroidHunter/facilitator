@@ -130,7 +130,7 @@ An `html` page in the box, whether a mock, a tuning page, a tool or a widget (be
 
 - **A sealed frame.** The page runs its own script in a frame sandboxed with `allow-scripts` and nothing more, sealed off from the board and with no network at all: no fetches, no forms, no outside pictures or fonts, no pop-ups and no file downloads. It has no storage of its own (`localStorage`, `sessionStorage` and IndexedDB throw when touched) and no permission to write the clipboard. Its buttons, fields, sliders and drawings work, on the phone by touch too. Put pictures and styles inline (`data:` addresses, `<style>`).
 - **A narrow width.** The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide (386 when the window has room for the box at full size, less as the window narrows). On the phone the box is nine tenths of the screen's width, about 340 pixels on a 390-pixel iPhone. The person can expand the box with the green button at the left of its bar, to nine tenths of the window on the Mac board (about 1300 pixels in a 1440-pixel window) and to the whole screen on the phone, and the page is laid out again at that width. A page wider than the box scrolls sideways inside it, but nobody should have to.
-- **Its own height, up to the box's largest.** The box is sized to the page's contents. On the Mac board a page taller than the box scrolls inside it. On the phone the page is laid out at its full height and the whole box scrolls under a finger, so a part set `position: fixed` or `sticky` scrolls away with the rest and never stays in view there. A page whose height follows its frame's (`height: 100vh`, a full-height body or a centred full-screen layout) takes the whole box whatever it holds.
+- **Its own height, up to the box's largest.** The box is sized to the page's contents. On the Mac board a page taller than the box scrolls inside it. On the phone the page is laid out at its full height and the whole box scrolls under a finger, so a part set `position: fixed` or `sticky` scrolls away with the rest and never stays in view there.
 - **Loading out of sight.** On the Mac board and on the phone a page may load before its box is shown, unseen and possibly at no size at all, and it stays loaded while its card is off screen (for the last few cards the person has left): it keeps its state and is not loaded again when the card comes back, so do not count on it starting fresh each time its card is opened. Out of sight it makes no sound (its audio plays on muted, and speech stops). It is laid out again as the box takes its size, and again whenever the box is expanded or put back.
 - **Keys and touch.** It cannot focus anything until the person has clicked or typed in it, and if a page or a website takes the keys anyway the board puts them straight back where the person was. On the phone a drag on the page scrolls the box, a quick second tap does not zoom, and nothing can be hovered over.
 - **Memory, for a widget.** Only a page posted as a widget (`--widget NAME`, see Widgets) gets `window.facilitator`, and with it a memory the board keeps: a JSON object up to 64 KiB, saved on the Mac for the card and the widget's name. It comes back each time the page loads, on the Mac board and on the phone, and in a later page posted with the same name. `facilitator magic m12 widget` prints it, so you can read what the person set.
@@ -140,7 +140,7 @@ An `html` page in the box, whether a mock, a tuning page, a tool or a widget (be
 Each rule comes with its reason; where a case is not covered, follow the reason.
 
 1. **One column, the picture first and its controls under it.** The box is at most 386 pixels wide beside the card, so a side panel beside a picture leaves both too narrow to use. Stack everything in one column, with what the person looks at on top and the controls for it straight under it, so the first screen shows both. Give a picture that grows with the width a `max-height`, so its controls still show under it in the expanded box.
-2. **Let the box set every width.** The same page is shown at 205 pixels, at about 340 on a phone and at about 1300 expanded. Design it for 360 pixels, and let it shrink to 205 and grow to fill the expanded box: widths in `%`, `max-width: 100%` on pictures, `width: 100%` with `height: auto` or an `aspect-ratio` on an `svg` with a `viewBox` or on a `canvas`, rows that wrap (`flex-wrap: wrap`), and grids that drop columns by themselves (`grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr))`). Keep every fixed width and every minimum width at about 200 pixels or less.
+2. **Let the box set every width.** The same page is shown at 205 pixels, at about 340 on a phone and at about 1300 expanded. Design it for 360 pixels, and let it shrink to 205 and grow to fill the expanded box: widths in `%`, `max-width: 100%` on pictures, `width: 100%` with `height: auto` or an `aspect-ratio` on an `svg` with a `viewBox` or on a `canvas`, rows that wrap (`flex-wrap: wrap`), and grids that drop columns by themselves (`grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr))`). Keep every fixed width and every minimum width at 180 pixels or less, so that with the page's own padding it still fits the narrowest box, 205 pixels.
 3. **Let the contents set the height.** The box is sized to the page, so leave `html` and `body` at their natural height and keep every part in the page's flow. A full height (`height: 100vh`, a full-height body or a centred full-screen layout) makes the box its largest whatever the page holds, so use one only when you want the whole box. Nothing set `position: fixed` or `sticky` stays in view on the phone, so put what the person must keep seeing right under the picture instead.
 4. **Draw once the page has a size.** Measure and draw in a `ResizeObserver` callback on the element you draw into, draw nothing while its width is 0, and draw again each time the callback runs. A page measured only as it loads may have had no size then, and stays blank or squeezed.
 5. **Keep settings in the widget's memory, and say truthfully whether they are kept.** When the person sets anything worth keeping, such as slider values, picks or typed notes, post the page as a widget, save each change with `facilitator.save`, and restore it from the `state` that `ready()` gives. Read that state field by field and keep only values that still fit, since a later page with the same name gets what an earlier one saved. Without `window.facilitator`, as when the file is opened in a browser, fall back to `localStorage` inside `try`. Whenever nothing saves, show a line saying the changes are not saved and to use Export. Write on the page only what the box really does: the person reads "your settings are kept" or "stays in view" as a fact.
@@ -153,7 +153,7 @@ Each rule comes with its reason; where a case is not covered, follow the reason.
 
 #### A starter page
 
-Start from this page and change what it draws and which settings it keeps. It keeps every rule above: one column with the picture first, widths and height from the box, drawing in a `ResizeObserver`, settings saved in the widget's memory (with `localStorage` as the fallback when the file is opened in a browser, and a line when nothing saves), and Export with its fallback. Post it as a widget so its settings are kept: `facilitator magic m12 html --file page.html --widget spacing`.
+Start from this page and change what it draws and which settings it keeps. It keeps every rule above: one column with the picture first, widths and height from the box, drawing in a `ResizeObserver`, settings saved in the widget's memory (with `localStorage` as the fallback when the file is opened in a browser, and a line when nothing saves), a Reset back to where it started, and Export with its fallback. Post it as a widget so its settings are kept: `facilitator magic m12 html --file page.html --widget spacing`.
 
 ```html
 <!doctype html>
@@ -169,6 +169,8 @@ input[type=range]{grid-column:1 / -1; width:100%;
   min-height:44px; margin:0; accent-color:#211D17}
 button{min-height:44px; font:inherit; color:inherit;
   background:#FFFFFF; border:1px solid #CACACA; border-radius:8px}
+.row{display:grid; gap:12px;
+  grid-template-columns:repeat(auto-fit, minmax(min(140px, 100%), 1fr))}
 textarea{box-sizing:border-box; width:100%; height:8em;
   font:13px/1.4 ui-monospace, monospace}
 #note{margin:0; color:#75695A}
@@ -177,7 +179,10 @@ textarea{box-sizing:border-box; width:100%; height:8em;
   <canvas id="pic"></canvas>
   <label>Gap <output id="gapv"></output>
     <input id="gap" type="range" min="0" max="48"></label>
-  <button id="export">Export</button>
+  <div class="row">
+    <button id="reset">Reset</button>
+    <button id="export">Export</button>
+  </div>
   <p id="note" role="status" hidden></p>
   <textarea id="json" readonly hidden></textarea>
 </main>
@@ -187,7 +192,8 @@ const $ = id => document.getElementById(id);
 const f = window.facilitator;
 // the fallback, for the file opened in a browser
 const KEY = "starter-page";
-const state = { gap: 16 };
+const START = { gap: 16 };
+const state = { ...START };
 const NOT_SAVED = "Not saved here. Use Export to keep these.";
 const say = words => {
   $("note").textContent = words; $("note").hidden = !words;
@@ -224,6 +230,9 @@ new ResizeObserver(draw).observe($("pic"));
 $("gap").addEventListener("input", e => {
   state.gap = Number(e.target.value); show(); keep();
 });
+$("reset").addEventListener("click", () => {
+  Object.assign(state, START); show(); keep();
+});
 if (f) f.ready().then(r => { take(r.state); show(); }, () => {});
 else {
   try { take(JSON.parse(localStorage.getItem(KEY))); }
@@ -258,7 +267,7 @@ Check every page before you post it, and again after each change, in a browser y
 2. Load the frame hidden (`display: none`), then show it: the drawing appears at its full size.
 3. For a widget, have the test page stand in for the board. The page posts `{jsonrpc: "2.0", id, method, params}` to the iframe's parent. Answer `widget/ready` with `{jsonrpc: "2.0", id, result: {thread: [], state: LAST}}`, where `LAST` is the state it last saved (null at first), and `widget/state` by keeping `params.state` as `LAST` and answering `{jsonrpc: "2.0", id, result: {srev: 1}}`, each posted to the iframe's `contentWindow`. Change a setting, load the frame again, and the setting comes back.
 4. Make `document.execCommand` return false inside the page and click Export: the JSON shows, selected, with its line.
-5. Search the page for `localStorage` outside a `try`, `vh`, `position: fixed` or `sticky`, and any width or minimum width over 200 pixels.
+5. Search the page for `localStorage` outside a `try`, `vh`, `position: fixed` or `sticky`, and any width or minimum width over 180 pixels.
 
 Fix what fails and check again. When you cannot run a browser, say in your reply which checks did not run.
 

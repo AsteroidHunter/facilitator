@@ -2115,10 +2115,11 @@ test("people and agents know it as the magic box: the pages' labels, the command
 // the starter page the runbook gives agents keeps the runbook's own rules for a
 // page in the box, so a page built from it starts out working on the phone and
 // the Mac: everything inline, one column whose height is its contents', no
-// width over about 200 px, drawn once it has a size, its settings in the
-// widget's memory with storage touched only inside try, and Export with its
-// fallback. Whether it works in the sealed frame takes a browser (the
-// runbook's own check before posting); this keeps it from drifting off the rules
+// width over 180 px, drawn once it has a size, its settings in the widget's
+// memory with storage touched only inside try, a way back to where they
+// started, and Export with its fallback. Whether it works in the sealed frame
+// takes a browser (the runbook's own check before posting); this keeps it from
+// drifting off the rules
 test("the runbook's starter page keeps the runbook's rules for a page in the box", () => {
   const runbook = read("RUNBOOK.md");
   const part = runbook.slice(runbook.indexOf("\n#### A starter page\n"), runbook.indexOf("\n#### Check before posting\n"));
@@ -2129,13 +2130,14 @@ test("the runbook's starter page keeps the runbook's rules for a page in the box
   assert.ok(css && script, "its style and its script are inline");
   assert.doesNotMatch(page, /<link|\ssrc=|@import|url\(|https?:/);
   assert.doesNotMatch(css, /\d\s*vh|position\s*:\s*(fixed|sticky)|height\s*:\s*100%/);
-  for (const m of css.matchAll(/(?:^|[{;\s])(?:min-)?width\s*:\s*(\d+)px/g)) assert.ok(Number(m[1]) <= 200, m[0]);
+  for (const m of css.matchAll(/(?:^|[{;\s])(?:min-)?width\s*:\s*(\d+)px/g)) assert.ok(Number(m[1]) <= 180, m[0]);
   assert.doesNotMatch(page, /#432BFF|purple|violet/i);
   assert.match(script, /new ResizeObserver\(draw\)/);
   assert.match(script, /if \(!w\) return;/);
   assert.match(script, /const f = window\.facilitator;/);
   assert.match(script, /f\.save\(/);
   assert.match(script, /f\.ready\(\)/);
+  assert.match(script, /\$\("reset"\)\.addEventListener\("click", \(\) => \{\n\s*Object\.assign\(state, START\)/);
   const stored = script.split("\n").filter(line => line.includes("localStorage"));
   assert.ok(stored.length > 0, "the fallback for the file opened in a browser");
   for (const line of stored) assert.match(line, /try \{/, line);
