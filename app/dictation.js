@@ -1077,14 +1077,22 @@
 
   // ---- the microphone's two sounds ---------------------------------------------
   // A soft sound when the microphone turns on and another when it turns off:
-  // one sine tone each, in the reply chime's shape, a short linear rise and then
-  // a fall to nothing, at the chime's output level (CUE_LEVEL). On glides from
-  // C5 up to G5 and is over in 0.23 s; off glides from G5 down to C5 and is
-  // over in 0.36 s.
+  // three sine tones each, a breath apart, each in the reply chime's shape, a
+  // short linear rise and then a fall to nothing, at the chime's output level
+  // (CUE_LEVEL). On blooms upward, C5, E5 and G5, and is over in 0.24 s; off
+  // fades downward, G5, E5 and C5, and is over in 0.38 s.
   const CUE_LEVEL = 0.6;
   const CUE_NOTES = {
-    on: { f: 523.25, glideTo: 783.99, glideTime: 0.1, peak: 0.14, attack: 0.02, len: 0.21 },
-    off: { f: 783.99, glideTo: 523.25, glideTime: 0.16, peak: 0.14, attack: 0.02, len: 0.34 },
+    on: [
+      { f: 523.25, t: 0, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 659.26, t: 0.03, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 783.99, t: 0.06, peak: 0.075, attack: 0.03, len: 0.16 },
+    ],
+    off: [
+      { f: 783.99, t: 0, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 659.26, t: 0.04, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 523.25, t: 0.08, peak: 0.07, attack: 0.025, len: 0.28 },
+    ],
   };
   // a sound asked for while its context is still starting is played if the context
   // runs within this long, and dropped after it, never held for later
@@ -1094,24 +1102,28 @@
   const CUE_LEAD = 0.01;
   const CUE_LINGER = 0.3;
 
-  // One sound from `when` on `ctx`: its tone rises from silence to its peak and
-  // falls to nothing, 20 ms later silent. Answers its length in seconds.
+  // One sound from `when` on `ctx`: each of its tones starts its own offset
+  // after `when`, rises from silence to its peak and falls to nothing, 20 ms
+  // later silent. Answers its length in seconds, to the last tone's silence.
   function playCue(ctx, kind, when) {
-    const n = CUE_NOTES[kind];
     const out = ctx.createGain();
     out.gain.value = CUE_LEVEL;
     out.connect(ctx.destination);
-    const osc = ctx.createOscillator(), g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(n.f, when);
-    osc.frequency.exponentialRampToValueAtTime(n.glideTo, when + n.glideTime);
-    g.gain.setValueAtTime(0, when);
-    g.gain.linearRampToValueAtTime(n.peak, when + n.attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, when + n.len);
-    g.gain.linearRampToValueAtTime(0, when + n.len + 0.02);
-    osc.connect(g); g.connect(out);
-    osc.start(when); osc.stop(when + n.len + 0.03);
-    return n.len + 0.02;
+    let end = 0;
+    for (const n of CUE_NOTES[kind]) {
+      const start = when + n.t;
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(n.peak, start + n.attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + n.len);
+      g.gain.linearRampToValueAtTime(0, start + n.len + 0.02);
+      osc.connect(g); g.connect(out);
+      osc.start(start); osc.stop(start + n.len + 0.03);
+      end = Math.max(end, n.t + n.len + 0.02);
+    }
+    return end;
   }
 
   // The page's two sounds. They play on the audio context the page keeps for its
