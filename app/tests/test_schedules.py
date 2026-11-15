@@ -1506,10 +1506,10 @@ class DoneCards(Base):
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Look into this later")[0], 200)
         status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
         self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
-        # the claim keeps the card green: the person's defer is held, and its
-        # agent's, the newer move, replaces it and is made once its reply is posted
-        status, held = self.page("POST", "/park", "box=m1&v=1")
-        self.assertEqual((status, held["pending"]), (200, "deferred"))
+        # the claim keeps the card green, and the person's defer is made at once, green
+        # as it is; the agent's own move is held and made once its reply is posted
+        status, said = self.page("POST", "/park", "box=m1&v=1")
+        self.assertEqual((status, said["ok"], "pending" in said, self.section("m1")), (200, True, False, "parked"))
         self.assertEqual(self.agent("POST", "/park", "box=m1&v=1")[0], 200)
         # a reminder going off meanwhile is not in this claim
         self.schedule({"text": "Due meanwhile", "at": "2026-11-03T10:05"})

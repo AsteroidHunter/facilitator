@@ -150,15 +150,15 @@ Endpoints:
                                the transcript row, /thread and the pages
                                (pendingBy), whose bubble shows a small robot.
                                Sending to a docked or parked card brings it back to
-                               Doing in the same saved update, and lets go a move
-                               held on a green card (_green_move), unless the
+                               Doing in the same saved update, unless the
                                page says stay=1: a message that waited on the page
                                for the last words of speech to text, and
                                landed after the reader put the card in Docked
                                or Deferred meanwhile, leaves the card where the
                                reader put it, and is marked stay, so the claim
-                               that brings the card to Doing for it remembers
-                               the section the card was put in (_lit). Only the
+                               that takes it leaves the card in its section too
+                               (_lit). Any message lets go a move the agent asked
+                               for while the card was green (_green_move). Only the
                                literal 1 counts, any
                                other value and any older caller land exactly
                                as before. A done card is reopened by the page
@@ -317,15 +317,15 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
-  POST /doing?box=ID        -> the lane's agent keeps a card in Doing: the section
-                               the person put it in, held for the moment the
-                               claim ends (filed, in /wait and /fresh), is let
-                               go, and a card in Done, Docked or Deferred comes
-                               back to Doing. Under the claim or after the
-                               answer, whether or not it has posted one, and
-                               allowed on a server's lane too. Answers {ok,
-                               doing: true} with the card's sections; a page
-                               asking is 403, a card not on the board 400
+  POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
+                               reply needs the person: a move it asked for and has
+                               not made yet is let go, and a card in Done, Docked or
+                               Deferred, where the person put it (filed, in /wait,
+                               /fresh and /reply), comes back to Doing. Under the
+                               claim or after the answer, whether or not it has
+                               posted one, and allowed on a server's lane too.
+                               Answers {ok, doing: true} with the card's sections;
+                               a page asking is 403, a card not on the board 400
   POST /dock?box=ID&v=1|0[&after=T&sid=S&seq=N] -> move a card to Docked / Doing
   POST /park?box=ID&v=1|0[&after=T&sid=S&seq=N] -> defer a card / bring it back.
                                Docked keeps the card's working or reply color.
@@ -334,35 +334,34 @@ Endpoints:
                                replace a newer one from that page. Dock and park
                                refuse a move decided before a message from the person
                                newer than after, when that basis is supplied.
-                               A move to Done, Docked or Deferred (done, dock
-                               and park with v=1, close, delete) of a green
-                               card, one its lane holds the claim on or whose
-                               working flag is live, leaves the card in Doing
-                               and is held on it, saved with it, then made the
-                               moment the card stops being green: when the
-                               agent's answer is posted, its claim ends with
-                               none, or its working flag is off (_green_move,
-                               _move_after). The person's move is held under
-                               the claim and under a live flag alike, and
-                               answers {ok, pending, sections}; the agent's
-                               under its claim answers {ok, pending, note, and
-                               sections}; the agent's under a live flag is
-                               refused (409, green true, with the card's
-                               sections as they stand). A card the person put
-                               in a section after writing to it is brought to
-                               Doing by the claim that takes the message, which
-                               holds that section the same way (filed, in
-                               /wait and /fresh), so the card goes back there
-                               when the answer is posted. Any newer move, a
-                               move back to Doing (v=0, from the agent too: how
-                               it keeps the card in Doing, as /reply's doing=1
-                               and /doing do), a message from the person without stay, a
-                               raised working flag (the person's held move
-                               excepted) and the Bin let a held move go. A
-                               reminder brings its card to Doing for good and
-                               holds nothing. The dock and park of a person that
-                               a message crossed (after) is judged before it is
-                               held
+                               The person's move to Done, Docked or Deferred
+                               (done, dock and park with v=1, close, delete) goes
+                               at once, green card or not: a card its lane holds
+                               the claim on, or whose working flag is live, stays
+                               green in its new section until the work ends, and
+                               a move back to Doing brings it back. The agent's
+                               move of a green card leaves the card where it is:
+                               under its claim it is held on the card, saved with
+                               it, then made the moment the answer is posted or
+                               the claim ends with none, and answers {ok, pending,
+                               note, and sections}; under a live working flag it
+                               is refused (409, green true, with the card's
+                               sections as they stand), so the agent turns the flag
+                               off first (_green_move, _move_after). A card the
+                               person put in a section after writing to it stays
+                               there when the claim takes its message, green; the
+                               agent is told the section (filed, in /wait, /fresh
+                               and /reply) and brings the card back to Doing with
+                               /doing, or doing=1 on its reply, when its answer
+                               needs the person. Any newer move, a move back to
+                               Doing (v=0, from the agent too), a message from the
+                               person, a raised working flag and the Bin let go a
+                               move the agent held. A reminder or follow-up, a
+                               message written after the card was put away and a
+                               flag raised on a card that was not green bring the
+                               card to Doing (_lit). The dock and park of a person
+                               that a message crossed (after) is judged before it
+                               is made
   POST /context?box=ID      -> body = the box's two-line context strip (agent-kept)
   POST /title?box=ID        -> body = replacement title (agent keeps titles brief;
                                auto-names are just the chopped first message)
@@ -1497,8 +1496,7 @@ Endpoints:
                                covers them and nothing is delivered twice.
                                Answers {box, messages, message_via, message_by,
                                message_agent, filed}, with filed as /wait has
-                               it, only while the board holds a section the
-                               person put the card in, and
+                               it, only while the card stands in a section, and
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
@@ -1554,11 +1552,12 @@ Endpoints:
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, queued_after, ack, filed}:
-                               filed (only when it holds) names the section the
-                               person put the card in after writing to it, done,
-                               docked or deferred, which the card goes back to
-                               when the answer is posted unless the agent keeps
-                               it in Doing; messages stays
+                               filed (only when the card stands in a section)
+                               names it, done, docked or deferred: the person put
+                               the card there, after writing to it or while the
+                               agent worked, and it stays there while the agent
+                               answers, which the agent decides whether it
+                               needs the person to see (/doing); messages stays
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
@@ -1635,14 +1634,16 @@ Endpoints:
                                a Stop hook checking whether anything is waiting
                                before the agent goes idle, and for humans
   POST /reply?box=ID[&ctx=S][&short=S][&claim=ACK][&doing=1] -> body = the agent's full final reply
-                               text (plain text). doing=1 keeps the card in
-                               Doing with this reply: the section the person
-                               put it in, held for the moment the claim ends
-                               (filed, in /wait and /fresh), is let go, and a
-                               card still in Done, Docked or Deferred comes
-                               back to Doing. Only the literal 1 counts; any
-                               other value is refused (400, nothing stored).
-                               The answer says doing true. short is an OPTIONAL,
+                               text (plain text). doing=1 brings the card back to
+                               Doing with this reply, for a reply that needs
+                               the person: a move the agent held is let go, and
+                               a card in Done, Docked or Deferred comes back to
+                               Doing. Only the literal 1 counts; any other
+                               value is refused (400, nothing stored). The
+                               answer says doing true, or, with no doing=1 and
+                               a card standing in a section, filed (as /wait has
+                               it), so the agent can decide that after the reply
+                               too. short is an OPTIONAL,
                                separately stored small-card version. When it
                                is absent, the full text is used in both places.
                                claim is an OPTIONAL receipt (ack) of the claim
@@ -4795,12 +4796,18 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
-    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
-    # sat green in Done, Docked or Deferred, as one could before the rule,
-    # starts with that card in Doing, each move written down like a move by
-    # hand. Nothing else on the card changes, and the Bin is not looked at
+    # a move held for the person while a card was green (2026-11-15): the
+    # person's press goes at once now, and a card put away after writing to it
+    # stays where it was put, so a move a board of v0.4.126 to v0.4.137 saved
+    # for either (move_after with by "person" or "filed") is made here, once,
+    # with the time the card was filed given back. A move with no mark is the
+    # agent's and waits for the first sweep. A card saved green in a section
+    # starts there, as the person left it: nothing pulls it to Doing
     for b in _state["boxes"]:
-        _lit(b, False)
+        move = b.get("move_after")
+        if isinstance(move, dict) and move.get("by") in ("person", "filed"):
+            b.pop("move_after")
+            _make_move(b, move)
     _save()
 
 
@@ -6050,12 +6057,14 @@ def _pages(owner: str) -> list:
 # itself and when a quiet lane is heard again (_heard).
 # A card that turns green, by its raised flag or its lane's claim, leaves
 # Done, Docked or Deferred for Doing in that same move (_lit), and stays in
-# Doing when its flag's green ends. While it is green no move takes it out of
-# Doing: the person's is held on the card and made when the green ends, and so
-# is the agent's under its claim, while the agent's under a live flag is refused
-# (_green_move, _move_after). A card the person filed after writing to it goes
-# back to that section when its claim ends, unless its agent keeps it in Doing:
-# the claim remembers the section the card came from (_lit), as a held move.
+# Doing when its flag's green ends. The person's own press always works: a
+# card they put in a section while it is green moves there at once and stays
+# green there, and a card they put away after their last words stays there
+# when the claim takes it (_lit). Only the agent's move of a green card waits:
+# held under its claim and made after its reply, refused under a live flag
+# (_green_move, _move_after). A reply that lands on a card in a section is the
+# agent's to judge: it brings the card back to Doing when the reply needs the
+# person (/doing, or doing=1 on /reply).
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -6102,96 +6111,87 @@ def _section_of(b: dict) -> str | None:
 SECTION_STAMPS = {"done": "done_ts", "deferred": "parked_ts", "docked": "docked_ts"}
 
 
-def _lit(b: dict, was: bool, remember: bool = False) -> None:
-    """The one rule for a card that turns green: a green card is in Doing. was
-    is whether the card was green (_green_now) before the move that may have
-    lit it; a card that was not and is now leaves Done, Docked or Deferred
-    the way those sections' own routes take it out (_to_doing).
+def _lit(b: dict, was: bool, claim: bool = False) -> None:
+    """The one rule for a card that turns green: it comes to Doing. was is
+    whether the card was green (_green_now) before the move that may have lit
+    it; a card that was not and is now leaves Done, Docked or Deferred the way
+    those sections' own routes take it out (_to_doing).
 
-    A card turns green in four places, and each calls this: its flag raised
-    (/working v=1, which counts as lighting it every time, since an agent
-    may have moved the card it held by its claim alone), its lane's claim on
-    it (/wait, a reminder or a follow-up handed over with it included), its
-    return from the Bin with a live flag, and a board starting on a saved
-    state that held one green (_migrate). A reply or a message under a live
-    flag keeps a green the card already had, so neither lights it. A green
-    card is not moved out of Doing while it stays green (_green_move), and a
-    card whose green ends stays in Doing.
+    A card turns green in three places, and each calls this: its flag raised
+    (/working v=1; a flag raised on a card that was green already moves
+    nothing, so a card the person put away while it worked stays where they
+    put it), its lane's claim on it (/wait, which a reminder or a follow-up
+    handed over with it included), and its return from the Bin with a live
+    flag. A reply or a message under a live flag keeps a green the card
+    already had, so neither lights it. The person's own press is the one thing
+    that keeps a green card out of Doing: it moves the card at once, green or
+    not (_green_move), and the card stays green in its new section until the
+    work ends.
 
-    remember is the claim's: a card the person put in a section after writing
-    to it was filed on purpose, so the claim keeps the section as a held move
-    (move_after, by "filed") that is made when the claim ends, and the card
-    goes back where it was put, unless its agent keeps it in Doing. Nothing is
-    kept for a claim that hands over a reminder, which brings its card to
-    Doing for good, or when a message was written to the card after the card
-    was filed, which the person's page reopens a Done card for (a message sent
-    with stay says the card was filed after it was pressed, and counts as
-    filed after). Words typed in the card's widget count as a message here,
-    though they move no card. A move already held on the card is left as it
-    is. Callers hold _lock and save."""
-    if was or not _green_now(b):
+    claim is the lane's claim, which counts a card already green too, since a
+    claim is also what hands over what the person wrote last. A card the
+    person put in a section after writing to it was filed on purpose, so the
+    claim leaves it where it is, green; the agent hears the section (filed, in
+    /wait and /fresh) and decides when it replies whether the reply needs the
+    person. Everything else the claim takes comes to Doing: a reminder or a
+    follow-up, and a message or a widget message written after the card was put
+    away, which the person's page reopens a Done card for. A message sent with
+    stay says the card was put away after it was written, and counts as written
+    before. A card with no stamp for its section, which the board cannot date,
+    counts as put away after the person's words. Callers hold _lock and save."""
+    if not _green_now(b):
         return
-    kept = None
-    section = _section_of(b) if remember else None
-    if section and "move_after" not in b and not b.get("reminder_pending"):
-        filed = b.get(SECTION_STAMPS[section])
-        filed = filed if isinstance(filed, (int, float)) else None
-        written = [*b["pending"], *(b.get("widget_pending") or [])]
-        if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
-            kept = {"to": section, "ts": time.time(), "by": "filed"}
-            if filed is not None:
-                kept["at"] = filed
+    if claim:
+        section = _section_of(b)
+        if section and not b.get("reminder_pending"):
+            filed = b.get(SECTION_STAMPS[section])
+            filed = filed if isinstance(filed, (int, float)) else None
+            written = [*b["pending"], *(b.get("widget_pending") or [])]
+            if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
+                return
+    elif was:
+        return
     _to_doing(b)
-    if kept:
-        b["move_after"] = kept
 
 
-# what a move of a green card out of Doing is answered, by the reason the card
-# is green: its working flag, which refuses the agent's own move. The person's
-# move is held, under the flag as under the claim
-GREEN_FLAG_STAYS = "the card is green, so it stays in Doing: it moves only after its working flag is off"
+# what the agent's own move of a green card out of Doing is answered under a live
+# working flag, which refuses it; under its claim alone the move is held. The
+# person's move is never held or refused
+GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
+                    "so turn the flag off first")
 # the sections a move out of Doing can ask for, and the name an agent is told
 # its kept move goes to (_green_move)
 MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
 
 
 def _green_move(q: Query, b: dict, to: str | None):
-    """The other half of the rule _lit keeps, a green card is in Doing: what a
-    move of a card is answered when the card is green, or None when the route
-    makes the move now and saves. to is the section the move asks for
-    (deferred, docked or done, from /park, /dock and /done with v=1; close,
-    from /close and /delete), None for a move back to Doing, which always goes.
-    The Bin is no move: it holds a card in no section.
+    """What a move of a card is answered when the agent asks it of a green
+    card, or None when the route makes the move now and saves. to is the
+    section the move asks for (deferred, docked or done, from /park, /dock and
+    /done with v=1; close, from /close and /delete), None for a move back to
+    Doing, which always goes. The Bin is no move: it holds a card in no section.
 
-    Every move call lets go of a move pending on the card (_move_after), since
-    it is newer: a move the person makes, the agent's next one, a move back
-    to Doing, which is also how an agent keeps a card in Doing. A move out of
-    Doing asked of a green card is held on the card as move_after, saved with
-    it, and made the moment the card stops being green: when its agent's
-    reply is posted, its claim ends without one, or its working flag is off
-    (_move_after). The person's is held under the claim and under a live
-    working flag alike (by "person"; the page is not told no, since the move
-    stands); the agent's is held under its claim alone, and refused under a
-    live working flag (_flag_live), which the agent can turn off first. A
-    refusal is a 409 with green true and the card's sections as they stand
-    (_section_fields), so a page puts the card back where the board holds it.
-    Callers hold _lock."""
+    The person's move always goes, green or not: the card is in its new
+    section at once and stays green there while the work runs, and a press on
+    Doing brings it back. Every move call lets go of a move pending on the
+    card, since it is newer: the person's, the agent's next one, a move back to
+    Doing, which is also how an agent keeps a card in Doing. The agent's move
+    of a green card is held on the card as move_after under its claim, saved
+    with it, and made the moment the card stops being green: when its reply is
+    posted or its claim ends without one (_move_after). Under a live working
+    flag (_flag_live) the agent's move is refused with a 409, green true and
+    the card's sections as they stand (_section_fields), since the flag is the
+    agent's own to turn off first. Callers hold _lock."""
     dropped = b.pop("move_after", None) is not None
     answer = None
-    if to is not None and _green_now(b):
-        pending = "done" if to == "close" else to
-        now = time.time()
-        if not q.agent:
-            b["move_after"] = {"to": to, "ts": now, "by": "person", "at": now}
-            dropped = True   # the card changed: saved below
-            answer = 200, {"ok": True, "pending": pending, **_section_fields(b)}
-        elif _flag_live(b):
+    if to is not None and q.agent and _green_now(b):
+        if _flag_live(b):
             answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
         else:
-            b["move_after"] = {"to": to, "ts": now}
+            b["move_after"] = {"to": to, "ts": time.time()}
             dropped = True   # the card changed: saved below
-            answer = 200, {"ok": True, "pending": pending,
-                           "note": f"the card stays in Doing while you answer it: it moves to "
+            answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
+                           "note": f"the card stays where it is while you answer it: it moves to "
                                    f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
     # a pending move let go is saved here, whatever the route does next
     if dropped:
@@ -6199,21 +6199,12 @@ def _green_move(q: Query, b: dict, to: str | None):
     return answer
 
 
-def _move_after(b: dict) -> bool:
-    """Make the move that waited on the card while it was green (move_after,
-    _green_move, _lit), once the card is no longer green: the same move its
-    route makes, with the same transcript row, and the pending move let go in
-    the same change, so it is made once. One still green waits; one naming no
-    section this board knows is let go. A card put back in its section by the
-    claim's memory (by "filed") or the person's own move (by "person") is given
-    the time it was filed back, so it keeps its place in the section's list.
-    Called where the claim ends with the answer (/reply, /release) and by
-    _sweep for every other end, so a board that starts with one waiting makes it
-    at its first sweep. True when the card changed. Callers hold _lock and
-    save."""
-    if "move_after" not in b or _green_now(b):
-        return False
-    move = b.pop("move_after")
+def _make_move(b: dict, move) -> None:
+    """Make one move that waited on a card (move_after): the same move its
+    route makes, with the same transcript row. One naming no section this board
+    knows makes nothing. A move with a time (at) gives the card the time it was
+    filed back, so it keeps its place in the section's list. Callers hold _lock
+    and save."""
     to = move.get("to") if isinstance(move, dict) else None
     if to in ("deferred", "docked"):
         flag = "parked" if to == "deferred" else "docked"
@@ -6227,24 +6218,23 @@ def _move_after(b: dict) -> bool:
     elif to == "close":
         _close_box(b)
     at = move.get("at") if isinstance(move, dict) else None
-    if to in SECTION_STAMPS and isinstance(at, (int, float)) and b.get(SECTION_STAMPS[to]) is not None:
-        b[SECTION_STAMPS[to]] = at
+    stamp = SECTION_STAMPS.get("done" if to == "close" else to)
+    if stamp and isinstance(at, (int, float)) and b.get(stamp) is not None:
+        b[stamp] = at
+
+
+def _move_after(b: dict) -> bool:
+    """Make the move the agent asked for while the card was green (move_after,
+    _green_move) once the card is no longer green: the move its route makes,
+    with the pending move let go in the same change, so it is made once. One
+    still green waits. Called where the claim ends with the answer (/reply,
+    /release) and by _sweep for every other end, so a board that starts with one
+    waiting makes it at its first sweep. True when the card changed. Callers
+    hold _lock and save."""
+    if "move_after" not in b or _green_now(b):
+        return False
+    _make_move(b, b.pop("move_after"))
     return True
-
-
-def _filed(b: dict) -> str | None:
-    """The section the person put the card in, when the board holds it for the
-    moment its green ends: the section the claim remembered (_lit) or a move
-    the person made while the card was green (_green_move). What an agent is
-    handed beside the person's message (filed, in /wait and /fresh), so it can
-    keep the card in Doing when the work asks for it. None when no filing of
-    the person's is held, and for a move the agent asked for itself."""
-    move = b.get("move_after")
-    if isinstance(move, dict) and move.get("by") in ("filed", "person"):
-        to = "done" if move.get("to") == "close" else move.get("to")
-        if to in SECTION_STAMPS:
-            return to
-    return None
 
 
 def _rest(b: dict) -> str:
@@ -8168,9 +8158,9 @@ def _get_fresh(q: Query, _):
         # listen calls once it hands the card to its agent again (_listener_in_touch)
         rec = (_state.get("ack") or {}).get(owner) or {}
         receipt = rec.get("token") if q.one("held") == "1" and rec.get("box") == fbid else None
-        # the section the person has put the card in since the claim, or the one
-        # the claim remembered, while the board holds it (filed, as /wait has it)
-        filed = _filed(fbox)
+        # the section the card stands in, when the person put it there, since
+        # the claim or before it (filed, as /wait has it)
+        filed = _section_of(fbox)
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
@@ -9361,8 +9351,9 @@ def _wait_poll(owner: str):
                 box = _box(bid)
                 was = _green_now(box)
                 _state["busy"][owner] = bid
-                # the claim turns the card green, which brings it to Doing
-                _lit(box, was, remember=True)
+                # the claim turns the card green, which brings it to Doing, unless
+                # the person put it away after writing to it, or on a reminder
+                _lit(box, was, claim=True)
                 _state["claimed"][owner] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -9428,9 +9419,10 @@ def _wait_poll(owner: str):
                     "ack": token,
                 }
                 # the section the person put the card in after writing to it,
-                # which the card goes back to when the reply is posted unless
-                # the agent keeps it in Doing: only on a claim that holds one
-                filed = _filed(box)
+                # where it stays while the agent answers: the agent decides
+                # whether its reply needs them and brings the card back to
+                # Doing when it does. Only on a claim on a card in a section
+                filed = _section_of(box)
                 if filed:
                     payload["filed"] = filed
                 # what the person typed in the card's widget, in a list of its
@@ -10739,13 +10731,11 @@ def _post_send(q: Query, text: str):
         if not stay:
             box["docked"] = False
             box["parked"] = False
-        # a message takes the card back to Doing, so a move held while the card
-        # was green (_green_move), the agent's, the person's or the section the
-        # claim remembered, is let go: the card stays in Doing with the message
-        # waiting. Not for a message sent with stay, which the person pressed
-        # before putting the card away: the held move is the later word
-        if not stay:
-            box.pop("move_after", None)
+        # any message of the person's is newer than a move the agent asked for
+        # while the card was green (_green_move), so that move is let go, a
+        # message sent with stay included: the person's press moves the card at
+        # once, so only the agent's move can be held
+        box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
@@ -13322,11 +13312,12 @@ def _post_reply(q: Query, text: str):
             return 400, {"error": "bad box"}
         if "quiet" in q:
             return 400, {"error": "quiet replies were removed; send progress as a normal /reply under /working"}
-        # doing=1 is the agent keeping the card in Doing with this reply: the
-        # section the person put it in (held for the moment the claim ends,
-        # _filed) is let go. Only the literal 1 counts, and any other value is
-        # refused before anything is stored, so an agent never thinks it kept
-        # a card it did not
+        # doing=1 is the agent bringing the card back to Doing with this reply,
+        # when what it says needs the person: a card in Done, Docked or Deferred
+        # stays there under the reply otherwise, and the answer names the
+        # section (filed). Only the literal 1 counts, and any other value is
+        # refused before anything is stored, so an agent never thinks it
+        # brought back a card it did not
         keep = False
         if "doing" in q:
             if q.one("doing") != "1":
@@ -13437,10 +13428,11 @@ def _post_reply(q: Query, text: str):
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
         # comes back to Doing for the person to see it (_to_doing). The claim
-        # already brought it there when it turned the card green (_lit), and no
-        # move takes a green card out (_green_move); a move the agent asked for
-        # under the claim is made after the reply (_move_after). Any other
-        # reply leaves the card where it is: one under a live flag keeps a
+        # already brought it there when it turned the card green (_lit); a move
+        # the agent asked for under the claim is made after the reply
+        # (_move_after). Any other reply leaves the card where it is, a card
+        # the person put away included: the agent says with doing=1, or with
+        # /doing, when the reply needs them. One under a live flag keeps a
         # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][ow] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
@@ -13494,16 +13486,21 @@ def _post_reply(q: Query, text: str):
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"agent": answerer} if answerer else {}),
              **({"reply_refs": refs} if refs else {}))
-        # the reply ended the claim: a move held on the card, the agent's, the
-        # person's or the section the claim remembered, is made now, when no
-        # working flag keeps the card green, unless the agent keeps it in Doing
+        # the reply ended the claim: a move the agent held on the card is made
+        # now, when no working flag keeps the card green, unless the agent
+        # brought the card back to Doing. The section the card stands in is read
+        # first, so a move the agent asked for itself is never reported as the
+        # person's
         if keep:
             box.pop("move_after", None)
+        filed = _section_of(box)
         _move_after(box)
         _link_refs(box, refs, _agent_cut(q.one("agent")) or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
+        elif filed:
+            answer["filed"] = filed
         if op:
             _op_commit(op, fp, "reply", bid, answer)
         _save()
@@ -13751,16 +13748,15 @@ def _post_done(q: Query, text: str):
 
 
 def _post_doing(q: Query, text: str):
-    """The lane's agent keeps a card in Doing: whatever section the person put
-    it in, held for the moment its claim ends (move_after, by "filed" or
-    "person", the claim's filed field) or already made, is let go, and a card in
-    Done, Docked or Deferred comes back to Doing the way their own routes take
-    it out (_to_doing). Under the claim or after the answer, with or without a
-    reply: the one call that works on a server too, where /done and /dock are
-    not the agent's. A page asks 403, since a page has the sun and the moves
-    back; a card not on the board is 400. Answers {ok, doing: true, sections};
-    a card already in Doing with nothing held changes nothing and says the
-    same."""
+    """The lane's agent brings a card back to Doing when its reply needs the
+    person: a move it asked for under its claim and has not made yet
+    (move_after) is let go, and a card in Done, Docked or Deferred, where the
+    person put it, comes back to Doing the way their own routes take it out
+    (_to_doing). Under the claim or after the answer, with or without a reply:
+    the one call that works on a server too, where /done and /dock are not the
+    agent's. A page asks 403, since a page has the sun and the moves back; a
+    card not on the board is 400. Answers {ok, doing: true, sections}; a card
+    already in Doing with nothing held changes nothing and says the same."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -13772,7 +13768,7 @@ def _post_doing(q: Query, text: str):
         before = _section_of(box)
         _to_doing(box)
         if held or before:
-            _log("keep", bid, "agent kept the card in Doing")
+            _log("keep", bid, "agent brought the card back to Doing")
             _save()
         return 200, {"ok": True, "doing": True, **_section_fields(box)}
 
@@ -13786,19 +13782,18 @@ def _post_working(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        was = _green_now(box)
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
-            # raised, even again or over its lane's claim, the flag brings the
-            # card to Doing, and the agent has chosen to work on it: a move it
-            # asked for while it held the card by its claim alone, and the
-            # section the claim remembered, are let go (_green_move). The flag
-            # keeps the card green from here, and the agent's move out of Doing
-            # is refused until it is off. A move the person made is theirs and
-            # waits for the flag to drop
-            if (box.get("move_after") or {}).get("by") != "person":
-                box.pop("move_after", None)
-            _lit(box, False)
+            # raised, the flag brings a card that was not green to Doing; one
+            # that was green already, under the claim or an earlier flag, stays
+            # where the person put it. The agent has chosen to work on the card,
+            # so a move it asked for while it held the card by its claim alone
+            # is let go (_green_move). The flag keeps the card green from here,
+            # and the agent's move out of Doing is refused until it is off
+            box.pop("move_after", None)
+            _lit(box, was)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps

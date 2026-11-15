@@ -207,26 +207,29 @@ async function pageApi(route: string): Promise<ServerCopyAnswer<any>> {
   return { status: response.status, body: await response.json() };
 }
 
-test("the person's move of a working card is held on the card and made when the flag drops, from a page", async () => {
-  const id = await make("Held move");
+test("the person's move of a working card is made at once and the card stays green there, from a page", async () => {
+  const id = await make("Pressed move");
   await post(`/working?box=${id}&v=1`);
-  const held = await pageApi(`/dock?box=${id}&v=1`);
-  assert.equal(held.status, 200, JSON.stringify(held.body));
-  assert.deepEqual([held.body.ok, held.body.pending, held.body.docked], [true, "docked", false]);
+  const pressed = await pageApi(`/dock?box=${id}&v=1`);
+  assert.equal(pressed.status, 200, JSON.stringify(pressed.body));
+  assert.deepEqual([pressed.body.ok, "pending" in pressed.body, pressed.body.docked], [true, false, true]);
   for (const read of [desk, phone]) {
     const card = await read(id);
-    assert.deepEqual(flags(card), [false, false, false], "the card stays in Doing while it is green");
-    assert.equal(card.state, "working");
+    assert.deepEqual(flags(card), [true, false, false], "the card is in Docked at once");
+    assert.equal(card.bg, true, "and green there");
   }
-  assert.equal((await saved(id)).move_after.by, "person");
-  // the agent's own move under the flag is still refused, and a newer move of the person's replaces the held one
+  assert.ok(!("move_after" in await saved(id)), "nothing is held");
+  // the agent's own move under the flag is still refused, and a newer press of the person's replaces the first
   assert.equal((await api(`/park?box=${id}&v=1`, "")).status, 409);
-  assert.equal((await pageApi(`/park?box=${id}&v=1`)).body.pending, "deferred");
+  assert.equal((await pageApi(`/park?box=${id}&v=1`)).body.ok, true);
+  for (const read of [desk, phone]) assert.deepEqual(flags(await read(id)), [false, true, false]);
+  // the flag dropping leaves the card where the person put it, and a press on Doing brings it back
   await post(`/working?box=${id}&v=0`);
   for (const read of [desk, phone]) assert.deepEqual(flags(await read(id)), [false, true, false]);
-  assert.ok(!("move_after" in await saved(id)), "made once");
+  assert.equal((await pageApi(`/park?box=${id}&v=0`)).body.ok, true);
+  for (const read of [desk, phone]) assert.deepEqual(flags(await read(id)), [false, false, false]);
   const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).trim().split("\n").map(JSON.parse as (text: string) => any);
-  assert.deepEqual(rows.filter(r => r.box === id && ["dock", "park"].includes(r.kind)).map(r => r.kind), ["park"]);
+  assert.deepEqual(rows.filter(r => r.box === id && ["dock", "park", "unpark"].includes(r.kind)).map(r => r.kind), ["dock", "park", "unpark"]);
 });
 
 test("phone lean readings include docking and the person message's return to Doing", async () => {
