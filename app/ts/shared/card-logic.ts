@@ -10235,6 +10235,7 @@ function settingsOverlay(host: HTMLElement, source: HTMLElement, opts: OverlayHo
 // (SIGN_IN_LAYOUT), handed over with them. nothing here reads a setting or runs a program
 const AGENT_SIGN_IN_WORDS = {
   signIn: "Sign in",                                       // drafts: the button, the states, the line
+  turnOn: "Turn on",                                       // the button of an agent that is signed in but not used by the board
   notSignedIn: "Not signed in",                            // for a page with no app
   signedIn: { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" } as Record<string, string>,
   noApp: "Sign in from Settings in the Facilitator app on your Mac.",
@@ -10289,8 +10290,9 @@ function agentSignInRows(opts: AgentSignInOptions): AgentSignInRowsApi{
   const wait = (ms: number) => new Promise<void>(done => win.setTimeout(done, ms));
 
   function paint(row: AgentSignInRow){
-    row.button.textContent = W.signIn;
     const e = row.entry;
+    // signed in but not used by the board: the press only turns the agent on, so the button says so
+    row.button.textContent = e && e.state === "ok" && e.used === false ? W.turnOn : W.signIn;
     if (!e){
       row.state.replaceChildren();
       row.note.hidden = true;
@@ -10310,7 +10312,7 @@ function agentSignInRows(opts: AgentSignInOptions): AgentSignInRowsApi{
         row.state.textContent = line.text;
       }
     }
-    // an agent the board does not use, though it is signed in, is turned on by Sign in (the operator does it)
+    // an agent the board does not use, though it is signed in, is turned on by its button (the operator does it)
     const needs = e.state !== "ok" || e.used === false;
     row.button.hidden = !(needs && bridge);
     row.note.textContent = W.noApp;
