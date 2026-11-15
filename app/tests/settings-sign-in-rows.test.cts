@@ -569,3 +569,17 @@ test("both pages hold the two agents' rows above Model in Agents, with the parts
   // the row's words live in card-logic.js, none in the pages' markup
   assert.doesNotMatch(MAC.slice(MAC.indexOf('id="setagent-claude"'), MAC.indexOf('id="setmodel"')), />Sign in<|Not signed in|Signed in/);
 });
+
+test("the board's block caret is never given to the hidden field the box's terminal types through, which draws its own cursor", () => {
+  // the Mac page's own trackable, as built into index.html, run over stand-ins for the focused element
+  const from = MAC.indexOf("  const trackable = el => {");
+  assert.ok(from >= 0, "the block caret's trackable is not in index.html");
+  const source = MAC.slice(from, MAC.indexOf("\n  };", from) + 5);
+  const context = vm.createContext({});
+  const trackable = vm.runInContext("(() => {\n" + source + "\nreturn trackable;\n})()", context) as (el: unknown) => unknown;
+  const field = (tagName: string, inTerminal: boolean) => ({ nodeType: 1, tagName,
+    closest: (sel: string) => (sel === ".xterm" && inTerminal ? {} : null) });
+  const terminal = field("TEXTAREA", true), composer = field("TEXTAREA", false);
+  assert.equal(trackable(terminal), null, "the terminal's hidden field takes the block, which stays behind once the terminal hides its cursor");
+  assert.equal(trackable(composer), composer, "a page's own text field lost the block");
+});

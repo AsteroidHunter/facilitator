@@ -11798,9 +11798,11 @@ addEventListener("keydown", e => {
   }
 
   let cur: CaretField | null = null, isField = false;
+  // a terminal (the sign-in box in an agent's row in Settings) draws its own cursor: the hidden field
+  // xterm types through is never given the block, which would stay behind once the terminal hides its own
   const trackable: (el: CaretField) => CaretField | null = el => {
     if (!el || el.nodeType !== 1) return null;
-    if (el.tagName === "TEXTAREA") return el;
+    if (el.tagName === "TEXTAREA") return el.closest(".xterm") ? null : el;
     if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
     return el.closest<HTMLElement>("[contenteditable]");
   };
