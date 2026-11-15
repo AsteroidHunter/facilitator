@@ -20,7 +20,7 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const { PROJECT, checkLaunch }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 const { makeReleaseFixture, makeUnoFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
-// the app's own words and socket rule, as the built app holds them (src/pure/uno.js, src/agent-host.js)
+// the app's own words, as the built app holds them (src/pure/uno.js)
 const { STEP_ASIDE, NOT_SET_UP } = require("../src/pure/uno");
 
 const owner = h.ownerProfileWatch();
