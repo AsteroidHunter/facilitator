@@ -2112,6 +2112,43 @@ test("people and agents know it as the magic box: the pages' labels, the command
   assert.match(server, /MAGIC_DIR = DATA \/ "magic-boxes"/);
 });
 
+// the starter page the runbook gives agents keeps the runbook's own rules for a
+// page in the box, so a page built from it starts out working on the phone and
+// the Mac: everything inline, one column whose height is its contents', no
+// width over 180 px, drawn once it has a size, its settings in the widget's
+// memory with storage touched only inside try, a way back to where they
+// started, and Export with its fallback. Whether it works in the sealed frame
+// takes a browser (the runbook's own check before posting); this keeps it from
+// drifting off the rules
+test("the runbook's starter page keeps the runbook's rules for a page in the box", () => {
+  const runbook = read("RUNBOOK.md");
+  const part = runbook.slice(runbook.indexOf("\n#### A starter page\n"), runbook.indexOf("\n#### Check before posting\n"));
+  const pages = [...part.matchAll(/```html\n([\s\S]*?)\n```/g)].map(m => m[1]);
+  assert.equal(pages.length, 1, "one starter page");
+  const [page] = pages;
+  const css = (page.match(/<style>([\s\S]*?)<\/style>/) || [])[1], script = (page.match(/<script>([\s\S]*?)<\/script>/) || [])[1];
+  assert.ok(css && script, "its style and its script are inline");
+  assert.doesNotMatch(page, /<link|\ssrc=|@import|url\(|https?:/);
+  assert.doesNotMatch(css, /\d\s*vh|position\s*:\s*(fixed|sticky)|height\s*:\s*100%/);
+  for (const m of css.matchAll(/(?:^|[{;\s])(?:min-)?width\s*:\s*(\d+)px/g)) assert.ok(Number(m[1]) <= 180, m[0]);
+  assert.doesNotMatch(page, /#432BFF|purple|violet/i);
+  assert.match(script, /new ResizeObserver\(draw\)/);
+  assert.match(script, /if \(!w\) return;/);
+  assert.match(script, /const f = window\.facilitator;/);
+  assert.match(script, /f\.save\(/);
+  assert.match(script, /f\.ready\(\)/);
+  assert.match(script, /\$\("reset"\)\.addEventListener\("click", \(\) => \{\n\s*Object\.assign\(state, START\)/);
+  const stored = script.split("\n").filter(line => line.includes("localStorage"));
+  assert.ok(stored.length > 0, "the fallback for the file opened in a browser");
+  for (const line of stored) assert.match(line, /try \{/, line);
+  assert.match(script, /document\.addEventListener\("copy", put\)/);
+  assert.match(script, /document\.execCommand\("copy"\)/);
+  assert.match(script, /setSelectionRange\(0, text\.length\)/);
+  assert.doesNotThrow(() => new vm.Script(script));
+  // the command that posts it names it a widget, so its settings are kept
+  assert.match(part, /`facilitator magic m12 html --file page\.html --widget [a-z0-9-]+`/);
+});
+
 // a section of the list as the box script reads it, laid out from the drawer's top (no padding of
 // its own here): its tickets end `end` under that top, and one longer than its window, which ends
 // at `window`, scrolls. the script reads the section, never a row, which may be drawn lifted
