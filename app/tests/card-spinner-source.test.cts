@@ -66,3 +66,27 @@ test("both pages build the spinner after the sun and seat it in the sun's cell",
   const page = await readFile(path.join(ROOT, "page.html"), "utf8");
   assert.doesNotMatch(page, /cardspin|cardSpin/, "page.html must not change");
 });
+
+// a green card can stand in Docked, Deferred or Done, where the person put it
+// while the work runs, and there the sun is the way back to Doing: the spinner
+// takes the seat of the faded chip of the card's own section instead, whose
+// mark makes way for it, and the sun keeps its mark. the bar builds the moon
+// and the cross after the spinner, so the spinner is lifted over those two
+test("a green card in Docked, Deferred or Done keeps its sun, and its spinner takes its own section's seat", async () => {
+  const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
+  const seat = (chip: string) => new RegExp(`\\.topbar:has\\(> \\.${chip}\\[aria-disabled="true"\\]\\) > \\.cardspin\\{([^}]*)\\}`);
+  assert.match(css.match(seat("dockbtn"))?.[1] || "", /grid-area:dock/, "a green docked card's spinner is not in the cloud's seat");
+  for (const [chip, cell] of [["arcbtn", "moon"], ["xbtn", "cross"]]) {
+    const rule = css.match(seat(chip))?.[1] || "";
+    assert.match(rule, new RegExp(`grid-area:${cell}`), `a green card in the ${cell}'s section keeps its spinner in the sun's seat`);
+    assert.match(rule, /z-index:1/, `the spinner in the ${cell}'s seat is drawn under its chip`);
+  }
+  assert.match(css, /\.topbar:has\(> \.cardspin\.on\) :is\(\.dockbtn, \.arcbtn\)\[aria-disabled="true"\] svg\{opacity:0\}/,
+    "the cloud's or the moon's mark does not make way for the spinner");
+  assert.match(css, /\.topbar:has\(> \.cardspin\.on\) \.xbtn\[aria-disabled="true"\]::before,\s*\.topbar:has\(> \.cardspin\.on\) \.xbtn\[aria-disabled="true"\]::after\{opacity:0\}/,
+    "the cross does not make way for the spinner");
+  const hide = css.indexOf(".topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}");
+  const keep = css.indexOf('.topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}');
+  assert.ok(keep !== -1, "the sun loses its mark on a green card in Docked, Deferred or Done");
+  assert.ok(hide < keep, "the sun's mark comes back before the rule that hides it, which weighs the same");
+});
