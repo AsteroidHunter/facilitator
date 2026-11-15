@@ -679,13 +679,20 @@ from pathlib import Path
 sys.path.insert(0, %(agent)r)
 import agent_operator
 agent_operator.FOLDER = Path(%(folder)r)
-agent_operator.VERSION = "2"
+agent_operator.VERSION = %(version)r
+agent_operator.QUIET_PUBLISH = 10 ** 6      # its word is written once, at its start; a test writes the later ones
 signal.signal(signal.SIGTERM, agent_operator.terminated)
 try:
     agent_operator.run(agent_operator.record())
 except KeyboardInterrupt:
     pass
 """
+
+
+# an operator one version after the build under test: it is outdated, and it ran its own agents, so it is
+# replaced only once none of them is at work. An operator before FIRST_OWN_NODE kept its agents in the
+# app's host and is replaced at once
+LATER_VERSION = str(int(agent_operator.VERSION) + 1)
 
 
 class Version(unittest.TestCase):
@@ -732,13 +739,14 @@ class Version(unittest.TestCase):
                  "usage": None, "state": "running", "reason": None}
         (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
 
-    def old_operator(self):
+    def old_operator(self, version=LATER_VERSION):
         import subprocess
-        script = LAUNCH_OLD % {"agent": str(HERE.parent / "agent_operator"), "folder": str(self.folder)}
+        script = LAUNCH_OLD % {"agent": str(HERE.parent / "agent_operator"), "folder": str(self.folder),
+                               "version": version}
         proc = subprocess.Popen([sys.executable, "-B", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.procs.append(proc)
         self.assertTrue(until(lambda: agent_operator.holder(self.rec) and
-                              agent_operator.read_state(self.rec).get("version") == "2", 20),
+                              agent_operator.read_state(self.rec).get("version") == version, 20),
                         proc.stderr.read1(2000) if proc.poll() is not None else "the old operator did not start")
         return agent_operator.holder(self.rec)
 
@@ -773,8 +781,8 @@ class Version(unittest.TestCase):
         self.assertFalse(agent_operator.outdated(self.rec, now))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
         log = (self.folder / "operator.log").read_text()
-        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) mid-turn" % old, log)
-        self.assertIn("replacing outdated operator (pid %d): no agent mid-turn" % old, log)
+        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
+        self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
 
     def test_it_is_replaced_at_once_when_no_agent_is_in_the_middle_of_a_turn(self):
         old = self.old_operator()
@@ -785,6 +793,46 @@ class Version(unittest.TestCase):
         self.assertTrue(until(lambda: _gone(old), 10))
         self.assertFalse(agent_operator.holder(self.rec, "successor"))
         self.assertTrue(until(lambda: agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 10))
+
+    def test_an_operator_from_before_the_apps_own_node_is_replaced_at_once_whatever_its_record_says(self):
+        old = self.old_operator("34")       # its agents ran in the app's host: it holds none and can start none
+        self.record_with(["m1"])             # a cut-off turn in the record, which waiting on would wait for ever
+        self.assertEqual(self.quietly(agent_operator.start, self.rec, quiet=True), 0)
+        now = agent_operator.holder(self.rec)
+        self.assertNotIn(now, (None, old))
+        self.assertTrue(until(lambda: _gone(old), 10))
+        self.assertFalse(agent_operator.holder(self.rec, "successor"))
+        self.assertTrue(until(lambda: agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 10))
+        self.assertNotIn("deferring", (self.folder / "operator.log").read_text())
+
+    def test_it_waits_for_the_operators_own_fresh_word_that_something_runs_and_goes_by_the_record_otherwise(self):
+        old = self.old_operator()
+        self.record_with([])                 # no turn open in the record
+        quiet = self.folder / "quiet.json"
+        self.assertTrue(until(quiet.exists, 20), "the old operator wrote no word")
+
+        def said(quiet_now, age=0, pid=None):
+            quiet.write_text(json.dumps({"t": time.time() - age, "quiet": quiet_now, "pid": pid or old}))
+
+        # a stale word, another operator's word and a word that nothing runs are no reason to wait
+        for word in ((False, agent_operator.QUIET_FRESH + 5, None), (False, 0, old + 1), (True, 0, None)):
+            said(*word)
+            self.assertEqual(agent_operator.at_work(self.rec, old), [], word)
+        quiet.unlink()
+        self.assertEqual(agent_operator.at_work(self.rec, old), [])
+        # the operator's own fresh word that something runs (a background command, a request for the person's
+        # OK) holds the replacement back though the record names no turn
+        said(False)
+        self.assertEqual(len(agent_operator.at_work(self.rec, old)), 1)
+        self.assertEqual(self.quietly(agent_operator.start, self.rec, quiet=True), 0)
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec, "successor"), 10), "no replacement waits")
+        time.sleep(agent_operator.SUCCEED_POLL * 2 + 1)
+        self.assertEqual(agent_operator.holder(self.rec), old)
+        said(True)                           # the work ends
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec) not in (None, old) and
+                              agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 40),
+                        "the operator of the earlier version was not replaced")
+        self.assertTrue(until(lambda: _gone(old), 10))
 
     def test_stopping_ends_the_wait_and_nothing_is_started_after(self):
         old = self.old_operator()

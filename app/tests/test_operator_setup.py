@@ -391,8 +391,7 @@ class Poll(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="operator-setup-poll-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
-        self.rec = {"mac": True, "home": str(self.root), "board": "http://127.0.0.1:9", "key": str(self.root / "k"),
-                    "agent_host": None}
+        self.rec = {"mac": True, "home": str(self.root), "board": "http://127.0.0.1:9", "key": str(self.root / "k")}
 
     def run_polls(self, mine, answers):
         """The poll loop against answers, one per poll; the targets and bodies it sent."""
