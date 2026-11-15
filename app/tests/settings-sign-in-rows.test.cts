@@ -214,6 +214,32 @@ test("an agent the board does not use gets its row, and Sign in even when it is 
   assert.equal(s.boxes.length, 0, "no box for an agent that is signed in");
 });
 
+test("the button says Turn on only for an agent that is signed in and not used; every other state keeps Sign in", async () => {
+  const s = stand({ entries: [{ name: "claude", state: "ok", used: false }, { name: "codex", state: "signed-out", used: false }] });
+  await s.api.read();
+  assert.equal(s.parts("claude")[".agentsignin"].hidden, false);
+  assert.equal(s.parts("claude")[".agentsignin"].textContent, "Turn on", "signed in and not used: pressing turns the agent on");
+  assert.equal(s.parts("codex")[".agentsignin"].hidden, false);
+  assert.equal(s.parts("codex")[".agentsignin"].textContent, "Sign in", "not signed in, used or not: Sign in");
+  // the other states, each with Sign in
+  for (const state of ["signed-out", "other-way", "api-key", "unread"]) {
+    for (const used of [true, false, undefined]) {
+      s.setBoard([{ name: "claude", state, used }, { name: "codex", state, used }]);
+      await s.api.read();
+      assert.equal(s.parts("claude")[".agentsignin"].textContent, "Sign in", `${state}, used ${used}`);
+    }
+  }
+  // signed in and used has no button; an entry that does not say whether it is used is not "not used"
+  s.setBoard([{ name: "claude", state: "ok", used: true }, { name: "codex", state: "ok" }]);
+  await s.api.read();
+  assert.equal(s.parts("claude")[".agentsignin"].hidden, true);
+  assert.equal(s.parts("codex")[".agentsignin"].hidden, true);
+  // the press that turns it on: the label goes with the button, and the words are one entry
+  const words = s.context.AGENT_SIGN_IN_WORDS;
+  assert.equal(words.turnOn, "Turn on");
+  assert.equal(words.signIn, "Sign in");
+});
+
 test("the board is read when asked and never while a box is open; an answer that comes late over a newer one, or after a box opened, is dropped", async () => {
   const s = stand();
   await s.api.read();
