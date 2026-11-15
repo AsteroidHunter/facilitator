@@ -31,7 +31,7 @@ and /done with v=0 take it out, on the Mac's reading and the phone's alike.
             told (filed, in /wait and /fresh) and keeps the card in Doing with
             doing=1 on its reply or a move back to Doing, under the claim or after;
             a reminder, a message written after the card was put away and a raised
-            flag leave the card in Doing; a message sent with stay is a message
+            flag leave the card in Doing; a hand-off taken back leaves the card filed; a message sent with stay is a message
             written before the filing
   old data  a board saved with a green card in a section starts with it in
             Doing, nothing else on the card changed, and the Bin untouched
@@ -933,6 +933,23 @@ class Filed(Base):
         S._load()
         self.page("GET", "/state")
         self.assertEqual((self.section("m1"), self.kinds("m1")), ("done", ["done", "undone", "done"]))
+
+    def test_a_hand_off_taken_back_leaves_the_card_filed_and_the_next_claim_remembers_it(self):
+        self.file_after_writing("m1", "done")
+        filed_at = self.saved("m1")["done_ts"]
+        self.wait()
+        # the claim was never confirmed: after the grace the card goes back to the queue, and to its section
+        with S._lock:
+            S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1
+            S._release_unacked()
+            S._sweep()
+        self.assertEqual((self.section("m1"), self.saved("m1")["done_ts"]), ("done", filed_at))
+        self.assertNotIn("move_after", self.saved("m1"))
+        self.assertIn("m1", S._state["inbox"])
+        got = self.wait()
+        self.assertEqual((got["box"], got["filed"]), ("m1", "done"))
+        self.answer(got)
+        self.assertEqual((self.section("m1"), self.saved("m1")["done_ts"]), ("done", filed_at))
 
     def test_a_board_from_before_reads_a_move_with_no_mark_as_the_agents(self):
         self.page("POST", "/send", "box=m1", b"Put this away")
