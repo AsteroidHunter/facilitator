@@ -16,7 +16,7 @@ const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"
 const CLEAN_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
 const SCRIPT_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect onload="alert(1)"/></svg>');
 
-before(async () => { board = await startBoard(); });
+before(async () => { board = await startBoard({ env: { FACILITATOR_CHECK_WAIT: "2" } }); });
 after(async () => { if (board) await board.stop(); });
 
 const open = (box: string, kind: string, body: BodyInit, extra = "") =>
@@ -202,7 +202,7 @@ test("another website cannot fill a box; through the phone's bridge a signed-in 
   const gate = fs.readFileSync(path.join(ROOT, "bridge_gate.py"), "utf8");
   const local = gate.match(/LOCAL_ONLY = frozenset\(\{([^}]*)\}\)/)![1];
   // filling, reading back and reopening are the agents' on the Mac: never answered through the bridge
-  for (const route of ["/magic", "/magic/reopen"]) {
+  for (const route of ["/magic", "/magic/reopen", "/magic/check-page"]) {
     assert.ok(local.includes(`"${route}"`), route);
     const phone = await fetch(`http://127.0.0.1:${board.port + 1}${route}?box=0`);
     assert.equal(phone.status, 404, `${route} through the phone's port`);
@@ -213,4 +213,198 @@ test("another website cannot fill a box; through the phone's bridge a signed-in 
     const phone = await fetch(`http://127.0.0.1:${board.port + 1}${route}?box=0`, { method });
     assert.equal(phone.status, 401, `${route} through the phone's port with no session`);
   }
+});
+
+// ---- the check before a page is posted, and what a page keeps of itself ----------------
+// An html page is held for an open board page, which draws it and says what is wrong; the board's own page and an
+// agent are told apart as everywhere else (Origin and Sec-Fetch-Site, which curl and the command do not send).
+const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
+const page = async (method: string, route: string, body?: string) => {
+  const r = await board.call(method, route, body);
+  let parsed: any = r.text;
+  try { parsed = JSON.parse(r.text); } catch {}
+  return { status: r.status, body: parsed };
+};
+const agent = async (method: string, route: string, body?: string) => json(await fetch(board.origin + route, { method, body }));
+const HTML = "<!doctype html><p>a page</p>";
+// the live line a board page holds open (GET /events), which is what tells the board someone is there to draw a page
+async function withLine<T>(run: () => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const line = await fetch(board.origin + "/events", { signal: stop.signal });
+  await line.body!.getReader().read();
+  try { return await run(); } finally { stop.abort(); }
+}
+// the pages waiting to be drawn, as the board's reading carries them
+const waiting: () => Promise<{ id: string; box: string }[]> = async () => (await (await fetch(board.origin + "/state")).json()).checks;
+async function waitFor(): Promise<{ id: string; box: string }[]> {
+  for (let n = 0; n < 100; n++) { const list = await waiting(); if (list.length) return list; await pause(30); }
+  throw new Error("no page was held for the check");
+}
+const NOTHING = { ran: true, refuse: [], warn: [] };
+const SPILL = { ran: true, refuse: [{ code: "spill", text: "The whole page is wider than the phone's box.", fix: "Narrow it." }], warn: [{ code: "taps", text: "Small taps." }] };
+// post a page while a board page answers the check with verdict; null: nobody answers
+async function posted(html: string, verdict: object | null, extra = "") {
+  return withLine(async () => {
+    const posting = fetch(`${board.origin}/magic?box=0&kind=html${extra}`, { method: "POST", body: html }).then(json);
+    if (verdict) {
+      const [held] = await waitFor();
+      const got = await page("GET", `/magic/check?id=${held.id}`);
+      assert.equal(got.status, 200);
+      assert.deepEqual({ ...got.body, id: "" }, { id: "", box: "0", html, width: got.body.width, widget: got.body.widget });
+      assert.deepEqual(await waiting(), [], "taken: the other pages are no longer told of it");
+      assert.equal((await page("GET", `/magic/check?id=${held.id}`)).status, 404, "and cannot take it");
+      assert.equal((await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(verdict))).status, 200);
+    }
+    return posting;
+  });
+}
+
+test("with no board page open an html page is posted unchecked, at once, and the box's record says so", async () => {
+  const began = Date.now();
+  const answer = await json(await open("0", "html", HTML));
+  assert.equal(answer.status, 200);
+  assert.ok(Date.now() - began < 1500, "nobody is waited for");
+  assert.deepEqual(answer.body.check, { ran: false, warnings: [] });
+  assert.equal(answer.body.width, undefined);
+  const shown = await (await fetch(`${board.origin}/magic?box=0`)).json();
+  assert.deepEqual(shown.check, { ran: false, warnings: [] }, "show tells an agent what was checked");
+  for (const kind of ["text", "markdown"]) assert.equal((await json(await open("0", kind, "x"))).body.check, undefined, "only a page is checked");
+});
+
+test("a page held for the check is drawn and answered by a board page; a pass posts it with the warnings", async () => {
+  const answer = await posted(HTML, { ran: true, refuse: [], warn: [{ code: "taps", text: "Small taps." }] });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(answer.body.check, { ran: true, warnings: [{ code: "taps", text: "Small taps." }] });
+  assert.equal((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).html, HTML);
+});
+
+test("a refused page is not posted: 422 with each fault, its fix and how to post it anyway, and the box is as it was", async () => {
+  const before = (await card("0"))!.magic;
+  const answer = await posted(HTML + "<!--refused-->", SPILL);
+  assert.equal(answer.status, 422);
+  assert.match(answer.body.error, /did not post it/);
+  assert.match(answer.body.error, /1\. The whole page is wider than the phone's box\. Narrow it\./);
+  assert.match(answer.body.error, /Small taps\./);
+  assert.match(answer.body.error, /--anyway "REASON"/);
+  assert.deepEqual(answer.body.refused, SPILL.refuse);
+  assert.deepEqual(answer.body.warnings, SPILL.warn);
+  assert.deepEqual((await card("0"))!.magic, before, "nothing was kept");
+});
+
+test("a refused page is posted when its agent says why, and the reason stays with the box", async () => {
+  const answer = await posted(HTML + "<!--anyway-->", SPILL, "&anyway=" + encodeURIComponent("  a   copy of the board, wide on purpose "));
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.check.anyway, "a copy of the board, wide on purpose", "spaces are collapsed");
+  assert.deepEqual(answer.body.check.refused, SPILL.refuse);
+  const shown = await (await fetch(`${board.origin}/magic?box=0`)).json();
+  assert.equal(shown.check.anyway, "a copy of the board, wide on purpose");
+  // a reason that is no reason, one that is too long, and one for a box that is no page
+  for (const [extra, kind, why] of [["&anyway=%20%20", "html", /reason/], ["&anyway=" + "x".repeat(301), "html", /300/], ["&anyway=ok", "text", /only an html page/]])
+    assert.equal((await json(await open("0", kind as string, "x", extra as string))).status, 400, extra as string);
+});
+
+test("a page's own mark of a design width is kept with the box; one out of range is not taken, and the page is told", async () => {
+  const wide = await json(await open("0", "html", '<!doctype html><meta name="box" content="width=1440"><p>copy</p>'));
+  assert.equal(wide.body.width, 1440);
+  assert.equal((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).width, 1440);
+  assert.equal((await (await fetch(`${board.origin}/magic?box=0`)).json()).width, 1440);
+  const out = await json(await open("0", "html", '<!doctype html><meta name="box" content="width=99999"><p>x</p>'));
+  assert.equal(out.body.width, undefined);
+  assert.deepEqual(out.body.check.warnings.map((w: { code: string }) => w.code), ["mark"]);
+  assert.equal((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).width, undefined, "a later page is not kept at the old width");
+  // the board page that draws it is handed the width to draw it at
+  const seen = await withLine(async () => {
+    const posting = open("0", "html", '<meta name="box" content="width=1000"><p>x</p>');
+    const [held] = await waitFor();
+    const got = await page("GET", `/magic/check?id=${held.id}`);
+    await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(NOTHING));
+    assert.equal((await json(await posting)).status, 200);
+    return got.body.width;
+  });
+  assert.equal(seen, 1000);
+});
+
+test("a board page that never answers is waited for a few seconds, and the page is then posted unchecked", async () => {
+  const began = Date.now();
+  const answer = await withLine(async () => json(await open("0", "html", HTML + "<!--silent-->")));
+  assert.equal(answer.status, 200);
+  assert.deepEqual(answer.body.check, { ran: false, warnings: [] });
+  assert.ok(Date.now() - began >= 1900, "the wait is what FACILITATOR_CHECK_WAIT says");
+  assert.deepEqual(await waiting(), [], "and the page held for it is let go");
+});
+
+test("only the board's own pages draw a page and answer for it; an agent may ask for one to be drawn without posting it", async () => {
+  await withLine(async () => {
+    const posting = open("0", "html", HTML + "<!--who-->");
+    const [held] = await waitFor();
+    assert.equal((await agent("GET", `/magic/check?id=${held.id}`)).status, 403, "an agent cannot take a page to draw");
+    assert.equal((await agent("POST", `/magic/check?id=${held.id}`, JSON.stringify(NOTHING))).status, 403, "or answer for one");
+    for (const bad of ["x", "[]", JSON.stringify({ ran: "yes", refuse: [], warn: [] }), JSON.stringify({ ran: true, refuse: [5], warn: [] })])
+      assert.equal((await page("POST", `/magic/check?id=${held.id}`, bad)).status, 400, bad);
+    assert.equal((await page("POST", `/magic/check?id=nope`, JSON.stringify(NOTHING))).status, 404);
+    assert.equal((await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(NOTHING))).status, 200);
+    assert.equal((await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(SPILL))).status, 404, "an answer comes once: the page is let go with it");
+    assert.equal((await json(await posting)).status, 200);
+  });
+  // a dry run draws a page and posts nothing
+  const before = (await card("0"))!.magic;
+  const dry = await withLine(async () => {
+    const asking = agent("POST", "/magic/check-page?box=0", HTML + "<!--dry-->");
+    const [held] = await waitFor();
+    await page("GET", `/magic/check?id=${held.id}`);
+    await page("POST", `/magic/check?id=${held.id}`, JSON.stringify({ ran: true, refuse: [], warn: [{ code: "taps", text: "Small taps." }] }));
+    return asking;
+  });
+  assert.deepEqual(dry, { status: 200, body: { ok: true, box: "0", check: { ran: true, warnings: [{ code: "taps", text: "Small taps." }] } } });
+  const refused = await withLine(async () => {
+    const asking = agent("POST", "/magic/check-page?box=0", HTML + "<!--dry2-->");
+    const [held] = await waitFor();
+    await page("GET", `/magic/check?id=${held.id}`);
+    await page("POST", `/magic/check?id=${held.id}`, JSON.stringify(SPILL));
+    return asking;
+  });
+  assert.equal(refused.status, 422);
+  assert.match(refused.body.error, /did not post it/);
+  assert.deepEqual((await card("0"))!.magic, before, "neither run changed the box");
+  assert.equal((await agent("POST", "/magic/check-page?box=nope", HTML)).status, 400);
+  assert.equal((await agent("POST", "/magic/check-page?box=0", "  ")).status, 400);
+});
+
+const store = (box: string, rev: number | string, body: unknown) => page("POST", `/magic/store?box=${box}&rev=${rev}`, typeof body === "string" ? body : JSON.stringify(body));
+test("what a page keeps of itself is kept by the board's own page only, whole, and handed back with the page", async () => {
+  const rev = (await json(await open("0", "html", HTML + "<!--store-->"))).body.rev;
+  assert.equal((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).store, undefined, "nothing kept, nothing said");
+  const kept = { local: { gap: "30", theme: "dark" }, fields: { "#gap": "30", "@on:1": true, ":2": "hi", "#many": ["a", "b"] } };
+  assert.deepEqual(await store("0", rev, { store: kept }), { status: 200, body: { ok: true } });
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).store, kept);
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/store?box=0&rev=${rev}`)).json()).store, kept);
+  // a page posted again finds what the last kept
+  const again = (await json(await open("0", "html", HTML + "<!--store again-->"))).body.rev;
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).store, kept);
+  // an agent keeps nothing for a page, and a page that has been replaced cannot
+  assert.equal((await agent("POST", `/magic/store?box=0&rev=${again}`, JSON.stringify({ store: kept }))).status, 403);
+  assert.equal((await store("0", rev, { store: { local: {}, fields: {} } })).status, 409, "the old page's late write is refused");
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/body?box=0`)).json()).store, kept);
+  // its shape and its size
+  for (const bad of ["x", "[]", { store: [] }, { store: { local: { a: 1 }, fields: {} } }, { store: { local: [], fields: {} } }, { store: { local: {}, fields: { a: 1 } } }, { store: { local: {}, fields: { a: {} } } }, {}])
+    assert.equal((await store("0", again, bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await store("0", again, { store: { local: { big: "x".repeat(70 * 1024) }, fields: {} } })).status, 413);
+  assert.equal((await store("0", again, { store: { local: { big: "x".repeat(60 * 1024) }, fields: {} } })).status, 200, "up to 64 KiB");
+  assert.equal((await store("nope", again, { store: { local: {}, fields: {} } })).status, 400);
+  // a box that holds no page has none
+  await open("0", "text", "words");
+  assert.equal((await store("0", "", { store: { local: {}, fields: {} } })).status, 404);
+});
+
+test("a page's store is separate from a widget's memory, and each goes with its card", async () => {
+  const made = await (await fetch(`${board.origin}/create?owner=facilitator`, { method: "POST", body: "" })).json();
+  const rev = (await json(await open(made.id, "html", HTML, "&widget=notes"))).body.rev;
+  assert.equal((await page("POST", `/magic/state?box=${made.id}&rev=${rev}`, JSON.stringify({ state: { mine: 1 } }))).status, 200);
+  assert.equal((await store(made.id, rev, { store: { local: { a: "1" }, fields: {} } })).status, 200);
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/widget?box=${made.id}`)).json()).state, { mine: 1 }, "the widget's memory is as it was");
+  assert.deepEqual((await (await fetch(`${board.origin}/magic/body?box=${made.id}`)).json()).store.local, { a: "1" });
+  const names = (await files()).filter(n => n.startsWith(made.id + "@"));
+  assert.deepEqual(names.sort(), [`${made.id}@notes.store.json`, `${made.id}@notes.widget.json`]);
+  assert.equal((await fetch(`${board.origin}/close?box=${made.id}`, { method: "POST" })).status, 200);
+  assert.deepEqual((await files()).filter(n => n.startsWith(made.id)), [], "the card's files are all gone with it");
 });

@@ -458,7 +458,7 @@ Endpoints:
                                is a 404. Lets an agent working in another project
                                show a picture on the board without writing a file
                                into this repo
-  POST /magic?box=ID&kind=K[&title=T][&widget=NAME] -> fill the card's magic box, the box
+  POST /magic?box=ID&kind=K[&title=T][&widget=NAME][&anyway=REASON] -> fill the card's magic box, the box
                                beside the card on the Mac board (and above
                                it on the phone, pulled in from the right edge),
                                and open it, in place of whatever it held.
@@ -504,7 +504,50 @@ Endpoints:
                                talk with the board (see /magic/widget), and the
                                card's magic field carries widget and wrev too.
                                The same name on a later page keeps the
-                               widget's record
+                               widget's record.
+                               An html page is drawn by an open board page
+                               first, at the widths the box shows it at, and
+                               refused (422, error in plain words, refused and
+                               warnings as lists) when the whole page runs
+                               past the box at the phone's or the Mac's usual
+                               width, is empty, or loads a script, style,
+                               picture or sound by an address the sealed box
+                               cannot reach. Everything else it finds only
+                               warns, in the answer's and the record's check
+                               {ran, warnings}. anyway=REASON (300 characters
+                               at most) posts a refused page as it is, the reason
+                               kept in check.anyway. A page says it is wide on
+                               purpose with <meta name="box" content="width=N">
+                               (360 to 2000): the box lays it out at N and shows
+                               it shrunk to fit, and the answer carries width.
+                               With no board page open, or none answering within
+                               8 seconds, the page is posted unchecked (check.ran
+                               false). Every page also gets a base sheet,
+                               working localStorage and sessionStorage, its
+                               fields kept as they change and a copy the board
+                               does (magic-box.js)
+  POST /magic/check-page?box=ID -> body = an html page: draws it as above and
+                               answers {ok, box, check: {ran, warnings}[, width]}
+                               or 422 as a refused post does, and stores nothing.
+                               Only from an agent: the phone is refused
+  GET  /magic/check?id=ID   -> a page waiting to be drawn, {id, box, html, width,
+                               widget}, for a board page that finds its id in
+                               the reading's checks. The first page to ask has
+                               it for 3 seconds. Board pages only (403 for an
+                               agent)
+  POST /magic/check?id=ID   -> body = a board page's verdict {ran, refuse:
+                               [{code, text, fix}], warn: [{code, text}]}. The
+                               first answer is the one (409 after it). Board
+                               pages only
+  GET  /magic/store?box=ID[&rev=N] -> what the page in the box kept of itself,
+                               {box, rev, store: {local, fields}}; the same
+                               rides in GET /magic/body as store
+  POST /magic/store?box=ID&rev=N -> body = {"store": {"local": {key: text},
+                               "fields": {key: value}}}, at most 64 KiB, kept
+                               whole per card and widget name (or page) across
+                               the box's revisions and gone with the card. From
+                               the board's own pages and the phone only; wakes no
+                               agent and writes no transcript row. {ok}
   POST /magic/close?box=ID  -> hide the box and keep what it holds; {ok, open}.
                                404 when the card has no box
   POST /magic/reopen?box=ID -> show it again; {ok, open}
@@ -3224,6 +3267,15 @@ WIDGET_TEXT_MAX = 8000                # characters of one message or answer
 WIDGET_STATE_MAX = 64 * 1024          # bytes of the widget's own memory, as JSON
 WIDGET_SEND_GAP = 1.0                 # seconds between two of the person's messages in one box
 WIDGET_SEND_MINUTE = 30               # and the most of them in a minute
+# the check a page gets before it is posted (see the check below): how long the
+# board waits for an open board page to draw the page and answer, how long a
+# page that took the check may keep it before another may, and the most the
+# page's kept store (its storage and fields) and an --anyway reason may hold
+CHECK_WAIT = float(os.environ.get("FACILITATOR_CHECK_WAIT") or 8.0)   # seconds
+CHECK_LEASE = 3.0                     # seconds
+STORE_MAX = 64 * 1024                 # bytes of a page's kept store, as JSON
+ANYWAY_MAX = 300                      # characters of the reason a refused page is posted anyway
+DESIGN_MIN, DESIGN_MAX = 360, 2000    # the design width a page may say it is laid out at, in px
 # the control bytes a real text file never carries: every C0 control except tab,
 # newline, carriage return and form feed. A file can decode as utf-8 and still be
 # binary (an ascii-only payload, or bytes that merely validate), so the navigator
@@ -3389,7 +3441,7 @@ LANE_ROUTES = {
     "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
     "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
-    "/magic/answer": "box", "/magic/widget": "box",
+    "/magic/answer": "box", "/magic/widget": "box", "/magic/check-page": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
     "/work-done": "box", "/crash": "box",
@@ -7276,6 +7328,8 @@ def _live_section() -> dict:
         "agentTyping": _agent_typing_reading(),
         # and the agents that stopped unexpectedly, whose pop-ups are still to show
         "crashes": _crash_reading(),
+        # and the pages waiting to be drawn and checked before they are posted
+        "checks": _check_reading(),
         # and the downloads the agents wait on, which cover the board while they run
         "setup": _setup_reading(),
     }
@@ -7609,6 +7663,9 @@ def _ui_state() -> dict:
         # the agents that stopped unexpectedly while working on a card, whose
         # pop-ups are still to show (_crash_reading)
         "crashes": _crash_reading(),
+        # the pages waiting to be drawn and checked before they are posted
+        # (_check_reading), which the first page open draws
+        "checks": _check_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7940,6 +7997,7 @@ def _quiet_fields() -> dict:
         "remote": _remote_reading(),
         "agentTyping": _agent_typing_reading(),
         "crashes": _crash_reading(),
+        "checks": _check_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "setup": _setup_reading(),
@@ -9613,14 +9671,14 @@ def _magic_sweep(bid: str) -> None:
     """Every file of a card's box but the revision the card names now, and all
     of them for a card the board no longer has. A widget's own record is kept
     across the box's revisions, whatever the box holds now, and goes only with
-    the card. Callers hold _lock."""
+    the card, as does the store a page kept (_store_file). Callers hold _lock."""
     box = _box(bid)
     if box is None:   # a card in the Bin keeps its box until it is deleted for good
         entry = _binned(bid)
         box = entry["card"] if entry else None
     keep = (box.get("magic") or {}).get("rev") if box else None
     mine = re.compile(re.escape(_magic_stem(bid)) + r"-([0-9]+)\.[a-z]+")
-    widgets = re.compile(re.escape(_magic_stem(bid)) + r"@[a-z0-9-]+\.widget\.json")
+    widgets = re.compile(re.escape(_magic_stem(bid)) + r"@[a-z0-9_-]+\.(?:widget|store)\.json")
     try:
         names = os.listdir(MAGIC_DIR)
     except OSError:
@@ -9924,7 +9982,7 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
         _save()
         answer = {"ok": True, "box": bid, "kind": kind, "rev": rev, "shown": record.get("shown", "inline"),
                   **({"widget": widget} if widget else {})}
-        for key in ("reason", "url"):
+        for key in ("reason", "url", "width", "check"):
             if record.get(key):
                 answer[key] = record[key]
         return 200, answer
@@ -9948,6 +10006,13 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": f"title over {MAGIC_TITLE_MAX} characters"}
     if not body.strip():
         return 400, {"error": "the box would be empty"}
+    anyway = " ".join(q.one("anyway").split())
+    if "anyway" in q and kind != "html":
+        return 400, {"error": "only an html page is checked, so only an html page can be posted anyway"}
+    if "anyway" in q and not anyway:
+        return 400, {"error": "anyway is the reason the page is posted as it is, in a few words"}
+    if len(anyway) > ANYWAY_MAX:
+        return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
     picture, host = None, None
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
@@ -9975,6 +10040,17 @@ def _post_magic(q: Query, body: bytes):
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
+    if kind == "html":
+        # an open board page draws the page at the widths it is shown at and
+        # says what is wrong with it; the wait is outside the board's lock
+        design, said = _design_width(words)
+        verdict = _check_page(bid, words, design, widget)
+        if verdict["refuse"] and not anyway:
+            return 422, {"error": _refusal_words(verdict), "refused": verdict["refuse"], "warnings": verdict["warn"]}
+        record["check"] = {"ran": verdict["ran"], "warnings": verdict["warn"] + said,
+                           **({"refused": verdict["refuse"], "anyway": anyway} if verdict["refuse"] else {})}
+        if design:
+            record["width"] = design
     # the host of a website or a web picture, never the rest of its address
     note = {"action": "open", "magic": kind, "bytes": len(body), "title_chars": len(title),
             **({"host": host} if host else {})}
@@ -10035,7 +10111,7 @@ def _get_magic(q: Query, _):
         return _magic_missing(status)
     out = {"box": bid, "open": magic["open"], "kind": record["kind"], "title": record.get("title", ""),
            "rev": magic["rev"], "ts": record.get("ts", 0), "shown": record.get("shown", "inline")}
-    for key in ("reason", "url", "widget"):
+    for key in ("reason", "url", "widget", "width", "check"):
         if record.get(key):
             out[key] = record[key]
     return 200, out
@@ -10051,9 +10127,14 @@ def _get_magic_body(q: Query, _):
            "rev": magic["rev"]}
     if record["kind"] == "image":
         out["src"] = f"/magic/img?box={quote(bid, safe='')}&rev={magic['rev']}"
-    for key in ("text", "html", "url", "shown", "reason", "preview", "widget"):
+    for key in ("text", "html", "url", "shown", "reason", "preview", "widget", "width"):
         if key in record:
             out[key] = record[key]
+    if record["kind"] == "html":
+        # what the page kept of itself last time (the page store, below)
+        store = _store_read(bid, record.get("widget") or STORE_PAGE)
+        if store["local"] or store["fields"]:
+            out["store"] = store
     return Response(json.dumps(out).encode(), media_type="application/json",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -10362,6 +10443,252 @@ def _post_magic_answer(q: Query, text: str):
              widget=name, about=about, wid=wid, answered=answered, **({"agent": agent} if agent else {}))
         _widget_saved(bid, name, before)
         return 200, {"ok": True, "box": bid, "id": wid, "answered": answered, "released": released}
+
+
+# ---- the check before a page is posted ----------------------------------------------
+# An html page is drawn by a board page that is open before the box takes it, at
+# the widths the box shows it at, and judged (MagicBox.judge, magic-box.js): a few
+# faults refuse it, most things that look off only warn, and a page may say it is
+# wide on purpose (<meta name="box" content="width=N">, which the box then lays out
+# at N and shows shrunk to fit). The page is held here as a candidate; the pages
+# are told by the reading's checks (_check_reading, rung by _quiet_fields), one of
+# them fetches the candidate (GET /magic/check) and answers with its verdict
+# (POST /magic/check), and the post goes on with it. With no board page open, or
+# none answering within CHECK_WAIT, the page is posted unchecked, which the box's
+# record says (check.ran false). A refused page is posted all the same when its
+# agent gives a reason (anyway), which the record keeps. The check never changes
+# a box: POST /magic/check-page draws a page and answers without storing it.
+
+_checks: dict = {}   # candidate id -> {id, box, html, width, widget, taken, verdict, done}, under _lock
+_BOX_META = re.compile(r"<meta\b[^>]*>", re.I)
+_META_NAME = re.compile(r"""\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.I)
+_META_CONTENT = re.compile(r"""\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.I)
+
+
+def _design_width(html: str):
+    """(the design width a page says it is wide on purpose, or None, the
+    warnings that come of the mark): <meta name="box" content="width=1440">,
+    DESIGN_MIN to DESIGN_MAX px. A mark outside that range is not taken, and
+    the page is told so."""
+    for tag in _BOX_META.finditer(html):
+        name = _META_NAME.search(tag.group(0))
+        if not name or (name.group(1) or name.group(2) or name.group(3) or "").lower() != "box":
+            continue
+        content = _META_CONTENT.search(tag.group(0))
+        said = next((g for g in (content.groups() if content else ()) if g), "")
+        hit = re.search(r"(?i)\bwidth\s*=\s*([0-9]+)", said)
+        if not hit:
+            return None, [{"code": "mark", "text": 'The box mark was not understood: it is <meta name="box" content="width=1440">.'}]
+        width = int(hit.group(1))
+        if not DESIGN_MIN <= width <= DESIGN_MAX:
+            return None, [{"code": "mark", "text": f"The box mark's width is {DESIGN_MIN} to {DESIGN_MAX} px, so {width} was not used."}]
+        return width, []
+    return None, []
+
+
+def _check_reading() -> list:
+    """The candidates a board page may take now, [{id, box}]: those no page has
+    taken, and those one took more than CHECK_LEASE ago and has not answered.
+    Callers hold _lock."""
+    now = time.monotonic()
+    return [{"id": c["id"], "box": c["box"]} for c in _checks.values()
+            if c["taken"] is None or now - c["taken"] > CHECK_LEASE]
+
+
+def _check_page(bid: str, html: str, design, widget) -> dict:
+    """The board's verdict on a page, {ran, refuse, warn}: asked of an open board
+    page, which is waited for up to CHECK_WAIT seconds, so the caller must not
+    hold _lock. With no board page open nobody is asked, and ran is false."""
+    unseen = {"ran": False, "refuse": [], "warn": []}
+    if not _streams_open:
+        return unseen
+    cand = {"id": secrets.token_hex(8), "box": bid, "html": html, "width": design, "widget": widget,
+            "taken": None, "verdict": None, "done": threading.Event()}
+    with _lock:
+        _checks[cand["id"]] = cand
+        _ring_quiet()
+    try:
+        cand["done"].wait(CHECK_WAIT)
+    finally:
+        with _lock:
+            _checks.pop(cand["id"], None)
+            _ring_quiet()
+    return cand["verdict"] or unseen
+
+
+def _refusal_words(verdict: dict) -> str:
+    """What an agent is told when its page is refused: each fault with the way
+    to fix it, then how to post the page as it is."""
+    lines = ["The board drew this page and did not post it."]
+    for n, found in enumerate(verdict["refuse"], 1):
+        lines.append(f"{n}. {found['text']}" + (f" {found['fix']}" if found.get("fix") else ""))
+    if verdict["warn"]:
+        lines.append("It also noticed: " + " ".join(w["text"] for w in verdict["warn"][:4]))
+    lines.append('To post it as it is, give the reason: --anyway "REASON" on the command, or anyway=REASON in the '
+                 "address. The reason is kept with the box.")
+    return "\n".join(lines)
+
+
+def _check_findings(raw, refusals: bool) -> list | None:
+    """A verdict's list of findings as a board page said it, cut to size, or
+    None when it is not one."""
+    if not isinstance(raw, list) or len(raw) > 12:
+        return None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not isinstance(item.get("code"), str):
+            return None
+        found = {"code": item["code"][:24], "text": item["text"][:500]}
+        if refusals and isinstance(item.get("fix"), str):
+            found["fix"] = item["fix"][:900]
+        out.append(found)
+    return out
+
+
+def _get_magic_check(q: Query, _):
+    """A candidate page for a board page to draw: {id, box, html, width, widget}.
+    Taken by the first page that asks, for CHECK_LEASE seconds. Board pages only."""
+    if q.agent:
+        return 403, {"error": "a page is checked only by the board's own pages"}
+    with _lock:
+        cand = _checks.get(q.one("id"))
+        now = time.monotonic()
+        if cand is None or (cand["taken"] is not None and now - cand["taken"] <= CHECK_LEASE):
+            return 404, {"error": "no such check, or another page has it"}
+        cand["taken"] = now
+        _ring_quiet()
+        out = {"id": cand["id"], "box": cand["box"], "html": cand["html"], "width": cand["width"], "widget": cand["widget"]}
+    return Response(json.dumps(out).encode(), media_type="application/json",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def _post_magic_check(q: Query, text: str):
+    """A board page's verdict on a candidate: {ran, refuse: [{code, text, fix}],
+    warn: [{code, text}]}. Board pages only; the first answer is the one."""
+    if q.agent:
+        return 403, {"error": "a page is checked only by the board's own pages"}
+    said = _widget_body(text)
+    refuse = _check_findings(said.get("refuse", []), True) if said is not None else None
+    warn = _check_findings(said.get("warn", []), False) if said is not None else None
+    if said is None or refuse is None or warn is None or not isinstance(said.get("ran"), bool):
+        return 400, {"error": "a verdict is {ran, refuse, warn}"}
+    with _lock:
+        cand = _checks.get(q.one("id"))
+        if cand is None:
+            return 404, {"error": "no such check"}
+        if cand["verdict"] is not None:
+            return 409, {"error": "this check has an answer"}
+        cand["verdict"] = {"ran": said["ran"], "refuse": refuse, "warn": warn}
+    cand["done"].set()
+    return 200, {"ok": True}
+
+
+def _post_magic_check_page(q: Query, body: bytes):
+    """Draw a page as the box would and say what is wrong with it, storing
+    nothing: the box is not changed. Answers {ok, box, check: {ran, warnings}},
+    or 422 with the faults that would refuse it."""
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        widget = _widget_of(box)
+    if not body.strip():
+        return 400, {"error": "the page would be empty"}
+    if len(body) > MAX_TEXT_BODY:
+        return 413, {"error": "text and pages are limited to 1 MiB"}
+    words = body.decode("utf-8", "replace").strip()
+    design, said = _design_width(words)
+    verdict = _check_page(bid, words, design, widget)
+    if verdict["refuse"]:
+        return 422, {"error": _refusal_words(verdict), "refused": verdict["refuse"], "warnings": verdict["warn"]}
+    return 200, {"ok": True, "box": bid, "check": {"ran": verdict["ran"], "warnings": verdict["warn"] + said},
+                 **({"width": design} if design else {})}
+
+
+# ---- what a page keeps of itself --------------------------------------------------------
+# A page in the box has no storage of its own (the seal), so the box gives it
+# some (MagicBox.PAGE_KIT): its localStorage and its fields' values are handed to
+# the board's own page a moment after each change, which sends them here, and are
+# handed back when the page is drawn (GET /magic/body carries them as store). One
+# file per card and page name in MAGIC_DIR, beside the widget's record, which is a
+# different file: the widget's name, or STORE_PAGE for a page that is no widget.
+# It stays across the box's revisions, so a page posted again finds its settings,
+# and goes with the card. Written only from the board's own pages and the phone,
+# as a widget's memory is; it wakes nobody and writes no transcript row.
+
+STORE_PAGE = "_page"   # no widget's name starts with an underscore (WIDGET_NAME)
+
+
+def _store_file(bid: str, name: str) -> Path:
+    return MAGIC_DIR / f"{_magic_stem(bid)}@{name}.store.json"
+
+
+def _store_read(bid: str, name: str) -> dict:
+    """{local: {key: text}, fields: {key: value}}: what the page kept, or both
+    empty when it kept nothing or the file cannot be read."""
+    try:
+        rec = json.loads(_store_file(bid, name).read_bytes())
+    except (OSError, ValueError):
+        rec = None
+    rec = rec if isinstance(rec, dict) else {}
+    local = rec.get("local") if isinstance(rec.get("local"), dict) else {}
+    fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+    return {"local": {k: v for k, v in local.items() if isinstance(k, str) and isinstance(v, str)},
+            "fields": fields}
+
+
+def _store_card(q: Query):
+    """(status, error or None, the card, the store's name) for a store route's
+    box= and rev=, a page that has been replaced being a 409. Callers hold _lock."""
+    box = _box(q.one("box"))
+    if box is None:
+        return 400, {"error": "bad box"}, None, None
+    magic = box.get("magic") or {}
+    if magic.get("kind") != "html":
+        return 404, {"error": "this card's box holds no page"}, None, None
+    if "rev" in q and q.one("rev") != str(magic["rev"]):
+        return 409, {"error": "this page was replaced"}, None, None
+    return 200, None, box, _widget_of(box) or STORE_PAGE
+
+
+def _get_magic_store(q: Query, _):
+    """What the page in the card's box kept: {box, rev, store: {local, fields}}."""
+    with _lock:
+        status, error, box, name = _store_card(q)
+        if error:
+            return status, error
+        bid, rev = box["id"], box["magic"]["rev"]
+    return Response(json.dumps({"box": bid, "rev": rev, "store": _store_read(bid, name)}).encode(),
+                    media_type="application/json", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def _post_magic_store(q: Query, text: str):
+    """The page's store, whole: {store: {local: {key: text}, fields: {key:
+    value}}}, at most STORE_MAX bytes. Only from the board's own pages."""
+    if q.agent:
+        return 403, {"error": "a page's store is kept only by the board's own page"}
+    said = _widget_body(text)
+    store = said.get("store") if said is not None else None
+    local = store.get("local", {}) if isinstance(store, dict) else None
+    fields = store.get("fields", {}) if isinstance(store, dict) else None
+    if (not isinstance(local, dict) or not isinstance(fields, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in local.items())
+            or not all(isinstance(k, str) and (v is None or isinstance(v, (bool, str, list))) for k, v in fields.items())):
+        return 400, {"error": "a page's store is {local: {key: text}, fields: {key: value}}"}
+    data = json.dumps({"local": local, "fields": fields}).encode()
+    if len(data) > STORE_MAX:
+        return 413, {"error": f"a page's store is at most {STORE_MAX // 1024} KiB"}
+    with _lock:
+        status, error, box, name = _store_card(q)
+        if error:
+            return status, error
+        try:
+            _magic_write(_store_file(box["id"], name), data)
+        except OSError as e:
+            _error("storefail", box["id"], reason=e.strerror or type(e).__name__)
+            return 500, {"error": "the page's store could not be written"}
+        return 200, {"ok": True}
 
 
 def _sweep_upload_parts() -> None:
@@ -18389,6 +18716,15 @@ ROUTES = [
     Route("/magic/state", _endpoint(_post_magic_state, "text", WIDGET_STATE_MAX + 4096,
                                     "a widget's state is at most 64 KiB"), methods=["POST"]),
     Route("/magic/answer", _state_endpoint(_post_magic_answer, "text"), methods=["POST"]),
+    # the check before a page is posted: the open board page fetches a page
+    # waiting to be drawn and answers with its verdict; an agent asks for a page
+    # to be drawn without posting it (the check section above)
+    Route("/magic/check", _endpoint(_get_magic_check), methods=["GET"]),
+    Route("/magic/check", _endpoint(_post_magic_check, "text", 64 * 1024, "a verdict is at most 64 KiB"), methods=["POST"]),
+    Route("/magic/check-page", _endpoint(_post_magic_check_page, "raw", MAX_TEXT_BODY, "text and pages are limited to 1 MiB"), methods=["POST"]),
+    # what a page keeps of itself (the section above)
+    Route("/magic/store", _endpoint(_get_magic_store), methods=["GET"]),
+    Route("/magic/store", _endpoint(_post_magic_store, "text", STORE_MAX + 4096, "a page's store is at most 64 KiB"), methods=["POST"]),
     Route("/upload", _post_upload, methods=["POST"]),
     Route("/upload", _get_upload_receipt, methods=["GET"]),
     Route("/clientlog", _endpoint(_post_clientlog, "raw", CLIENT_MAX_BODY, "report batch too large"), methods=["POST"]),
