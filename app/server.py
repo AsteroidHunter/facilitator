@@ -4578,6 +4578,13 @@ def _migrate() -> None:
         _register_lane(lane)
     for p in _state.setdefault("projects", []):
         _register_lane(p["id"])
+        # a project of this Mac from before folder identity has the identity of
+        # its folder recorded now, when the folder is there to read; one whose
+        # folder is already gone has nothing to record, and a server's never has
+        if isinstance(p, dict) and not p.get("server") and not p.get("folder_id") and isinstance(p.get("dir"), str):
+            identity = _folder_identity(p["dir"])
+            if identity:
+                p["folder_id"] = identity
     for b in _state["boxes"]:
         if b.get("project"):
             _register_lane(b["project"])
@@ -14840,6 +14847,9 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
             d = None
     if found is None and (d is None or not d.is_dir() or not _inside(d, home)):
         return 400, {"error": "body must be a folder under home"}
+    # what the folder is, so a rename of it is followed (folder identity); read
+    # here, with no lock held. A server's folder keeps none
+    identity = _folder_identity(str(d)) if found is None else None
     with _lock:
         # a taken id walks numbered suffixes until free; built-in lane
         # ids (hidden internal lanes included) and stored project ids
@@ -14851,7 +14861,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
             while f"{slug}-{n}" in taken:
                 n += 1
             slug = f"{slug}-{n}"
-        record = {"id": slug, "name": name, "dir": str(d)}
+        record = {"id": slug, "name": name, "dir": str(d), **({"folder_id": identity} if identity else {})}
         if found is not None:
             record = {"id": slug, "name": name, "dir": found["dir"], "server": found["server"],
                       **({"git": found["git"]} if found.get("git") else {})}

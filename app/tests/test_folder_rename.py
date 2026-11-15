@@ -371,5 +371,60 @@ class Find(Base):
             self.assertEqual(self.find("after", self.work / "after", was), ("ok", None))
 
 
+class Server:
+    """One of the person's servers, as _remote answers for it: a folder's real path there."""
+
+    def __init__(self, sid):
+        self.sid = sid
+
+    def describe(self, sid, path):
+        if sid != self.sid:
+            return 400, {"error": "no such machine"}
+        return 200, {"path": path.rstrip("/") or "/", "git": None}
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Record(Base):
+    def test_a_project_records_its_folders_identity_when_it_is_added(self):
+        lane = self.add("kept", git="dir")
+        self.assertEqual(self.project(lane)["folder_id"], self.ident(self.work / "kept"))
+        self.assertEqual(self.saved()[0]["folder_id"], self.ident(self.work / "kept"), "and keeps it")
+        self.assertIsNotNone(self.project(lane)["folder_id"]["git"])
+        plain = self.add("plain")
+        self.assertIsNone(self.project(plain)["folder_id"]["git"])
+
+    def test_a_server_project_records_no_identity(self):
+        with mock.patch.object(S, "_remote", Server("lab")):
+            status, made = self.call("POST", "/project", "name=jobs&machine=lab", b"/home/robin/jobs")
+        self.assertEqual(status, 200, made)
+        self.assertNotIn("folder_id", self.project(made["id"]))
+
+    def test_a_project_from_before_gets_its_identity_at_the_first_start_when_its_folder_is_there(self):
+        there, gone = self.add("there"), self.add("gone")
+        with S._lock:
+            for p in S._state["projects"]:
+                del p["folder_id"]
+            S._save()
+        shutil.rmtree(self.work / "gone")
+        self.restart()
+        self.assertEqual(self.project(there)["folder_id"], self.ident(self.work / "there"))
+        self.assertNotIn("folder_id", self.project(gone), "a folder already gone has nothing to record")
+        # a server's project from before has none either
+        with S._lock:
+            S._state["projects"].append({"id": "lab", "name": "lab", "dir": "/home/robin/lab", "server": "lab"})
+            S._save()
+        self.restart()
+        self.assertNotIn("folder_id", self.project("lab"))
+
+    def test_an_identity_already_recorded_is_not_written_over_by_the_start(self):
+        lane = self.add("kept")
+        with S._lock:
+            for p in S._state["projects"]:
+                p["folder_id"] = {"ino": 1, "born": 2.0, "git": None}
+            S._save()
+        self.restart()
+        self.assertEqual(self.project(lane)["folder_id"], {"ino": 1, "born": 2.0, "git": None})
+
+
 if __name__ == "__main__":
     unittest.main()
