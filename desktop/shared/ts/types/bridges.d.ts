@@ -66,6 +66,36 @@ interface FacilitatorSetup {
   signInClosed: () => void;
 }
 
+// the board's page's bridge for signing in again from Settings, in the agent's row (board/board-preload.js,
+// settings-sign-in.js): it is on facilitatorApp.signIn in the Mac app's board window only. assets gives the
+// files the page draws the box with once, as text (xterm's script and sheet, the shared box's, and the
+// layout numbers: SIGN_IN_LAYOUT), null where one cannot be read; begin presses Sign in for an agent
+// ("ok": it is signed in already, "busy": another sign-in runs, "refused": not an agent, "opening": the
+// box is told to open, as signin-open); start asks for the program once the row has opened and the box
+// knows its size; write, resize, again ("Open the page again", "Try again"), stop (the x, Settings
+// closing) and closed (the row has shrunk after the done line) go to the runner; open is a link pressed in
+// the box; on hears the one stream of messages, the same shapes as the setup page's (signin-open,
+// signin-reset, signin-data, signin-end, signin-close)
+interface SignInAssets {
+  xtermJs: string;
+  xtermCss: string;
+  boxJs: string;
+  boxCss: string;
+  layout: Record<string, unknown>;
+}
+interface FacilitatorSignIn {
+  assets: () => Promise<SignInAssets | null>;
+  begin: (name: string) => Promise<"ok" | "busy" | "opening" | "refused">;
+  start: (size: { cols: number; rows: number }) => Promise<boolean>;
+  write: (text: string) => void;
+  resize: (cols: number, rows: number) => void;
+  again: (size: { cols: number; rows: number }) => void;
+  stop: () => void;
+  closed: () => void;
+  open: (url: string) => void;
+  on: (listen: (message: SetupMessage) => void) => void;
+}
+
 // a shell as the engine started it for the terminal page
 interface TerminalStarted {
   id: number;

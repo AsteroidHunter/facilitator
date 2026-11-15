@@ -26,7 +26,8 @@ class Share {
     try { fs.rmSync(this.folder, { recursive: true, force: true }); } catch (e) { /* nothing was left */ }
   }
 
-  // the board's own page, in the board window's own frame, on the board's address
+  // the board's own page, in the board window's own frame, on the board's address (an invoke's event or a
+  // send's alike)
   fromBoard(event) {
     const wc = this.win.isDestroyed() ? null : this.win.webContents;
     const frame = event.senderFrame;

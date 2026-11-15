@@ -153,6 +153,16 @@ test("the text block has the room under the bar the layout gives it, centred, an
   assert.deepEqual(b.calls.filter(c => c.name === "size").map(c => c.args), [[cols, b.term().rows]]);
 });
 
+test("a box with no size, one Settings' section that is not showing, is not fitted and its program is told nothing", () => {
+  const b = fakeBox();
+  const room = b.part("sib-term");
+  room.clientWidth = 0;
+  room.clientHeight = 0;
+  assert.equal(b.box.refit(), false);
+  assert.equal(b.calls.filter(c => c.name === "size").length, 0);
+  assert.equal(b.term().cols, 80, "its cells are as they were");
+});
+
 test("the fade under the bar shows once the output has scrolled and goes when the box is drawn again; a terminal with no scroll event just never shows it", () => {
   const b = fakeBox();
   const frame = b.part("sib-box");

@@ -6,7 +6,8 @@
 // (a failure, a download of the agent copies that did not finish, Ctrl+C, a closed
 // terminal); and whether a release build moves itself into an Applications folder before
 // it shows anything. the sign-in box's constants, words and the addresses it may open are
-// here too, each in one place
+// here too, each in one place, and Settings' sign-in in the agent's row (settings-sign-in.ts) draws
+// the same box with the same words
 
 // "done" starts the board; "check-again" and "try-again" keep the box and show a button
 // with those words, which runs the whole installer again, its two questions too; "sign-in"
@@ -43,6 +44,11 @@ const SIGN_IN_LAYOUT = {
   ROW_MIN_BOX_PX: 186,                     // the box is never shorter: the bar, 6 px, four rows of text and 16 px
   SCROLL_MARGIN_PX: 14,                    // how far below the button the section scrolls to when the row opens
 };
+
+// the agents the sign-in knows by name, with their labels: Settings' sign-in opens its box for one of
+// them even when the operator cannot be asked what it is called (the operator's own list is
+// agents.CHOICE, in this order)
+const SIGN_IN_AGENTS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 
 // every word the sign-in shows that the app writes, in one table so that a change is one edit;
 // all approved but wentOn, which is still a draft. the installer's own are in install.sh
@@ -157,6 +163,6 @@ function setupReport(output: string, code: number | null, signal = 0): ReportFie
   return { step, reason, error: under || `The setup ended with exit status ${code}.`, lines: shown };
 }
 
-module.exports = { setupOutcome, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_HOSTS,
+module.exports = { setupOutcome, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
                    isSignInAddress, signInLine, installLine } satisfies Api;
-export type Api = { setupOutcome: typeof setupOutcome; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };
+export type Api = { setupOutcome: typeof setupOutcome; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };

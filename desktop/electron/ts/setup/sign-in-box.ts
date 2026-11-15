@@ -231,7 +231,8 @@
     // on the mock
     const refit = () => {
       const cell = term._core._renderService.dimensions.css.cell;
-      if (!cell.width || !cell.height) return false;
+      // a box with no size (Settings' section is not showing) is left as it was: its program is not told 20 cells
+      if (!cell.width || !cell.height || !box.clientWidth || !box.clientHeight) return false;
       const cols = Math.max(20, Math.floor((box.clientWidth - 2 * pad.side) / cell.width));
       // the text block stands in the middle of the box: the same room on both sides, at least pad.side, as on the mock
       const side = Math.floor((box.clientWidth - cols * cell.width) / 2);
