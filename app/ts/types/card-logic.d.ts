@@ -860,6 +860,7 @@ interface FlagAnswer {
   ok?: boolean;
   stale?: string;
   green?: boolean;
+  pending?: string;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;

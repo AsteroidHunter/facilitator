@@ -196,7 +196,7 @@ test('optimistic docking and undocking preserve server work states absent from t
   }
 });
 
-test('a green card stays in Doing: no move out of it is drawn or sent, and one in Docked undocks green', () => {
+test('a green card stays in Doing: a move out of it is asked of the board and never drawn, and one in Docked undocks green', () => {
   // green as the board's readings carry it: under a working flag (bg), and under the lane's claim (writing)
   for (const extra of [{ state: 'note', bg: true }, { state: 'working', bg: true }, { state: 'working', writing: true }]) {
     const { ctx, requests } = world();
@@ -206,17 +206,46 @@ test('a green card stays in Doing: no move out of it is drawn or sent, and one i
       assert.equal(ctx.cardSection(b), 'todo', `${JSON.stringify(extra)} left Doing by ${kind}`);
       assert.equal(ctx.els.a.box.classList.contains(kind === 'park' ? 'parked' : kind === 'dock' ? 'docked' : 'done'), false);
     }
+    // each is asked of the board in this page's stream, which holds it for when the green ends
+    const asked = requests.map(u => new URL(u, 'http://fixture'));
+    assert.deepEqual(asked.map(u => u.pathname + ' v=' + u.searchParams.get('v')), ['/dock v=1', '/park v=1', '/done v=1']);
+    assert.equal(new Set(asked.map(u => u.searchParams.get('sid'))).size, 1);
+    assert.deepEqual(asked.map(u => Number(u.searchParams.get('seq'))), [1, 2, 3]);
+    assert.ok(asked.every(u => Number(u.searchParams.get('after')) > 0), 'each says when it was decided');
+    requests.length = 0;
+    // the close and the keys ask the same way, and nothing leaves the screen
     ctx.closeCardNow('a', (id: string) => { requests.push('/close?box=' + id); return new Promise(() => {}); });
-    assert.equal(ctx.sectionKeyMove('a', 'docked', { dock: node() }, () => requests.push('close')), false);
-    assert.equal(ctx.sectionKeyMove('a', 'done', { x: node() }, () => requests.push('close')), false);
-    assert.deepEqual(requests, []);
+    assert.deepEqual(requests, ['/close?box=a']);
+    assert.equal(ctx.sectionKeyMove('a', 'docked', { dock: node() }, () => requests.push('close')), true);
+    assert.equal(ctx.sectionKeyMove('a', 'done', { x: node() }, () => requests.push('close')), true);
+    assert.deepEqual(requests.map(u => u.split('?')[0]), ['/close', '/dock', 'close']);
+    assert.equal(ctx.cardSection(b), 'todo');
     assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 0);
     // a green card a board from before left in Docked still goes back to Doing, keeping its green
+    requests.length = 0;
     b.docked = true;
     ctx.setFlag('a', 'dock', false);
     assert.equal(ctx.cardSection(b), 'todo');
     assert.equal(ctx.ticketGreen(b), true);
     assert.deepEqual(requests.map(u => new URL(u, 'http://fixture').pathname), ['/dock']);
+  }
+});
+
+test('a tap the board answers as held leaves the card in Doing with no note, as one it refused does', () => {
+  // the page did not know the card was green when it drew the tap, and the board holds the move
+  for (const answer of [{ ok: true, pending: 'docked', docked: false, parked: false, done: false },
+                        { ok: false, green: true, docked: false, parked: false, done: false }]) {
+    const { ctx, requests } = world();
+    const b = box(); ctx.lastState.boxes = [b]; ctx.els.a = { box: node(), meta: node() };
+    ctx.setFlag('a', 'dock', true);
+    assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'drawn at once, as any tap is');
+    const key = 'a/dock', tap = vm.runInContext('flagHolds["a/dock"].sending', ctx);
+    ctx.flagAnswered(key, tap, true, answer.ok ? 200 : 409, answer, '');
+    assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 0);
+    assert.equal(ctx.els.a.box.classList.contains('docked'), false, 'back where the board holds it');
+    assert.equal(ctx.els.a.meta.textContent, '', 'and nothing said about it');
+    assert.equal(ctx.cardSection(b), 'todo');
+    assert.equal(requests.length, 1);
   }
 });
 
