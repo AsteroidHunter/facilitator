@@ -152,14 +152,24 @@ REMINDER_SHOWN = ("from", "text", "line", "ts")
 BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line
 STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
 # what the agent is told with a message when the person put the card away after writing to it
-# (filed, in the claim and in what comes after it): the section, and the one call that keeps the
-# card in Doing, which works on a server too. The board moves the card back there when the answer
-# is posted, so doing nothing is the answer for a message that needs none
+# (filed, in the claim and in what comes after it), and in a message of its own when its reply or
+# a worker's result lands on a card in a section the person put it in: the section, and the one
+# call that brings the card back to Doing, which works on a server too. The card stays where the
+# person put it, and a reply there is easy for them to miss, so the agent decides for each reply
+# whether it needs them: nothing is decided here, and doing nothing is the answer for one that does not
 FILED_SECTIONS = {"done": "Done", "docked": "Docked", "deferred": "Deferred"}
-FILED_NOTE = ("The person put this card in %s after writing to it, so the board moves it back to %s when your "
-              "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
-              "card in Doing: call POST /doing?box=%s as the runbook's Replies rules say, or add doing=1 to "
-              "your own /reply call. Otherwise leave it.")
+FILED_NOTE = ("The person put this card in %s after writing to it, and it stays there while you answer, so your "
+              "answer is posted in %s. A reply there is easy for them to miss: if your answer needs them, such as a "
+              "question, a result to look at or a failure, or their message needs work now, bring the card back to "
+              "Doing with POST /doing?box=%s, as the runbook's Replies rules say. If it needs nothing from them, "
+              "such as an answer to a thanks or a goodbye, leave it.")
+# the message with no card attached, for a reply or a result that landed on a card the person put away
+# while the agent worked, which no earlier line of this claim told of. Nothing written in answer is posted
+FILED_AFTER = ("What you wrote for card %s was posted on it, and the card is in %s: the person put it there while "
+               "you were working on it, and it stays there. A reply there is easy for them to miss: if what you "
+               "wrote needs them, such as a question, a result to look at or a failure, bring the card back to "
+               "Doing with POST /doing?box=%s, as the runbook's Replies rules say. If it needs nothing from them, "
+               "leave it. Nothing you write in answer to this message is posted.")
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
 WORKER_ENDED = ("The operator restarted, so any worker you started for card %s was ended. Finish that card now. "
@@ -475,14 +485,31 @@ def _reminders(entries):
     return "\n\n".join(parts)
 
 
+def _named(filed):
+    """filed (the section the board names for a card, in a claim, a check for new
+    words or the answer to a post) when it is one the operator knows, else None."""
+    return filed if isinstance(filed, str) and filed in FILED_SECTIONS else None
+
+
 def _filed(card, filed):
     """The line that says the person put the card in a section after writing to it
-    (filed), with the call that keeps it in Doing, or nothing when the board named
-    no section it knows."""
-    section = FILED_SECTIONS.get(filed) if isinstance(filed, str) else None
+    (filed), and that it stays there, with the call that brings it back to Doing,
+    or nothing when the board named no section it knows."""
+    section = FILED_SECTIONS.get(_named(filed))
     if section is None or not card:
         return ""
     return FILED_NOTE % (section, section, card)
+
+
+def filed_after_text(card, filed):
+    """The message, with no card attached, telling an agent that what it wrote for
+    the card was posted on a card in the section filed (done, docked or deferred),
+    where the person put it while the agent worked, or '' when filed names none the
+    operator knows."""
+    section = FILED_SECTIONS.get(_named(filed))
+    if section is None or not card:
+        return ""
+    return FILED_AFTER % (card, section, card)
 
 
 def prompt_text(claim):
@@ -647,11 +674,13 @@ def post_lines(board, lane, card, text, op=None):
 
 
 def post_ask(board, card, text, op=None):
-    """Post a request for the person's OK on the card, as a reply: the board's
-    answer, which names the reply made and the one it followed under the
-    operation id op, when given. Raises Refused when the board turns it down
-    and BoardError when it cannot be reached."""
-    return _line(board, card, text, op)
+    """Post a request for the person's OK on the card, as a reply that brings the
+    card back to Doing (doing=1): a worker waits on the answer, so it must not sit
+    unseen in Done, Docked or Deferred. The board's answer, which names the reply
+    made and the one it followed under the operation id op, when given. Raises
+    Refused when the board turns it down and BoardError when it cannot be
+    reached."""
+    return _line(board, card, text, op, doing=True)
 
 
 def free_omni(board, lane):
@@ -957,8 +986,8 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     return status == 200 and _ok(said)
 
 
-def _line(board, card, text, op=None):
-    status, posted = _post(board, card, text, op=op)
+def _line(board, card, text, op=None, doing=False):
+    status, posted = _post(board, card, text, op=op, doing=doing)
     _refused_unless_ok(status, posted)
     return posted
 
@@ -988,12 +1017,17 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
     carried, and held, how many replies the agent wrote that were not posted because new
-    words came. Raises BoardError when the board cannot be reached or refuses a
+    words came, and filed, the section the reply's post landed in (done, docked or
+    deferred) when the person put the card there and no line of this claim told the
+    agent so (the claim's own, or the words that came after it), else None: the caller
+    then tells the agent, in a message of its own, which it decides on (FILED_AFTER).
+    Raises BoardError when the board cannot be reached or refuses a
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
-            "again": False, "unposted": [], "held": 0}
+            "again": False, "unposted": [], "held": 0, "filed": None}
     taken = []
+    shown = _named(claim.get("filed"))    # the section the agent was last told the card stands in
 
     def steps():
         if owed is not None and not done.get("owed"):
@@ -1067,6 +1101,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             return done
         if held == card and (fresh.get("messages") or fresh.get("widget_messages")):
             text = more_text(card, fresh)
+            shown = _named(fresh.get("filed")) or shown
             if turn.last_message().strip():
                 done["held"] += 1       # a reply was written and is not posted: the new words went instead
         else:
@@ -1091,6 +1126,9 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
                 done["reply"] = reply + ("\n\n" + lines if lines else "")
                 if told:
                     notice.posted(told)
+                landed = _named(posted.get("filed"))
+                if landed and landed != shown:
+                    done["filed"] = landed
                 return done
             done["unposted"] = []
             problem = (posted or {}).get("error") if isinstance(posted, dict) else None
@@ -1105,10 +1143,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
 REPORT_ERROR_MOST = 1500  # characters of a failure's raw error a reply's report carries
 
 
-def _post(board, card, reply, claim=None, report=None, op=None):
+def _post(board, card, reply, claim=None, report=None, op=None, doing=False):
     query = {"box": card, "claim": claim} if claim else {"box": card}
     if op is not None:
         query["op"] = op
+    if doing:
+        query["doing"] = "1"
     if report is not None:
         query["report"], query["error"] = str(report[0]), _cut(report[1], REPORT_ERROR_MOST)
     return board.call("POST", "/reply", query, body=reply.encode("utf-8"))

@@ -42,6 +42,12 @@ of the board on a free port in a /tmp folder, never 8877.
             names the runs it answered, the placeholders' with it, and one a
             prompt took over says so; a worker's request and blocked step name
             the worker; a client that does not take them keeps no cycle
+  filed     a card the person put in Done, Docked or Deferred stays there while
+            the agent answers: the claim's prompt says so and how to bring the
+            card back to Doing, a reply posted on it says which section it
+            landed in, so the operator tells the agent once when no line of
+            the claim did, and a request for an OK always brings its card back
+            to Doing
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -837,6 +843,54 @@ class OneCard(unittest.TestCase):
                          ("answered", "fake", asked[0].split("\n")[3]))
 
 
+    def put_away(self, card, route="done"):
+        status, said = self.board.call("POST", "/%s?box=%s&v=1" % (route, card), "", page=True)
+        self.assertEqual(status, 200, said)
+
+    def test_a_reply_that_lands_on_a_card_put_away_during_the_turn_is_named_for_the_operator_to_tell(self):
+        card = self.board.new_card(self.lane, "Put away meanwhile")
+        self.board.say(card, "look at this")
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            self.put_away(card)         # the person files it while the agent works
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], done["reply"], done["filed"]), (card, "ECHO: look at this", "done"))
+        self.assertNotIn("The person put this card in", asked[0])
+        landed = self.board.card(card)
+        self.assertEqual((landed["reply"], landed["done"]), (done["reply"], True), "it stays where it was put")
+
+    def test_a_card_put_away_before_the_claim_is_told_in_the_claim_and_not_again_after_the_reply(self):
+        card = self.board.new_card(self.lane, "Put away first")
+        self.board.say(card, "thanks, closing this")
+        self.put_away(card)
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], done["filed"]), (card, None))
+        self.assertIn("The person put this card in Done after writing to it, and it stays there", asked[0])
+        self.assertIn("POST /doing?box=%s" % card, asked[0])
+        self.assertTrue(self.board.card(card)["done"])
+
+    def test_a_request_for_an_ok_brings_its_card_back_to_doing(self):
+        card = self.board.new_card(self.lane, "Asks while put away")
+        self.put_away(card)
+        self.assertTrue(self.board.card(card)["done"])
+        posted = cards.post_ask(self.api, card, "May I run the tests?", op="a" * 16)
+        self.assertEqual(posted["ok"], True)
+        landed = self.board.card(card)
+        self.assertEqual((landed["done"], landed["reply"]), (False, "May I run the tests?"))
+
+
 # a reminder and a follow-up as /wait hands them over in reminder_messages
 REMINDER = {"from": "reminder", "id": "r7", "due": "2026-11-05T09:00:00-08:00", "late": 0, "skipped": 0,
             "missed": 1, "every": "3 days at 9:00 AM", "words": "every 3 days at 9:00 AM",
@@ -939,29 +993,43 @@ class Prompt(unittest.TestCase):
                  "message_agent": [None]}
         self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
 
-    def test_a_card_the_person_put_away_after_writing_says_where_and_how_to_keep_it_in_doing(self):
+    def test_a_card_the_person_put_away_after_writing_says_where_it_stays_and_how_to_bring_it_back(self):
         for filed, section in (("done", "Done"), ("docked", "Docked"), ("deferred", "Deferred")):
             claim = {"box": "m12", "title": "Phone logs", "messages": ["thanks, closing this"], "message_via": [None],
                      "message_by": [None], "message_agent": [None], "filed": filed}
             person, note = cards.prompt_text(claim).split("\n\n")[1:]
             self.assertEqual(person, "Message from the person:\nthanks, closing this")
             self.assertEqual(note, (
-                "The person put this card in %s after writing to it, so the board moves it back to %s when your "
-                "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
-                "card in Doing: call POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 to "
-                "your own /reply call. Otherwise leave it." % (section, section)))
+                "The person put this card in %s after writing to it, and it stays there while you answer, so your "
+                "answer is posted in %s. A reply there is easy for them to miss: if your answer needs them, such as "
+                "a question, a result to look at or a failure, or their message needs work now, bring the card back "
+                "to Doing with POST /doing?box=m12, as the runbook's Replies rules say. If it needs nothing from "
+                "them, such as an answer to a thanks or a goodbye, leave it." % (section, section)))
         # what comes later on the card says it the same way, and a card not put away says nothing
         later = cards.more_text("m12", {"messages": ["also fix the bubble"], "message_via": [None],
                                         "message_by": [None], "message_agent": [None], "filed": "docked"})
-        self.assertTrue(later.endswith("The person put this card in Docked after writing to it, so the board moves "
-                                       "it back to Docked when your answer is posted. If their message needs work "
-                                       "now, or the filing looks like a mistake, keep the card in Doing: call "
-                                       "POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 "
-                                       "to your own /reply call. Otherwise leave it."), later)
+        self.assertTrue(later.endswith("The person put this card in Docked after writing to it, and it stays there "
+                                       "while you answer, so your answer is posted in Docked. A reply there is easy "
+                                       "for them to miss: if your answer needs them, such as a question, a result "
+                                       "to look at or a failure, or their message needs work now, bring the card "
+                                       "back to Doing with POST /doing?box=m12, as the runbook's Replies rules say. "
+                                       "If it needs nothing from them, such as an answer to a thanks or a goodbye, "
+                                       "leave it."), later)
         for filed in (None, "", "elsewhere", 7):
             claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None],
                      "message_by": [None], "message_agent": [None], "filed": filed}
             self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
+
+    def test_the_message_for_a_reply_that_landed_on_a_card_put_away_names_the_card_and_the_section(self):
+        for filed, section in (("done", "Done"), ("docked", "Docked"), ("deferred", "Deferred")):
+            self.assertEqual(cards.filed_after_text("m12", filed), (
+                "What you wrote for card m12 was posted on it, and the card is in %s: the person put it there while "
+                "you were working on it, and it stays there. A reply there is easy for them to miss: if what you "
+                "wrote needs them, such as a question, a result to look at or a failure, bring the card back to "
+                "Doing with POST /doing?box=m12, as the runbook's Replies rules say. If it needs nothing from them, "
+                "leave it. Nothing you write in answer to this message is posted." % section))
+        for filed in (None, "", "elsewhere", 7):
+            self.assertEqual(cards.filed_after_text("m12", filed), "")
 
 
 class Workers(unittest.TestCase):

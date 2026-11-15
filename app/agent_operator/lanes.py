@@ -551,6 +551,15 @@ check for new words does for a reply. A result not posted for such words is
 said, with the words, in the card's next hand-over (cards.result_held_text),
 whose answer carries it.
 
+A card the person put in Done, Docked or Deferred stays there while the agent
+works on it, and a reply there is easy to miss, so the agent decides whether
+each reply needs the person and brings the card back to Doing when it does. The
+claim and the check for new words say which section the card stands in (filed),
+and when a reply, or a worker's result, lands on such a card with no line of
+the claim having said so, the board's answer names it and the agent is sent one
+message with no card attached (_tell_filed, cards.filed_after_text), whose
+answer is posted nowhere.
+
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
 until its next message. Such an end comes as a tool call ending with no turn
@@ -948,6 +957,7 @@ class _Hand:
         self.superseded = False
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
+        self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
         self.finished = False
         self.bound = threading.Event()
         self.bound.set()
@@ -1602,6 +1612,34 @@ class Orchestrator:
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
+    def _tell_filed(self, card, section):
+        """Tell the agent, with no card attached (cards.filed_after_text), that what
+        it wrote for the card was posted on a card in the section (done, docked or
+        deferred) where the person put it while the agent worked, so it decides
+        whether that needs the person and brings the card back to Doing when it
+        does. Nothing is posted for this turn, as for a worker the restart ended
+        (_tell_worker_ended). Unlike that one, its turn is not recorded: it holds
+        nothing a restart should tell the agent of, and an operator update need
+        not wait for it, since the card's answer is posted already."""
+        text = cards.filed_after_text(card, section)
+        if not text or self.stopping.is_set():
+            return
+        hand = _Hand({"box": card}, None, text)
+        hand.recorded = False
+        with self._handed_lock:
+            self._open_hands.add(hand)
+        try:
+            turn = self._prompt(hand, hand.text)
+        except acp.AcpError as problem:
+            self._finished(hand)
+            self._fail(str(problem))
+            return
+        self.owner.note("told an agent a card it answered stands in %s, where the person put it (lane %s)"
+                        % (section, self.lane))
+        thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
     def _finish_told(self, hand, turn):
         """The turn of a message with no card attached ended: the answer to one
         telling of work that ended after its turn (hand.result) is posted on
@@ -1628,7 +1666,7 @@ class Orchestrator:
             if hand.result is not None:
                 self._settle([hand.result], "dropped")
             self._finished(hand)
-            if not self.stopping.is_set():
+            if hand.recorded and not self.stopping.is_set():
                 self.owner.record.end_turn(self.lane, hand.card)
 
     def _listen(self):
@@ -1965,6 +2003,8 @@ class Orchestrator:
                     self._post_steps(card, done["unposted"])
                 if done["reply"] is not None:
                     self._ask_again(hand)
+                if done.get("filed"):
+                    self._tell_filed(card, done["filed"])
         finally:
             # the turn is over once its answer is posted or given up on, a later post included: until
             # then the listen calls keep naming its claim and the record keeps it open, so an operator
@@ -2792,6 +2832,9 @@ class Orchestrator:
         if outcome == "posted":
             self.owner.note("posted what an agent wrote about work that ended after its turn on the card it was "
                             "for (lane %s)" % self.lane)
+            filed = posted.get("filed") if isinstance(posted, dict) else None
+            if filed:
+                self._tell_filed(card, filed)
         elif outcome == "answered":
             self.owner.note("a card had another reply before what an agent wrote about work that ended after its "
                             "turn could be posted, so it was not posted (lane %s)" % self.lane)
