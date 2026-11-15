@@ -350,9 +350,11 @@ class Cartesia:
 # Audio goes in pieces of 20 to 1000 ms (50 to 100 ms recommended): a piece
 # outside that closes the session with 3007, so the audio the board is handed
 # in pieces of any size is sent on in ASSEMBLYAI_CHUNK bytes, with a last
-# piece of at least ASSEMBLYAI_CHUNK_LEAST bytes. 3007 is also its answer to
-# audio sent faster than real time, which this adapter does not pace (it
-# answers as failed).
+# piece of at least ASSEMBLYAI_CHUNK_LEAST bytes. Audio may come faster than
+# real time (a backlog once the connection opens): AssemblyAI throttles it to
+# about 1.25 times real time and ends the session with 3007 only once more than
+# five minutes of audio are buffered ahead of it, which the pages' pieces never
+# reach, so this adapter does not pace what it sends.
 #
 # The key is checked by minting a temporary streaming token (POST /v1/token on
 # the token host, with the key in Authorization as a session's own is): it needs
