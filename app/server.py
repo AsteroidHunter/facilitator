@@ -940,38 +940,61 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
-  POST /speech/start?box=B  -> {session}: listening starts for card B, its
-                               connection to the provider made in the
-                               background (a failure comes back on the next
-                               answer). 409 {kind: no-key} with no key kept,
-                               429 {kind: busy} with two sessions open
-  POST /speech/audio?session=S&seq=N -> body = the next piece of audio, 16 kHz
-                               16-bit mono PCM, at most 64 KiB, numbered from
-                               0: {events: [{kind: update or final, text, n}],
-                               error: kind when the provider failed}. An update
-                               is the phrase heard so far, replacing the one
-                               before; a final is a finished phrase; n numbers
-                               them in the order heard. A piece ahead of one
-                               still on its way is held (two at most); a
-                               session open 5 min 10 s is ended; one with no
-                               audio for 5 s is ended as the end ends it
-                               (below) and its provider's last words are
-                               kept 30 s in memory; 410 {kind: ended} for a
-                               session that is gone, with {words}, the whole
-                               phrase to put in place of the faint words,
-                               when the board ended it for want of audio and
-                               its provider had words not yet handed out
-                               (answered to the next post on that session,
-                               piece or end, and to each after it until the
-                               30 s are up). The kinds: refused, no-credit,
-                               unreachable, failed
-  POST /speech/end?session=S&seq=N -> body = the last piece, or nothing: the
-                               provider is told no more audio comes and its
+  POST /speech/start?box=B  -> {session, resend: true}: listening starts for
+                               card B, its connection to the provider made
+                               in the background (a failure comes back on the
+                               next answer). resend says this board holds late
+                               pieces, waits for the pieces before an end and
+                               answers an end sent again, so a page may send an
+                               end at once and a piece again until it is
+                               answered; a board without it (an older one) is
+                               not sent that. 409 {kind: no-key} with no key
+                               kept, 429 {kind: busy} with two sessions open
+  POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
+                               16 kHz 16-bit mono PCM, at most 64 KiB, numbered
+                               from 0: {events: [{kind: update or final, text,
+                               n}], error: kind when the provider failed}. An
+                               update is the phrase heard so far, replacing the
+                               one before; a final is a finished phrase; n
+                               numbers them in the order heard. got is optional:
+                               the highest n the page has applied in unbroken
+                               order, a number, at most 1,000,000. With it the
+                               answer carries every event above it, so a word
+                               comes again in each answer until the page says it
+                               has it (the page ignores a number it has applied),
+                               and an answer lost on the way loses none; without
+                               it the answer carries only the events heard since
+                               the post before. A piece is sent again until it is
+                               answered: one already taken is ignored, a piece
+                               ahead of one still on its way is held (30 s of
+                               audio at most, past that the missing one is given
+                               up on); a session open 5 min 10 s is ended; one
+                               with no audio for 30 s is ended as the end ends
+                               it (below) and its provider's last words are kept
+                               30 s in memory; 410 {kind: ended} for a session
+                               that is gone, and while the board keeps words for
+                               the page, with them: for a page that says got
+                               {events}, the events above its got; for one that
+                               does not {words}, the whole phrase to put in
+                               place of the faint words, when the board ended the
+                               session for want of audio and its provider had
+                               words not yet handed out (answered to the next
+                               post on that session, piece or end, and to each
+                               after it until the 30 s are up). The kinds:
+                               refused, no-credit, unreachable, failed
+  POST /speech/end?session=S&seq=N&got=G -> body = the last piece, or nothing:
+                               the pieces before it are waited for, up to 8 s,
+                               the provider is told no more audio comes and its
                                last words are waited for, up to 3 s: {events,
-                               error, done: true}; for a session the board
-                               ended for want of audio, the 410 above. Nothing
-                               heard is written down: the log lines say the
-                               provider, the card, how long, how many bytes
+                               error, done: true}; for a session the board ended
+                               for want of audio, the 410 above. For a page that
+                               says got, the events of the answer are kept 30 s
+                               in memory, and an end sent again (its answer was
+                               lost) is answered 410 {kind: ended, events,
+                               done: true} with the events above its got, after
+                               the first end has finished if it still runs.
+                               Nothing heard is written down: the log lines say
+                               the provider, the card, how long, how many bytes
                                and how the session ended
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
@@ -15666,7 +15689,17 @@ def _speech_ring() -> None:
         _ring_quiet()
 
 
-_speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later)
+def _speech_idle_end() -> dict:
+    """FACILITATOR_SPEECH_IDLE_END, seconds, in place of the 30 a session waits
+    for audio before it is ended; only tests set it, so none sleeps 30 s."""
+    try:
+        seconds = float(os.environ.get("FACILITATOR_SPEECH_IDLE_END", ""))
+    except ValueError:
+        return {}
+    return {"idle": seconds} if seconds > 0 else {}
+
+
+_speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later, **_speech_idle_end())
            if speech_to_text is not None else None)
 
 
@@ -15704,13 +15737,17 @@ def _speech_route(work, cap: int = 0, write: bool = True):
     return endpoint
 
 
-def _speech_piece(q: Query) -> tuple[str, int] | None:
-    """The session and seq a piece of audio names, or None when either is not one."""
-    sid, seq = q.one("session"), q.one("seq")
+def _speech_piece(q: Query) -> tuple[str, int, int | None] | None:
+    """The session and seq a piece of audio names, and the got it carries when
+    it says one (the highest word number the page has applied in unbroken order,
+    else None), or None when any is not one."""
+    sid, seq, got = q.one("session"), q.one("seq"), q.one("got")
     if not SPEECH_SESSION.fullmatch(sid) or not seq.isascii() or not seq.isdigit() \
             or int(seq) > SPEECH_SEQ_MAX:
         return None
-    return sid, int(seq)
+    if got and (not got.isascii() or not got.isdigit() or int(got) > SPEECH_SEQ_MAX):
+        return None
+    return sid, int(seq), int(got) if got else None
 
 
 async def _get_speech(q: Query, _):
@@ -15782,10 +15819,10 @@ async def _post_speech_provider(q: Query, body: bytes):
 
 
 async def _post_speech_start(q: Query, _):
-    """A session opened on the provider in use, for the card named box;
-    its connection is made in the background, and a failure comes back on
-    the next piece's answer. 409 {kind: no-key} with none kept, 429 {kind:
-    busy} with MOST_SESSIONS open."""
+    """A session opened on the provider in use, for the card named box:
+    {session, resend: true}; its connection is made in the background, and a
+    failure comes back on the next piece's answer. 409 {kind: no-key} with none
+    kept, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -15796,29 +15833,36 @@ async def _post_speech_start(q: Query, _):
                               box if _incident_box(box) else "")
     if sid is None:
         return 429, {"kind": kind}
-    return 200, {"session": sid}
+    # resend: this board holds late pieces, waits for the pieces before an end and
+    # answers an end sent again, so a page may send an end at once and send a
+    # piece again until it is answered (an older board does none of it)
+    return 200, {"session": sid, "resend": True}
 
 
 async def _post_speech_audio(q: Query, body: bytes):
     """One piece of audio, 16 kHz 16-bit mono PCM: {events: [{kind: update
-    or final, text, n}], error: kind when the provider failed}; 410 {kind:
-    ended} for a session that is gone."""
+    or final, text, n}], error: kind when the provider failed}, with every
+    event above got when the page says it; 410 {kind: ended} for a session
+    that is gone (with the words kept for the page)."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
-    return await _speech.audio(*piece, body)
+    sid, seq, got = piece
+    return await _speech.audio(sid, seq, body, got)
 
 
 async def _post_speech_end(q: Query, body: bytes):
-    """The last piece (or none), then the last words: {events, done: true}."""
+    """The last piece (or none), then the last words: {events, done: true}; an end
+    sent again is answered from what is kept, 410 {kind: ended, events, done: true}."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
-    return await _speech.end(*piece, body)
+    sid, seq, got = piece
+    return await _speech.end(sid, seq, body, got)
 
 
 # ---- the daily usage counts -------------------------------------------------------
