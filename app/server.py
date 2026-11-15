@@ -7412,6 +7412,7 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
+            **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         })
         if base is None:
             cards = texts
@@ -7659,6 +7660,9 @@ def _ui_state() -> dict:
         "pwd": str(CLONE),
         "pwds": _lane_pwds(),
         "projects": st.get("projects", []),
+        # the lanes whose folder is in question, while there are any: the pages
+        # say so on the project, with a way to find its folder (the folder watch)
+        **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         # each server's link: whether it is up, and whether it has been down
         # long enough that the pages fade that server's projects
         "remote": _remote_reading(),
@@ -14769,6 +14773,26 @@ def _find_renamed(lane: str, folder: str, identity: dict | None, taken: dict) ->
 # right folder. The disk is read outside _lock; the project is changed under it,
 # only when its dir and identity are still what the look read.
 _folder_said: set = set()
+_shown_home = ""    # the home folder as the last look read it, which the readings write a path under it from
+
+
+def _folder_shown(path: str) -> str:
+    """A path as the pages show it: from the home folder as ~, else whole. No
+    disk is read, so a reading under _lock can call it."""
+    home = _shown_home.rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home):]
+    return path
+
+
+def _folder_trouble_reading() -> dict:
+    """{lane: {kind, was, now}} for each lane whose folder is in question, the
+    paths as the pages show them (now only when one folder may be the renamed
+    one): what both readings carry as folderTrouble while there is one, and
+    what the line on the project says. Callers hold _lock."""
+    return {lane: {"kind": t["kind"], "was": _folder_shown(t["was"]),
+                   **({"now": _folder_shown(t["now"])} if t.get("now") else {})}
+            for lane, t in _folder_trouble.items()}
 
 
 def _folder_look(only=None) -> bool:
@@ -14787,6 +14811,8 @@ def _folder_look(only=None) -> bool:
 
 
 def _folder_look_here(only) -> bool:
+    global _shown_home
+    _shown_home = str(_home())
     with _lock:
         mine = [(p["id"], p["dir"], p.get("folder_id")) for p in _state.get("projects", [])
                 if isinstance(p, dict) and not p.get("server") and isinstance(p.get("dir"), str) and p["dir"]

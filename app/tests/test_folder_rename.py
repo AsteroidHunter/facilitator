@@ -827,6 +827,54 @@ for _name in [n for n in dir(Rename) if n.startswith("test_")]:
 
 
 @unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Readings(Base):
+    """The status of a project in question shows in the Mac's reading and the phone's."""
+
+    def phone(self):
+        with S._lock:
+            return json.loads(S._phone_state(None, []))
+
+    def desk(self):
+        status, said = self.call("GET", "/state")
+        self.assertEqual(status, 200)
+        return said
+
+    def test_no_lane_in_question_means_no_field(self):
+        self.add("fine")
+        self.look()
+        with S._lock:
+            self.assertNotIn("folderTrouble", S._ui_state())
+        self.assertNotIn("folderTrouble", self.phone())
+        self.assertNotIn("folderTrouble", self.desk())
+
+    def test_a_lane_in_question_shows_in_both_readings_with_its_paths_from_home(self):
+        gone, replaced, unsure = self.add("gone"), self.add("replaced"), self.add("unsure")
+        shutil.rmtree(self.work / "gone")
+        shutil.rmtree(self.work / "replaced")
+        self.make("replaced")
+        (self.work / "unsure").rename(self.work / ".hidden")
+        self.look()
+        want = {gone: {"kind": "gone", "was": "~/work/gone"},
+                replaced: {"kind": "replaced", "was": "~/work/replaced"},
+                unsure: {"kind": "unsure", "was": "~/work/unsure", "now": "~/work/.hidden"}}
+        with S._lock:
+            self.assertEqual(S._ui_state()["folderTrouble"], want)
+        self.assertEqual(self.phone()["folderTrouble"], want)
+        self.assertEqual(self.desk()["folderTrouble"], want)
+
+    def test_a_path_outside_home_is_shown_whole_and_the_status_goes_with_the_repair(self):
+        lane = self.add("moving")
+        (self.work / "moving").rename(self.work / "moved")
+        with mock.patch.object(S, "_home", lambda: self.work / "deeper"):
+            self.look()
+            self.assertEqual(S._folder_trouble[lane]["kind"], "unsure")
+        self.assertEqual(self.phone()["folderTrouble"][lane]["was"], str(self.work / "moving"))
+        self.assertTrue(self.look())
+        self.assertNotIn("folderTrouble", self.phone())
+        self.assertNotIn("folderTrouble", self.desk())
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
 class Closed(unittest.TestCase):
     """A scratch copy of the board, stopped and started again, never 8877."""
 
