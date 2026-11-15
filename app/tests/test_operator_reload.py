@@ -805,8 +805,8 @@ class Version(unittest.TestCase):
         self.assertTrue(until(lambda: _gone(old), 10))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
         log = (self.folder / "operator.log").read_text()
-        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) mid-turn" % old, log)
-        self.assertIn("replacing outdated operator (pid %d): no agent mid-turn" % old, log)
+        self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
+        self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
 
     def test_it_is_replaced_at_once_when_no_agent_is_in_the_middle_of_a_turn(self):
         old = self.old_operator()
