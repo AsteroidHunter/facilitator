@@ -1018,6 +1018,48 @@ class Readings(Base):
 
 
 @unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
+class Navigator(Base):
+    """The file navigator finds a project's internal and wiki folders after a rename."""
+
+    def roots(self, lane):
+        with mock.patch.object(S, "NAV_LANES", (lane,)):
+            return {kind: path for kind, path in S._nav_roots(lane)}
+
+    def test_the_folders_named_for_the_lane_are_offered_when_none_is_named_for_the_new_folder(self):
+        lane = self.add("atlaslibrary")      # the lane's id may carry a number: ids are never reused
+        old = self.work / "atlaslibrary"
+        (old / (lane + "-internal")).mkdir()
+        (old / (lane + "-wiki")).mkdir()
+        new = self.work / "atlasstacks"
+        self.assertEqual(self.roots(lane), {"internal": old / (lane + "-internal"),
+                                            "wiki": old / (lane + "-wiki")})
+        old.rename(new)
+        self.assertTrue(self.look())
+        self.assertEqual(self.roots(lane), {"internal": new / (lane + "-internal"), "wiki": new / (lane + "-wiki")})
+
+    def test_a_folder_named_for_the_new_name_wins_and_each_kind_is_looked_for_on_its_own(self):
+        lane = self.add("atlaslibrary")
+        old = self.work / "atlaslibrary"
+        (old / (lane + "-internal")).mkdir()
+        (old / (lane + "-wiki")).mkdir()
+        old.rename(self.work / "atlasstacks")
+        self.look()
+        new = self.work / "atlasstacks"
+        (new / "atlasstacks-internal").mkdir()
+        self.assertEqual(self.roots(lane), {"internal": new / "atlasstacks-internal", "wiki": new / (lane + "-wiki")})
+
+    def test_a_project_with_neither_gets_the_folder_named_for_its_directory_and_a_lane_that_is_no_project_no_fallback(self):
+        lane = self.add("plain")
+        plain = self.work / "plain"
+        self.assertEqual(self.roots(lane), {"internal": plain / "plain-internal", "wiki": plain / "plain-wiki"})
+        with mock.patch.object(S, "_LANE_DIRS", {"configured": str(self.work / "plain")}):
+            (plain / "configured-internal").mkdir()
+            with mock.patch.object(S, "NAV_LANES", ("configured",)):
+                found = {k: p for k, p in S._nav_roots("configured")}
+        self.assertEqual(found["internal"], plain / "plain-internal", "a lane from run.config.json keeps the one rule")
+
+
+@unittest.skipUnless(HAS_BIRTH, "this system reports no creation times")
 class Closed(unittest.TestCase):
     """A scratch copy of the board, stopped and started again, never 8877."""
 

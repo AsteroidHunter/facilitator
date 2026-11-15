@@ -3976,10 +3976,19 @@ def _nav_roots(lane: str) -> list[tuple]:
     d = _lane_pwds().get(lane) if lane in NAV_LANES else None
     if not d or _lane_server(lane):
         return []
+    # the folder of a project that was renamed is no longer named as its
+    # internal and wiki folders are, which were made for its old name; they
+    # moved with it, and the lane's id keeps its old name (_lane_internal), so a
+    # kind with no folder named for the folder is offered from the folder named
+    # for the lane, for a project's lane
+    project = any(isinstance(p, dict) and p.get("id") == lane for p in _state.get("projects", []))
     out = []
     for kind in NAV_KINDS:
         try:
-            out.append((kind, (Path(d) / (Path(d).name + "-" + kind)).resolve()))
+            named = Path(d) / (Path(d).name + "-" + kind)
+            if project and not named.is_dir() and (Path(d) / (lane + "-" + kind)).is_dir():
+                named = Path(d) / (lane + "-" + kind)
+            out.append((kind, named.resolve()))
         except OSError:
             pass   # unreadable or a symlink loop: the folder simply is not offered
     return out
