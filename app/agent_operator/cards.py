@@ -199,7 +199,8 @@ WIND_DOWN = ("This message is from Facilitator's operator, not from a card. This
              "\n\n---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: active\nimportance:\n"
              "description:\n---\n\n"
              "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
-             "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+             "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
+             "project's newest free Omni ticket, and the turn waits for the answer.\n"
              "- End your turn once each worker has been told what to do. Workers still finishing or stopping go on "
              "in the background, and cards reach you again meanwhile. The handoff doc is asked for once no worker "
              "runs; going past the auto-handoff threshold until then is expected.")
@@ -243,7 +244,8 @@ HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. T
                 "---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: complete\n"
                 "importance:\ndescription:\n---\n\n"
                 "- In this turn, post nothing on any card, start no worker or background command, and ask the "
-                "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+                "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
+                "project's newest free Omni ticket, and the turn waits for the answer.\n"
                 "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
                 "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
