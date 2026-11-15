@@ -337,9 +337,13 @@ the Mac, while the limits file shows the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
 counts as none), or the plan's weekly Fable window, which a conversation on
 Fable alone reads: the conversation goes on as before. Before the turn goes,
-the record's handoff says writing, with the doc's path and the try counted. Nothing
-of the turn is posted on any card and the board is not told the agent writes:
-the steps auto mode blocked in it are counted in the log, and a request for the
+the record's handoff says writing, with the doc's path and the try counted.
+While it says so the agent counts as in the middle of a turn (mid_turn), as
+it does for a turn on a card: a newer operator waits to replace this one until
+the turn has ended (HANDOFF_TURN_SECONDS at most), and the operator is not
+quiet (nothing_running). Nothing of the turn is posted on any card and the
+board is not told the agent writes: the steps auto mode blocked in it are
+counted in the log, and a request for the
 person's OK in it is asked on no card but stops the turn (session/cancel). The
 doc is kept when the turn ended with end_turn within HANDOFF_TURN_SECONDS and a
 file is at the path, not a link, UTF-8 text, not empty and at most
@@ -843,9 +847,12 @@ class Record:
 
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of
-    work: running, with a turn open on a card or a worker running, which a
-    restart would end. Read off the file, so another process can ask it: the
-    next version of the operator, deciding whether it may replace this one."""
+    work: running, with a turn open on a card, a worker running, or the
+    handoff turn under way (the record's handoff says writing: that turn has
+    no card, and the card turn that made the conversation due has ended),
+    which a restart would end. Read off the file, so another process can ask
+    it: the next version of the operator, deciding whether it may replace this
+    one, which it does only once none is named."""
     try:
         data = json.loads((Path(folder) / RECORD_FILE).read_text())
     except (OSError, ValueError):
@@ -853,7 +860,7 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and (e.get("working") or e.get("workers"))]
+            and (e.get("working") or e.get("workers") or _stage(e) == "writing")]
 
 
 # ---- one orchestrator -----------------------------------------------------------------

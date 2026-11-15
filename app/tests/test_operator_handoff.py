@@ -175,6 +175,17 @@ stand-in host):
   two       two lanes due at once each write their own doc and start their own
             new conversation
 
+A newer operator and the handoff turn:
+
+  waits     while the handoff turn runs, the turn of the card that made it due
+            ended, the record says the agent is in the middle of a turn
+            (lanes.mid_turn, which a newer operator reads before it replaces
+            this one) and the operator is not quiet (Lanes.nothing_running, which
+            the app's update waits for); once the turn ends it no longer does,
+            whether the doc was kept or refused, the turn's time limit stopped
+            it, its program ended, the app's agent host went or the operator
+            ended
+
     python3 -B -m unittest tests/test_operator_handoff.py -v
 """
 
@@ -1829,6 +1840,67 @@ class Handoff(unittest.TestCase):
         second = self.next_card(mine, lane, folder, "words after the handoff")
         self.assertEqual(self.reply_of(second), "ECHO: words after the handoff")
         self.assertTrue(self.prompts_seen()[-1].startswith(self.first_prompt(lane, folder, second, text=DOC)))
+
+    # -- waits: a newer operator waits for the handoff turn as for a card's turn
+    def in_the_handoff_turn(self, mine, lane):
+        """The lane's handoff turn under way, the turn of the card that made it
+        due ended: the record says the agent is in the middle of a turn, so a
+        newer operator waits to replace this one (agent_operator.in_a_turn), and
+        the operator is not quiet, so the app's update waits too."""
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.stage(lane) == "writing" and self.entry(lane)["working"] == [], 20),
+                        (self.entry(lane), mine.notes))
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder)}), [lane])
+        self.assertFalse(mine.nothing_running())
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_whose_doc_is_kept(self):
+        mine, lane, folder, handoffs = self.writes("waits-kept", "write", FAKE_ACP_HANDOFF_SECONDS="3")
+        self.in_the_handoff_turn(mine, lane)
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_whose_doc_is_refused(self):
+        mine, lane, folder, handoffs = self.writes("waits-refused", "empty", FAKE_ACP_HANDOFF_SECONDS="3")
+        self.in_the_handoff_turn(mine, lane)
+        self.assertTrue(until(lambda: (self.stage(lane), self.tries(lane)) == ("due", 1), 20), mine.notes)
+        self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_until_its_time_limit_stops_it(self):
+        patch = mock.patch.object(lanes, "HANDOFF_TURN_SECONDS", 3)
+        patch.start()
+        self.addCleanup(patch.stop)
+        mine, lane, folder, handoffs = self.writes("waits-late", "late")
+        self.in_the_handoff_turn(mine, lane)
+        self.assertTrue(until(lambda: self.said(mine, "the handoff of lane %s did not go ahead (its turn did not end "
+                                                      "within 3 seconds, so it was stopped)" % lane), 20), mine.notes)
+        self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_until_its_program_ends(self):
+        mine, lane, folder, handoffs = self.writes("waits-crash", "crash", FAKE_ACP_HANDOFF_SECONDS="3")
+        self.in_the_handoff_turn(mine, lane)
+        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane)) == ("failed", "due"), 30),
+                        (self.entry(lane), mine.notes))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_until_the_apps_agent_host_goes(self):
+        mine, lane, folder, handoffs, host, given = self.hosted("waits-host", FAKE_ACP_HANDOFF="stall")
+        self.in_the_handoff_turn(mine, lane)
+        host.crash()
+        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane), self.tries(lane))
+                              == ("off", "due", 0), 20), (self.entry(lane), mine.notes))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_newer_operator_waits_for_a_handoff_turn_until_the_operator_ends(self):
+        mine, lane, folder, handoffs = self.writes("waits-end", "stall")
+        self.in_the_handoff_turn(mine, lane)
+        mine.close_all()
+        # the record is left saying running, as any end of the operator leaves it, and the turn rolled back
+        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane), self.tries(lane))
+                              == ("running", "due", 0), 10), (self.entry(lane), mine.notes))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
 
 
 # -- the safe moment's test, with a scripted client -------------------------------------
