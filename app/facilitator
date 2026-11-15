@@ -2771,8 +2771,9 @@ runs past the box at the phone's or the Mac's usual width, it shows nothing, or
 a script, style or picture is loaded by an address the sealed box cannot reach.
 The refusal says what is wrong and how to fix it. Anything else the check finds
 (small buttons, a part squeezed on the phone, a spill only in the narrowest Mac
-box) is printed as a warning in the answer, and the page is posted. A page that
-is wide on purpose, such as a copy of the board, says so with
+box, an outside font such as a Google Fonts link) is printed as a warning in
+the answer, and the page is posted. A page that is wide on purpose, such as a
+copy of the board, says so with
 <meta name="box" content="width=1440"> (360 to 2000) and is shown shrunk to
 fit; a table or timeline that is wide on purpose takes data-box="scroll" and
 scrolls inside its own frame. --anyway REASON posts a refused page as it is

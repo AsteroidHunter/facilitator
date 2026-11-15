@@ -508,24 +508,25 @@ Endpoints:
                                An html page is drawn by an open board page
                                first, at the widths the box shows it at, and
                                refused (422, error in plain words, refused and
-                               warnings as lists) when the whole page runs
-                               past the box at the phone's or the Mac's usual
-                               width, is empty, or loads a script, style,
-                               picture or sound by an address the sealed box
-                               cannot reach. Everything else it finds only
-                               warns, in the answer's and the record's check
-                               {ran, warnings}. anyway=REASON (300 characters
-                               at most) posts a refused page as it is, the reason
-                               kept in check.anyway. A page says it is wide on
-                               purpose with <meta name="box" content="width=N">
-                               (360 to 2000): the box lays it out at N and shows
-                               it shrunk to fit, and the answer carries width.
-                               With no board page open, or none answering within
-                               8 seconds, the page is posted unchecked (check.ran
-                               false). Every page also gets a base sheet,
-                               working localStorage and sessionStorage, its
-                               fields kept as they change and a copy the board
-                               does (magic-box.js)
+                               warnings as lists) when the whole page runs past
+                               the box at the phone's or the Mac's usual width,
+                               is empty, or loads a script, style, picture or
+                               sound by an address the sealed box cannot reach.
+                               Everything else it finds only warns (an outside
+                               font, a font host's stylesheet too), in the
+                               answer's and the record's check {ran, warnings}.
+                               anyway=REASON (300 characters at most) posts a
+                               refused page as it is, the reason kept in
+                               check.anyway. A page says it is wide on purpose
+                               with <meta name="box" content="width=N"> (360 to
+                               2000): the box lays it out at N and shows it
+                               shrunk to fit, and the answer carries width.
+                               With no board page open, or none answering
+                               within 8 seconds, the page is posted unchecked
+                               (check.ran false). Every page also gets a base
+                               sheet, working localStorage and sessionStorage,
+                               its fields kept as they change and a copy the
+                               board does (magic-box.js)
   POST /magic/check-page?box=ID -> body = an html page: draws it as above and
                                answers {ok, box, check: {ran, warnings}[, width]}
                                or 422 as a refused post does, and stores nothing.
