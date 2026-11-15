@@ -58,9 +58,9 @@ answer that does not carry the board's seal made with that key (board.py). The
 agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
-but not while one of that operator's agents is in the middle of a turn: the
-replacement waits, in a process of its own (the word succeed), until no agent is,
-and stop ends that wait too.
+but not while one of that operator's agents is in the middle of a turn, on a card
+or writing its handoff note: the replacement waits, in a process of its own (the
+word succeed), until no agent is, and stop ends that wait too.
 
 On the Mac it also starts the agents of the board's projects by itself: each
 sealed answer to its poll names the projects where a card or a reminder waits
