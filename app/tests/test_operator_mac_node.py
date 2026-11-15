@@ -5,7 +5,7 @@ stamped with the pinned tarball's SHA-256, as a paired server's downloaded Node 
 restart, an update of the app and a crash of the app end no agent, and the operator's own end
 ends all of them. The Node is a stand-in script that logs what it was asked to run and runs
 the scripted agent (fixtures/fake_acp_agent.py), or the real Node on a small JavaScript
-adapter (fixtures/node_standin_adapter.js) where a test needs the real thing in front. Boards
+adapter (fixtures/node_standin_adapter.cts) where a test needs the real thing in front. Boards
 are scratch copies on a free pair of ports, never 8877; nothing here starts a real agent.
 
   wiring    the Mac's Lanes run on the operator folder's own Node and wait for it; mac.json's
@@ -62,7 +62,7 @@ import lanes  # noqa: E402
 from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
-STANDIN = str(HERE / "fixtures" / "node_standin_adapter.js")
+STANDIN = str(HERE / "fixtures" / "node_standin_adapter.cts")
 CLI = HERE.parent / "facilitator"
 PRODUCTION_NODE = os.environ.get("FACILITATOR_TEST_NODE") or ""
 

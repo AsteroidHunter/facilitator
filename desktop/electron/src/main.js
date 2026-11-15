@@ -422,7 +422,9 @@ function run() {
   async function prepareThenStart() {
     const { prepareBoardFolder } = require("./board-folder");
     const { pythonCopyOf } = require("./pure/board-folder");
-    if (!await nodeInPlace()) return;
+    // a release's folder is the app's own to lay out, so its Node goes in first; Facilitator Uno's board is not set up
+    // until its move has run, and nothing is made in it before that, so its Node goes in when its board starts
+    if (steps.program === "bundle" && !await nodeInPlace()) return;
     const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, python: pythonCopyOf(config.folder),
                                            port: config.port, log, program: steps.program });
     if (quitState !== "running") return;

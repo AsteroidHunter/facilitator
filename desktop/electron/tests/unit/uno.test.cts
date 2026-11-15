@@ -98,7 +98,7 @@ test("main.js steps aside first, sets Uno's folder before the lock, and asks the
   assert.match(main, /status\.show\("error", NOT_SET_UP, begin\);/);
   assert.match(main, /if \(!steps\.selfMove \|\| !movesToApplications\(/);
   // Node is put in place before the program copy and before the guard, for every kind of build
-  assert.match(main, /if \(!await nodeInPlace\(\)\) return;\n\s+const got = await prepareBoardFolder\(/);
+  assert.match(main, /if \(steps\.program === "bundle" && !await nodeInPlace\(\)\) return;\n\s+const got = await prepareBoardFolder\(/);
   assert.match(main, /nodeInPlace\(\)\.then\(ok => \{ if \(ok && !\(guard && guard\.alive\(\)\)\) launchGuard\(\); \}/);
   assert.doesNotMatch(main, /agentHost|AgentHost|agent-host|agent-shim/);
   // the layout itself is asked nowhere else for a start step
