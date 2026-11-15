@@ -207,11 +207,31 @@ card it last failed on and how many times running (failures, or None), the
 card its program stopped on, why and the names of the subagents that stopped
 with it until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
-where a handoff of its conversation stands (handoff, below, or None), and its
-state (running, stopped, failed with the reason). It holds no key and no
+where a handoff of its conversation stands (handoff, below, or None), the
+folder it was last told of while its project's folder has been renamed since
+(moved_from, or None), and its state (running, stopped, failed with the reason). It holds no key and no
 message text. A record written by an earlier operator, with the person's name
 for an agent and no effort or mode, is brought back with that name, and set to
 the default effort; one with no introduced was told in a turn of its own.
+
+A project's folder renamed. The board follows a project's folder renamed in
+Finder by itself (server.py, "the folder watch") and names each of its lanes'
+folders in every answer to a poll (folders: lane to folder, a lane whose folder
+is in question left out; follow_folders). A conversation is told of the move
+once: when it is picked up in a folder other than the one the record names, the
+record keeps the folder it was last told of (moved_from, kept through a second
+rename that came before it was told) and the first message after the pick-up
+says so (cards.MOVED_FOLDER). A running agent whose lane is named another
+folder, or no folder, works from a path that is gone or doubtful, so it is
+ended at once, as the operator's own end ends it, with the record still saying
+it ran: with a turn, a worker or a request open it is brought back at once in
+the folder named, on the same conversation, as a reload brings one back (its
+cut card handed again, its workers named as stopped), or, with no folder named,
+held until a later answer names one; one with nothing open is recorded off and
+starts on its next card. An agent the record says ran, whose folder is not
+there when the operator starts, is held until the board's first answer, and
+then brought back where it names the folder, or recorded failed as before when
+it names none. An answer with no folders (an older board's) changes nothing.
 
 Each pin of an agent's package is installed in a folder of its own (agents.py),
 so an agent keeps running from its folder while a new pin installs beside it.
@@ -1094,6 +1114,8 @@ class Orchestrator:
         self._held_back = False         # at its last look for the moment, something waited for the lane all the same
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
         self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
+        self._moved_from = None         # the folder this conversation was last told of, while its project's folder has
+                                        # been renamed since and the next message is to say so (_take_move)
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
 
@@ -1302,7 +1324,16 @@ class Orchestrator:
         if entry.get("introduced") is False:
             # the conversation never got as far as its first card: what the agent is goes with it
             self._intro = (previous or None, previous_name if previous else None)
-        self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder)
+        # picked up in another folder than the one the conversation was last told of: its next message says so, once.
+        # A move not told yet before this one stays the folder it was first told of
+        told_of = entry.get("moved_from") if isinstance(entry.get("moved_from"), str) and entry["moved_from"] else None
+        recorded = entry.get("folder")
+        if told_of is None and isinstance(recorded, str) and recorded and os.path.realpath(recorded) != self.folder:
+            told_of = recorded
+        if told_of is not None and os.path.realpath(told_of) == self.folder:
+            told_of = None
+        self._moved_from = told_of
+        self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder, moved_from=told_of)
         self._go()
 
     def _writing_lost(self):
@@ -1590,7 +1621,9 @@ class Orchestrator:
         own reply let it go), so the operator posts nothing for this turn: the agent
         finishes the card itself. The turn is open in the record until it ends, so
         a second restart tells the agent again."""
-        hand = _Hand({"box": card}, None, cards.worker_ended_text(card))
+        text = cards.worker_ended_text(card)
+        moved = self._take_move()       # the first message of a conversation picked up in another folder says so
+        hand = _Hand({"box": card}, None, moved + "\n\n" + text if moved else text)
         with self._handed_lock:
             self._open_hands.add(hand)
         self.owner.record.start_turn(self.lane, card)
@@ -1600,6 +1633,7 @@ class Orchestrator:
             self._finished(hand)
             self._fail(str(problem))
             return
+        self._moved_told(moved)
         thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
@@ -1838,6 +1872,9 @@ class Orchestrator:
             text = cards.result_held_text(text)
         intro = self._intro
         lead, told = self._lead(intro)
+        moved = self._take_move()
+        if moved:
+            lead = (lead + "\n\n" + moved) if lead else moved
         if lead:
             text = lead + "\n\n" + text
         with self._handed_lock:
@@ -1856,6 +1893,7 @@ class Orchestrator:
             self._fail(str(problem), hand, crash=isinstance(problem, acp.AcpClosed))
             self._finished(hand)
             return
+        self._moved_told(moved)
         if intro:
             self._intro = None
             self._record_own(introduced=True, told=told)
@@ -1889,6 +1927,21 @@ class Orchestrator:
         if known["day"] != day:
             lines.append(TOLD_DAY.format(day=day))
         return (" ".join(lines), told) if lines else (None, None)
+
+    def _take_move(self):
+        """The line telling the agent its project's folder was renamed, once: it
+        names the folder the agent was last told of and the one it runs in now
+        (cards.moved_text); None when there is nothing to tell. The record's
+        moved_from stays until the message carrying it was sent, so a message
+        that failed, or an operator that ended first, leaves it to the next one."""
+        with self._handed_lock:
+            was, self._moved_from = self._moved_from, None
+        return cards.moved_text(was, self.folder) if was else None
+
+    def _moved_told(self, line):
+        """The message carrying line was sent: it is not told again."""
+        if line:
+            self.owner.record.update(self.lane, moved_from=None)
 
     def _finished(self, hand):
         with self._typed_lock:
@@ -3979,6 +4032,8 @@ class Lanes:
         self._starting = set()
         self._held_off = {}             # lane -> since of the waiting cards a start failed for
         self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
+        self._held = {}                 # lane -> {entry, why} of an agent the record says ran that waits for the board to
+                                        # name its folder: "gone" until the first answer, "question" until a later one
         self._fresh_texts = {}          # lane -> the handoff text its next start opens a new conversation with
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
         self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
@@ -4079,7 +4134,8 @@ class Lanes:
         self.tidy()
         with self._lock:
             running = [e for e in self.record.all() if e.get("state") == "running"
-                       and e["lane"] not in self._running and e["lane"] not in self._starting]
+                       and e["lane"] not in self._running and e["lane"] not in self._starting
+                       and e["lane"] not in self._held]
             # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
             # it; one with nothing open is recorded off, and starts on its next card
             todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")]
@@ -4088,6 +4144,12 @@ class Lanes:
                     self.record.update(e["lane"], state="off", reason=None)
                     self.note("an agent with nothing open is not brought back; it starts on its next card (lane %s)"
                               % e["lane"])
+            # an agent whose folder is not there may have had it renamed while the operator was away: it waits for the
+            # board's first answer, which names where each lane's folder is (follow_folders)
+            for e in [e for e in todo if _folder_gone(e)]:
+                todo.remove(e)
+                self._held[e["lane"]] = {"entry": e, "why": "gone"}
+                self.note("an agent whose project's folder is not there waits for the board to name it (lane %s)" % e["lane"])
             self._starting.update(e["lane"] for e in todo)
         threads = [threading.Thread(target=self._reload_one, args=(e,), daemon=True) for e in todo]
         for thread in threads:
@@ -4340,6 +4402,127 @@ class Lanes:
         if not isinstance(entry.get("session"), str) or not entry["session"]:
             return bad % "session"
         return None
+
+    # -- the project folders the board names
+    def follow_folders(self, value):
+        """The folder the board names for each of its lanes (folders, a map of
+        lane to folder, in its answer to a poll; None for an answer with none,
+        as an older board's). Called with every answer, before want. With a map:
+        an agent running for a lane whose folder differs from the one named, or
+        whose lane is not named (its folder is in question), is ended on a
+        thread of its own as the operator's own end ends it (the record keeps it
+        running with its open turns, workers and requests) and, with a folder
+        named, brought back there on the same conversation (_back_in), or, with
+        none named, held until a later answer names one. An agent held for a
+        folder that was gone when the operator started is brought back in the
+        folder named, or, when none is, as a reload brings one back, which
+        records it failed. With no map nothing running changes, and an agent
+        held at start is let go as before. Returns the threads, which a test can
+        join."""
+        threads = []
+        if self._closing.is_set():
+            return threads
+        named = None
+        if isinstance(value, dict):
+            named = {lane: folder for lane, folder in value.items()
+                     if isinstance(lane, str) and LANE.fullmatch(lane) and isinstance(folder, str)
+                     and os.path.isabs(folder)}
+        with self._lock:
+            held = list(self._held.items())
+        for lane, hold in held:
+            folder = named.get(lane) if named is not None else None
+            if folder is None and hold["why"] == "question":
+                continue        # until a later answer names its folder
+            with self._lock:
+                if self._held.get(lane) is not hold or lane in self._starting:
+                    continue
+                del self._held[lane]
+                self._starting.add(lane)
+            thread = threading.Thread(target=self._let_go, args=(lane, hold["entry"], folder), daemon=True)
+            thread.start()
+            threads.append(thread)
+        if named is None:
+            return threads
+        with self._lock:
+            mine = list(self._running.items())
+        for lane, orch in mine:
+            if orch.stopping.is_set() or orch.failed is not None:
+                continue
+            folder = named.get(lane)
+            if folder is not None and os.path.realpath(folder) == orch.folder:
+                continue
+            with self._lock:
+                if self._running.get(lane) is not orch or lane in self._starting:
+                    continue
+                self._starting.add(lane)
+            thread = threading.Thread(target=self._leave_folder, args=(lane, orch, folder), daemon=True)
+            thread.start()
+            threads.append(thread)
+        return threads
+
+    def _let_go(self, lane, entry, folder):
+        """An agent held for its folder: brought back in the folder the board
+        names, or, when it names none, as a reload brings one back."""
+        try:
+            if folder is None:
+                self._reload_one(entry)
+            else:
+                self._back_in(lane, entry, folder)
+        except Exception as problem:
+            self.note("could not bring an agent back (lane %s): unexpected %s" % (lane, type(problem).__name__))
+        finally:
+            with self._lock:
+                self._starting.discard(lane)
+
+    def _leave_folder(self, lane, orch, folder):
+        """The running agent orch works from a folder the board no longer names for
+        its lane (folder, or None for none): ended, as close_all ends it, then
+        brought back in the folder named, held for one to be named, or, with
+        nothing open, recorded off, so its next card starts it where the lane is."""
+        try:
+            with self._lock:
+                if self._running.get(lane) is orch:
+                    del self._running[lane]
+            orch.end()
+            self.note("ended an agent (%s, lane %s) whose project's folder %s"
+                      % (orch.agent, lane, "was renamed" if folder is not None else "is in question"))
+            entry = self.record.get(lane)
+            if entry is None or entry.get("state") != "running":
+                return
+            if not (entry.get("working") or entry.get("asking") or entry.get("workers")):
+                self._moved_record(lane, entry, folder)
+                self.record.update(lane, state="off", reason=None)
+            elif folder is None:
+                with self._lock:
+                    self._held[lane] = {"entry": entry, "why": "question"}
+            else:
+                self._back_in(lane, entry, folder)
+        except Exception as problem:
+            self.note("could not follow a project's folder (lane %s): unexpected %s" % (lane, type(problem).__name__))
+        finally:
+            with self._lock:
+                self._starting.discard(lane)
+
+    def _moved_record(self, lane, entry, folder):
+        """The record names the folder the board named, and the folder the
+        conversation was last told of, for the line its next message carries."""
+        if folder is None:
+            return
+        was = entry.get("moved_from") if isinstance(entry.get("moved_from"), str) and entry["moved_from"] else None
+        was = was or (entry.get("folder") if isinstance(entry.get("folder"), str) else None)
+        if was is not None and os.path.realpath(was) == os.path.realpath(folder):
+            was = None
+        self.record.update(lane, folder=folder, moved_from=was)
+
+    def _back_in(self, lane, entry, folder):
+        """The agent of entry, ended with turns, workers or requests open, brought
+        back on its conversation in folder, as a reload brings one back: its cut
+        card is handed again and its workers named as stopped, with the line for
+        the move. Left for the next reload when the Node is not ready."""
+        self._moved_record(lane, entry, folder)
+        if not self._ready():
+            return
+        self._reload_one(self.record.get(lane))
 
     # -- the agent model setting
     def follow(self, value):
@@ -5254,6 +5437,12 @@ class Lanes:
 
 def _control(text):
     return any(not c.isprintable() for c in text)
+
+
+def _folder_gone(entry):
+    """Whether a record entry's folder is a path that is not a folder now."""
+    folder = entry.get("folder")
+    return isinstance(folder, str) and os.path.isabs(folder) and not os.path.isdir(folder)
 
 
 def board_of(owner, lane):

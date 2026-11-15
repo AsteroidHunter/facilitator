@@ -166,6 +166,12 @@ WORKER_ENDED = ("The operator restarted, so any worker you started for card %s w
                 "Nothing you write in answer to this message is posted for you, so post what the person needs "
                 "on that card yourself, with the two calls the runbook gives for a reply.")
 
+# the line above the first message an agent gets after its project's folder was renamed (lanes.py: the
+# record's moved_from, the folder it was last told of): where the project is now, and that the old path is
+# gone, for the paths earlier in its conversation too. agent-facing
+MOVED_FOLDER = ("This project's folder was renamed: it is now %s. %s no longer exists, so use the new path, "
+                "also for any path earlier in this conversation.")
+
 # what the agent is told with a card handed straight back to it after its program stopped while it
 # worked on it (lanes.py, a crash), and the subagents that stopped with it, by name
 CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
@@ -531,6 +537,11 @@ def crash_text(claim, reason, subagents=()):
     if lost:
         text += "\n\n" + CRASH_LOST % "\n".join(CRASH_LOST_ITEM % name for name in lost)
     return text
+
+
+def moved_text(old, new):
+    """The line telling an agent its project's folder was renamed from old to new."""
+    return MOVED_FOLDER % (new, old)
 
 
 def worker_ended_text(card):
