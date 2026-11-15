@@ -32,6 +32,10 @@
  * carries the words heard since the post before it. The board names a problem
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
+ *
+ * A soft sound plays when the microphone turns on, the moment it listens, and
+ * another when it turns off, however the listening ends (cues, playCue). The
+ * page's sound switch, the one that mutes its reply chime, silences both.
  */
 (function installDictation(root, factory) {
   const api = factory();
@@ -466,16 +470,27 @@
         if (words) r.taken.push(words);
       } else o.compose.insertWords(r.target.ta, String(text || ""));
     }
-    // the microphone closed, and the page's step after it taken, once each
+    // a sound for the microphone: the page's, which never breaks a listening
+    function cue(kind: DictationCue) {
+      if (!o.cue) return;
+      try { o.cue(kind); } catch (error) {}
+    }
+    // the microphone closed, and the page's step after it taken, once each. The
+    // microphone's off sound is made here, once, for a listening that opened
+    // (rec says it did, and is put away as the sound is made): after the page's
+    // own step, so a phone plays it with its audio back on playback
     function closeMic(r: DictationRun) {
       if (r.mic) { r.mic.close(); r.mic = null; }
+      const listened = r.rec;
       if (r.rec) {
         r.rec = false;
         if (o.recording) o.recording(r.target, false);
       }
-      if (r.micDone) return;
-      r.micDone = true;
-      if (o.afterMic) o.afterMic();
+      if (!r.micDone) {
+        r.micDone = true;
+        if (o.afterMic) o.afterMic();
+      }
+      if (listened) cue("off");
     }
     function clear(r: DictationRun) {
       for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
@@ -621,6 +636,7 @@
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
+      cue("on");
       heard!.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
@@ -908,6 +924,113 @@
     }
   }
 
+  // ---- the microphone's two sounds ---------------------------------------------
+  // A soft sound when the microphone turns on and another when it turns off:
+  // one sine tone each, in the reply chime's shape, a short linear rise and then
+  // a fall to nothing, at the chime's output level (CUE_LEVEL). On glides from
+  // C5 up to G5 and is over in 0.23 s; off glides from G5 down to C5 and is
+  // over in 0.36 s.
+  const CUE_LEVEL = 0.6;
+  const CUE_NOTES: Record<DictationCue, CueNote> = {
+    on: { f: 523.25, glideTo: 783.99, glideTime: 0.1, peak: 0.14, attack: 0.02, len: 0.21 },
+    off: { f: 783.99, glideTo: 523.25, glideTime: 0.16, peak: 0.14, attack: 0.02, len: 0.34 },
+  };
+  // a sound asked for while its context is still starting is played if the context
+  // runs within this long, and dropped after it, never held for later
+  const CUE_WAIT_MS = 250;
+  // a sound's start is this far ahead of the context's clock, and its context is
+  // left running this long past its end before the page puts it to rest
+  const CUE_LEAD = 0.01;
+  const CUE_LINGER = 0.3;
+
+  // One sound from `when` on `ctx`: its tone rises from silence to its peak and
+  // falls to nothing, 20 ms later silent. Answers its length in seconds.
+  function playCue(ctx: BaseAudioContext, kind: DictationCue, when: number) {
+    const n = CUE_NOTES[kind];
+    const out = ctx.createGain();
+    out.gain.value = CUE_LEVEL;
+    out.connect(ctx.destination);
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(n.f, when);
+    osc.frequency.exponentialRampToValueAtTime(n.glideTo, when + n.glideTime);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(n.peak, when + n.attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + n.len);
+    g.gain.linearRampToValueAtTime(0, when + n.len + 0.02);
+    osc.connect(g); g.connect(out);
+    osc.start(when); osc.stop(when + n.len + 0.03);
+    return n.len + 0.02;
+  }
+
+  // The page's two sounds. They play on the audio context the page keeps for its
+  // reply chime (page.chimeContext), where it has one, and on a context of their
+  // own where it has not; the own one is started inside the press that may become
+  // a hold (prime), since a phone plays nothing from a context started later, and
+  // is put to rest once nothing plays (settle). The page's sound switch (muted)
+  // silences them, and a muted page starts no audio for them. Whatever goes wrong
+  // with a sound is let go: a listening never depends on one.
+  function cues(win: Window & typeof globalThis, clock: DictationClock, page: DictationPage): DictationCues {
+    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0;
+    const muted = () => {
+      try { return !!(page.muted && page.muted()); } catch (error) { return false; }
+    };
+    const context = (): AudioContext | null => {
+      try {
+        const shared = page.chimeContext ? page.chimeContext() : null;
+        if (shared) return shared;
+        if (!own) own = new win.AudioContext();
+        return own;
+      } catch (error) { return null; }
+    };
+    const unrest = () => {
+      if (restTimer) clock.cancel(restTimer);
+      restTimer = 0;
+    };
+    const started = (c: AudioContext) => {
+      try { if (c.state !== "running") Promise.resolve(c.resume()).catch(() => {}); } catch (error) {}
+    };
+    function settle() {
+      unrest();
+      if (!own || own.state !== "running") return;
+      const rest = busyUntil - clock.now();
+      if (rest > 0) { restTimer = clock.wait(rest, () => { restTimer = 0; settle(); }); return; }
+      try { own.suspend().catch(() => {}); } catch (error) {}
+    }
+    return {
+      prime(idle) {
+        if (muted()) return;
+        unrest();
+        if (idle) {
+          // so the sound is not silenced by a phone's silent mode
+          try { if (win.navigator.audioSession) win.navigator.audioSession.type = "playback"; } catch (error) {}
+        }
+        const c = context();
+        if (c) started(c);
+      },
+      play(kind) {
+        if (muted()) return;
+        const c = context();
+        if (!c) return;
+        const go = () => {
+          try {
+            unrest();
+            const len = playCue(c, kind, c.currentTime + CUE_LEAD);
+            busyUntil = clock.now() + (CUE_LEAD + len + CUE_LINGER) * 1000;
+          } catch (error) {}
+        };
+        if (c.state === "running") { go(); return; }
+        const asked = clock.now();
+        try {
+          Promise.resolve(c.resume()).then(() => {
+            if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
+          }).catch(() => {});
+        } catch (error) {}
+      },
+      settle,
+    };
+  }
+
   // ---- a page's wiring ----------------------------------------------------------
   // The holds and the listening put on a page, off until the board's reading
   // turns them on (setOn). On, the page's document carries the listeners in its
@@ -927,6 +1050,7 @@
     };
     const compose = () => win.ComposeFormat;
     const audio = audioPrime(win);
+    const sounds = cues(win, clock, page);
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
@@ -946,8 +1070,16 @@
       afterMic: page.afterMic,
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
-      listens: page.listens,
+      // the microphone's two sounds; the page's own context rests once a listening is over
+      cue: kind => sounds.play(kind),
+      listens: on => {
+        if (!on) sounds.settle();
+        if (page.listens) page.listens(on);
+      },
     });
+    // the page's sounds started inside a press, or a held key's repeat; the phone's audio is
+    // set to playback only while no listening is on, since a listening is on record
+    const primeSounds = () => sounds.prime(talk.state() === "idle");
     const space = spaceHold({
       clock,
       armed: () => {
@@ -959,6 +1091,7 @@
       },
       onHold: to => {
         compose().unType(to.ta, " ");
+        primeSounds();
         talk.start(to);
       },
       onEnd: why => talk.end(why),
@@ -971,8 +1104,8 @@
         const r = el.getBoundingClientRect();
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
       },
-      onPress: () => audio.prime(),
-      onLetGo: () => audio.rest(),
+      onPress: () => { audio.prime(); primeSounds(); },
+      onLetGo: () => { audio.rest(); sounds.settle(); },
       onHold: to => talk.start(to),
       onEnd: why => talk.end(why),
     }) : null;
@@ -1003,8 +1136,8 @@
       armed: (el, event) =>
         (talk.state() === "idle" && event.pointerType === "touch" && page.pressBox ? page.pressBox(el) : null),
       slop: MOVE_PX,
-      onPress: () => audio.prime(),
-      onLetGo: () => audio.rest(),
+      onPress: () => { audio.prime(); primeSounds(); },
+      onLetGo: () => { audio.rest(); sounds.settle(); },
       onHold: to => {
         hush(to);
         talk.start(to);
@@ -1103,7 +1236,7 @@
       }
       // a held space's repeat is a fresh press, where the audio can be started
       // if the hold's own start was held back
-      if (space.state() === "held" && isSpace(event)) audio.prime();
+      if (space.state() === "held" && isSpace(event)) { audio.prime(); primeSounds(); }
       space.keydown(event);
     };
     const keyup = (event: KeyboardEvent) => {
@@ -1307,7 +1440,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
-    RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS,
-    line, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
+    RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
 });

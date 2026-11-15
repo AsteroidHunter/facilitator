@@ -8514,16 +8514,34 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // a line that goes with "Report to developer" carries the button after it.
   note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
                                                          error: "speech problem kind: " + report } : null),
-  beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
+  // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
+  // already silences the microphone's sounds
+  beforeMic: () => {
+    soundRead();
+    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
+  },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
+  // the soft sounds of the microphone turning on and off follow the board's sound switch
+  muted: () => soundMuted,
 }) : null;
 function speechWatch(data){
   if (phoneDictation) phoneDictation.setOn(!!data.speech);
 }
+// the board's sound switch, the speaker on the Mac's bar that mutes its reply chime (the
+// chimemuted setting): the microphone's two sounds are silent while it says so. Read from
+// the board when the page starts, when the app comes back on screen and as each hold
+// starts (beforeMic above); a board that does not answer leaves the last reading as it was
+let soundMuted = false;
+function soundRead(){
+  fetch("/settings").then(r => r.ok ? r.json() : null)
+    .then((answer) => { if (answer && answer.values) soundMuted = answer.values.chimemuted === "1"; }, () => {});
+}
+soundRead();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") soundRead(); });
 // the minutes this page is in front and touched, told to the board (card-logic.js); the
 // Mac's narrow window runs it too, since input inside its frame never reaches the board page
 activityStart();

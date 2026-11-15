@@ -566,6 +566,28 @@ interface DictationClock {
   wait(ms: number, fn: () => void): number;
   cancel(timer: number): void;
 }
+// the microphone's two sounds: one when it turns on, one when it turns off (playCue)
+type DictationCue = "on" | "off";
+// the one note of a microphone sound: a sine tone that starts at f and glides to glideTo
+// over glideTime seconds, rises linearly to peak over attack seconds, then falls to
+// silence by len seconds
+interface CueNote {
+  f: number;
+  glideTo: number;
+  glideTime: number;
+  peak: number;
+  attack: number;
+  len: number;
+}
+// the page's two sounds' stand (cues): a sound for the microphone, which is dropped when
+// its context could not start in time; prime starts the context inside a press (idle: no
+// listening is on, so the phone's audio may be set to playback); settle puts the page's
+// own context to rest once nothing plays
+interface DictationCues {
+  play(kind: DictationCue): void;
+  prime(idle: boolean): void;
+  settle(): void;
+}
 // a hold's state: nothing pressed, pressed and not yet a hold, a hold
 type HoldState = "idle" | "armed" | "held";
 // the space hold (spaceHold): the clock, the reply box a press may listen into now, and
@@ -664,6 +686,9 @@ interface DictationSessionOptions {
   talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
   listens?(on: boolean): void;
+  // a sound for the microphone: "on" the moment it listens, "off" the moment it closes, once
+  // each, and only for a listening that opened
+  cue?(kind: DictationCue): void;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -764,6 +789,10 @@ interface DictationPage {
   afterMic?(): void;
   talked?(): void;
   listens?(on: boolean): void;
+  // the audio context the page already keeps for its reply chime, which the microphone's two
+  // sounds play on (a page with none gets its own), and whether the person has muted sounds
+  chimeContext?(): AudioContext | null;
+  muted?(): boolean;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
@@ -825,7 +854,10 @@ interface DictationApi {
   QUIET_DB: number;
   LOUD_DB: number;
   HEARD_MS: number;
+  CUE_LEVEL: number;
+  CUE_NOTES: Record<DictationCue, CueNote>;
   line(kind: string, platform: DictationPlatform): string | null;
+  playCue(ctx: BaseAudioContext, kind: DictationCue, when: number): number;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;

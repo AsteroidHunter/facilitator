@@ -10738,6 +10738,10 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   listens: on => { handsNote(on); restart.listens(on); },
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
+  // the soft sounds of the microphone turning on and off play on the reply chime's audio
+  // context and are silenced by its speaker on the bar
+  chimeContext: () => { chimeEnsure(); return chimeCtx; },
+  muted: () => chimeMuted(),
 }) : null;
 function speechWatch(state: BoardReading){
   if (dictation) dictation.setOn(!!state.speech);
