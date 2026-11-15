@@ -3786,14 +3786,14 @@ def _agent_kind(name: str) -> str:
     return agent_names.agent_kind(name)
 
 
-def _lane_agent(owner: str) -> str:
+def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
     names the agent by its code name (opus-irm15), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
-    return _agent_cut(_agent_names.get(owner))
+    return _agent_cut(_agent_names.get(lane))
 
 
 # ---- waking the listeners --------------------------------------------------------
