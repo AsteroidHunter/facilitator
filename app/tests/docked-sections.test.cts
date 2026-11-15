@@ -129,13 +129,24 @@ test('glass triangle has a square hit area, mark size, edge tangent, centred row
   assert.doesNotMatch(rule, /--accent|432BFF|purple/i);
 });
 
-test('Docked keeps working and reply colours and spinner while Deferred hides them', () => {
+test('Docked keeps working and reply colours and spinner, and a green card spins in Deferred and Done too', () => {
   const { ctx } = world();
   for (const state of ['working', 'yours', 'queued', 'new']) {
     const b = box({ state, docked: true });
     assert.equal(ctx.cardState(b), state); assert.equal(ctx.queueState(b), state);
     assert.equal(ctx.cardSpinning(b), state === 'working'); assert.equal(ctx.cardSection(b), 'docked');
+    // a card that is not green does not spin in Deferred
     assert.equal(ctx.cardSpinning({ ...b, state: 'parked', parked: true }), false);
+  }
+  // a card the person put away while the work ran stays green in its section: the claim, or the
+  // working flag, which every reading carries, and the card's own spinner shows in all three
+  for (const green of [{ writing: true }, { bg: true }]) {
+    for (const away of [{ docked: true, state: 'working' }, { parked: true, state: 'parked' }, { done: true, state: 'done' }]) {
+      const b = box({ ...green, ...away });
+      assert.equal(ctx.cardSpinning(b), true, JSON.stringify({ ...green, ...away }));
+      assert.equal(ctx.cardSpinning({ ...b, writing: false, bg: false, state: away.docked ? 'yours' : away.state }), false,
+        'no longer green once the work ends');
+    }
   }
   const css = source('card-tokens.css');
   assert.match(css, /\.topbar:has\(> \.dockbtn\[aria-disabled="true"\]\) > \.cardspin\{grid-area:dock\}/);
@@ -196,57 +207,77 @@ test('optimistic docking and undocking preserve server work states absent from t
   }
 });
 
-test('a green card stays in Doing: a move out of it is asked of the board and never drawn, and one in Docked undocks green', () => {
+test('a green card moves at once like any card: the move is drawn, asked of the board once, and the screen moves on', () => {
   // green as the board's readings carry it: under a working flag (bg), and under the lane's claim (writing)
   for (const extra of [{ state: 'note', bg: true }, { state: 'working', bg: true }, { state: 'working', writing: true }]) {
-    const { ctx, requests } = world();
-    const b = box(extra); ctx.lastState.boxes = [b]; ctx.els.a = { box: node() };
     for (const kind of ['dock', 'park', 'done']) {
+      const { ctx, requests } = world(); const picked: [string, boolean][] = [];
+      const b = box({ ...extra }), after = box({ id: 'next' });
+      ctx.lastState.boxes = [b, after]; ctx.els.a = { box: node() }; ctx.els.next = { box: node() };
+      ctx.selectedId = 'a'; ctx.select = (id: string, opts: { hop: boolean }) => picked.push([id, opts.hop]);
       ctx.setFlag('a', kind, true);
-      assert.equal(ctx.cardSection(b), 'todo', `${JSON.stringify(extra)} left Doing by ${kind}`);
-      assert.equal(ctx.els.a.box.classList.contains(kind === 'park' ? 'parked' : kind === 'dock' ? 'docked' : 'done'), false);
+      const cls = kind === 'park' ? 'parked' : kind === 'dock' ? 'docked' : 'done';
+      assert.equal(ctx.els.a.box.classList.contains(cls), true, `${JSON.stringify(extra)}: ${kind} drawn at once`);
+      // asked of the board once, in this page's stream, and the screen goes on to the next card
+      const asked = requests.map(u => new URL(u, 'http://fixture'));
+      assert.deepEqual(asked.map(u => u.pathname + ' v=' + u.searchParams.get('v')), ['/' + kind + ' v=1']);
+      assert.equal(asked[0].searchParams.get('seq'), '1');
+      assert.ok(Number(asked[0].searchParams.get('after')) > 0, 'it says when it was decided');
+      if (kind !== 'done') assert.deepEqual(picked, [['next', true]], `${kind} moves on`);
     }
-    // each is asked of the board in this page's stream, which holds it for when the green ends
-    const asked = requests.map(u => new URL(u, 'http://fixture'));
-    assert.deepEqual(asked.map(u => u.pathname + ' v=' + u.searchParams.get('v')), ['/dock v=1', '/park v=1', '/done v=1']);
-    assert.equal(new Set(asked.map(u => u.searchParams.get('sid'))).size, 1);
-    assert.deepEqual(asked.map(u => Number(u.searchParams.get('seq'))), [1, 2, 3]);
-    assert.ok(asked.every(u => Number(u.searchParams.get('after')) > 0), 'each says when it was decided');
-    requests.length = 0;
-    // the close and the keys ask the same way, and nothing leaves the screen
+    // the cross closes it at once too: the card leaves the screen and the board is asked once
+    const { ctx, requests } = world(); const picked: [string, boolean][] = [];
+    ctx.lastState.boxes = [box({ ...extra }), box({ id: 'next' })]; ctx.els.a = { box: node() }; ctx.els.next = { box: node() };
+    ctx.selectedId = 'a'; ctx.select = (id: string, opts: { hop: boolean }) => picked.push([id, opts.hop]);
     ctx.closeCardNow('a', (id: string) => { requests.push('/close?box=' + id); return new Promise(() => {}); });
     assert.deepEqual(requests, ['/close?box=a']);
-    assert.equal(ctx.sectionKeyMove('a', 'docked', { dock: node() }, () => requests.push('close')), true);
-    assert.equal(ctx.sectionKeyMove('a', 'done', { x: node() }, () => requests.push('close')), true);
-    assert.deepEqual(requests.map(u => u.split('?')[0]), ['/close', '/dock', 'close']);
-    assert.equal(ctx.cardSection(b), 'todo');
-    assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 0);
-    // a green card a board from before left in Docked still goes back to Doing, keeping its green
-    requests.length = 0;
-    b.docked = true;
-    ctx.setFlag('a', 'dock', false);
-    assert.equal(ctx.cardSection(b), 'todo');
-    assert.equal(ctx.ticketGreen(b), true);
-    assert.deepEqual(requests.map(u => new URL(u, 'http://fixture').pathname), ['/dock']);
+    assert.equal(ctx.els.a.box.classList.contains('done'), true, 'drawn at once');
+    assert.deepEqual(picked, [['next', true]]);
+    assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 1, 'held as any close is, until the board answers');
   }
 });
 
-test('a tap the board answers as held leaves the card in Doing with no note, as one it refused does', () => {
-  // the page did not know the card was green when it drew the tap, and the board holds the move
-  for (const answer of [{ ok: true, pending: 'docked', docked: false, parked: false, done: false },
-                        { ok: false, green: true, docked: false, parked: false, done: false }]) {
+test('a green card in Docked goes back to Doing at once, keeping its green', () => {
+  for (const extra of [{ bg: true }, { writing: true }]) {
     const { ctx, requests } = world();
-    const b = box(); ctx.lastState.boxes = [b]; ctx.els.a = { box: node(), meta: node() };
-    ctx.setFlag('a', 'dock', true);
-    assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'drawn at once, as any tap is');
-    const key = 'a/dock', tap = vm.runInContext('flagHolds["a/dock"].sending', ctx);
-    ctx.flagAnswered(key, tap, true, answer.ok ? 200 : 409, answer, '');
-    assert.equal(vm.runInContext('Object.keys(flagHolds).length', ctx), 0);
-    assert.equal(ctx.els.a.box.classList.contains('docked'), false, 'back where the board holds it');
-    assert.equal(ctx.els.a.meta.textContent, '', 'and nothing said about it');
-    assert.equal(ctx.cardSection(b), 'todo');
-    assert.equal(requests.length, 1);
+    const b = box({ state: 'working', docked: true, dockedTs: 1, ...extra });
+    ctx.lastState.boxes = [b]; ctx.els.a = { box: node() }; ctx.apply(ctx.lastState);
+    ctx.setFlag('a', 'dock', false);
+    assert.equal(ctx.els.a.box.classList.contains('docked'), false);
+    assert.equal(ctx.ticketGreen(b), true);
+    assert.deepEqual(requests.map(u => new URL(u, 'http://fixture').pathname + ' v=' + new URL(u, 'http://fixture').searchParams.get('v')), ['/dock v=0']);
   }
+});
+
+test('the sun on a green Done card sends done v=0, and a green card in Done is drawn as any card in Done', () => {
+  const { ctx, requests } = world();
+  const b = box({ state: 'done', done: true, doneTs: 1, writing: true });
+  ctx.lastState.boxes = [b]; ctx.els.a = { box: node() }; ctx.apply(ctx.lastState);
+  assert.equal(ctx.els.a.box.classList.contains('done'), true);
+  assert.equal(ctx.cardSection(b), 'done');
+  ctx.wakeCard('a');
+  assert.equal(ctx.els.a.box.classList.contains('done'), false, 'back in Doing at once');
+  assert.deepEqual(requests.map(u => new URL(u, 'http://fixture').pathname + ' v=' + new URL(u, 'http://fixture').searchParams.get('v')), ['/done v=0']);
+});
+
+test('a tap on a green card is acknowledged like any tap, and a refusal puts the card back with its reason', () => {
+  const { ctx } = world();
+  const b = box({ state: 'working', writing: true }); ctx.lastState.boxes = [b]; ctx.els.a = { box: node(), meta: node() };
+  ctx.setFlag('a', 'dock', true);
+  assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'drawn at once');
+  const tap = vm.runInContext('flagHolds["a/dock"].sending', ctx);
+  ctx.flagAnswered('a/dock', tap, true, 200, { ok: true, docked: true, parked: false, done: false }, '');
+  assert.equal(ctx.els.a.box.classList.contains('docked'), true, 'still where the tap put it');
+  assert.equal(ctx.els.a.meta.textContent, '', 'and nothing said about it');
+  assert.equal(vm.runInContext('flagHolds["a/dock"].settled', ctx), true);
+  // a refusal, from a card that is gone or a board that did not do it, is said, as for any card
+  const again = world();
+  const c = box({ state: 'working', writing: true }); again.ctx.lastState.boxes = [c]; again.ctx.els.a = { box: node(), meta: node() };
+  again.ctx.setFlag('a', 'dock', true);
+  const next = vm.runInContext('flagHolds["a/dock"].sending', again.ctx);
+  again.ctx.flagAnswered('a/dock', next, true, 409, { ok: false, docked: false, parked: false, done: false }, '');
+  assert.equal(again.ctx.els.a.box.classList.contains('docked'), false, 'back where the board holds it');
+  assert.match(again.ctx.els.a.meta.textContent, /failed \(409\)/);
 });
 
 test('deferring a selected Docked card picks its Docked neighbour, then the next section when empty', () => {
