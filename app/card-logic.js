@@ -5816,6 +5816,35 @@ function sentLaunch(el, text, route, dictated){
   draftSave(draftCardOf(el));   // kept until the board has it (draftUnsent)
   return item;
 }
+// a send pressed while speech to text still had words for the box is drawn at the press with the
+// words as they stood, grey ones included, and is not tried: it is held (item.held) for its last
+// words. When they are in, this gives it its finished words as sentLaunch worked them out for the
+// first: the text, the route it is posted to, the words the board will keep, the cards it names and
+// the microphone mark; the bubble's words change in place (syncSent, sentRewording), also while
+// its flight is in the air. The draft is saved with them. False for an item that is no longer in
+// the card's list, which the caller then launches as a send of its own
+function sentFill(el, item, text, dictated, route){
+  if (!(el.sentItems || []).includes(item)) return false;
+  const saved = route ? sentCurseFree(text) : null;
+  const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
+  item.text = text;
+  item.route = route;
+  if (saved !== null) item.saved = saved; else delete item.saved;
+  if (refs) item.refs = refs; else delete item.refs;
+  if (dictated) item.via = "dictation"; else delete item.via;
+  delete item.held;
+  syncSent(el, el.sentItems);
+  draftSave(draftCardOf(el));
+  return true;
+}
+// a held send whose finished message is empty: the bubble is taken away and nothing is sent
+function sentAway(el, item){
+  if (!(el.sentItems || []).includes(item)) return;
+  el.sentItems = el.sentItems.filter(m => m !== item);
+  sentSettled(el);
+  syncSent(el, el.sentItems);
+  draftSave(draftCardOf(el));
+}
 function sentSettled(el){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
   if (!el.sendsOut) el.sendGuard = Date.now();
@@ -10131,6 +10160,7 @@ function settingsPage(root, source, opts){
     const held = root.ownerDocument.activeElement;
     if (narrow.matches) back.focus({ preventScroll: true, focusVisible: keyed });
     else if (held !== current.item && list.contains(held)) current.item.focus({ preventScroll: true, focusVisible: keyed });
+    if (opts.onSection) opts.onSection(id);
   }
   function toList(){
     view = "list";
@@ -10145,6 +10175,8 @@ function settingsPage(root, source, opts){
     show, list: toList, root,
     section: () => current.id,
     inDetail: () => narrow.matches && view === "pane",
+    // whether a section is on show now: the one chosen, wide, or the one opened over the list, narrow
+    shows: (id) => current.id === id && (!narrow.matches || view === "pane"),
     // it opens on the list; where the list is not alone, the section last seen shows beside it
     reset(){ view = "list"; panes.scrollTop = 0; paint(); },
     focus(){ current.item.focus({ preventScroll: true }); },
@@ -10178,7 +10210,7 @@ function settingsOverlay(host, source, opts){
   veil.appendChild(seat);
   host.appendChild(veil);
   let open = false, back = null, downOutside = false;
-  const page = settingsPage(seat, source, { close, lights: true, mac: true, narrow: widthQuery(seat, SETTINGS_MAC_NARROW_PX) });
+  const page = settingsPage(seat, source, { close, lights: true, mac: true, narrow: widthQuery(seat, SETTINGS_MAC_NARROW_PX), onSection: opts.onSection });
   function openOverlay(){
     if (open) return;
     open = true;
@@ -10218,6 +10250,373 @@ function settingsOverlay(host, source, opts){
   });
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
+
+// ---- Settings, Agents: where each agent's sign-in stands, and signing in again -----------
+// Agents holds a row for Claude Code and one for Codex, above Model, saying whether the agent is
+// signed in: the board's reading (GET /agent-sign-ins, which asks the operator's own check), the
+// same on the Mac board, in a browser and on the phone. a row that is not signed in has a Sign in
+// button in the Mac app only (the app has the terminal the sign-in runs in, and hands the page
+// facilitatorApp.signIn); a page without it says, under "Not signed in", to sign in from the app.
+// pressing Sign in grows the row downward and opens the app's sign-in box under the agent's name,
+// the row's own width, with an x that stops the sign-in and closes it; when the agent is signed in
+// the row says so and the box closes. the box, xterm and their sheet are the app's files, put into
+// this page at the first Sign in (nothing else is ever loaded this way). the numbers are the app's
+// (SIGN_IN_LAYOUT), handed over with them. nothing here reads a setting or runs a program
+const AGENT_SIGN_IN_WORDS = {
+  signIn: "Sign in",                                       // drafts: the button, the states, the line
+  turnOn: "Turn on",                                       // the button of an agent that is signed in but not used by the board
+  notSignedIn: "Not signed in",                            // for a page with no app
+  signedIn: { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" },
+  noApp: "Sign in from Settings in the Facilitator app on your Mac.",
+  // setup's approved lines (SIGN_IN_WORDS in the app's pure/setup.js; a test keeps these equal)
+  codexApiKey: "Codex is signed in with an API key. Facilitator needs your ChatGPT account.",
+  claudeOtherWay: "Claude Code is signed in without a Claude plan. Facilitator needs your Claude account with a paid plan.",
+  codexOtherWay: "Codex is signed in another way. Facilitator needs your ChatGPT account.",
+  unread: "Facilitator could not check the sign-in.",
+  notStarted: "The sign-in could not start.",
+};
+// the line a row shows for an agent's state, and whether it starts with the tick (signed in)
+function agentSignInLine(name, state){
+  const w = AGENT_SIGN_IN_WORDS;
+  if (state === "ok") return { tick: true, text: w.signedIn[name] || w.signedIn.claude };
+  if (state === "api-key" && name === "codex") return { tick: false, text: w.codexApiKey };
+  if (state === "other-way") return { tick: false, text: name === "codex" ? w.codexOtherWay : w.claudeOtherWay };
+  if (state === "unread") return { tick: false, text: w.unread };
+  return { tick: false, text: w.notSignedIn };
+}
+// a CSS cubic-bezier as a function of time, for the row's growth (which moves the section's scroll with it)
+function agentSignInCurve(curve){
+  const m = /cubic-bezier\(([^)]+)\)/.exec(curve);
+  const p = m ? m[1].split(",").map(Number) : [0.25, 1, 0.5, 1];
+  const [x1, y1, x2, y2] = p.length === 4 && p.every(n => Number.isFinite(n)) ? p : [0.25, 1, 0.5, 1];
+  const bx = (s) => 3 * x1 * s * (1 - s) * (1 - s) + 3 * x2 * s * s * (1 - s) + s * s * s;
+  const by = (s) => 3 * y1 * s * (1 - s) * (1 - s) + 3 * y2 * s * s * (1 - s) + s * s * s;
+  return (time) => {
+    if (time <= 0) return 0;
+    if (time >= 1) return 1;
+    let lo = 0, hi = 1, s = time;
+    for (let i = 0; i < 30; i++){ s = (lo + hi) / 2; if (bx(s) < time) lo = s; else hi = s; }
+    return by(s);
+  };
+}
+function agentSignInRows(opts){
+  const doc = opts.doc || document;
+  const win = opts.win || window;
+  const bridge = opts.bridge || null;
+  const W = AGENT_SIGN_IN_WORDS;
+  const rows = [...doc.querySelectorAll(".agentrow")].map(el => ({
+    el, name: el.dataset.agent,
+    state: el.querySelector(".agentstate"), note: el.querySelector(".agentnote"),
+    button: el.querySelector(".agentsignin"), slot: el.querySelector(".agentslot"),
+    slotin: el.querySelector(".agentslotin"),
+    entry: null, failed: false, box: null,
+  }));
+  // the row with a sign-in now (its box open or opening), and how far it has come
+  let open = null;
+  let seq = 0, run = 0;
+  let assets = null, loaded = false;
+  const reduced = () => !!(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const wait = (ms) => new Promise(done => win.setTimeout(done, ms));
+
+  function paint(row){
+    const e = row.entry;
+    // signed in but not used by the board: the press only turns the agent on, so the button says so
+    row.button.textContent = e && e.state === "ok" && e.used === false ? W.turnOn : W.signIn;
+    if (!e){
+      row.state.replaceChildren();
+      row.note.hidden = true;
+      row.button.hidden = true;
+      return;
+    }
+    if (row.failed){
+      row.state.textContent = W.notStarted;
+    } else {
+      const line = agentSignInLine(row.name, e.state);
+      if (line.tick){
+        const tick = doc.createElement("span");
+        tick.className = "tick";
+        tick.textContent = "\u2713";
+        row.state.replaceChildren(tick, doc.createTextNode(" " + line.text));
+      } else {
+        row.state.textContent = line.text;
+      }
+    }
+    // an agent the board does not use, though it is signed in, is turned on by its button (the operator does it)
+    const needs = e.state !== "ok" || e.used === false;
+    row.button.hidden = !(needs && bridge);
+    row.note.textContent = W.noApp;
+    row.note.hidden = !(e.state !== "ok" && !bridge);
+    row.button.disabled = !!open;
+  }
+  const paintAll = () => rows.forEach(paint);
+
+  // the board's reading, taken as it comes; never while a box is open, and never on a timer
+  function read(){
+    if (open) return Promise.resolve();
+    const mine = ++seq;
+    return opts.read().then(answer => {
+      if (mine !== seq || open || !answer || !Array.isArray(answer.agents)) return;
+      for (const row of rows){
+        const found = answer.agents.find(a => a && a.name === row.name);
+        if (found){ row.entry = found; row.failed = false; }
+      }
+      paintAll();
+    }, () => {});
+  }
+
+  // the app's files, put into the page once: xterm's sheet and the box's in one style element, and the two
+  // scripts, each run as it is added
+  function load(files){
+    if (loaded) return;
+    loaded = true;
+    const style = doc.createElement("style");
+    style.textContent = files.xtermCss + "\n" + files.boxCss;
+    doc.head.appendChild(style);
+    for (const code of [files.xtermJs, files.boxJs]){
+      const script = doc.createElement("script");
+      script.textContent = code;
+      doc.head.appendChild(script);
+    }
+  }
+
+  const panesOf = (row) => row.el.closest(".sp-panes");
+  // the box's height from the section's room, set on it, its cells counted, and the row's open height: the
+  // gap, the box and the button's row under it, as they stand
+  function measure(row, layout){
+    const panes = panesOf(row);
+    const style = win.getComputedStyle(panes);
+    const room = panes.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+    const height = Math.max(layout.ROW_MIN_BOX_PX, Math.round(layout.ROW_BOX_SHARE * room));
+    row.box.frame.style.height = height + "px";
+    row.box.refit();
+    return { height, opened: row.slotin.offsetHeight };
+  }
+
+  // the row's height from one value to another on the app's curve, the section's scroll moving with it,
+  // or, with Reduce motion, at once with the box fading in or out. a newer motion ends this one
+  async function move(row, layout, from, to, scrollTo, token){
+    const slot = row.slot, panes = panesOf(row);
+    slot.style.overflow = "hidden";
+    if (reduced()){
+      const frame = row.box.frame;
+      frame.style.transition = "opacity " + layout.FADE_MS + "ms linear";
+      if (to > from){
+        frame.style.opacity = "0";
+        slot.style.height = to + "px";
+        if (scrollTo !== null) panes.scrollTop = scrollTo;
+        void frame.offsetHeight;
+        frame.style.opacity = "1";
+        await wait(layout.FADE_MS);
+      } else {
+        frame.style.opacity = "0";
+        await wait(layout.FADE_MS);
+        if (token === run) slot.style.height = to + "px";
+      }
+      return;
+    }
+    const curve = agentSignInCurve(layout.SLIDE_EASE);
+    const start = panes.scrollTop;
+    const t0 = win.performance.now();
+    await new Promise(done => {
+      const step = (now) => {
+        if (token !== run){ done(); return; }
+        const k = Math.min(1, (now - t0) / layout.SLIDE_MS), e = curve(k);
+        slot.style.height = (from + (to - from) * e) + "px";
+        if (scrollTo !== null) panes.scrollTop = start + (scrollTo - start) * e;
+        if (k < 1) win.requestAnimationFrame(step); else done();
+      };
+      win.requestAnimationFrame(step);
+    });
+  }
+
+  // where the section scrolls to as the row opens: just far enough that the box and its button come into view,
+  // SCROLL_MARGIN_PX under the button
+  function scrollFor(row, layout, opened){
+    const panes = panesOf(row);
+    const start = panes.scrollTop;
+    const top = row.slot.getBoundingClientRect().top - panes.getBoundingClientRect().top;
+    const bottom = top + opened + layout.SCROLL_MARGIN_PX;
+    const visible = panes.clientHeight;
+    if (bottom <= visible) return null;
+    return start + Math.min(bottom - visible, panes.scrollHeight + opened - visible - start);
+  }
+
+  // the row closed with nothing moving: the slot is hidden and empty of height, so no key reaches the box
+  function shut(row){
+    row.slot.hidden = true;
+    row.slot.style.height = "0px";
+    row.slot.style.overflow = "hidden";
+    if (row.box){
+      row.box.frame.style.opacity = "";
+      row.box.frame.style.transition = "";
+    }
+  }
+
+  // signin-open: the row opens. the box is made at its full size inside the closed slot, which clips it, and
+  // its words are drawn; the slot then grows to the open height, and the app is asked to start the program
+  async function opening(row, words){
+    const layout = assets.layout;
+    const api = win.FacilitatorSignInBox;
+    open = { row, phase: "opening" };
+    const token = ++run;
+    row.slot.hidden = false;
+    row.slot.style.height = "0px";
+    row.slot.style.overflow = "hidden";
+    row.slotin.style.paddingTop = layout.ROW_GAP_PX + "px";
+    if (!row.box){
+      row.box = api.signInBox(row.slotin, {
+        open: uri => bridge.open(uri), keys: text => bridge.write(text), size: (cols, rows) => bridge.resize(cols, rows),
+        press: size => bridge.again(size), close: () => stopped(row), layout,
+      });
+    }
+    // its size is known before its first words are written, which are put on rows by word at that width
+    const { opened } = measure(row, layout);
+    row.box.draw(words);
+    paintAll();
+    await move(row, layout, 0, opened, scrollFor(row, layout, opened), token);
+    if (token !== run || !open || open.row !== row) return;
+    open.phase = "open";
+    // once open the slot stops clipping, so the box's shadow shows, and grows with what is in it
+    row.slot.style.height = "auto";
+    row.slot.style.overflow = "";
+    row.box.refit();
+    row.box.box.told();
+    row.box.focus();
+    await bridge.start({ cols: row.box.box.term.cols, rows: row.box.box.term.rows });
+  }
+
+  // the box closes: after the done line (the app says so, and is told when the row has shrunk) or, with the x,
+  // at once. the row shrinks on the same curve without scrolling back; the sign-in is then over
+  async function closing(row, done){
+    if (!open || open.row !== row || open.phase === "closing") return;
+    const was = open.phase;
+    open.phase = "closing";
+    const token = ++run;
+    const layout = assets.layout;
+    if (was !== "opening") await move(row, layout, row.slot.offsetHeight, 0, null, token);
+    if (token !== run) return;
+    away(row, done);
+  }
+
+  // the sign-in is over: the row is closed, the buttons are as the states say, the app is told when the box
+  // was closed after the done line, the focus goes to Sign in where it still shows (else to the page) and
+  // the board's reading is taken again
+  function away(row, done){
+    shut(row);
+    open = null;
+    paintAll();
+    if (done && bridge) bridge.closed();
+    if (!row.button.hidden && !row.button.disabled) row.button.focus({ preventScroll: true });
+    else if (opts.focusPage) opts.focusPage();
+    read();
+  }
+
+  // the x: the program ends at once, with no line, and the row closes
+  function stopped(row){
+    if (!open || open.row !== row) return;
+    if (bridge) bridge.stop();
+    closing(row, false);
+  }
+
+  // the app's messages, for the row with a sign-in
+  function heard(message){
+    if (!open) return;
+    const row = open.row;
+    if (message.type === "signin-open"){
+      if (open.phase === "starting") opening(row, message);
+      return;
+    }
+    if (!row.box || open.phase === "closing") return;
+    if (message.type === "signin-reset"){
+      row.box.draw(message);
+      row.box.focus();
+    } else if (message.type === "signin-data"){
+      row.box.write(message.text);
+    } else if (message.type === "signin-end"){
+      row.box.end(message);
+      // signed in: the row says so at that moment, as the box says it
+      if (message.ok && row.entry){
+        row.entry = { ...row.entry, state: "ok", used: true };
+        row.failed = false;
+        paint(row);
+      }
+    } else if (message.type === "signin-close"){
+      closing(row, true);
+    }
+  }
+  if (bridge) bridge.on(heard);
+
+  // Sign in on a row: the app's files are put into the page (the first time), the app asks the operator
+  // and opens the box ("opening", then its signin-open), or says the agent is signed in already ("ok",
+  // which the operator also turns on), or has one sign-in going ("busy")
+  async function begin(row){
+    if (open || !bridge || row.button.hidden) return;
+    open = { row, phase: "starting" };
+    row.failed = false;
+    paintAll();
+    let answer = "refused";
+    try {
+      assets = assets || await bridge.assets();
+      if (!assets) throw new Error("the app has no files for the box");
+      load(assets);
+      if (!open || open.row !== row) return;
+      answer = await bridge.begin(row.name);
+    } catch (error) {
+      if (open && open.row === row){
+        open = null;
+        row.failed = true;
+        paintAll();
+      }
+      return;
+    }
+    if (!open || open.row !== row){
+      // Settings closed meanwhile: whatever the app opened ends
+      if (answer === "opening") bridge.stop();
+      return;
+    }
+    if (answer === "opening") return;
+    open = null;
+    if (answer === "ok" && row.entry) row.entry = { ...row.entry, state: "ok", used: true };
+    paintAll();
+    if (answer === "ok") read();
+  }
+  for (const row of rows) row.button.addEventListener("click", () => { begin(row); });
+
+  // a box measured again with no motion where the window or the section changed under it, and told the
+  // program's new size (the box does that itself as its cells change). a box not showing is left as it was
+  function relayout(){
+    if (!open || open.phase !== "open" || !open.row.box || !assets) return;
+    const panes = panesOf(open.row);
+    if (!panes.clientHeight) return;
+    measure(open.row, assets.layout);
+  }
+  win.addEventListener("resize", relayout);
+  if (typeof ResizeObserver === "function"){
+    const watch = new ResizeObserver(relayout);
+    for (const row of rows) watch.observe(row.el);
+  }
+
+  return {
+    read,
+    // Settings closed: a sign-in ends at once and the row stays closed, as it was before Sign in
+    close(){
+      if (!open) return;
+      const row = open.row;
+      run++;
+      if (bridge) bridge.stop();
+      shut(row);
+      open = null;
+      paintAll();
+    },
+    // for a test run: the box's lines, the Sign in press of an agent's row, the box's own button, and the x
+    lines: () => (open && open.row.box ? open.row.box.lines() : []),
+    begin(name){ const row = rows.find(r => r.name === name); if (row) begin(row); },
+    press(){ if (open && open.row.box) open.row.box.acts.querySelector("button").click(); },
+    stop(){ if (open) stopped(open.row); },
+    isOpen: () => !!open,
+  };
+}
+// ---- end of the agents' sign-in rows ----------------------------------------------------
 
 // ---- the text size ----------------------------------------------------------
 // Settings, Appearance holds a Text size row of circles, the same on the Mac board and

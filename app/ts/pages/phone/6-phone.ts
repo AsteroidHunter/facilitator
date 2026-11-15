@@ -1,6 +1,4 @@
 
-// sounds from the box pages play through silent mode (iOS 17 and later)
-try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
 // THE PAGE DOES NOT START WITHOUT ITS CODE, AND DOES NOT SIT ON THE GLOBE
 // WITHOUT IT. The three shared files named below are what the rest of this
 // script is written in (the others are only used when a feature is opened, or
@@ -73,6 +71,10 @@ const macHost = (() => {
   } catch (_) { return null; }
 })();
 if (macHost) window.macPhoneInactive = true;
+// the phone's audio is left to the browser ("auto") as the page starts: WebKit keeps the
+// last type set in the app's web process past a reload, and an earlier copy of this page
+// set "playback" as it loaded, under which a press's audio stops other apps' music
+try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes
@@ -538,11 +540,10 @@ function makeBox(b: PhoneBox){
       return;
     }
     // the second press counts from this one, a send that waits for the last spoken
-    // words included (phoneAgainOn)
-    const again = phoneAgainOn(b.id, "enter", now);
-    const op = doSend(b.id, { advance: false, waits: again.waits, minted: again.minted });
+    // words included, which has its operation from the press (phoneAgainOn)
+    const op = doSend(b.id, { advance: false });
     notePhoneEnter("handler", e, op ? "send" : "held", ta, !!op, hadDraft);
-    if (op) again.arm(op);
+    if (op) phoneAgainOn(b.id, "enter", op, now);
   });
   // fitted again once the web faces have landed. their sheets are asked for off
   // the first paint, so they can still be on the way here, and a plain
@@ -1053,37 +1054,19 @@ function askPhoneEnterAdvance(id: string, source = "enter", opens = false){
   if (intent.delivered) schedulePhoneAdvance(intent.op, intent);
   return true;
 }
-// the second press a send arms, counted from its first press (arm). a send that waits
-// for the last spoken words (doSend's wait) has no operation until they are in, so its
-// press arms on a stand-in (waits), which the operation takes the place of once it is
-// made (minted), with the move a second press asked for meanwhile, as on the Mac. a
-// second press the window closed on is not armed again then, and one the stand-in did
-// not live to hand on (the store was full) is let go
-function phoneAgainOn(id: string, source: string, now = false){
-  const stand = { kind: "send", box: id, advance: false } as PhoneSendOp;
-  const arm = (op: PhoneSendOp) => {
-    armPhoneEnterAgain(id, op, source);
-    if (now) askPhoneEnterAdvance(id, source);
-  };
-  return {
-    arm,
-    waits: () => arm(stand),
-    minted: (op: PhoneSendOp | null) => {
-      const intent = phoneEnterAgain;
-      if (!intent || intent.op !== stand) return;
-      if (!op){ clearPhoneEnterAgain(intent); return; }
-      intent.op = op;
-      op.advance = stand.advance;
-    },
-  };
+// the second press a send arms, counted from its first press: the send's own operation, which a
+// send that waits for the last spoken words has from the press too. a second press the window
+// closed on is not armed again then
+function phoneAgainOn(id: string, source: string, op: PhoneSendOp, now = false){
+  armPhoneEnterAgain(id, op, source);
+  if (now) askPhoneEnterAdvance(id, source);
 }
 function composerArrow(id: string){
   if (phoneArrowAgainFor(id) && askPhoneEnterAdvance(id, "arrow")) return;
   const el = els[id];
   if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
-  const again = phoneAgainOn(id, "arrow");
-  const op = doSend(id, { advance: false, waits: again.waits, minted: again.minted });
-  if (op) again.arm(op);
+  const op = doSend(id, { advance: false });
+  if (op) phoneAgainOn(id, "arrow", op);
 }
 // ---- what the phone has asked the board and not yet heard back on -----------------
 // the phone is a room and a radio away from the board. a tap has to show
@@ -1153,6 +1136,9 @@ function loadOps(){
       delete earlier["owner"];
       renamed = true;
     }
+    // a send made at the press while speech to text still had the last words to bring: the listening
+    // is gone with the page, so it goes with the words it holds, the faint ones included
+    if (op.kind === "send") delete op.hold;
     // only the board can call a send not sent. a record marked failed for any
     // other reason, a horizon or a full store under an earlier page, is a send
     // whose outcome is unknown, and an absent receipt does not prove it never
@@ -1217,6 +1203,9 @@ function runOps(lane: string){
       for (;;){
         const op = ops.find(o => o.state === "pending" && laneOf(o) === lane);
         if (!op) return;
+        // a send drawn at the press and still waiting for its last words stops the lane: the sends
+        // behind it wait for it, in the order they were pressed, and the words coming calls runOps
+        if (op.kind === "send" && op.hold) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
         if (op.kind === "create"){
           const over = createPressOver(op);
@@ -1504,43 +1493,58 @@ function doSend(id: string, opts?: PhoneSendOpts){
   const trace = tracePhone("begin", "send", { box: id });
   const el = ensureCard(id);
   if (!el){ endPhoneTrace(trace); return; }
-  // a send that waited for the last spoken words comes back here once they are in, with
-  // the box and the files it took at the press (late): nothing is taken from the box
-  // again, since what is in it now is the next message's
-  const late = opts.late;
-  const typed = late ? "" : ComposeFormat.outgoing(el.ta.value);
-  if (!late && !typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
+  const typed = ComposeFormat.outgoing(el.ta.value);
+  if (!typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
   // a file still on its way holds the send: the words stay in the row and go
   // with their files the moment the last one lands (trayLanded)
-  if (!late && trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
+  if (trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
   const to = { box: id, ta: el.ta };
-  if (!late && phoneDictation && phoneDictation.waits(to)){
+  if (phoneDictation && phoneDictation.waits(to)){
     // speech to text still has words for the box, or an earlier send of this card is
-    // waiting for its words: the box clears now, as at any send, and the message
-    // waits for the last words and goes as one, to this card whichever card is on
-    // screen then (a send behind an earlier one goes after it)
+    // waiting for its words: the box clears now, as at any send, and the message is
+    // drawn at once as it stands (the faint words in it as black ones, the last words
+    // not in yet) under an operation of its own, which is held: it waits for the last
+    // words, which take the place of what it shows, and then goes as one, to this
+    // card whichever card is on screen then (the sends behind it go after it)
     const files = trayMessage(el, "");
     const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
+    const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
+    const press = wordsHeldMessage(held, grey);
+    // where the card stands at the press: the message goes where the card is put during the wait
+    const place = sectionShown(id);
+    const saved = sentCurseFree(press.text);
+    const refs = sentRefsFor(saved !== null ? saved : press.text, id);
+    const op = mintOp("send", { box: id, text: press.text, hold: true, ...(saved !== null ? { saved } : {}),
+      ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const } : {}) });
+    if (!op){
+      // the store is full: nothing is taken. the words stay in the row, the faint ones and the
+      // listening with them, and the card says why; this clears on its own once a reading finds room
+      el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+      endPhoneTrace(trace, { outcome: "failed" });
+      return;
+    }
+    tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
+    op.followView = captureSentView(id);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    op.advance = opts.advance !== false;
+    // armed while the row and its faint words still show, played once the bubble stands
+    const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
+    phoneDictation.wait(to, words => { fillHeldSend(op, held, words, place); });
     el.ta.value = "";
     composeTurn(id, el);   // a send gives the empty box its next line
     trayTake(el);       // the files that went leave the tray with the words
     draftClear(id);     // and the kept draft with them
     el.tick();          // the square goes with the words, and the row falls back to one line
-    // where the card stands at the press: the message goes where the card is put during the wait
-    const place = sectionShown(id);
-    phoneDictation.wait(to, words => { doSend(id, { ...opts, late: { held, words, place } }); });
-    if (opts.waits) opts.waits();   // its second press counts from this one
+    // an arrival: the message comes into a bubble of its own, cut to its preview
+    drawSent(el, id, true);
+    motion?.play();
+    if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    runOps(laneOf(op));   // the lane stops at it: its last words are not in
     endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
-    return;
+    return op;
   }
-  const said = late ? wordsHeldMessage(late.held, late.words) : null;
-  const text = said ? said.text : trayMessage(el, typed);
+  const text = trayMessage(el, typed);
   if (!text){ endPhoneTrace(trace); return; }
-  // a send held for its last words that lands after the card was put in Done, Docked or
-  // Deferred leaves it there: the board is told (stay) and nothing reopens it. A send pressed
-  // on a card in one of them, and not moved since, brings it back as ever
-  const stays = !!late && sectionShown(id) !== late.place;
-  const reopen = !stays && boxDone(id);
   // the words the board will keep, when they are not the ones typed: the
   // bubble shows them from the press and its flight changes the typed words
   // to them in the air (sentCurseFree, in card-logic.js); the typed words are
@@ -1551,19 +1555,13 @@ function doSend(id: string, opts?: PhoneSendOpts){
   const refs = sentRefsFor(saved !== null ? saved : text, id);
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its row wears the microphone from the press
-  const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
-  const op = mintOp("send", { box: id, text, reopen, ...(stays ? { stay: true } : {}), ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
+  const dictated = ComposeFormat.dictated(el.ta);
+  const reopen = boxDone(id);
+  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
     ...(dictated ? { via: "dictation" as const } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
-    // this clears on its own once a reading finds room again. a send that waited
-    // for words took them out of the row at the press, so they go back, after what
-    // is there now, never over it
-    if (late){
-      el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + text : text;
-      el.tick();
-      if (opts.minted) opts.minted(null);
-    }
+    // this clears on its own once a reading finds room again
     el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
     endPhoneTrace(trace, { outcome: "failed" });
     return;
@@ -1572,22 +1570,52 @@ function doSend(id: string, opts?: PhoneSendOpts){
   op.followView = captureSentView(id);
   holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   op.advance = opts.advance !== false;
-  const motion = late ? null : armSentMotion(el);
-  if (!late){
-    el.ta.value = "";
-    composeTurn(id, el);   // a send gives the empty box its next line
-    trayTake(el);       // the files that went leave the tray with the words
-    draftClear(id);     // and the kept draft with them
-    el.tick();          // the square goes with the words, and the row falls back to one line
-  }
+  const motion = armSentMotion(el);
+  el.ta.value = "";
+  composeTurn(id, el);   // a send gives the empty box its next line
+  trayTake(el);       // the files that went leave the tray with the words
+  draftClear(id);     // and the kept draft with them
+  el.tick();          // the square goes with the words, and the row falls back to one line
   // an arrival: the message comes into a bubble of its own, cut to its preview
   drawSent(el, id, true);
   motion?.play();
   if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
   runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
-  if (late && opts.minted) opts.minted(op);
   return op;
+}
+// the last words of a send drawn at the press have come: its operation takes the finished message
+// (the words in place of the faint ones, at the caret, and the dictation mark as ever), and the
+// card's section the press left it in decides whether the board reopens it or leaves it (stay). It
+// is let go of and the lane worked, so it and the sends behind it go in order; a finished message with
+// no words is taken away and nothing is sent. A press behind another waiting send comes here with
+// no words of its own
+function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: string){
+  if (!ops.includes(op)) return;
+  const id = op.box, said = wordsHeldMessage(held, words);
+  const stays = sectionShown(id) !== place;
+  if (!said.text){
+    ops = ops.filter(o => o !== op);
+    saveOps();
+    if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
+    const own = els[id];
+    if (own) drawSent(own, id);
+    runOps(laneOf(op));
+    return;
+  }
+  const saved = sentCurseFree(said.text);
+  const refs = sentRefsFor(saved !== null ? saved : said.text, id);
+  op.text = said.text;
+  if (saved !== null) op.saved = saved; else delete op.saved;
+  if (refs) op.refs = refs; else delete op.refs;
+  if (said.dictated) op.via = "dictation"; else delete op.via;
+  op.reopen = !stays && boxDone(id);
+  if (stays) op.stay = true;
+  delete op.hold;
+  saveOps();
+  const own = els[id];
+  if (own) drawSent(own, id);
+  runOps(laneOf(op));
 }
 // why the operations were last woken: the network coming back or the app coming to the
 // front, noted just ahead of resume's own listeners, which wake the retries. the request
@@ -2500,7 +2528,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (r.classList.contains("on") !== on){ touch(); r.classList.toggle("on", on); }
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
-      if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; }
+      if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
     }
     const r = part.row;
     if (r === at) at = at.nextElementSibling;
@@ -2550,6 +2578,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   inner.appendChild(ttl);
   const meta = h("div", "tmeta");
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
+  engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
   meta.appendChild(engEl);
   inner.appendChild(meta);
@@ -6028,12 +6057,21 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // a line that goes with "Report to developer" carries the button after it.
   note: (to, text, report) => toastNote(text, report ? { step: "speech to text: " + report, reason: text,
                                                          error: "speech problem kind: " + report } : null),
-  beforeMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {} },
-  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {} },
+  // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
+  // already silences the microphone's sounds. the phone's audio is the recording's while the
+  // microphone is open, and handed back once it closes ("auto"), so other apps' audio, music,
+  // plays on beside the page the rest of the time
+  beforeMic: () => {
+    soundRead();
+    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
+  },
+  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {} },
   // the page reloading itself onto new files waits while a reply box listens
   listens: pageListens,
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
+  // the soft sounds of the microphone turning on and off follow the board's sound switch
+  muted: () => soundMuted,
 }) : null;
 function speechWatch(data: PhoneState){
   if (phoneDictation){
@@ -6041,6 +6079,17 @@ function speechWatch(data: PhoneState){
     phoneDictation.setOn(!!data.speech);
   }
 }
+// the board's sound switch, the speaker on the Mac's bar that mutes its reply chime (the
+// chimemuted setting): the microphone's two sounds are silent while it says so. Read from
+// the board when the page starts, when the app comes back on screen and as each hold
+// starts (beforeMic above); a board that does not answer leaves the last reading as it was
+let soundMuted = false;
+function soundRead(){
+  fetch("/settings").then(r => r.ok ? r.json() : null)
+    .then((answer: SettingsAnswer | null) => { if (answer && answer.values) soundMuted = answer.values.chimemuted === "1"; }, () => {});
+}
+soundRead();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") soundRead(); });
 // the minutes this page is in front and touched, told to the board (card-logic.js); the
 // Mac's narrow window runs it too, since input inside its frame never reaches the board page
 activityStart();
@@ -6203,6 +6252,15 @@ ComposeFormat.preload();
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
+}
+// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
+// when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
+// to sign in from the Facilitator app on the Mac and has no button
+{
+  const signIns = agentSignInRows({ read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null) });
+  document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
+  signIns.read();
 }
 // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this

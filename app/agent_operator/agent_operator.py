@@ -35,6 +35,15 @@ carry the board's seal made with that key, as on the Mac (board.door_post).
                                         on the Mac, setup: print as JSON what the app runs to
                                         sign in to each agent answered y, and where each stands
                                         (--without records a no for an agent that cannot be signed in to)
+    python3 agent_operator.py sign-in --folder DIR --states
+                                        on the Mac, the board: print as JSON where each agent stands
+                                        and whether the board uses it (never an environment or a program)
+    python3 agent_operator.py sign-in --folder DIR --agent claude|codex
+                                        on the Mac, Settings: what the app runs to sign in to that
+                                        one agent, as setup's, with no program when the copy is not
+                                        downloaded; signed in to an agent not used, it is used from then on
+    python3 agent_operator.py sign-in --folder DIR --download claude|codex
+                                        on the Mac, Settings: download Facilitator's copy of that agent
 
 On the Mac the app and the facilitator command start it the same way, with
 --folder DIR before the word (the board's data/operator). It then reads mac.json
@@ -49,9 +58,9 @@ answer that does not carry the board's seal made with that key (board.py). The
 agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
-but not while one of that operator's agents is in the middle of a turn: the
-replacement waits, in a process of its own (the word succeed), until no agent is,
-and stop ends that wait too.
+but not while one of that operator's agents is in the middle of a turn, on a card
+or writing its handoff note: the replacement waits, in a process of its own (the
+word succeed), until no agent is, and stop ends that wait too.
 
 On the Mac it also starts the agents of the board's projects by itself: each
 sealed answer to its poll names the projects where a card or a reminder waits
@@ -140,7 +149,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "33"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "36"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
@@ -820,6 +829,30 @@ def unsigned(answers, folder):
     return lines
 
 
+def download_copy(name, entry, folder):
+    """Facilitator's own copy of one agent, downloaded into the operator folder, in the words
+    setup and Settings show: "X is ready." alone when the copy is there already, else
+    "Downloading X." and then "X is ready.". Returns 0, or 1 after printing the reason of a
+    download that failed, its first line after a warning sign and the rest indented."""
+    import agents
+    label = agents.copy_of(entry["label"])
+    if agents.installed(name, entry, folder=folder) is not None:
+        print("%s is ready." % label)
+        return 0
+    print("Downloading %s." % label)
+    sys.stdout.flush()
+    try:
+        agents.install(name, entry, folder)
+    except agents.AgentUnavailable as refused:
+        first, *rest = str(refused).splitlines() or [""]
+        print("\N{WARNING SIGN} " + first)
+        for line in rest:
+            print("  " + line)
+        return 1
+    print("%s is ready." % label)
+    return 0
+
+
 def agents_command(words):
     """agents --claude y|n --codex y|n --folder DIR: record the answers of
     setup's two questions in DIR/agents/chosen.json, then download Facilitator's
@@ -858,22 +891,8 @@ def agents_command(words):
     for name in agents.CHOICE:
         if not answers[name]:
             continue
-        entry = agents.KNOWN[name]
-        label = agents.copy_of(entry["label"])
-        if agents.installed(name, entry, folder=folder) is not None:
-            print("%s is ready." % label)
-            continue
-        print("Downloading %s." % label)
-        sys.stdout.flush()
-        try:
-            agents.install(name, entry, folder)
-        except agents.AgentUnavailable as refused:
-            first, *rest = str(refused).splitlines() or [""]
-            print("\N{WARNING SIGN} " + first)
-            for line in rest:
-                print("  " + line)
+        if download_copy(name, agents.KNOWN[name], folder) != 0:
             return 1
-        print("%s is ready." % label)
     stops = unsigned(answers, folder)
     if stops:
         if os.environ.get("FACILITATOR_INSTALL_FROM_APP") != "1":
@@ -881,6 +900,25 @@ def agents_command(words):
                 print("\N{WARNING SIGN} " + line)
         return 3
     return 0
+
+
+def own_program(name, entry, folder):
+    """Facilitator's current copy of an agent: the program that signs in and answers its status,
+    or None when that copy is not downloaded (a new pin leaves it so until it is)."""
+    import agents
+    where = agents.installed(name, entry, folder=folder)
+    if where is None:
+        return None
+    return agents.claude_code(entry, where) if entry.get("claude_code") else agents.codex_native(entry, where)
+
+
+def state_of(name, entry, folder):
+    """Where an agent's sign-in stands (agents.sign_in_state): the operator's own read of
+    Facilitator's copy, else of the person's own program (agents.sign_in_of, the same rule a
+    board set up earlier is told by), and "signed-out" when there is neither."""
+    import agents
+    there, why = agents.sign_in_of(name, entry, os.environ, folder=folder)
+    return agents.sign_in_state(why) if there else "signed-out"
 
 
 def sign_in_command(words):
@@ -898,18 +936,52 @@ def sign_in_command(words):
     api-key, other-way or unread. With --without, the person goes on without that agent
     (one they cannot sign in to, such as Claude Code on a free plan): it is recorded as a
     no, as long as another agent stays answered y, and the answer is of the agents left.
-    Nothing is downloaded or signed in here. Exits 1 with one plain line when no answers
+    In this form nothing is downloaded or signed in. Exits 1 with one plain line when no answers
     are recorded, a chosen copy is not downloaded, or the agent named is the only one left,
-    and 2 when the words are not these."""
+    and 2 when the words are not these.
+
+    Three more forms serve the board and Settings. Each takes any agent in agents.CHOICE,
+    not only those the board uses (used: answered yes in chosen.json, or both when no answers
+    are recorded), and exits 1 with one plain line for a name that is not one of them, and 2
+    when the words are not these:
+
+    --states: the board's read, one line of JSON, exit 0,
+
+      {"agents": [{"name", "label", "state", "used"}, ...]}
+
+      for every agent in agents.CHOICE order. state is as above, read from Facilitator's copy,
+      else from the person's own program when no copy is downloaded, and "signed-out" when there
+      is neither; used is true or false. It never prints an environment or a program's path.
+
+    --agent NAME: the form Settings' sign-in uses: it signs in and turns the agent on. It
+      prints what Settings runs to sign in to that one agent, as setup's line is,
+      {"env": {...}, "agents": [one entry]}, the entry with "used" too and argv null when
+      Facilitator's current copy is not downloaded (in place of exit 1), and state read as
+      --states reads it. When the state read for an agent that is not used is "ok", it turns
+      the agent on: it records a yes for it in chosen.json (the answers there, and this one
+      true) before it prints, so the entry says used true. It records nothing for any other
+      state, and nothing for an agent that is used already.
+
+    --download NAME: downloads Facilitator's copy of that agent, used or not, as setup does,
+      printing "Downloading Facilitator's copy of X." and "Facilitator's copy of X is ready.";
+      a failure prints its reason after a warning sign and exits 1."""
     import acp
     import agents
+    usage = "usage: agent_operator.py sign-in --folder DIR [--without claude|codex]"
     without = None
-    if len(words) == 4 and words[2] == "--without" and words[3] in agents.CHOICE:
+    form = None
+    if len(words) == 3 and words[2] == "--states":
+        form, words = ("--states", None), words[:2]
+    elif len(words) == 4 and words[2] in ("--agent", "--download"):
+        form, words = (words[2], words[3]), words[:2]
+    elif len(words) == 4 and words[2] == "--without" and words[3] in agents.CHOICE:
         without, words = words[3], words[:2]
     if len(words) != 2 or words[0] != "--folder" or not words[1]:
-        print("usage: agent_operator.py sign-in --folder DIR [--without claude|codex]")
+        print(usage)
         return 2
     folder = Path(words[1])
+    if form is not None:
+        return sign_in_for_board(form, folder)
     said = agents.chosen(folder)
     if said is None:
         print("Setup has not recorded which of Claude Code and Codex you use.")
@@ -930,10 +1002,7 @@ def sign_in_command(words):
         if not said[name]:
             continue
         entry = agents.KNOWN[name]
-        where = agents.installed(name, entry, folder=folder)
-        program = None
-        if where is not None:
-            program = agents.claude_code(entry, where) if entry.get("claude_code") else agents.codex_native(entry, where)
+        program = own_program(name, entry, folder)
         if program is None:
             print("%s is not downloaded." % agents.copy_of(entry["label"]))
             return 1
@@ -941,6 +1010,44 @@ def sign_in_command(words):
         found.append({"name": name, "label": entry["label"], "argv": [str(program), *agents.LOGIN_WORDS[name]],
                       "state": agents.sign_in_state(reader(program, os.environ))})
     print(json.dumps({"env": acp.clean_environment(None, os.environ), "agents": found}))
+    return 0
+
+
+def sign_in_for_board(form, folder):
+    """The three forms of sign-in the board and Settings ask (see sign_in_command): form is
+    ("--states", None), ("--agent", NAME) or ("--download", NAME)."""
+    import acp
+    import agents
+    flag, name = form
+    used = agents.wanted_names(agents.KNOWN, folder)
+    if flag == "--states":
+        print(json.dumps({"agents": [{"name": n, "label": agents.KNOWN[n]["label"],
+                                      "state": state_of(n, agents.KNOWN[n], folder), "used": n in used}
+                                     for n in agents.CHOICE if n in agents.KNOWN]}))
+        return 0
+    if name not in agents.CHOICE or name not in agents.KNOWN:
+        print("Facilitator does not know an agent named %s." % json.dumps(name[:40]))
+        return 1
+    entry = agents.KNOWN[name]
+    if flag == "--download":
+        return download_copy(name, entry, folder)
+    state = state_of(name, entry, folder)
+    if state == "ok" and name not in used:
+        # signed in to an agent the board did not use: it is used from now on (when no answers are
+        # recorded both are used already, so a record is only ever added to)
+        answers = agents.chosen(folder)
+        if answers is not None:
+            try:
+                agents.write_chosen(folder, dict(answers, **{name: True}))
+            except OSError as problem:
+                print("Could not record the answer: %s." % (problem.strerror or type(problem).__name__))
+                return 1
+        used = agents.wanted_names(agents.KNOWN, folder)
+    program = own_program(name, entry, folder)
+    print(json.dumps({"env": acp.clean_environment(None, os.environ),
+                      "agents": [{"name": name, "label": entry["label"],
+                                  "argv": [str(program), *agents.LOGIN_WORDS[name]] if program is not None else None,
+                                  "state": state, "used": name in used}]}))
     return 0
 
 

@@ -14,11 +14,17 @@
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
+ * From letting go until the last words land the record button shows a turning
+ * ring where the microphone was, and while a piece of voice is stuck on the way
+ * to the board the same ring turns around the microphone (loading).
  * A send pressed while words are still faint, or while the last words of a
  * listening that has just ended have not come, does not take the box as it
- * stands: it takes the words (takeWords, wait) and goes as one message once the last
- * words are in, with every one of them in it and none left to land in the box
- * afterwards.
+ * stands: the page draws the message at once with the words as they stand
+ * (heard, read at the press), and takes the words (takeWords, wait): the
+ * message goes as one once the last words are in, which take the place of what
+ * its bubble shows, with every one of them in it and none left to land in the
+ * box afterwards. Last words that come after the page stopped waiting for them
+ * (END_MS) go into the box once, unless a send took them (late).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -32,6 +38,10 @@
  * carries the words heard since the post before it. The board names a problem
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
+ *
+ * A soft sound plays when the microphone turns on, the moment it listens, and
+ * another when it turns off, however the listening ends (cues, playCue). The
+ * page's sound switch, the one that mutes its reply chime, silences both.
  */
 (function installDictation(root, factory) {
   const api = factory();
@@ -52,14 +62,27 @@
   // arrives cannot keep the provider's meter running
   const CAP_MS = 5 * 60 * 1000;
   // once a hold ends, the board's answer to the end, which carries the last
-  // words, is waited for this long. The board itself waits up to 3 seconds for
-  // the provider's last words and then answers, so this runs out only on an
-  // answer that never comes; words arriving after it are dropped
-  const END_MS = 6000;
-  // the board keeps the last words of a listening it ended for want of audio
-  // this long (STALL_KEEP in speech_to_text.py), and answers each post on that
-  // session with them: words that come after it are dropped
+  // words, is waited for this long. The board itself waits up to 8 seconds for
+  // the pieces before the end and then up to 3 for the provider's last words
+  // (GAP_WAIT and END_WAIT in speech_to_text.py), so this runs out only on an
+  // answer that a frozen link holds back for most of that, or loses; words
+  // arriving after it are put in the box by late, within KEEP_MS
+  const END_MS = 20000;
+  // the board keeps the words a page may not have (the last words of a listening
+  // it ended for want of audio, and the words of an end whose answer may have
+  // been lost) this long (STALL_KEEP in speech_to_text.py), and answers each
+  // post on that session with them: words that come after it are dropped
   const KEEP_MS = 30 * 1000;
+  // a post that got no answer, or one a gateway answered 408, 502, 503 or 504 for the
+  // board, is sent again, the same piece with the same number, after this long
+  const RETRY_MS = 1000;
+  // posts that failed without a break for this long end the listening as the device
+  // being offline does: a link that froze for a few seconds loses nothing, one that
+  // is gone says so
+  const OFFLINE_MS = 15000;
+  // a piece the board has not answered for this long is stuck: the record button
+  // shows it (loading)
+  const STUCK_MS = 2000;
   // a hold that ended while the microphone and the board's session were still
   // opening waits this long for them: one still opening after it is waiting on
   // the person's answer to the browser's question, or on a board that does not
@@ -123,8 +146,14 @@
     "unreachable-assemblyai": "Could not reach AssemblyAI to check the key. Try again.",
     "refusedLater-assemblyai": "AssemblyAI no longer accepts this key. Add a new one.",
   };
-  // The record button's name, for a screen reader; it is never shown.
+  // The record button's name, for a screen reader; it is never shown. The second is
+  // its name from the hold's end until the last words have landed
   const RECORD_LABEL = "Stop listening";
+  const COMING_LABEL = "Getting your last words";
+  // the record button's ring: the attachment tray's own ring (card-tokens.css, .recring),
+  // laid over the button, added to it once
+  const RECORD_RING = '<svg class="recring" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<circle class="track" cx="12" cy="12" r="10.5"/><circle class="arc" cx="12" cy="12" r="10.5"/></svg>';
 
   // The record button's red. While a reply box listens its record button is
   // a microphone in black, with red filling it from its lowest point up to a
@@ -439,20 +468,33 @@
   // them, and two posts on their way may be answered in either order, so the
   // words are applied by their numbers, never by the order their answers came
   // in: an update replaces the faint words, a final goes into the box. At the
-  // end the microphone is closed at once, the rest of the audio goes with the
-  // end, and the listening lasts until the board has answered the end and
-  // every post before it, or END_MS has passed. Every way out goes through
+  // end the microphone is closed at once and the rest of the audio goes with
+  // the end: when the board's start answer said resend, at once, in pieces of at
+  // most PIECE_MAX, without waiting for the answers to the posts on their way (the
+  // board puts the pieces in order and waits for a late one); for a board that did
+  // not, as before, behind them. A post is kept until the board has answered it and
+  // is sent again, with the same number and the same piece, after RETRY_MS when it
+  // got no answer or a gateway's 408, 502, 503 or 504, so a link that freezes
+  // for a few seconds loses no words; posts that fail without a break for
+  // OFFLINE_MS end the listening as the network dropping does. Each post carries
+  // the highest word number applied in unbroken order (got), and the board hands
+  // every word again until it is acknowledged, so an answer lost on the way loses
+  // none either. The listening lasts until the board has answered the end and
+  // every post before it, or END_MS has passed; from the end of a hold until it
+  // closes the record button shows its ring (loading). Every way out goes through
   // close, once, which puts in every final that has come, and then the words
   // heard so far in a phrase the provider did not finish, so no way of ending
   // takes away words that stood faint. The page is told a listening is open
   // (listens) from its start until close has put its words in.
-  // When the audio stopped reaching the board and it ended the session, it asked
-  // the provider for its last words and answers the next post on that session
-  // with them (410 ended, words): the whole phrase, which stands in place of the
-  // faint words (finished), so what was heard is in the box once. Where an
-  // answer comes after the listening is over, the faint words have already gone
-  // into the box (landed), and what the board's words add to them is put in
-  // after them (late), never the same words again.
+  // When the audio stopped reaching the board for 30 seconds and it ended the
+  // session, it asked the provider for its last words and answers the next post on
+  // that session with them (410 ended, words, or the word events above got): the
+  // whole phrase, which stands in place of the faint words (finished), so what was
+  // heard is in the box once. Where an answer comes after the listening is over (an
+  // end answered after END_MS, or the board's kept words for a page whose answer was
+  // lost), the faint words have already gone into the box (landed), and what the
+  // words it carries add to them is put in after them (late), never the same words
+  // again, and never for a listening a send took.
   function session(o) {
     let cur = null;
 
@@ -468,8 +510,25 @@
     // ended for a reason it did not give
     const kindOf = (answer) =>
       answer.data && typeof answer.data.kind === "string" ? answer.data.kind : "dropped";
+    // a post names the highest word number applied in unbroken order (got), so the board
+    // hands each word again until the page has it, and an answer lost on the way loses none
     const route = (r, name, seq) =>
-      "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&seq=" + seq;
+      "/speech/" + name + "?session=" + encodeURIComponent(r.id) + "&got=" + (r.next - 1) + "&seq=" + seq;
+    const RETRY_STATUS = new Set([408, 502, 503, 504]);
+    // the words of a look, said to the page once each time it changes (loading)
+    function look(r, to) {
+      if (r.look === to) return;
+      r.look = to;
+      if (o.loading) o.loading(r.target, to);
+    }
+    // the record button's stuck look: the oldest piece the board has not answered has waited STUCK_MS
+    function stuck(r) {
+      if (cur !== r || r.state !== "listening") return;
+      const now = o.clock.now();
+      let old = false;
+      for (const sent of r.sent.values()) if (now - sent.at >= STUCK_MS) { old = true; break; }
+      look(r, old ? "stuck" : null);
+    }
 
     function show(r) {
       // the words of a listening a send has taken are no longer the box's to draw
@@ -484,16 +543,27 @@
         if (words) r.taken.push(words);
       } else o.compose.insertWords(r.target.ta, String(text || ""));
     }
-    // the microphone closed, and the page's step after it taken, once each
+    // a sound for the microphone: the page's, which never breaks a listening
+    function cue(kind) {
+      if (!o.cue) return;
+      try { o.cue(kind); } catch (error) {}
+    }
+    // the microphone closed, and the page's step after it taken, once each. The
+    // microphone's off sound is made here, once, for a listening that opened
+    // (rec says it did, and is put away as the sound is made): after the page's
+    // own step, so a phone plays it with its audio back on playback
     function closeMic(r) {
       if (r.mic) { r.mic.close(); r.mic = null; }
+      const listened = r.rec;
       if (r.rec) {
         r.rec = false;
         if (o.recording) o.recording(r.target, false);
       }
-      if (r.micDone) return;
-      r.micDone = true;
-      if (o.afterMic) o.afterMic();
+      if (!r.micDone) {
+        r.micDone = true;
+        if (o.afterMic) o.afterMic();
+      }
+      if (listened) cue("off");
     }
     function clear(r) {
       for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
@@ -523,6 +593,7 @@
     // to that send, in the order they came, before the page is told
     function close(r, kind) {
       if (cur !== r) return;
+      r.seen = r.next - 1;
       for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
         const event = r.ahead.get(n);
         if (event.kind === "update") r.words = String(event.text || "");
@@ -530,6 +601,7 @@
           land(r, String(event.text || ""));
           r.words = "";
         }
+        r.seen = Math.max(r.seen, n);
       }
       r.ahead.clear();
       // the board's last words are newer than every word that came before
@@ -541,6 +613,8 @@
       r.words = "";
       cur = null;
       clear(r);
+      for (const sent of r.sent.values()) if (sent.timer) o.clock.cancel(sent.timer);
+      look(r, null);
       closeMic(r);
       if (r.id && !r.endSent && kind !== "ended") {
         r.endSent = true;
@@ -558,22 +632,53 @@
       if (o.listens) o.listens(false);
     }
 
+    // the words an answer that comes after the listening is over has for it: the
+    // board's last words for a session it ended for want of audio (410 ended,
+    // words), or the words of the events it carries numbered above the highest the
+    // listening applied (r.seen), as the board's own last words are made: each
+    // finished phrase in order, then the phrase heard after the last of them. An
+    // answer that does not carry them from the next number on, unbroken, has none
+    function lateWords(r, answer) {
+      const data = answer.ok || answer.status === 410 ? answer.data : null;
+      if (!data) return "";
+      if (answer.status === 410 && typeof data.words === "string" && data.words.trim()) return data.words.trim();
+      const fresh = (data.events || []).filter(event => typeof event.n === "number" && event.n > r.seen)
+        .sort((a, b) => a.n - b.n);
+      const said = [];
+      let heard = "", at = r.seen;
+      for (const event of fresh) {
+        if (event.n !== at + 1) break;
+        at = event.n;
+        const text = String(event.text || "").trim();
+        if (event.kind === "final") {
+          if (text) said.push(text);
+          heard = "";
+        } else if (event.kind === "update") heard = text;
+      }
+      if (heard) said.push(heard);
+      return said.join(" ");
+    }
+
     // an answer that comes after the listening is over, from a post that was
-    // still on its way or from the end that closing sent: the board's last words
-    // for a session it ended for want of audio. What the faint words that went
-    // into the box did not already hold is put in after them, once, while the
-    // box has no listening of its own, still reads as the listening left it (a
-    // send that emptied it, typing or another listening since leave the words
-    // out) and the board still keeps the words
+    // still on its way or from the end that closing sent: the board's last words,
+    // for a session it ended for want of audio, or the words of an end that came
+    // after the page stopped waiting for it. What the faint words that went into
+    // the box did not already hold is put in after them, once (what is put in is
+    // part of what the box then holds, so a second answer with the same words adds
+    // nothing), while the box has no listening of its own, still reads as the
+    // listening left it (a send that emptied it, typing or another listening
+    // since leave the words out) and the board still keeps the words
     function late(r, answer) {
-      if (cur || r.landed === null || !answer || answer.status !== 410) return;
-      const words = answer.data && typeof answer.data.words === "string" ? answer.data.words.trim() : "";
-      if (!words || o.clock.now() - r.closedAt > KEEP_MS) return;
-      const landed = r.landed;
-      r.landed = null;
-      if (o.compose.shownText(r.target.ta) !== r.left) return;
-      const rest = after(words, landed);
-      if (rest) o.compose.insertWords(r.target.ta, rest);
+      if (cur || r.landed === null || !answer) return;
+      if (o.clock.now() - r.closedAt > KEEP_MS) return;
+      const words = lateWords(r, answer);
+      if (!words) return;
+      if (o.compose.shownText(r.target.ta) !== r.left) { r.landed = null; return; }
+      const rest = after(words, r.landed);
+      if (!rest) return;
+      o.compose.insertWords(r.target.ta, rest);
+      r.landed = r.landed ? r.landed + " " + rest : rest;
+      r.left = o.compose.shownText(r.target.ta);
     }
 
     function start(to) {
@@ -585,6 +690,7 @@
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
+        resend: false, sent: new Map(), failing: null, look: null, seen: 0,
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -623,6 +729,7 @@
       }
       r.mic = heard;
       r.id = id;
+      r.resend = !!(answer && answer.data && answer.data.resend === true);
       if (refusal) { close(r, refusal); return; }
       if (r.state !== "opening") {
         // the hold ended while the microphone and the session opened. With no
@@ -639,6 +746,7 @@
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
+      cue("on");
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
@@ -656,6 +764,7 @@
       // another card opened: the hold was for the card that was on screen
       if (o.shown && o.shown(r.target) !== r.shownAt) { finish(r, "card"); return; }
       send(r);
+      stuck(r);
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
     }
 
@@ -675,26 +784,58 @@
 
     // posts what there is room for: audio while listening, and once the hold
     // has ended the rest of the audio with the end itself; nothing once the
-    // board has said the listening is over
+    // board has said the listening is over. Once the hold has ended, a board that
+    // said it holds late pieces (resend) is sent everything at once, the pieces and
+    // the end, without waiting for answers to the posts on their way: it puts them in
+    // order and waits for a piece that is late
     function send(r) {
       if (r.over !== null) return;
+      if (cur === r && r.state === "ending" && r.resend) {
+        if (!r.endSent) {
+          while (r.queued > PIECE_MAX) post(r, "audio", piece(r));
+          post(r, "end", r.queued ? piece(r) : null);
+        }
+        return;
+      }
       while (cur === r && r.inFlight < IN_FLIGHT && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
       if (cur === r && r.state === "ending" && !r.endSent && r.inFlight < IN_FLIGHT && r.queued <= PIECE_MAX)
         post(r, "end", r.queued ? piece(r) : null);
     }
+    // a post is kept until the board has answered it, so that a link that froze can be
+    // gone through: it stays in flight, and is sent again with the same number and the
+    // same piece (the board ignores a piece it has taken)
     function post(r, name, body) {
       const seq = r.seq++;
+      const sent = { name, seq, body, at: o.clock.now(), timer: 0 };
+      r.sent.set(seq, sent);
       r.inFlight++;
       if (name === "end") r.endSent = true;
       // each piece of audio posted while the person talks is activity (the page's active minutes)
       if (name === "audio" && o.talked) o.talked();
-      ask(route(r, name, seq), body).then(answer => {
-        if (cur !== r) { late(r, answer); return; }
-        r.inFlight--;
-        take(r, answer);
-        send(r);
-      });
+      go(r, sent);
+    }
+    function go(r, sent) {
+      ask(route(r, sent.name, sent.seq), sent.body).then(answer => answered(r, sent, answer));
+    }
+    // a post that got no answer, or a gateway's 408, 502, 503 or 504, is sent again
+    // after RETRY_MS, until posts have failed for OFFLINE_MS without a break, which ends
+    // the listening as the device being offline does
+    function answered(r, sent, answer) {
+      if (cur !== r) { late(r, answer); return; }
+      if (!answer || RETRY_STATUS.has(answer.status)) {
+        const now = o.clock.now();
+        if (r.failing === null) r.failing = now;
+        if (now - r.failing >= OFFLINE_MS) { close(r, "offline"); return; }
+        sent.timer = o.clock.wait(RETRY_MS, () => { sent.timer = 0; if (cur === r) go(r, sent); });
+        return;
+      }
+      r.failing = null;
+      r.sent.delete(sent.seq);
+      r.inFlight--;
+      take(r, answer);
+      send(r);
+      stuck(r);
     }
 
     // When the answers say different things about how the listening ended, the
@@ -704,23 +845,24 @@
     const OVER_RANK = { ended: 1, "": 2 };
     const overRank = (kind) => (kind === null ? 0 : OVER_RANK[kind] || 3);
 
-    // One answer, whichever post it is for. A post that got no answer means
-    // the board is out of reach, and the listening ends there. Otherwise its
-    // words wait for their turn by number, and an answer saying the listening
-    // is over (the end's, an error's kind, a session gone) stops the
-    // microphone at once, and the listening ends once no post is on its way,
-    // since one may still carry words heard before it.
+    // One answer, whichever post it is for (answered has dealt with a post the board
+    // did not answer). Its words wait for their turn by number, one the page has
+    // applied already is ignored (the board hands a word again until the page says it
+    // has it), and an answer saying the listening is over (the end's, an error's kind,
+    // a session gone) stops the microphone at once, and the listening ends once no post
+    // is on its way, since one may still carry words heard before it. A 410 with done
+    // is the board's answer to an end sent again: the end was done, not dropped.
     function take(r, answer) {
-      if (!answer) { close(r, "offline"); return; }
       // a session the board ended for want of audio says so with the last words
-      // its provider had (410 ended, words); no other refusal's body is read
+      // its provider had (410 ended, words), or with the events above the page's got;
+      // no other refusal's body is read
       const data = answer.ok || answer.status === 410 ? answer.data || {} : {};
       if (typeof data.words === "string" && data.words.trim()) r.finished = data.words.trim();
       for (const event of data.events || []) {
         if (typeof event.n === "number") { if (event.n >= r.next) r.ahead.set(event.n, event); }
         else put(r, event);
       }
-      const over = answer.status === 410 ? "ended" : !answer.ok ? kindOf(answer)
+      const over = answer.status === 410 && !data.done ? "ended" : !answer.ok && answer.status !== 410 ? kindOf(answer)
         : data.error ? data.error : data.done ? "" : null;
       if (over !== null && overRank(over) > overRank(r.over)) r.over = over;
       if (r.over !== null && r.state === "listening") {
@@ -748,6 +890,8 @@
       r.why = why;
       clear(r);
       closeMic(r);
+      // the last words are coming: the record button says so until they land
+      look(r, "coming");
       r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       if (why === "cap") o.note(r.target, line("cap", o.platform));
       send(r);
@@ -828,6 +972,11 @@
       // that ended the hold, whose Allow would listen on
       latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
       start, end, pending, takeWords,
+      // the faint words standing in a reply box now, which a send takes at its press
+      faintWords: (ta) => {
+        const r = cur;
+        return r && r.target.ta === ta && !r.claim ? r.words : "";
+      },
     };
   }
 
@@ -926,6 +1075,148 @@
     }
   }
 
+  // ---- the microphone's two sounds ---------------------------------------------
+  // A soft sound when the microphone turns on and another when it turns off:
+  // three sine tones each, a breath apart, each in the reply chime's shape, a
+  // short linear rise and then a fall to nothing, at the chime's output level
+  // (CUE_LEVEL). On blooms upward, C5, E5 and G5, and is over in 0.24 s; off
+  // fades downward, G5, E5 and C5, and is over in 0.38 s.
+  const CUE_LEVEL = 0.6;
+  const CUE_NOTES = {
+    on: [
+      { f: 523.25, t: 0, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 659.26, t: 0.03, peak: 0.075, attack: 0.03, len: 0.16 },
+      { f: 783.99, t: 0.06, peak: 0.075, attack: 0.03, len: 0.16 },
+    ],
+    off: [
+      { f: 783.99, t: 0, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 659.26, t: 0.04, peak: 0.07, attack: 0.025, len: 0.28 },
+      { f: 523.25, t: 0.08, peak: 0.07, attack: 0.025, len: 0.28 },
+    ],
+  };
+  // a sound asked for while its context is still starting is played if the context
+  // runs within this long, and dropped after it, never held for later
+  const CUE_WAIT_MS = 250;
+  // a sound's start is this far ahead of the context's clock, and its context is
+  // left running this long past its end before the page puts it to rest
+  const CUE_LEAD = 0.01;
+  const CUE_LINGER = 0.3;
+
+  // One sound from `when` on `ctx`: each of its tones starts its own offset
+  // after `when`, rises from silence to its peak and falls to nothing, 20 ms
+  // later silent. Answers its length in seconds, to the last tone's silence.
+  function playCue(ctx, kind, when) {
+    const out = ctx.createGain();
+    out.gain.value = CUE_LEVEL;
+    out.connect(ctx.destination);
+    let end = 0;
+    for (const n of CUE_NOTES[kind]) {
+      const start = when + n.t;
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(n.peak, start + n.attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + n.len);
+      g.gain.linearRampToValueAtTime(0, start + n.len + 0.02);
+      osc.connect(g); g.connect(out);
+      osc.start(start); osc.stop(start + n.len + 0.03);
+      end = Math.max(end, n.t + n.len + 0.02);
+    }
+    return end;
+  }
+
+  // The page's two sounds. They play on the audio context the page keeps for its
+  // reply chime (page.chimeContext), where it has one, and on a context of their
+  // own where it has not; the own one is started inside the press that may become
+  // a hold (prime), since a phone plays nothing from a context started later, and
+  // is put to rest once nothing plays (settle). The page's sound switch (muted)
+  // silences them, and a muted page starts no audio for them. Whatever goes wrong
+  // with a sound is let go: a listening never depends on one.
+  // A phone's audio is taken for a sound only as it plays (take), so it is heard
+  // through the phone's silent mode, and handed back once it is over (handBack), so
+  // other apps' audio, music, plays on beside the page the rest of the time: a
+  // context merely started inside a press takes nothing. A sound made while the
+  // microphone is open plays in the recording's session, which is left as it is.
+  function cues(win, clock, page) {
+    let own = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false;
+    const muted = () => {
+      try { return !!(page.muted && page.muted()); } catch (error) { return false; }
+    };
+    const context = () => {
+      try {
+        const shared = page.chimeContext ? page.chimeContext() : null;
+        if (shared) return shared;
+        if (!own) own = new win.AudioContext();
+        return own;
+      } catch (error) { return null; }
+    };
+    const unrest = () => {
+      if (restTimer) clock.cancel(restTimer);
+      restTimer = 0;
+    };
+    const started = (c) => {
+      try { if (c.state !== "running") Promise.resolve(c.resume()).catch(() => {}); } catch (error) {}
+    };
+    function take() {
+      try {
+        const session = win.navigator.audioSession;
+        if (!session || session.type === "play-and-record") return;
+        session.type = "playback";
+        took = true;
+      } catch (error) {}
+    }
+    function handBack() {
+      if (backTimer) clock.cancel(backTimer);
+      backTimer = 0;
+      if (!took) return;
+      const rest = busyUntil - clock.now();
+      if (rest > 0) { backTimer = clock.wait(rest, handBack); return; }
+      took = false;
+      try {
+        const session = win.navigator.audioSession;
+        if (session && session.type === "playback") session.type = "auto";
+      } catch (error) {}
+    }
+    function settle() {
+      unrest();
+      if (!own || own.state !== "running") return;
+      const rest = busyUntil - clock.now();
+      if (rest > 0) { restTimer = clock.wait(rest, () => { restTimer = 0; settle(); }); return; }
+      try { own.suspend().catch(() => {}); } catch (error) {}
+    }
+    return {
+      prime() {
+        if (muted()) return;
+        unrest();
+        const c = context();
+        if (c) started(c);
+      },
+      play(kind) {
+        if (muted()) return;
+        const c = context();
+        if (!c) return;
+        const go = () => {
+          try {
+            unrest();
+            take();
+            const len = playCue(c, kind, c.currentTime + CUE_LEAD);
+            busyUntil = clock.now() + (CUE_LEAD + len + CUE_LINGER) * 1000;
+          } catch (error) {}
+          handBack();
+        };
+        if (c.state === "running") { go(); return; }
+        const asked = clock.now();
+        try {
+          Promise.resolve(c.resume()).then(() => {
+            if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
+          }).catch(() => {});
+        } catch (error) {}
+      },
+      settle,
+    };
+  }
+
   // ---- a page's wiring ----------------------------------------------------------
   // The holds and the listening put on a page, off until the board's reading
   // turns them on (setOn). On, the page's document carries the listeners in its
@@ -947,6 +1238,7 @@
     // the provider the board's reading names (use), whose own lines a failure is said in
     let using = "";
     const audio = audioPrime(win);
+    const sounds = cues(win, clock, page);
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
@@ -966,9 +1258,18 @@
       afterMic: page.afterMic,
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
-      listens: page.listens,
+      // the microphone's two sounds; the page's own context rests once a listening is over
+      cue: kind => sounds.play(kind),
+      // the record button's ring, while a piece is stuck and while the last words come
+      loading: (to, look) => loading(to, look),
+      listens: on => {
+        if (!on) sounds.settle();
+        if (page.listens) page.listens(on);
+      },
       provider: () => using,
     });
+    // the page's sounds started inside a press, or a held key's repeat
+    const primeSounds = () => sounds.prime();
     const space = spaceHold({
       clock,
       armed: () => {
@@ -980,6 +1281,7 @@
       },
       onHold: to => {
         compose().unType(to.ta, " ");
+        primeSounds();
         talk.start(to);
       },
       onEnd: why => talk.end(why),
@@ -992,8 +1294,8 @@
         const r = el.getBoundingClientRect();
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
       },
-      onPress: () => audio.prime(),
-      onLetGo: () => audio.rest(),
+      onPress: () => { audio.prime(); primeSounds(); },
+      onLetGo: () => { audio.rest(); sounds.settle(); },
       onHold: to => talk.start(to),
       onEnd: why => talk.end(why),
     }) : null;
@@ -1024,8 +1326,8 @@
       armed: (el, event) =>
         (talk.state() === "idle" && event.pointerType === "touch" && page.pressBox ? page.pressBox(el) : null),
       slop: MOVE_PX,
-      onPress: () => audio.prime(),
-      onLetGo: () => audio.rest(),
+      onPress: () => { audio.prime(); primeSounds(); },
+      onLetGo: () => { audio.rest(); sounds.settle(); },
       onHold: to => {
         hush(to);
         talk.start(to);
@@ -1082,6 +1384,7 @@
       if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
       if (recButton) {
         recButton.classList.remove("rec");
+        recButton.classList.remove("stuck");
         for (const name of Object.keys(recNames)) {
           const value = recNames[name];
           if (value === null) recButton.removeAttribute(name);
@@ -1098,7 +1401,49 @@
       el.removeAttribute("title");
       el.removeAttribute("data-tip");
       recButton = el;
+      withRing(el);
       fillOn(el);
+    }
+
+    // The ring, in two places. While the hold goes on and a piece of audio has not been
+    // answered for STUCK_MS the microphone stays, still filling with red, and the button
+    // wears .stuck, which turns the ring around it. From the hold's end until the last words
+    // have landed the button wears .coming: the paperclip and the microphone are both out and
+    // the ring turns alone in their place. While .coming is on its label says what it waits
+    // for (COMING_LABEL, for a screen reader, never shown), its tooltip and hover label are
+    // taken off, and each is put back as it was when the listening closes; a press on it does
+    // nothing, and its click is kept from the file picker (pointerdown, click)
+    let comeButton = null, comeNames = {};
+    function withRing(el) {
+      if (typeof el.querySelector === "function" && !el.querySelector(".recring") && typeof el.insertAdjacentHTML === "function")
+        el.insertAdjacentHTML("beforeend", RECORD_RING);
+    }
+    function loading(to, look) {
+      if (look === "stuck") {
+        if (recButton) recButton.classList.add("stuck");
+        return;
+      }
+      if (recButton) recButton.classList.remove("stuck");
+      if (comeButton && look === null) {
+        comeButton.classList.remove("coming");
+        for (const name of Object.keys(comeNames)) {
+          const value = comeNames[name];
+          if (value === null) comeButton.removeAttribute(name);
+          else comeButton.setAttribute(name, value);
+        }
+        comeButton = null;
+      }
+      if (look !== "coming" || comeButton) return;
+      const el = page.recordButton ? page.recordButton(to) : null;
+      if (!el) return;
+      comeNames = { "aria-label": el.getAttribute("aria-label"), title: el.getAttribute("title"),
+                    "data-tip": el.getAttribute("data-tip") };
+      el.classList.add("coming");
+      el.setAttribute("aria-label", COMING_LABEL);
+      el.removeAttribute("title");
+      el.removeAttribute("data-tip");
+      comeButton = el;
+      withRing(el);
     }
 
     // the Space that stopped a listening that went on after its hold, still
@@ -1124,7 +1469,7 @@
       }
       // a held space's repeat is a fresh press, where the audio can be started
       // if the hold's own start was held back
-      if (space.state() === "held" && isSpace(event)) audio.prime();
+      if (space.state() === "held" && isSpace(event)) { audio.prime(); primeSounds(); }
       space.keydown(event);
     };
     const keyup = (event) => {
@@ -1146,6 +1491,12 @@
       if (on && on === recButton && event.button === 0) {
         stopped = true;
         talk.end("stop");
+        return;
+      }
+      // the last words are coming: a press on the ring does nothing, and its click is
+      // kept from the paperclip's file picker
+      if (on && on === comeButton && event.button === 0) {
+        stopped = true;
         return;
       }
       if (quiet && (!box || box.state() === "idle")) unhush();
@@ -1248,6 +1599,7 @@
       setOn, use: name => { using = name || ""; }, on: () => on, stop: why => stopAll(why),
       pending: to => talk.pending(to.ta),
       waits: to => talk.pending(to.ta) || behind(to),
+      heard: to => talk.faintWords(to.ta),
       wait, held,
     };
   }
@@ -1359,8 +1711,8 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, OPEN_MS, PIECE_MS, PIECE_MAX, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS,
-    RECORD_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS,
-    line, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
+    IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
 });

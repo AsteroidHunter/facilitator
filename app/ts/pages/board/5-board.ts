@@ -3369,11 +3369,24 @@ async function doSend(id: string, opts: DeskSendOpts){
   const to = { box: id, ta: el.ta };
   if (!late && dictation && dictation.waits(to)){
     // speech to text still has words for the box, or an earlier send of this card is
-    // waiting for its words: the box clears now, as at any send, and the message
-    // waits for the last words and goes as one, to this card whichever card is on
-    // screen then (a send behind an earlier one goes after it)
+    // waiting for its words: the box clears now, as at any send, and the message is
+    // drawn at once as it stands (the faint words in it as black ones, the last words
+    // not in yet); it waits for the last words, which take the place of what it
+    // shows, and then goes as one, to this card whichever card is on screen then (a
+    // send behind an earlier one goes after it)
     const urls = el.trayItems!.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
+    const grey = dictation.heard(to);   // before wait, which takes the faint words
+    const press = wordsHeldMessage(held, grey);
+    // where the card stands at the press: the message goes where the card is put during the wait
+    const place = sectionShown(id);
+    const followView = captureSentView(id);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    // armed while the row and its faint words still show, played once the bubble stands
+    const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
+    let item: SentItem | null = null, came = null as string | null;
+    const finish = (words: string) => { doSend(id, { ...opts, late: { held, words, place, item: item!, followView } }); };
+    dictation.wait(to, words => { if (item) finish(words); else came = words; });
     el.ta.value = "";
     composeTurn(id, el);   // a send gives the empty box its next line
     trayTake(el);       // the files that went leave the tray with the words
@@ -3382,14 +3395,19 @@ async function doSend(id: string, opts: DeskSendOpts){
     // the caret stood among the words, the grey ones after it, often lines up a tall
     // box; the row emptied with no input event, so the block caret is laid again
     queueFatCaret();
-    // where the card stands at the press: the message goes where the card is put during the wait
-    const place = sectionShown(id);
-    dictation.wait(to, words => { doSend(id, { ...opts, late: { held, words, place } }); });
+    item = sentLaunch(el, press.text, "/send?box=" + encodeURIComponent(id) + (press.dictated ? "&via=dictation" : ""), press.dictated);
+    item.held = true;   // not tried until its last words are in
+    motion?.play();
+    if (came !== null) finish(came);
     return;
   }
   const said = late ? wordsHeldMessage(late.held, late.words) : null;
   const text = said ? said.text : deskMessage(el, typed);
-  if (!text) return;
+  if (!text){
+    // the finished message is empty: its bubble is taken away and nothing is sent
+    if (late && late.item) sentAway(el, late.item);
+    return;
+  }
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its bubble wears the microphone
   const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
@@ -3398,8 +3416,8 @@ async function doSend(id: string, opts: DeskSendOpts){
   // send pressed on a card in one of them, and not moved since, brings it back as ever
   const stays = !!late && sectionShown(id) !== late.place;
   const reopen = !stays && boxDone(id);   // before the send; the poll below clears the flag
-  const followView = captureSentView(id);
-  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+  const followView = late && late.followView ? late.followView : captureSentView(id);
+  if (!late) holdListOrder(id);   // the card keeps its place on screen while the reader is on it
   // the words leave the row at the press and stand in the sent panel; one that
   // does not get through stays there under its mark, and the cross gives them back
   const motion = late ? null : armSentMotion(el);
@@ -3419,8 +3437,11 @@ async function doSend(id: string, opts: DeskSendOpts){
   // faded until the board has saved it, which is what would be lost if the
   // page closed now. it goes under an operation id of its own, so the arrow on
   // a failed one sends it again without it ever landing twice
-  const sentItem = sentLaunch(el, text, "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") +
-    (stays ? "&stay=1" : ""), dictated);
+  const route = "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") + (stays ? "&stay=1" : "");
+  // a send that waited for its last words has its bubble from the press: it takes the finished words
+  // in place, and is a send of its own again only when the bubble is gone
+  const stood = late && late.item && sentFill(el, late.item, text, dictated, route);
+  const sentItem = stood && late!.item ? late!.item : sentLaunch(el, text, route, dictated);
   motion?.play();
   sentItem.landed = () => {
     if (followView()) renderCarousel(lastState!);
@@ -8247,27 +8268,47 @@ function renderMiniCards(state: BoardReading){
       // answers true once the board has the message, false when it did not
       // arrive, and null when there was nothing to send. a send pressed while
       // speech to text still has words for the row (or behind an earlier one of
-      // the card that waits for its words) empties the row at once and answers
-      // when the message, which went when the last words were in, has had its answer
+      // the card that waits for its words) empties the row at once, draws the
+      // message in the sent panel as it stands, and answers when the message,
+      // which went when the last words were in, has had its answer
       const fire = async (late?: WordsLate): Promise<boolean | null> => {
         const to = { box: b.id, ta };
         const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
         if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
-          ta.value = ""; miniEls[b.id].tick();
-          composeTurn(b.id, miniEls[b.id]);   // and so does a send from the small card
-          queueFatCaret();   // and its block caret is laid again, as on the large card
+          const grey = dictation.heard(to);   // before wait, which takes the faint words
+          const press = wordsHeldMessage(held, grey);
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
+          const stands = miniEls[b.id];
+          holdListOrder(b.id);
+          // armed while the row and its faint words still show, played once the bubble stands
+          const motion = stands && /\S/.test(press.text) ? armSentMotion(stands) : null;
           return new Promise<boolean | null>(resolve => {
-            dictation.wait(to, words => { resolve(fire({ held, words, place })); });
+            let item: SentItem | undefined, came = null as string | null;
+            const finish = (words: string) => { resolve(fire({ held, words, place, item })); };
+            dictation.wait(to, words => { if (item || !stands) finish(words); else came = words; });
+            ta.value = ""; miniEls[b.id].tick();
+            composeTurn(b.id, miniEls[b.id]);   // and so does a send from the small card
+            queueFatCaret();   // and its block caret is laid again, as on the large card
+            if (stands){
+              item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
+                "&via=" + (press.dictated ? "mini-dictation" : "mini"), press.dictated);
+              item.held = true;   // not tried until its last words are in
+              motion?.play();
+              if (came !== null) finish(came);
+            }
           });
         }
         const said = late ? wordsHeldMessage(late.held, late.words) : null;
         const text = said ? said.text : text0;
-        if (!text) return null;
         const own = miniEls[b.id];
+        if (!text){
+          // the finished message is empty: its bubble is taken away and nothing is sent
+          if (late && late.item && own) sentAway(own, late.item);
+          return null;
+        }
         if (!own){
           // the small card left its list while the send waited for the last words (the
           // card left Doing): the message goes from the card's large card, which every
@@ -8281,7 +8322,7 @@ function renderMiniCards(state: BoardReading){
         // and faded until the board has saved it, the way it does on the large
         // card, and the words leave the row with it: one that does not get
         // through stays in the panel under its mark, and the cross gives them back
-        holdListOrder(b.id);
+        if (!late) holdListOrder(b.id);
         const motion = late ? null : armSentMotion(own);
         // via=mini says this was typed in the small card. The big card sends
         // no marker at all, so the agent can tell the two apart and the
@@ -8290,8 +8331,12 @@ function renderMiniCards(state: BoardReading){
         // that room and wears the microphone
         // a card put in Done, Docked or Deferred while the send waited stays there (stay)
         const stays = !!late && sectionShown(b.id) !== late.place;
-        const sentItem = sentLaunch(own, text, "/send?box=" + encodeURIComponent(b.id) +
-          "&via=" + (dictated ? "mini-dictation" : "mini") + (stays ? "&stay=1" : ""), dictated);
+        const route = "/send?box=" + encodeURIComponent(b.id) +
+          "&via=" + (dictated ? "mini-dictation" : "mini") + (stays ? "&stay=1" : "");
+        // a send that waited for its last words has its bubble from the press: it takes the finished words
+        // in place, and is a send of its own again only when the bubble is gone
+        const stood = late && late.item && sentFill(own, late.item, text, dictated, route);
+        const sentItem = stood && late!.item ? late!.item : sentLaunch(own, text, route, dictated);
         if (!late){
           ta.value = ""; own.tick();
           composeTurn(b.id, own);   // and so does a send from the small card
@@ -8515,7 +8560,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
     const ag = state.agents?.[b.project!];
-    meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
+    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
+    meta.appendChild(engTag);
     inner.appendChild(meta);
     r.appendChild(inner);
     r.dataset.id = b.id;
@@ -10749,6 +10796,10 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   listens: on => { handsNote(on); restart.listens(on); },
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
+  // the soft sounds of the microphone turning on and off play on the reply chime's audio
+  // context and are silenced by its speaker on the bar
+  chimeContext: () => { chimeEnsure(); return chimeCtx; },
+  muted: () => chimeMuted(),
 }) : null;
 function speechWatch(state: BoardReading){
   if (dictation){
@@ -10845,6 +10896,25 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
+  // Agents, one row for each agent above Model saying whether it is signed in (agentSignInRows in
+  // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
+  // Agents and when Agents is chosen, and again after a sign-in; never on a timer. in the Mac app a row
+  // that is not signed in has Sign in, which opens the app's sign-in box in the row (the app hands the
+  // page facilitatorApp.signIn); in a browser the row says to sign in from the app. Settings closing
+  // ends a sign-in under way
+  const signIns = agentSignInRows({
+    read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null),
+    bridge: (window.facilitatorApp && window.facilitatorApp.signIn) || null,
+    focusPage: () => view.page.focus(),
+  });
+  // for the app's test channel (settings-signin): the box in the row read back and pressed
+  if (window.facilitatorApp && window.facilitatorApp.signIn){
+    const hooks = window as unknown as AgentSignInTestHooks;
+    hooks.settingsSignInLines = () => signIns.lines();
+    hooks.settingsSignInBegin = name => signIns.begin(name);
+    hooks.settingsSignInPress = () => signIns.press();
+    hooks.settingsSignInStop = () => signIns.stop();
+  }
   // the profile (GET and POST /profile in server.py): what the onboarding
   // saved, read from the board each time the page opens and saved a field at a
   // time as each is changed. a change the board refuses (an empty name, an
@@ -10970,11 +11040,14 @@ activityStart();
       showModel();
       readModels();
       showHandoff();
+      if (view.page.shows("agents")) signIns.read();
       readProfile();
       readBin();
       if (speechItem) speechItem.read();
     },
+    onSection(id){ if (id === "agents") signIns.read(); },
     onClose(){
+      signIns.close();
       model.close();
       setOpen = false;
       document.body.classList.remove("setopen");
@@ -11772,9 +11845,11 @@ addEventListener("keydown", e => {
   }
 
   let cur: CaretField | null = null, isField = false;
+  // a terminal (the sign-in box in an agent's row in Settings) draws its own cursor: the hidden field
+  // xterm types through is never given the block, which would stay behind once the terminal hides its own
   const trackable: (el: CaretField) => CaretField | null = el => {
     if (!el || el.nodeType !== 1) return null;
-    if (el.tagName === "TEXTAREA") return el;
+    if (el.tagName === "TEXTAREA") return el.closest(".xterm") ? null : el;
     if (el.tagName === "INPUT") return (el.type === "text" || el.type === "search") ? el : null;
     return el.closest<HTMLElement>("[contenteditable]");
   };

@@ -12,10 +12,19 @@
 // signed in, the question whether to continue without this one, whose yes is recorded as a no
 // for it by the operator. once every agent is dealt with the box is told to slide out, and the page says
 // when it has, which is when this says it is finished. nothing the box shows is logged or
-// reported: its output holds the sign-in page's one-time address
+// reported: its output holds the sign-in page's one-time address.
+// Settings uses the same runner for one agent at a time, in the agent's row on the board's page
+// (settings-sign-in.ts): words name that agent (--agent NAME) so that each ask is about it alone,
+// no question whether to continue without it is asked after a failure (offerSkip), there is no
+// install box to write into, the log's lines are Settings' own (logKind), and the box has an x that
+// ends the program at once (end): no failure line and its exit not counted. where Facilitator's
+// current copy of the agent is not downloaded (the operator answers no program for it) the runner
+// first runs the operator's download in the same box, then asks again and signs in without clearing
+// it; where the operator cannot be asked at all the box still opens, and says the sign-in could not
+// start, with Try again, which asks again
 const path = require("node:path");
 const { execFile } = require("node:child_process");
-const { SIGN_IN_LAYOUT, SIGN_IN_WORDS, signInLine, installLine } = require("./pure/setup");
+const { SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, signInLine, installLine } = require("./pure/setup");
 
 const HELPER_MS = 60000;            // the longest the sign-in command may take
 const HELPER_BUFFER = 1024 * 1024;  // and the most it may say
@@ -24,12 +33,17 @@ const WARNING = "⚠ ";
 // the operator's sign-in command, run with the environment the operator is started with:
 // words are what follows `--folder`'s value; the answer is the command's one line of JSON, or
 // an error that says what the command said
-function execFileHelper(folder) {
+function operatorCommand(folder, words) {
   const python = path.join(folder, "data", ".venv", "bin", "python3");
   const program = path.join(folder, "app", "agent_operator", "agent_operator.py");
   const operator = path.join(folder, "data", "operator");
+  return { python, argv: [python, "-B", program, "sign-in", "--folder", operator, ...words] };
+}
+
+function execFileHelper(folder) {
   return (words, env) => new Promise((done, fail) => {
-    execFile(python, ["-B", program, "sign-in", "--folder", operator, ...words],
+    const { python, argv } = operatorCommand(folder, words);
+    execFile(python, argv.slice(1),
              { cwd: folder, env: env, timeout: HELPER_MS, maxBuffer: HELPER_BUFFER, encoding: "utf8" },
              (error, stdout, stderr) => {
                if (!error) { done(String(stdout)); return; }
@@ -40,20 +54,26 @@ function execFileHelper(folder) {
 }
 
 // the sign-in command's answer, checked
-function readAnswer(text) {
+function readAnswer(text, noProgram = false) {
   let said;
   try { said = JSON.parse(text); } catch (e) { said = null; }
   const answer = said;
   const strings = (list) => Array.isArray(list) && list.every(item => typeof item === "string");
   if (!answer || typeof answer !== "object" || !answer.env || typeof answer.env !== "object" ||
       !Object.values(answer.env).every(value => typeof value === "string") || !Array.isArray(answer.agents) ||
-      !answer.agents.every(a => a && typeof a.name === "string" && typeof a.label === "string" && strings(a.argv) &&
-                                a.argv.length > 0 && typeof a.state === "string"))
+      !answer.agents.every(a => a && typeof a.name === "string" && typeof a.label === "string" &&
+                                ((strings(a.argv) && a.argv.length > 0) || (noProgram && a.argv === null)) && typeof a.state === "string"))
     throw new Error("The sign-in command gave an answer the app could not read.");
   return answer;
 }
 
 class SignInRunner {
+  // what follows --folder DIR in every ask (Settings: --agent NAME), whether a failure asks the
+  // question whether to continue without the agent, what the log's lines are of, and the x's
+  // spoken words the box is sent (none: no x)
+  // "preparing": the operator is being asked again, or its copy of the agent is downloading in the box
+  // whether the operator has answered for this agent (Settings: it may not have, and is asked again)
+  // whether the shell running now is the operator's download and not the sign-in
   // the agents still to sign in, the one in the box first
   // every agent still chosen, signed in or not
   // what the sign-in command said to run the programs with
@@ -63,8 +83,11 @@ class SignInRunner {
   // the box's button's words and the question asked under it after a failure, as last sent, for a
   // test run to read
   // whether a line of this has gone into the install box yet
-  constructor({ folder, env, shells, send, writeInstall, log = () => {}, runHelper, onFinished, onBroken, holdMs }) {
-    Object.assign(this, { folder, env, shells, send, writeInstall, log, onFinished, onBroken });
+  constructor({ folder, env, shells, send, writeInstall = null, log = () => {}, runHelper, onFinished, onBroken, holdMs,
+                words = [], offerSkip = true, logKind = "setup", closeWords = "" }) {
+    Object.assign(this, { folder, env, shells, send, writeInstall, log, onFinished, onBroken, words, offerSkip, logKind, closeWords });
+    this.asked = false;
+    this.downloading = false;
     this.runHelper = runHelper || execFileHelper(folder);
     this.holdMs = holdMs === undefined ? SIGN_IN_LAYOUT.DONE_HOLD_MS : holdMs;
     this.phase = "idle";
@@ -81,28 +104,53 @@ class SignInRunner {
     this.timer = null;
   }
 
+  // the operator's own answer, checked; where words name an agent its program may be none (the
+  // copy is not downloaded)
   ask(words) {
-    return this.runHelper(words, this.env).then(readAnswer);
+    return this.runHelper(words, this.env).then(text => readAnswer(text, this.words.length > 0));
   }
 
-  // the installer has ended with status 4: ask what there is to sign in to, and begin
-  async begin() {
-    if (this.phase !== "idle") return;
-    this.phase = "starting";
-    let answer;
-    try {
-      answer = await this.ask([]);
-    } catch (error) {
-      this.phase = "ended";
-      this.onBroken(error instanceof Error ? error.message : String(error));
-      return;
-    }
+  // the answer taken: the environment to run the programs in, the agents chosen, and the ones that
+  // still need a sign-in
+  adopt(answer) {
     this.helperEnv = answer.env;
     this.chosen = answer.agents.map(a => a.name);
     this.queue = answer.agents.filter(a => a.state !== "ok");
+    this.asked = true;
+  }
+
+  // the installer has ended with status 4 (or Settings asks): ask what there is to sign in to, and begin.
+  // "opening": the box was sent to be opened; "nothing": nothing is left to sign in to; "broken": the
+  // operator could not be asked (the setup's own word for it, onBroken); "ignored": not at the start
+  async begin() {
+    if (this.phase !== "idle") return "ignored";
+    this.phase = "starting";
+    let answer;
+    try {
+      answer = await this.ask(this.words);
+    } catch (error) {
+      if (this.phase !== "starting") return "ignored";
+      const detail = error instanceof Error ? error.message : String(error);
+      const name = this.words[0] === "--agent" ? this.words[1] : "";
+      if (!SIGN_IN_AGENTS[name]) {
+        this.phase = "ended";
+        this.onBroken(detail);
+        return "broken";
+      }
+      // Settings: the box still opens, and says the sign-in could not start, with Try again, which asks again.
+      // what the operator said goes to the log alone
+      this.log({ kind: this.logKind, event: "sign-in-not-started", agent: name, detail, level: "error" });
+      this.chosen = [name];
+      this.queue = [{ name, label: SIGN_IN_AGENTS[name], argv: null, state: "unread" }];
+      this.open();
+      return "opening";
+    }
+    if (this.phase !== "starting") return "ignored";
+    this.adopt(answer);
     // signed in some other way since the installer looked: nothing to sign in to
-    if (!this.queue.length) { this.phase = "ended"; this.onFinished(); return; }
+    if (!this.queue.length) { this.phase = "ended"; this.onFinished(); return "nothing"; }
     this.open();
+    return "opening";
   }
 
   // the words of the box for the agent in it
@@ -110,7 +158,8 @@ class SignInRunner {
     const waiting = SIGN_IN_WORDS.waiting[agent.name];
     return { title: SIGN_IN_WORDS.title(agent.label),
              lines: [...(waiting ? [waiting] : []), ...(agent.name === "claude" ? [SIGN_IN_WORDS.freePlan] : [])],
-             button: SIGN_IN_WORDS.openAgain };
+             button: SIGN_IN_WORDS.openAgain,
+             ...(this.closeWords ? { close: this.closeWords } : {}) };
   }
 
   // the first agent: the box slides in, and the page says when it has and how big it is
@@ -144,21 +193,81 @@ class SignInRunner {
   launch() {
     const agent = this.queue[0];
     this.generation += 1;
+    if (agent.argv) this.spawn(agent, agent.argv, false);
+    else this.prepare(agent);
+  }
+
+  // the program in a pseudo terminal: the agent's sign-in in the operator's clean environment, or (download)
+  // the operator's download of its copy, which the page's box shows as it shows the sign-in
+  spawn(agent, argv, download) {
     try {
       const home = this.helperEnv.HOME || process.env.HOME || "";
       const session = this.shells.startCommand({
-        argv: agent.argv, cwd: home, env: { ...this.helperEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        argv, cwd: download ? this.folder : home,
+        env: download ? { ...this.env, TERM: "xterm-256color", COLORTERM: "truecolor" } : { ...this.helperEnv, TERM: "xterm-256color", COLORTERM: "truecolor" },
         cols: this.size.cols, rows: this.size.rows, lane: "sign-in",
       });
       this.id = session.id;
-      this.phase = "running";
-      this.log({ kind: "setup", event: "sign-in-started", agent: agent.name });
+      this.downloading = download;
+      this.phase = download ? "preparing" : "running";
+      if (!download) this.log({ kind: this.logKind, event: "sign-in-started", agent: agent.name });
     } catch (error) {
       this.id = null;
-      this.log({ kind: "setup", event: "sign-in-not-started", agent: agent.name,
+      this.log({ kind: this.logKind, event: "sign-in-not-started", agent: agent.name,
                  detail: error instanceof Error ? error.message : String(error), level: "error" });
       this.fail(SIGN_IN_WORDS.failure.notStarted);
     }
+  }
+
+  // an agent with no program yet (Settings): the operator is asked again if it has not answered, and where
+  // its copy is not downloaded the download runs in the box, and the sign-in follows it without the box
+  // being cleared
+  async prepare(agent) {
+    const generation = this.generation;
+    this.phase = "preparing";
+    if (!this.asked) {
+      try {
+        const answer = await this.ask(this.words);
+        if (generation !== this.generation || this.phase !== "preparing") return;
+        this.adopt(answer);
+      } catch (error) {
+        if (generation !== this.generation || this.phase !== "preparing") return;
+        this.log({ kind: this.logKind, event: "sign-in-not-started", agent: agent.name,
+                   detail: error instanceof Error ? error.message : String(error), level: "error" });
+        this.fail(SIGN_IN_WORDS.failure.notStarted);
+        return;
+      }
+      // signed in meanwhile: nothing to do but say so
+      if (!this.queue.length) { this.signedIn(agent); return; }
+    }
+    const asked = this.queue[0];
+    if (asked.argv) { this.spawn(asked, asked.argv, false); return; }
+    const { argv } = operatorCommand(this.folder, ["--download", agent.name]);
+    this.spawn(asked, argv, true);
+  }
+
+  // the download ended: ask again and sign in, or the sign-in could not start
+  async downloaded(agent, code) {
+    const generation = this.generation;
+    if (code !== 0) {
+      this.log({ kind: this.logKind, event: "sign-in-not-started", agent: agent.name, detail: `the download ended with ${code}`, level: "error" });
+      this.fail(SIGN_IN_WORDS.failure.notStarted);
+      return;
+    }
+    try {
+      this.adopt(await this.ask(this.words));
+    } catch (error) {
+      if (generation !== this.generation || this.phase !== "preparing") return;
+      this.log({ kind: this.logKind, event: "sign-in-not-started", agent: agent.name,
+                 detail: error instanceof Error ? error.message : String(error), level: "error" });
+      this.fail(SIGN_IN_WORDS.failure.notStarted);
+      return;
+    }
+    if (generation !== this.generation || this.phase !== "preparing") return;
+    if (!this.queue.length) { this.signedIn(agent); return; }
+    const asked = this.queue[0];
+    if (asked.argv) this.spawn(asked, asked.argv, false);
+    else this.fail(SIGN_IN_WORDS.failure.notStarted);
   }
 
   // the program's output, to the page's box; true when it was this one's
@@ -172,6 +281,11 @@ class SignInRunner {
   exited(id, code, signal = 0) {
     if (this.id === null || id !== this.id) return false;
     this.id = null;
+    if (this.downloading) {
+      this.downloading = false;
+      this.downloaded(this.queue[0], code);
+      return true;
+    }
     if (this.restart) {
       // "Open the page again" ended it: no failure, and the same command starts again
       this.restart = false;
@@ -189,11 +303,11 @@ class SignInRunner {
     this.phase = "checking";
     let state = "unread";
     try {
-      const found = (await this.ask([])).agents.find(a => a.name === agent.name);
+      const found = (await this.ask(this.words)).agents.find(a => a.name === agent.name);
       if (found) state = found.state;
     } catch (error) { /* it could not be read: "unread" */ }
     if (generation !== this.generation || this.phase !== "checking") return;
-    this.log({ kind: "setup", event: "sign-in-ended", agent: agent.name, code, state });
+    this.log({ kind: this.logKind, event: "sign-in-ended", agent: agent.name, code, state });
     if (state === "ok") this.signedIn(agent);
     else this.fail(signInLine(state, agent.name, agent.label, code, signal));
   }
@@ -216,7 +330,7 @@ class SignInRunner {
     const agent = this.queue[0];
     this.phase = "failed";
     this.button = SIGN_IN_WORDS.tryAgain;
-    this.question = this.chosen.some(name => name !== agent.name) ? SIGN_IN_WORDS.continueWithout(agent.label) : null;
+    this.question = this.offerSkip && this.chosen.some(name => name !== agent.name) ? SIGN_IN_WORDS.continueWithout(agent.label) : null;
     this.send({ type: "signin-end", ok: false, line: WARNING + why, button: this.button,
                 ...(this.question ? { ask: { question: this.question, yes: SIGN_IN_WORDS.yes, no: SIGN_IN_WORDS.no } } : {}) });
   }
@@ -232,6 +346,7 @@ class SignInRunner {
 
   // a line into the install box: the blank line that sets the first one apart from the step's own
   inInstall(text) {
+    if (!this.writeInstall) return;
     this.writeInstall((this.wrote ? "" : "\r\n") + text);
     this.wrote = true;
   }
@@ -248,6 +363,25 @@ class SignInRunner {
     }
   }
 
+  // the x, Settings closing, the page leaving: the program ends now, with no failure line, its exit not
+  // counted and nothing asked after it, and the runner is at an end (nothing more is sent or logged but
+  // the one line)
+  end() {
+    if (this.phase === "idle" || this.phase === "ended") return;
+    const agent = this.queue[0];
+    this.stop();
+    this.generation += 1;
+    const id = this.id;
+    this.id = null;
+    this.downloading = false;
+    this.restart = false;
+    this.phase = "ended";
+    this.button = null;
+    this.question = null;
+    if (id !== null) this.shells.end(id).catch(() => {});
+    this.log({ kind: this.logKind, event: "sign-in-stopped", ...(agent ? { agent: agent.name } : {}) });
+  }
+
   // Yes to "Would you like to continue without ...?": the operator records a no for this agent,
   // only while another chosen agent remains, and the box goes on with the next one or slides out
   async skipThis() {
@@ -258,12 +392,12 @@ class SignInRunner {
       const answer = await this.ask(["--without", agent.name]);
       this.chosen = answer.agents.map(a => a.name);
     } catch (error) {
-      this.log({ kind: "setup", event: "sign-in-skip-failed", agent: agent.name,
+      this.log({ kind: this.logKind, event: "sign-in-skip-failed", agent: agent.name,
                  detail: error instanceof Error ? error.message : String(error), level: "error" });
       this.fail(SIGN_IN_WORDS.failure.notStarted);
       return;
     }
-    this.log({ kind: "setup", event: "sign-in-skipped", agent: agent.name });
+    this.log({ kind: this.logKind, event: "sign-in-skipped", agent: agent.name });
     this.inInstall(installLine(SIGN_IN_WORDS.wentOn(agent.label)));
     this.queue.shift();
     this.phase = "holding";
@@ -314,4 +448,4 @@ class SignInRunner {
   }
 }
 
-module.exports = { SignInRunner, execFileHelper, readAnswer, HELPER_MS };
+module.exports = { SignInRunner, execFileHelper, operatorCommand, readAnswer, HELPER_MS };

@@ -145,10 +145,10 @@ async function sameAsWhole(got: DeskLeanReadsReading, label: string){
   const moved = b.clock.now - a.clock.now;
   assert.ok(moved >= 0 && moved < 5, `${label}: now is off by ${moved}`);
   assert.deepEqual(Object.keys(a.clock.listenerGap), Object.keys(b.clock.listenerGap), label);
-  for (const [ow, gap] of Object.entries(a.clock.listenerGap)){
-    const off = b.clock.listenerGap[ow] - gap;
-    assert.ok(off <= moved + 0.11 && (off >= moved - 0.11 || b.clock.listenerGap[ow] < 0.11 + moved),
-      `${label}: ${ow}'s listener gap is ${gap}, then ${b.clock.listenerGap[ow]} ${moved.toFixed(3)} s later`);
+  for (const [lane, gap] of Object.entries(a.clock.listenerGap)){
+    const off = b.clock.listenerGap[lane] - gap;
+    assert.ok(off <= moved + 0.11 && (off >= moved - 0.11 || b.clock.listenerGap[lane] < 0.11 + moved),
+      `${label}: ${lane}'s listener gap is ${gap}, then ${b.clock.listenerGap[lane]} ${moved.toFixed(3)} s later`);
   }
   for (const k of ["epoch", "delta", "gone", "after", "ids", "count", "set", "keys"])
     assert.equal(k in got, false, `${label}: the reading's own ${k} was handed on as board`);

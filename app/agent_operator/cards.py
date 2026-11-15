@@ -199,7 +199,8 @@ WIND_DOWN = ("This message is from Facilitator's operator, not from a card. This
              "\n\n---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: active\nimportance:\n"
              "description:\n---\n\n"
              "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
-             "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+             "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
+             "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
              "- End your turn once each worker has been told what to do. Workers still finishing or stopping go on "
              "in the background, and cards reach you again meanwhile. The handoff doc is asked for once no worker "
              "runs; going past the auto-handoff threshold until then is expected.")
@@ -222,6 +223,11 @@ HANDOFF_NOTES = ("\n\nWorkers you stopped for this handoff left these notes. Nam
 HANDOFF_NOTES_ITEM = "- %s, for card %s: %s"
 UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card the operator could not tell
 
+# the line of that message that tells the writer its code name (agent_names.py)
+HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the doc's description, and name earlier "
+                "conversations and workers by their code names (a worker's begins with its conversation's, as in "
+                "opus-irm15/sonnet-irm15.2).")
+
 # what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
 # handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]])
@@ -230,7 +236,7 @@ HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. T
                 "to a new conversation, which starts from the handoff doc you write now. The new conversation "
                 "receives the doc in its first message, beside the project's cards, and knows nothing else of "
                 "this conversation.\n\n"
-                "Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+                "%sRun your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
                 "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
                 "project's handoff docs and which you can write in:\n\n%s\n\n"
                 "- Write that one file. It does not exist yet; do not choose another name or folder, even where "
@@ -243,7 +249,8 @@ HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. T
                 "---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: complete\n"
                 "importance:\ndescription:\n---\n\n"
                 "- In this turn, post nothing on any card, start no worker or background command, and ask the "
-                "person nothing: nothing you write here is posted, and a request for an OK stops the turn.\n"
+                "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
+                "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
                 "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
                 "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
@@ -721,15 +728,18 @@ def result_held_text(text):
     return first + "\n\n" + RESULT_HELD + ("\n\n" + rest if rest else "")
 
 
-def handoff_text(filled, threshold, skill, path, day, notes=()):
+def handoff_text(filled, threshold, skill, path, day, notes=(), name=None):
     """The message, with no card attached, asking a conversation due for a
     handoff to write its handoff doc with the person's handoff skill (whose
     instructions are in the file skill) into the file path, with the person's
     frontmatter dated day (yyyymmdd): filled is how full its context window is
     and threshold the auto-handoff threshold, in whole percent. notes: (name,
     card, path) of each note a worker stopped for the handoff left, which the
-    doc is to name (HANDOFF_NOTES). Nothing the turn writes is posted."""
-    text = HANDOFF_NOTE % (filled, threshold, skill, path, day, day)
+    doc is to name (HANDOFF_NOTES). name is the conversation's code name, which
+    the doc names it by as its author, and which it names earlier conversations
+    and workers by (HANDOFF_NAME); none when it has none. Nothing the turn
+    writes is posted."""
+    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", skill, path, day, day)
     if notes:
         text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
                                           for name, card, place in notes)

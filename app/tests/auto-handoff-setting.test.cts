@@ -48,11 +48,15 @@ for (const [name, setsrc] of Object.entries(VIEWS)) {
   test(`the ${name} settings hold the Auto-handoff field in Agents, under Model, with a % and no other words`, () => {
     const section = agents(setsrc());
     assert.equal(section.label, "Agents");
-    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 2, "Agents holds a row more or less than Model and Auto-handoff");
+    // the two agents' sign-in rows (agentSignInRows, settings-sign-in-rows.test.cts), then Model and Auto-handoff
+    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 4, "Agents holds a row more or less than the two agents', Model and Auto-handoff");
+    assert.equal([...section.html.matchAll(/class="setrow agentrow"/g)].length, 2);
     assert.match(section.html, /<div class="setrow">\s*<label class="setlabel" for="sethandoff"><span>Auto-handoff<\/span><\/label>\s*<span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%<\/span><\/span>\s*<\/div>/,
       "the row is not a number field with its name and a % after it");
     assert.ok(section.html.indexOf('id="setmodel"') < section.html.indexOf('id="sethandoff"'), "the row is not under Model");
+    assert.ok(section.html.indexOf('id="setagent-codex"') < section.html.indexOf('id="setmodel"'), "the agents' rows are not above Model");
     assert.doesNotMatch(section.html, /sethandofflabel|sethandoffname|setpick" aria-labelledby="sethandoff/, "the list's markup is left");
+    // the agents' rows hold their words in card-logic.js, and no help paragraph
     assert.doesNotMatch(section.html, /sethelp|#432BFF|—|…/i);
   });
 }
@@ -321,7 +325,9 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: (k: string) => store.has(k) ? store.get(k) : null, setItem: (k: string, v: string) => store.set(k, String(v)),
                      removeItem: (k: string) => store.delete(k), onChange: (fn: (keys: string[]) => void) => changed.push(fn) },
-    settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void; onClose(): void }) => { hooks = opts; return { open: () => opts.onOpen() }; },
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void; onClose(): void }) => { hooks = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }; },
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},
     fetch: async () => ({ ok: false }),

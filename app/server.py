@@ -134,7 +134,8 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 24 characters. Every send an
+                               is its name, cut to 100 characters (printable ones,
+                               trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
                                stored as an agent's, whether or not it says
@@ -818,6 +819,21 @@ Endpoints:
                                (agent_names.offered). A change of agentmodel goes to the
                                operators with their next poll's answer (model),
                                at once, and so does one of autohandoff (handoff)
+  GET  /agent-sign-ins      -> {agents: [{name, label, state, used}]}: where
+                               the sign-in of every agent stands, Claude Code
+                               first, for Settings, Agents: state is ok,
+                               signed-out, api-key, other-way or unread, and
+                               used says whether the board uses the agent (the
+                               person said yes at setup, or was never asked).
+                               Read by the operator's own sign-in command
+                               (sign-in --states), on Facilitator's copy of the
+                               agent or the person's own program; one read runs
+                               at a time, and a request that comes while one
+                               runs waits for it and gets its answer; nothing is
+                               kept. A read that fails answers each agent
+                               unread and logs one error line with the reason,
+                               never the output. Answered on the Mac and to the
+                               phone as /agent-models is
   GET  /expletives          -> {on, rules}: whether "Replace curse words" is on,
                                and the word list as the pages need it to work
                                out a send's saved words at the press
@@ -940,38 +956,61 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
-  POST /speech/start?box=B  -> {session}: listening starts for card B, its
-                               connection to the provider made in the
-                               background (a failure comes back on the next
-                               answer). 409 {kind: no-key} with no key kept,
-                               429 {kind: busy} with two sessions open
-  POST /speech/audio?session=S&seq=N -> body = the next piece of audio, 16 kHz
-                               16-bit mono PCM, at most 64 KiB, numbered from
-                               0: {events: [{kind: update or final, text, n}],
-                               error: kind when the provider failed}. An update
-                               is the phrase heard so far, replacing the one
-                               before; a final is a finished phrase; n numbers
-                               them in the order heard. A piece ahead of one
-                               still on its way is held (two at most); a
-                               session open 5 min 10 s is ended; one with no
-                               audio for 5 s is ended as the end ends it
-                               (below) and its provider's last words are
-                               kept 30 s in memory; 410 {kind: ended} for a
-                               session that is gone, with {words}, the whole
-                               phrase to put in place of the faint words,
-                               when the board ended it for want of audio and
-                               its provider had words not yet handed out
-                               (answered to the next post on that session,
-                               piece or end, and to each after it until the
-                               30 s are up). The kinds: refused, no-credit,
-                               unreachable, failed
-  POST /speech/end?session=S&seq=N -> body = the last piece, or nothing: the
-                               provider is told no more audio comes and its
+  POST /speech/start?box=B  -> {session, resend: true}: listening starts for
+                               card B, its connection to the provider made
+                               in the background (a failure comes back on the
+                               next answer). resend says this board holds late
+                               pieces, waits for the pieces before an end and
+                               answers an end sent again, so a page may send an
+                               end at once and a piece again until it is
+                               answered; a board without it (an older one) is
+                               not sent that. 409 {kind: no-key} with no key
+                               kept, 429 {kind: busy} with two sessions open
+  POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
+                               16 kHz 16-bit mono PCM, at most 64 KiB, numbered
+                               from 0: {events: [{kind: update or final, text,
+                               n}], error: kind when the provider failed}. An
+                               update is the phrase heard so far, replacing the
+                               one before; a final is a finished phrase; n
+                               numbers them in the order heard. got is optional:
+                               the highest n the page has applied in unbroken
+                               order, a number, at most 1,000,000. With it the
+                               answer carries every event above it, so a word
+                               comes again in each answer until the page says it
+                               has it (the page ignores a number it has applied),
+                               and an answer lost on the way loses none; without
+                               it the answer carries only the events heard since
+                               the post before. A piece is sent again until it is
+                               answered: one already taken is ignored, a piece
+                               ahead of one still on its way is held (30 s of
+                               audio at most, past that the missing one is given
+                               up on); a session open 5 min 10 s is ended; one
+                               with no audio for 30 s is ended as the end ends
+                               it (below) and its provider's last words are kept
+                               30 s in memory; 410 {kind: ended} for a session
+                               that is gone, and while the board keeps words for
+                               the page, with them: for a page that says got
+                               {events}, the events above its got; for one that
+                               does not {words}, the whole phrase to put in
+                               place of the faint words, when the board ended the
+                               session for want of audio and its provider had
+                               words not yet handed out (answered to the next
+                               post on that session, piece or end, and to each
+                               after it until the 30 s are up). The kinds:
+                               refused, no-credit, unreachable, failed
+  POST /speech/end?session=S&seq=N&got=G -> body = the last piece, or nothing:
+                               the pieces before it are waited for, up to 8 s,
+                               the provider is told no more audio comes and its
                                last words are waited for, up to 3 s: {events,
-                               error, done: true}; for a session the board
-                               ended for want of audio, the 410 above. Nothing
-                               heard is written down: the log lines say the
-                               provider, the card, how long, how many bytes
+                               error, done: true}; for a session the board ended
+                               for want of audio, the 410 above. For a page that
+                               says got, the events of the answer are kept 30 s
+                               in memory, and an end sent again (its answer was
+                               lost) is answered 410 {kind: ended, events,
+                               done: true} with the events above its got, after
+                               the first end has finished if it still runs.
+                               Nothing heard is written down: the log lines say
+                               the provider, the card, how long, how many bytes
                                and how the session ended
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
@@ -1496,7 +1535,11 @@ Endpoints:
   GET  /wait?project=P&timeout=S[&agent=NAME][&keep=ACK] -> agent long-poll; claims the oldest
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
-                               messages. agent= states the caller's name; the card
+                               messages. agent= states the caller's name, kept
+                               whole (100 characters at most; the operator's
+                               listen names the agent by its code name,
+                               opus-irm15, which the card's ticket then shows
+                               on every card the agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -3304,6 +3347,9 @@ _waiters = {lane: 0 for lane in LANES}
 _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
+# the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
+# code name, opus-irm15, and a worker's, opus-irm15/sonnet-irm15.1, fit with room to spare
+AGENT_MAX = 100
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3744,15 +3790,24 @@ def _heard(lane: str) -> None:
     _lane_heard[lane] = _lane_now()
 
 
+def _agent_cut(name) -> str:
+    """An agent's name as the board keeps it, wherever a call names one: the
+    printable characters of what it said, trimmed, at most AGENT_MAX of them.
+    An older operator's class (opus) and a code name (opus-irm15) are kept as
+    they were said."""
+    return "".join(c for c in str(name or "").strip() if c.isprintable()).strip()[:AGENT_MAX]
+
+
 def _agent_kind(name: str) -> str:
     """claude, codex or other: which agent a name is, given the name the card
     stores for the one that answered it (_post_reply's answerer), which
     outlives a restart as the lane's last /wait name does not; other for no
-    name. A reply's transcript row carries this one word, never the name
-    itself, so the daily usage counts (usage_counts.py) can split replies by
-    agent. The word lists are agent_names.py's, the same ones the counts use;
-    a copy of the board without that file, as the tests' fixtures make,
-    stores other."""
+    name. A reply's transcript row carries this word beside the name (agent),
+    and the daily usage counts (usage_counts.py) read only the word, to split
+    replies by agent. The word lists are agent_names.py's, the same ones the
+    counts use, and a code name says its model (opus-irm15 is claude,
+    astra-irm15 is codex); a copy of the board without that file, as the
+    tests' fixtures make, stores other."""
     try:
         import agent_names
     except ImportError:
@@ -3760,17 +3815,14 @@ def _agent_kind(name: str) -> str:
     return agent_names.agent_kind(name)
 
 
-def _agent_class(project: str) -> str:
-    """The model's class name (opus, sonnet, astra, ...) of the agent the lane's
-    listener last said it was, or empty when none has said. This is the name a
-    card's ticket shows for the agent that answered it, stored on the card
-    (agent_names.agent_class). A copy of the board without agent_names.py, as
-    the tests' fixtures make, stores nothing."""
-    try:
-        import agent_names
-    except ImportError:
-        return ""
-    return agent_names.agent_class(_agent_names.get(project))
+def _lane_agent(lane: str) -> str:
+    """The name the lane's listener last said it was, whole (_agent_cut), or
+    empty when none has said. This is the name a card's ticket shows for the
+    agent that answered it, stored on the card: the operator's listen call
+    names the agent by its code name (opus-irm15), and an older operator, or a
+    listener the person started by hand, names its model's class (opus) or
+    whatever it likes, which is stored as it said it."""
+    return _agent_cut(_agent_names.get(lane))
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -7529,8 +7581,9 @@ def _ui_state() -> dict:
                 # been moved; the bar reads the lane's standing branch then
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
-                # the class name of the agent whose reply last landed on the
-                # card, empty for a card no named agent has answered
+                # the name the agent gave whose reply last landed on the card
+                # (its code name, opus-irm15; an older operator's was its
+                # model's class), empty for a card no named agent has answered
                 "agent": b.get("agent", ""),
                 # the card's last COMPLETED reply, which is what the box over
                 # the answer is drawn from: the board's own name for it, when
@@ -9289,7 +9342,7 @@ def _wait_enter(project: str, agent: str | None, keep: str | None = None, operat
     agent last gave, so its reply is credited to no agent."""
     with _lock:
         if agent:
-            _agent_names[project] = agent[:24]
+            _agent_names[project] = _agent_cut(agent) or None
         elif operator:
             _agent_names[project] = None
         ev = _state.setdefault("ever_listened", {})
@@ -9387,7 +9440,7 @@ def _wait_poll(project: str):
                 # who took it: the name this lane's listener gave on the /wait
                 # that won the claim, kept on the card until the reply lands so a
                 # later listener cannot change who is credited
-                claimant = _agent_class(project)
+                claimant = _lane_agent(project)
                 if claimant:
                     box["claim_agent"] = claimant
                 else:
@@ -10305,7 +10358,7 @@ def _post_magic_answer(q: Query, text: str):
     if not q.agent:
         return 403, {"error": "only the card's agent answers in its widget"}
     bid, about = q.one("box"), q.one("about")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if about and not WIDGET_ABOUT.fullmatch(about):
         return 400, {"error": "about is one id of 1 to 64 letters, digits, ., - or _"}
     if not text:
@@ -10656,9 +10709,9 @@ def _post_send(q: Query, text: str):
     # an agent's send is an agent's whatever it says: only the board's own
     # pages and the phone put the reader's own words on a card
     by = "agent" if q.agent else q.one("by") if q.one("by") in SEND_BYS else ""
-    # the sending agent's own name, cut as /wait cuts agent=, and kept only
+    # the sending agent's own name, cut as every agent= is cut (_agent_cut), and kept only
     # beside by: a name alone says nothing about who sent the message
-    agent = q.one("agent").strip()[:24] if by else ""
+    agent = _agent_cut(q.one("agent")) if by else ""
     op = q.one("op")
     if op and not _op_id_ok(op):
         return 400, {"error": "bad operation id"}
@@ -12018,8 +12071,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
         return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
     sid = f"r{int(_state.get('next_schedule', 1))}"
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-        or _agent_class(box.get("project", "facilitator"))
+    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
     if plan["rule"]:
@@ -12280,8 +12332,7 @@ def _post_schedule_snooze(q: Query, text: str):
         # the time the post was first due: a post a snooze already put off keeps its first
         first = meta["snoozed"].get("from") if isinstance(meta.get("snoozed"), dict) else meta.get("due")
         origin = _sched_read_iso(first) or now
-        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-            or _agent_class(box.get("project", "facilitator"))
+        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
         snooze = {"at": at, "from": origin, "mid": post["mid"], "made": now, "by": agent}
         if fixed:
             snooze["fixed"] = True
@@ -12897,8 +12948,7 @@ def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fix
         return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
     sid = f"r{int(_state.get('next_schedule', 1))}"
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-        or _agent_class(box.get("project", "facilitator"))
+    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
     rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
            "said": "", "start": latest, "zone": zone, "after": after}
     if fixed:
@@ -12981,8 +13031,7 @@ def _post_work_done(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
-        agent = "".join(c for c in q.one("agent").strip() if c.isprintable())[:24] \
-            or _agent_class(box.get("project", "facilitator"))
+        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
         box["workDone"] = {"ts": now, "agent": agent}
         waiting = _followups_on(bid)
         for _, s in waiting:
@@ -13114,8 +13163,7 @@ def _history_record(box: dict, s: dict) -> dict:
 
 def _history_actor(q: Query, box: dict) -> str:
     """Who asked: the agent= name, as /schedule keeps it, or the lane's agent."""
-    return ("".join(c for c in q.one("agent").strip() if c.isprintable())[:24]
-            or _agent_class(box.get("project", "facilitator")) or "agent")
+    return _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator")) or "agent"
 
 
 def _history(event: str, outcome: str, box: dict, s: dict, actor: str = HISTORY_BOARD,
@@ -13472,10 +13520,10 @@ def _post_reply(q: Query, text: str):
         # this one is what lets a card opened later age the box over its answer
         # by the answer's own clock
         box["reply_ts"] = now
-        # which agent this reply is from, as its class name: the one that took
+        # which agent this reply is from, by the name it gave: the one that took
         # the claim, or the lane's listener now when the reply came unclaimed.
         # a reply nobody named leaves the card as it was
-        answerer = box.pop("claim_agent", None) or _agent_class(lane)
+        answerer = box.pop("claim_agent", None) or _lane_agent(lane)
         if answerer:
             box["agent"] = answerer
         _history_answered(box, settled, answerer or "agent")
@@ -13494,6 +13542,7 @@ def _post_reply(q: Query, text: str):
              reply_variants_version=REPLY_VARIANTS_VERSION,
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
+             **({"agent": answerer} if answerer else {}),
              **({"reply_refs": refs} if refs else {}))
         # the reply ended the claim: a move held on the card, the agent's, the
         # person's or the section the claim remembered, is made now, when no
@@ -13501,7 +13550,7 @@ def _post_reply(q: Query, text: str):
         if keep:
             box.pop("move_after", None)
         _move_after(box)
-        _link_refs(box, refs, q.one("agent").strip()[:24] or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        _link_refs(box, refs, _agent_cut(q.one("agent")) or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
@@ -14049,7 +14098,7 @@ def _post_link(q: Query, text: str):
     # one card linked to a card it is related to, by id (see _card_links). the
     # same link made again is the one already kept, answered as it stands
     src, dst = q.one("from"), q.one("to")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     if src == dst:
@@ -14070,7 +14119,7 @@ def _post_link(q: Query, text: str):
 def _post_unlink(q: Query, text: str):
     # a link taken away; one that is not there is answered as already gone
     src, dst = q.one("from"), q.one("to")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     with _lock:
@@ -14172,7 +14221,7 @@ def _post_props(q: Query, text: str):
     # empty one (see card properties). one that already holds the asked-for
     # value is kept as it stands, with its own time and agent
     bid = q.one("box")
-    agent = q.one("agent").strip()[:24]
+    agent = _agent_cut(q.one("agent"))
     # an empty value clears, so a blank one is told apart from none given
     given = parse_qs(q.raw, keep_blank_values=True)
     asked = {name: given[name][0].strip() for name in CARD_PROPS if name in given}
@@ -14874,6 +14923,105 @@ def _get_agent_models(q: Query, _):
     said = operator_link.chosen_agents(DATA)
     agents = [name for name in ("claude", "codex") if said is None or said[name]]
     return 200, {"models": agent_names.model_choices(agents)}
+
+
+# Settings > Agents, the rows that say whether each agent is signed in, and whether the board
+# uses it (GET /agent-sign-ins). The board never reads a sign-in itself: it asks the operator's
+# own sign-in command, which reads each agent as the operator does when it starts one
+# (app/agent_operator/agent_operator.py, sign-in --states), run on the board's Python
+# with the board's environment, which the guard or `facilitator run` gave it, as the
+# operator got its own. One read runs at a time; a request that comes while one runs
+# waits for it and gets its answer, and nothing is kept once it is done.
+AGENT_SIGN_IN_SECONDS = 50                   # the longest a read may take
+AGENT_SIGN_IN_STATES = ("ok", "signed-out", "api-key", "other-way", "unread")
+_agent_sign_in_lock = threading.Lock()
+_agent_sign_in_read: dict | None = None      # the read running now: {"done": Event, "answer": list}
+
+
+def _agent_sign_in_all_unread() -> list:
+    """Every agent as unread, Claude Code first, each with whether the board uses it (answered
+    yes at setup, both when setup never asked, as /agent-models picks them). CRASH_AGENTS holds
+    the two agents' names as the board says them."""
+    said = operator_link.chosen_agents(DATA) if operator_link is not None else None
+    return [{"name": name, "label": label, "state": "unread", "used": said is None or said[name]}
+            for name, label in CRASH_AGENTS.items()]
+
+
+def _agent_sign_in_unread(reason: str) -> list:
+    """A read that failed: one error line with the reason, never what the operator printed,
+    and every agent the board uses as unread."""
+    _error("agentsignin", reason=reason)
+    return _agent_sign_in_all_unread()
+
+
+def _agent_sign_in_shaped(text: str):
+    """The agents list of the operator's one line of JSON, or None when it is not of the shape
+    {"agents": [{"name", "label", "state", "used"}]} with names and states the board knows."""
+    try:
+        said = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(said, dict) or set(said) != {"agents"} or not isinstance(said["agents"], list):
+        return None
+    for entry in said["agents"]:
+        if (not isinstance(entry, dict) or set(entry) != {"name", "label", "state", "used"}
+                or entry["name"] not in CRASH_AGENTS or not isinstance(entry["label"], str)
+                or entry["state"] not in AGENT_SIGN_IN_STATES or not isinstance(entry["used"], bool)):
+            return None
+    if len({entry["name"] for entry in said["agents"]}) != len(said["agents"]):
+        return None
+    return said["agents"]
+
+
+def _agent_sign_in_run() -> list:
+    """One read: the operator's sign-in --states, on this Python and in this environment."""
+    program = CLONE / "app" / "agent_operator" / "agent_operator.py"
+    if not program.is_file():
+        return []                       # a copy of the board with no operator has no agent to ask about
+    try:
+        done = subprocess.run([sys.executable, "-B", str(program), "sign-in", "--folder", str(DATA / "operator"),
+                               "--states"], cwd=str(CLONE), capture_output=True, text=True, errors="replace",
+                              timeout=AGENT_SIGN_IN_SECONDS, stdin=subprocess.DEVNULL, env=dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return _agent_sign_in_unread("the operator gave no answer within %d seconds" % AGENT_SIGN_IN_SECONDS)
+    except (OSError, subprocess.SubprocessError) as e:
+        return _agent_sign_in_unread("the operator could not be run (%s)" % (getattr(e, "strerror", None)
+                                                                             or type(e).__name__))
+    if done.returncode != 0:
+        return _agent_sign_in_unread("the operator exited with status %d" % done.returncode)
+    agents = _agent_sign_in_shaped(done.stdout)
+    if agents is None:
+        return _agent_sign_in_unread("the operator's answer was not of the shape the board reads")
+    return agents
+
+
+def _agent_sign_ins() -> list:
+    """The answer of the read running now, started by this call when none is: a caller that
+    comes while one runs waits for it, and no answer outlives its read."""
+    global _agent_sign_in_read
+    with _agent_sign_in_lock:
+        read = _agent_sign_in_read
+        leader = read is None
+        if leader:
+            read = _agent_sign_in_read = {"done": threading.Event(), "answer": []}
+    if leader:
+        try:
+            read["answer"] = _agent_sign_in_run()
+        except BaseException:
+            read["answer"] = _agent_sign_in_all_unread()    # the callers waiting get an answer too
+            raise
+        finally:
+            with _agent_sign_in_lock:
+                _agent_sign_in_read = None
+            read["done"].set()
+    else:
+        read["done"].wait(AGENT_SIGN_IN_SECONDS + 10)
+    return read["answer"]
+
+
+def _get_agent_sign_ins(q: Query, _):
+    """GET /agent-sign-ins: where the sign-in of each agent the board uses stands."""
+    return 200, {"agents": _agent_sign_ins()}
 
 
 # Settings > Agents > Auto-handoff: the percent of a conversation's context
@@ -15716,7 +15864,17 @@ def _speech_ring() -> None:
         _ring_quiet()
 
 
-_speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later)
+def _speech_idle_end() -> dict:
+    """FACILITATOR_SPEECH_IDLE_END, seconds, in place of the 30 a session waits
+    for audio before it is ended; only tests set it, so none sleeps 30 s."""
+    try:
+        seconds = float(os.environ.get("FACILITATOR_SPEECH_IDLE_END", ""))
+    except ValueError:
+        return {}
+    return {"idle": seconds} if seconds > 0 else {}
+
+
+_speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later, **_speech_idle_end())
            if speech_to_text is not None else None)
 
 
@@ -15754,13 +15912,17 @@ def _speech_route(work, cap: int = 0, write: bool = True):
     return endpoint
 
 
-def _speech_piece(q: Query) -> tuple[str, int] | None:
-    """The session and seq a piece of audio names, or None when either is not one."""
-    sid, seq = q.one("session"), q.one("seq")
+def _speech_piece(q: Query) -> tuple[str, int, int | None] | None:
+    """The session and seq a piece of audio names, and the got it carries when
+    it says one (the highest word number the page has applied in unbroken order,
+    else None), or None when any is not one."""
+    sid, seq, got = q.one("session"), q.one("seq"), q.one("got")
     if not SPEECH_SESSION.fullmatch(sid) or not seq.isascii() or not seq.isdigit() \
             or int(seq) > SPEECH_SEQ_MAX:
         return None
-    return sid, int(seq)
+    if got and (not got.isascii() or not got.isdigit() or int(got) > SPEECH_SEQ_MAX):
+        return None
+    return sid, int(seq), int(got) if got else None
 
 
 async def _get_speech(q: Query, _):
@@ -15832,10 +15994,10 @@ async def _post_speech_provider(q: Query, body: bytes):
 
 
 async def _post_speech_start(q: Query, _):
-    """A session opened on the provider in use, for the card named box;
-    its connection is made in the background, and a failure comes back on
-    the next piece's answer. 409 {kind: no-key} with none kept, 429 {kind:
-    busy} with MOST_SESSIONS open."""
+    """A session opened on the provider in use, for the card named box:
+    {session, resend: true}; its connection is made in the background, and a
+    failure comes back on the next piece's answer. 409 {kind: no-key} with none
+    kept, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -15846,29 +16008,36 @@ async def _post_speech_start(q: Query, _):
                               box if _incident_box(box) else "")
     if sid is None:
         return 429, {"kind": kind}
-    return 200, {"session": sid}
+    # resend: this board holds late pieces, waits for the pieces before an end and
+    # answers an end sent again, so a page may send an end at once and send a
+    # piece again until it is answered (an older board does none of it)
+    return 200, {"session": sid, "resend": True}
 
 
 async def _post_speech_audio(q: Query, body: bytes):
     """One piece of audio, 16 kHz 16-bit mono PCM: {events: [{kind: update
-    or final, text, n}], error: kind when the provider failed}; 410 {kind:
-    ended} for a session that is gone."""
+    or final, text, n}], error: kind when the provider failed}, with every
+    event above got when the page says it; 410 {kind: ended} for a session
+    that is gone (with the words kept for the page)."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
-    return await _speech.audio(*piece, body)
+    sid, seq, got = piece
+    return await _speech.audio(sid, seq, body, got)
 
 
 async def _post_speech_end(q: Query, body: bytes):
-    """The last piece (or none), then the last words: {events, done: true}."""
+    """The last piece (or none), then the last words: {events, done: true}; an end
+    sent again is answered from what is kept, 410 {kind: ended, events, done: true}."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
-    return await _speech.end(*piece, body)
+    sid, seq, got = piece
+    return await _speech.end(sid, seq, body, got)
 
 
 # ---- the daily usage counts -------------------------------------------------------
@@ -18355,6 +18524,7 @@ ROUTES = [
     Route("/settings", _endpoint(_get_settings), methods=["GET"]),
     Route("/settings", _endpoint(_post_settings, "text"), methods=["POST"]),
     Route("/agent-models", _endpoint(_get_agent_models), methods=["GET"]),
+    Route("/agent-sign-ins", _endpoint(_get_agent_sign_ins), methods=["GET"]),
     # the curse word switch and list, for the pages' own swap at the press
     Route("/expletives", _endpoint(_get_expletives), methods=["GET"]),
     Route("/spotify/session", _endpoint(_get_spotify_session), methods=["GET"]),

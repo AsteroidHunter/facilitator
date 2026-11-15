@@ -16,11 +16,19 @@ starts.
             recorded for the ones that never started
   told      the agent is told what it is, in the project's words, on top of
             the first card it is handed
-  name      the operator names the agent lane-class-yyyymmdd_hhmmssZ, the
-            time in UTC, whatever name the start was given; the record keeps
-            when it started, the model, the effort and the mode
-  word      the listen call names the agent by its model's class, which the
-            board shows for the lane and on the cards it answers
+  name      the operator gives the agent its code name, its model's class and
+            the date code of the local day it started (haiku-irm06), whatever
+            name the start was given; the record keeps the name, every name the
+            project has had (names), what the agent was told (told), when it
+            started, the model, the effort and the mode; the first message tells
+            the agent its name and how its workers are named
+  word      the listen call names the agent by its code name, which the board
+            shows for the lane and on the cards it answers
+  later     a stop and the next card pick the same conversation up with the same
+            name and nothing said again; an earlier operator's name is replaced
+            by a code name once, with a line above the next card; a card on a
+            later day is told the day's date code once; a second conversation of
+            one model on one day takes the second name
   order     cards are answered one after another, oldest first, each reply
             credited to the model's class
   short     a turn that stopped before its end has what it wrote posted as it
@@ -134,6 +142,10 @@ class Lanes(unittest.TestCase):
 
     # -- helpers
     def setUp(self):
+        # the date code reads the local day: fix the zone, so a clock fixed at a moment gives one date everywhere
+        zone = mock.patch.object(lanes, "local_time", time.gmtime)
+        zone.start()
+        self.addCleanup(zone.stop)
         self.table["fake"]["env"] = {}
         self.prompts = self.root / ("prompts-%s.log" % secrets.token_hex(3))
         self.use_env(FAKE_ACP_PROMPTS=str(self.prompts))
@@ -194,10 +206,11 @@ class Lanes(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
             card = self.running(lane, "First", "words of the first card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
-        name = lane + "-haiku-20261106_221351Z"
+        name = "haiku-irm06"
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["effort"],
                           entry["mode"], entry["introduced"]), (name, "fake", "running", "Haiku", None, "auto", True))
+        self.assertEqual((entry["names"], entry["told"]), ([name], {"name": name, "day": "irm06"}))
         self.assertEqual(entry["session"], "fake-session-1")
         self.assertEqual(entry["folder"], str((self.allowed / "first-card").resolve()))
         self.assertEqual(entry["started"], FIXED)
@@ -208,6 +221,12 @@ class Lanes(unittest.TestCase):
         self.assertIn('board lane "%s"' % lane, told[0])
         self.assertIn("You never listen to the board", told[0])
         self.assertIn("Agents the operator starts", told[0])
+        # its code name, the day's date code, how its workers are named, and the underscore in file names
+        self.assertIn("Your code name is haiku-irm06: your model, then the date code", told[0])
+        self.assertIn("Today's date code is irm06.", told[0])
+        self.assertIn("haiku-irm06/sonnet-irm06.1", told[0])
+        self.assertIn('first line of its brief ("Your code name is ...")', told[0])
+        self.assertIn("haiku-irm06_sonnet-irm06.1", told[0])
         self.assertNotIn("ready", told[0])
         self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
                                          % card), told[0])
@@ -256,14 +275,15 @@ class Lanes(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED):
             said = self.start(lane, name="", model="opus")
         self.addCleanup(self.stop_quietly, lane)
-        self.assertEqual((said["name"], said["model"]), (lane + "-opus-20261106_221351Z", "Opus"))
+        self.assertEqual((said["name"], said["model"]), ("opus-irm06", "Opus"))
         self.assertEqual(self.entry(lane)["name"], said["name"])
-        # the longest lane fits, with the longest class
+        self.assertTrue(lanes.agent_names.is_code_name(said["name"]))
+        # a record an earlier operator wrote (lane, class and a UTC time) is still read, the longest lane and class too
         longest = "a" * 100
-        self.assertEqual(len(lanes.agent_name(longest, "x" * lanes.CLASS_MAX, FIXED)), lanes.NAME_MAX)
-        self.assertRegex(lanes.agent_name("facilitator", "opus", FIXED), r"^facilitator-opus-\d{8}_\d{6}Z$")
-        self.assertIsNone(self.lanes._unusable({"lane": longest, "agent": "fake", "name": lanes.agent_name(
-            longest, "x" * lanes.CLASS_MAX, FIXED), "model": "Opus", "folder": "/tmp", "session": "s"}))
+        old = longest + "-" + "x" * lanes.CLASS_MAX + "-20261106_221351Z"
+        self.assertEqual(len(old), lanes.NAME_MAX)
+        self.assertIsNone(self.lanes._unusable({"lane": longest, "agent": "fake", "name": old, "model": "Opus",
+                                                "folder": "/tmp", "session": "s"}))
 
     def test_a_models_class_comes_from_its_name_its_id_or_its_description(self):
         self.assertEqual(lanes.model_class({"value": "opus", "name": "Opus 5.5"}), "opus")
@@ -280,17 +300,151 @@ class Lanes(unittest.TestCase):
         lane = self.lane("order")
         first = self.running(lane, "First", "words of the first card")
         second = self.say(lane, "Second", "words of the second card")
-        # the listen call names the agent by its model's class, which the board shows for the lane
-        self.assertTrue(until(lambda: self.board.state()["agents"][lane]["name"] == "haiku", 10))
+        # the listen call names the agent by its code name, which the board shows for the lane
+        self.assertTrue(until(lambda: self.board.state()["agents"][lane]["name"] == self.entry(lane)["name"], 10))
+        self.assertRegex(self.entry(lane)["name"], r"^haiku-[0-9a-z]{3}\d{2}$")
         self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
         self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
-        self.assertEqual(self.board.card(first)["agent"], "haiku")
-        self.assertEqual(self.board.card(second)["agent"], "haiku")
+        # the card stores the whole code name, which the listen call gave
+        self.assertEqual(self.board.card(first)["agent"], self.entry(lane)["name"])
+        self.assertEqual(self.board.card(second)["agent"], self.entry(lane)["name"])
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
         cards_seen = [p for p in self.prompts_seen() if p.startswith("Card ")]
         self.assertEqual([p.split(":")[0] for p in cards_seen], ["Card " + first, "Card " + second])
         self.assertEqual(self.entry(lane)["cards"], [first, second])
         self.assertEqual(self.entry(lane)["usage"], {"used": 1234, "size": 200000})
+
+    # -- code names
+    def test_a_stop_and_the_next_card_keep_the_name_and_say_nothing_about_it_again(self):
+        lane = self.lane("keeps-name")
+        self.use_env(FAKE_ACP_WAY="resume")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            first = self.running(lane, "First", "words of the first card")
+            self.assertTrue(self.reply_of(first))
+            entry = self.entry(lane)
+            self.assertEqual((entry["name"], entry["names"]), ("haiku-irm06", ["haiku-irm06"]))
+            self.lanes.stop(lane)
+            second = self.say(lane, "Second", "words of the second card")
+            self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        again = self.entry(lane)
+        self.assertEqual((again["name"], again["names"], again["session"], again["told"]),
+                         ("haiku-irm06", ["haiku-irm06"], entry["session"], {"name": "haiku-irm06", "day": "irm06"}))
+        # nothing of names above the card: the conversation was told in its first message
+        self.assertTrue(self.prompts_seen()[-1].startswith("Card %s: Second" % second), self.prompts_seen()[-1])
+        # and the lane's listen call still names it
+        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-irm06")
+
+    def test_a_card_on_a_later_day_is_told_the_days_date_code_once(self):
+        lane = self.lane("later-day")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            first = self.running(lane, "First", "words of the first card")
+            self.assertTrue(self.reply_of(first))
+        with mock.patch.object(lanes, "now", lambda: FIXED + 86400):       # Nov 7: irm07
+            second = self.say(lane, "Second", "words of the second card")
+            self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+            third = self.say(lane, "Third", "words of the third card")
+            self.assertEqual(self.reply_of(third), "ECHO: words of the third card")
+        seen = self.prompts_seen()
+        self.assertTrue(seen[-2].startswith("Today's date code is irm07: use it in the names of workers you start "
+                                            "today.\n\nCard %s: Second" % second), seen[-2])
+        self.assertTrue(seen[-1].startswith("Card %s: Third" % third), seen[-1])
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["told"]), ("haiku-irm06", {"name": "haiku-irm06", "day": "irm07"}))
+
+    def test_a_second_conversation_of_a_model_on_a_day_takes_the_second_name(self):
+        lane = self.lane("second-name")
+        self.use_env(FAKE_ACP_WAY="resume")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            first = self.running(lane, "First", "hello there")
+            self.assertTrue(self.reply_of(first))
+            self.lanes.stop(lane)
+            # the record names a conversation the agent never had, so the next card starts a new one
+            self.lanes.record.update(lane, session="a-conversation-it-forgot")
+            second = self.say(lane, "Second", "are you there")
+            self.assertEqual(self.reply_of(second), "ECHO: are you there")
+        entry = self.entry(lane)
+        again = lanes.agent_names.again("haiku-irm06", 2)
+        self.assertEqual((entry["name"], entry["names"], entry["told"]),
+                         (again, ["haiku-irm06", again], {"name": again, "day": "irm06"}))
+        self.assertEqual(again, "haiku-irm06.2")
+        raw = json.loads(self.prompts.read_text().splitlines()[-1])["prompt"]
+        self.assertIn("Your code name is %s:" % again, raw)
+        self.assertEqual(self.board.state()["agents"][lane]["name"], again)
+
+    def test_a_name_an_earlier_operator_made_is_replaced_at_the_pick_up_and_told_once(self):
+        lane = self.lane("old-name")
+        self.use_env(FAKE_ACP_WAY="resume")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            first = self.running(lane, "First", "words of the first card")
+            self.assertTrue(self.reply_of(first))
+            self.lanes.stop(lane)
+            # the record as an earlier operator wrote it: its own form of name, and no names or told
+            old = lane + "-haiku-20261106_221351Z"
+            self.lanes.record.update(lane, name=old, names=None, told=None)
+            second = self.say(lane, "Second", "words of the second card")
+            self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+            third = self.say(lane, "Third", "words of the third card")
+            self.assertEqual(self.reply_of(third), "ECHO: words of the third card")
+        entry = self.entry(lane)
+        # from the day the conversation started (the record's started), and the class its set-up found
+        self.assertEqual((entry["name"], entry["names"], entry["told"]),
+                         ("haiku-irm06", ["haiku-irm06"], {"name": "haiku-irm06", "day": "irm06"}))
+        seen = self.prompts_seen()
+        self.assertTrue(seen[-2].startswith("Facilitator's operator now gives each conversation a code name.\n"
+                                            "- Your code name is haiku-irm06:"), seen[-2])
+        self.assertIn("haiku-irm06/sonnet-irm06.1", seen[-2])
+        self.assertTrue(seen[-2].endswith("\n\nCard %s: Second\n\nMessage from the person:\nwords of the second "
+                                          "card" % second), seen[-2])
+        self.assertTrue(seen[-1].startswith("Card %s: Third" % third), seen[-1])
+        self.assertTrue([n for n in self.notes if "gave the agent of lane %s, which had the name %s, the code name "
+                                                  "haiku-irm06" % (lane, old) in n])
+        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-irm06")
+
+    def test_a_record_with_no_started_gets_its_name_from_the_moment_of_the_pick_up(self):
+        lane = self.lane("no-started")
+        self.use_env(FAKE_ACP_WAY="resume")
+        with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
+            first = self.running(lane, "First", "words of the first card")
+            self.assertTrue(self.reply_of(first))
+            self.lanes.stop(lane)
+        self.lanes.record.update(lane, name="facilitator-opus-20260101_000000Z", started=None, told=None)
+        with mock.patch.object(lanes, "now", lambda: FIXED + 86400 + 0.7):
+            second = self.say(lane, "Second", "words of the second card")
+            self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        self.assertEqual(self.entry(lane)["name"], "haiku-irm07")
+
+    def test_the_names_a_project_has_had_are_kept_the_newest_five_hundred(self):
+        self.assertEqual(lanes.PAST_KEPT, 500)
+        entry = {"names": ["a-irm01"] + ["opus-irm0%d" % n for n in range(2, 10)]}
+        with mock.patch.object(lanes, "PAST_KEPT", 3):
+            self.assertEqual(lanes._names_with(entry, "opus-irm10"), ["opus-irm08", "opus-irm09", "opus-irm10"])
+            self.assertEqual(lanes._names_with(entry, "opus-irm09"), ["opus-irm07", "opus-irm08", "opus-irm09"])
+        # a record from before the field, or with something else in it, lists none
+        for bad in ({}, {"names": None}, {"names": "opus-irm01"}, None):
+            self.assertEqual(lanes._names(bad), [], bad)
+        self.assertEqual(lanes._names({"names": ["opus-irm01", 5, None, "opus-irm02"]}), ["opus-irm01", "opus-irm02"])
+
+    def test_what_a_name_is_taken_from_is_the_names_the_record_and_the_conversation_kept_back(self):
+        entry = {"name": "opus-irm15", "names": ["opus-irm14"],
+                 "fresh": {"session": "s2", "entry": {"session": "s2", "name": "opus-irm15.2"}}}
+        self.assertEqual(sorted(lanes._taken(entry, {"name": "fable-irm15"})),
+                         ["fable-irm15", "opus-irm14", "opus-irm15", "opus-irm15.2"])
+        self.assertEqual(lanes._taken(None), [])
+        self.assertEqual(lanes._taken({"names": "opus-irm14", "fresh": {"entry": "nope"}}), [])
+
+    def test_the_handoff_doc_and_the_previous_conversation_are_named_by_code_names(self):
+        self.assertEqual(lanes.previous_line("opus-irm15"),
+                         lanes.PREVIOUS_LINE % ", opus-irm15,")
+        self.assertTrue(lanes.previous_line("opus-irm15").startswith("This project's previous conversation, "
+                                                                     "opus-irm15, has ended, and this one continues"))
+        for name in (None, "", "facilitator-opus-20261106_221351Z"):
+            self.assertTrue(lanes.previous_line(name).startswith("This project's previous conversation has ended, "
+                                                                  "and this one continues"), name)
+        path = lanes._doc_path(str(self.root), "facilitator", "opus-irm15", FIXED)
+        self.assertRegex(path, r"/handoff-20261106-facilitator-opus-irm15-auto-\d{4}\.md$")
+        # a slash in a name is written as an underscore in a file name
+        self.assertRegex(lanes._doc_path(str(self.root), "facilitator", "opus-irm15/sonnet-irm15.2", FIXED),
+                         r"/handoff-\d{8}-facilitator-opus-irm15_sonnet-irm15\.2-auto-\d{4}\.md$")
 
     def test_a_card_the_agent_answered_itself_is_not_answered_twice(self):
         lane = self.lane("itself")
@@ -517,8 +671,8 @@ class Lanes(unittest.TestCase):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
         self.assertEqual(sorted(entry), ["agent", "asking", "cards", "effort", "folder", "follows", "introduced", "lane",
-                                        "mode", "model", "name", "program_folder", "reason", "session", "started",
-                                        "state", "usage", "workers", "working"])
+                                        "mode", "model", "name", "names", "program_folder", "reason", "session",
+                                        "started", "state", "told", "usage", "workers", "working"])
         self.assertIsNone(entry["program_folder"])      # the fake agent is not an installed package
         log = (self.folder / "operator.log").read_text()
         self.assertNotIn(self.board.key(), log)

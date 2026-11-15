@@ -137,6 +137,9 @@ interface SentItem {
   // the cards its words name by [[title]], as the page finds them before the board has it
   // (sentRefsFor)
   refs?: CardRefs;
+  // drawn at the press with the words as they stood while speech to text still had the last
+  // words to bring, and not yet tried (sentFill gives it its finished words)
+  held?: boolean;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -216,6 +219,10 @@ interface WordsLate {
   held: WordsHeld;
   words: string;
   place: string;
+  // the message as drawn at the press, which the words finish (the Mac's large card and
+  // small card), and the card list's move it may ask for once it lands (captureSentView)
+  item?: SentItem;
+  followView?: () => boolean;
 }
 
 // the reply a card shows and the messages it was given (liveAnswered, histAnswered)
@@ -924,11 +931,130 @@ interface SettingsPageOptions {
   lights?: boolean;
   mac?: boolean;
   narrow?: SettingsNarrow;
+  // told each time a section is chosen from the list (the press on its name), with its id
+  onSection?: (id: string) => void;
 }
 // what an overlay tells its page as it opens and closes (settingsOverlay, feedbackOverlay)
 interface OverlayHooks {
   onOpen?: () => void;
   onClose?: () => void;
+  // the settings page only: a section chosen from its list (settingsPage's onSection)
+  onSection?: (id: string) => void;
+}
+// the Agents section's rows for signing in to each agent (agentSignInRows). the board's answer to
+// GET /agent-sign-ins for one agent: where its sign-in stands (ok, signed-out, api-key, other-way
+// or unread) and whether the board uses the agent
+interface AgentSignInEntry {
+  name: string;
+  label?: string;
+  state: string;
+  used?: boolean;
+}
+// the numbers the box in a row is made and moved by (SIGN_IN_LAYOUT in the app's pure/setup.js, handed
+// to the page with the box's files)
+interface AgentSignInLayout {
+  ROW_GAP_PX: number;
+  ROW_BOX_SHARE: number;
+  ROW_MIN_BOX_PX: number;
+  SCROLL_MARGIN_PX: number;
+  SLIDE_MS: number;
+  SLIDE_EASE: string;
+  FADE_MS: number;
+  BAR_PX: number;
+  FADE_UNDER_BAR_PX: number;
+  BOX_PAD: { top: number; side: number; foot: number };
+}
+// the files the page draws the box with, as text, once (facilitatorApp.signIn.assets)
+interface AgentSignInAssets {
+  xtermJs: string;
+  xtermCss: string;
+  boxJs: string;
+  boxCss: string;
+  layout: AgentSignInLayout;
+}
+// what the app tells the row about the sign-in it runs (the same shapes the setup page is told)
+type AgentSignInMessage =
+  | { type: "signin-open"; title: string; lines: string[]; button: string; close?: string }
+  | { type: "signin-reset"; title: string; lines: string[]; button: string; close?: string }
+  | { type: "signin-data"; text: string }
+  | { type: "signin-end"; ok: boolean; line: string; button?: string }
+  | { type: "signin-close" };
+// the Mac app's way to signing in again from Settings (board-preload.js, facilitatorApp.signIn): only the
+// board's own page in the app has it
+interface AgentSignInBridge {
+  assets(): Promise<AgentSignInAssets | null>;
+  begin(name: string): Promise<string>;
+  start(size: { cols: number; rows: number }): Promise<boolean>;
+  write(text: string): void;
+  resize(cols: number, rows: number): void;
+  again(size: { cols: number; rows: number }): void;
+  stop(): void;
+  closed(): void;
+  open(url: string): void;
+  on(listen: (message: AgentSignInMessage) => void): void;
+}
+// the shared sign-in box (the app's setup/sign-in-box.js, put into the page by the first Sign in) as a row
+// uses it: made in a host, drawn with an agent's words, written to, ended, focused and measured
+interface AgentSignInBox {
+  frame: HTMLElement;
+  acts: HTMLElement;
+  box: { term: { cols: number; rows: number }; told: () => void };
+  draw(words: { title: string; lines: string[]; button: string; close?: string }): void;
+  write(text: string): void;
+  end(message: { ok: boolean; line: string; button?: string }, focus?: boolean): void;
+  focus(): void;
+  refit(): boolean;
+  lines(): string[];
+}
+interface AgentSignInBoxApi {
+  signInBox(host: HTMLElement, options: {
+    open: (uri: string) => void; keys: (text: string) => void; size: (cols: number, rows: number) => void;
+    press: (size: { cols: number; rows: number }) => void; close?: () => void;
+    layout: { BAR_PX: number; FADE_UNDER_BAR_PX: number; BOX_PAD: { top: number; side: number; foot: number } };
+  }): AgentSignInBox;
+}
+// what the Agents rows are made with (agentSignInRows): the board's reading, the app's bridge (none in a
+// browser or on the phone), where the focus goes when a box closes with no Sign in to give it to, and a
+// page's own window and document for a test run
+interface AgentSignInOptions {
+  read: () => Promise<{ agents?: AgentSignInEntry[] } | null>;
+  bridge?: AgentSignInBridge | null;
+  focusPage?: () => void;
+  doc?: Document;
+  win?: Window & { FacilitatorSignInBox?: AgentSignInBoxApi };
+}
+// one row of the Agents section as agentSignInRows holds it: its parts, what the board last said of its agent,
+// whether the sign-in could not start, and its box once made
+interface AgentSignInRow {
+  el: HTMLElement;
+  name: string;
+  state: HTMLElement;
+  note: HTMLElement;
+  button: HTMLButtonElement;
+  slot: HTMLElement;
+  slotin: HTMLElement;
+  entry: AgentSignInEntry | null;
+  failed: boolean;
+  box: AgentSignInBox | null;
+}
+// what the rows give back: read the board's answer again (never while a box is open), put a sign-in
+// away at once with no motion (Settings closing), and, for a test run, the box's lines, the row's
+// Sign in press, the box's button press and the x
+interface AgentSignInRowsApi {
+  read(): Promise<void>;
+  close(): void;
+  lines(): string[];
+  begin(name: string): void;
+  press(): void;
+  stop(): void;
+  isOpen(): boolean;
+}
+// what the Mac board's page puts on window for the app's test channel while it has the sign-in bridge
+interface AgentSignInTestHooks {
+  settingsSignInLines: () => string[];
+  settingsSignInBegin: (name: string) => void;
+  settingsSignInPress: () => void;
+  settingsSignInStop: () => void;
 }
 // one entry of a pick from a list (settingsPick): the value kept, and the name shown
 interface PickEntry {

@@ -136,7 +136,7 @@ AGENTS_VERSION = 17
 # the ones before it named it by the old word, which the board refuses: an earlier one's calls
 # all fail, so it is never sent wanted either, and its server is shown as one to
 # pair again
-PROJECT_VERSION = 33
+PROJECT_VERSION = 36
 # the first version of this Mac's operator whose poll says how the copies it downloads
 # ahead for its agents stand (setup): what an earlier one sends there is never read
 SETUP_VERSION = 30

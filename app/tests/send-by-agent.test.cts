@@ -118,7 +118,7 @@ test("a send with by=agent is stored with its sender, and every other send is th
   await sent("/send?box=7&by=agent", NAMELESS);
   await typed("/send?box=7&by=someone&agent=other", STRAY);
   await typed("/send?box=7&agent=lonely", LONELY);
-  await sent("/send?box=7&by=agent&agent=" + "a".repeat(30), LONG);
+  await sent("/send?box=7&by=agent&agent=" + "a".repeat(130), LONG);
 
   const pending = (await stored("7")).pending.map(({ text, via, by, agent }) => ({ text, via, by, agent }));
   assert.deepEqual(pending, [
@@ -127,7 +127,7 @@ test("a send with by=agent is stored with its sender, and every other send is th
     { text: NAMELESS, via: undefined, by: "agent", agent: undefined },
     { text: STRAY, via: undefined, by: undefined, agent: undefined },
     { text: LONELY, via: undefined, by: undefined, agent: undefined },
-    { text: LONG, via: undefined, by: "agent", agent: "a".repeat(24) },
+    { text: LONG, via: undefined, by: "agent", agent: "a".repeat(100) },
   ], "the stored messages do not say who sent each, or say it of the reader's own");
   for (const m of (await stored("7")).pending.filter(one => !one.by))
     assert.ok(!("by" in m) && !("agent" in m), `the reader's own message carries a sender: ${JSON.stringify(m)}`);
@@ -153,7 +153,7 @@ test("the lane's agent is told which messages an agent sent, in /wait, /fresh, t
   assert.equal(handed.box, "7");
   assert.deepEqual(handed.message_via, ["voice", null, null, null, null, null]);
   assert.deepEqual(handed.message_by, ["agent", null, "agent", null, null, "agent"]);
-  assert.deepEqual(handed.message_agent, ["voice-assistant", null, null, null, null, "a".repeat(24)]);
+  assert.deepEqual(handed.message_agent, ["voice-assistant", null, null, null, null, "a".repeat(100)]);
   assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
 
   // nothing new yet: the empty answer has the same four lists
@@ -172,7 +172,7 @@ test("the lane's agent is told which messages an agent sent, in /wait, /fresh, t
   const senders: (batch: MessageSender[]) => (string | undefined)[][] = batch => batch.map(m => [m.by, m.agent]);
   const live = (await get<BoardState>("/state")).body.boxes.find(b => b.id === "7")!;
   const first = [["agent", "voice-assistant"], [undefined, undefined], ["agent", undefined], [undefined, undefined],
-    [undefined, undefined], ["agent", "a".repeat(24)], [undefined, undefined], ["agent", "text-assistant"]];
+    [undefined, undefined], ["agent", "a".repeat(100)], [undefined, undefined], ["agent", "text-assistant"]];
   assert.deepEqual(senders(live.answered!), first, "the batch over the answer lost who sent its messages");
   assert.deepEqual(senders((await get<PhoneState>("/m/state")).body.boxes!.find(b => b.id === "7")!.answered!), first);
   assert.deepEqual(live.pendingBy, []);

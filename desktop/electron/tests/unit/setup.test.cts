@@ -26,7 +26,10 @@ test("exit 0 starts the board, exit 3 is Check again, exit 4 is the sign-in, eve
 
 test("the sign-in box's constants are in one object and its words in one table", () => {
   assert.deepEqual(SIGN_IN_LAYOUT, { PAIR_GAP_PX: 24, SLIDE_MS: 300, SLIDE_EASE: "cubic-bezier(0.25, 1, 0.5, 1)", ENTER_FROM: "right-edge",
-                                     FADE_MS: 160, PAIR_MIN_BOX_PX: 420, DONE_HOLD_MS: 1200 });
+                                     FADE_MS: 160, PAIR_MIN_BOX_PX: 420, DONE_HOLD_MS: 1200,
+                                     // the box itself, which setup and Settings' row both draw, and the row's own
+                                     BAR_PX: 60, BOX_PAD: { top: 6, side: 18, foot: 16 }, FADE_UNDER_BAR_PX: 12,
+                                     ROW_GAP_PX: 16, ROW_BOX_SHARE: 0.52, ROW_MIN_BOX_PX: 186, SCROLL_MARGIN_PX: 14 });
   // the drafts, every one the app writes (the installer's own two are in install.sh)
   assert.equal(SIGN_IN_WORDS.signedIn("Claude Code"), "✓ Signed in to Claude Code.");
   assert.equal(SIGN_IN_WORDS.signedIn("Codex"), "✓ Signed in to Codex.");
@@ -46,6 +49,8 @@ test("the sign-in box's constants are in one object and its words in one table",
   assert.equal(SIGN_IN_WORDS.failure.unread, "Facilitator could not check the sign-in.");
   assert.equal(SIGN_IN_WORDS.failure.notStarted, "The sign-in could not start.");
   assert.equal(SIGN_IN_WORDS.openAgain, "Open the page again");
+  // the x in the bar of Settings' box, read aloud (a draft)
+  assert.equal(SIGN_IN_WORDS.close, "Close the sign-in");
   assert.equal(SIGN_IN_WORDS.tryAgain, BUTTONS["try-again"]);
   // after a failure where another chosen agent remains: the question and its two answers
   assert.equal(SIGN_IN_WORDS.continueWithout("Claude Code"), "Would you like to continue without Claude Code?");
@@ -165,6 +170,12 @@ function fakeElement(id: string): any {
            click() { for (const listen of clicks) listen(); } };
 }
 
+// the page's two scripts in one context, the shared box's first, as setup.html loads them
+function runSetupPage(context: Record<string, unknown>) {
+  const c = vm.createContext(context);
+  for (const name of ["sign-in-box.js", "setup.js"]) vm.runInContext(fs.readFileSync(path.join(SRC, "setup", name), "utf8"), c);
+}
+
 // setup.js on a page whose xterm.js does not load: the order of the box's parts after it gave up
 async function notStarted() {
   const boxwrap: any[] = [];
@@ -180,7 +191,7 @@ async function notStarted() {
     createElement: (tag: string) => fakeElement(tag),
     head: { appendChild: (script: any) => setTimeout(() => script.onerror()) },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+  runSetupPage({
     document, location: { search: "?vendor=/nowhere&version=v0.0.0" }, URLSearchParams, setTimeout, clearTimeout,
     window: { facilitatorSetup: bridge }, Promise, Error,
   });
@@ -290,8 +301,9 @@ test("the box opens the two official install pages outside the app and nothing e
   // the installer prints the same two addresses (keep in step)
   const install = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "install.sh"), "utf8");
   assert.ok(install.includes(`CLAUDE_CODE_URL='${LINKS[0]}'`) && install.includes(`CODEX_URL='${LINKS[1]}'`));
-  // the box hands a link it is clicked on to the app, which opens it outside
-  assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => bridge\.open\(uri\) \}/);
+  // the box hands a link it is clicked on to the page that made it, which hands it to the app, which opens it outside
+  assert.match(fs.readFileSync(path.join(SRC, "setup", "sign-in-box.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => tell\.open\(uri\) \}/);
+  assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /open: uri => bridge\.open\(uri\)/);
   // it shows each address without its https://, so each fits one line of the box
   assert.ok(install.includes(`printf '\\033]8;;%s\\007%s\\033]8;;\\007' "$1" "\${1#https://}"`), "the shown address");
 });
@@ -524,7 +536,7 @@ async function setupBox(cols: number) {
     createElement: (tag: string) => fakeElement(tag),
     head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+  runSetupPage({
     document, location: { search: "?vendor=/vendor&version=v0.0.0" }, URLSearchParams, setTimeout, clearTimeout,
     window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
     ResizeObserver: class { observe() {} },
@@ -677,7 +689,9 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   const num = (text: string | undefined) => (text ? parseFloat(text) : 0);
   const shiftOf = (transform: string | undefined) => (transform && /translateX\(([-\d.]+)px\)/.exec(transform)) ? parseFloat(/translateX\(([-\d.]+)px\)/.exec(transform)![1]) : 0;
   const els: Record<string, Fake> = {};
-  function element(id: string): Fake {
+  // every element the shared box makes, kept in the order it was made; part(class) finds one by its class
+  const madeEls: Fake[] = [];
+  function element(id: string, register = true): Fake {
     const listeners: Record<string, Function[]> = {};
     const classes = new Set<string>();
     const vars: Record<string, string> = {};
@@ -688,7 +702,8 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
       set transform(value: string) { this._transform = value; (transforms[id] ||= []).push(value); },
     };
     const e: Fake = {
-      id, textContent: "", hidden: false, disabled: false, href: "", src: "", style, vars, classes, focused: 0,
+      id, textContent: "", innerHTML: "", className: "", type: "", hidden: false, disabled: false, href: "", src: "", style, vars, classes, focused: 0,
+      focusedWith: [] as unknown[], attributes: {} as Record<string, string>, children: [] as Fake[],
       classList: {
         add: (...names: string[]) => names.forEach(n => classes.add(n)),
         remove: (...names: string[]) => names.forEach(n => classes.delete(n)),
@@ -699,20 +714,31 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
       removeEventListener(type: string, f: Function) { listeners[type] = (listeners[type] || []).filter(g => g !== f); },
       fire(type: string, event: object = {}) { for (const f of [...(listeners[type] || [])]) f({ target: e, ...event }); },
       click() { e.fire("click"); },
-      focus() { e.focused += 1; },
+      focus(options?: unknown) { e.focused += 1; e.focusedWith.push(options); },
+      setAttribute(name: string, value: string) { e.attributes[name] = value; },
+      appendChild(child: Fake) { e.children.push(child); return child; },
       before() {},
       get offsetWidth() { return e.rect().width; },
       get offsetHeight() { return e.rect().height; },
       get clientWidth() { return e.rect().width - 2; },
       get clientHeight() { return e.rect().height - 2; },
       firstElementChild: { style: {} },
-      rect() { return { left: 0, top: 0, width: 0, height: 0 }; },
+      rect() { return signRects(e); },
       getBoundingClientRect() { const r = e.rect(); return { ...r, right: r.left + r.width, bottom: r.top + r.height }; },
     };
-    els[id] = e;
+    if (register) els[id] = e; else madeEls.push(e);
     return e;
   }
-  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "pair", "boxwrap", "signwrap", "signterm", "signaction", "signbutton",
+  const part = (className: string) => madeEls.find(e => e.className === className);
+  // the shared box's own parts: the box is as wide as the pair and as tall as its style says, the room for the
+  // terminal is the box less the bar, and the other parts have no size here
+  function signRects(e: Fake) {
+    const frame = part("sib-box");
+    if (frame && e === frame) return els.signterm_frame();
+    if (frame && e === part("sib-term")) { const r = els.signterm_frame(); return { ...r, height: r.height - SIGN_IN_LAYOUT.BAR_PX }; }
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "pair", "boxwrap", "signwrap", "signhost",
                     "signask", "signquestion", "signyes", "signno"]) element(id);
   // where setup.css puts things
   const boxMax = 520;
@@ -721,11 +747,11 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   const gap = layout.PAIR_GAP_PX;
   els.pair.rect = () => ({ left: pairLeft(), top: 120, width: pairWidth(), height: 560 });
   els.term.rect = () => ({ left: pairLeft() + shiftOf(els.boxwrap.style.transform), top: 120, width: pairWidth(), height: 530 });
-  els.signterm.rect = () => {
+  els.signterm_frame = () => {
     const natural = pairLeft() + (els.pair.classes.has("narrow") ? 0 : pairWidth() + gap);
-    return { left: natural + shiftOf(els.signwrap.style.transform), top: 120, width: pairWidth(), height: num(els.signterm.style.height) || 530 };
+    return { left: natural + shiftOf(els.signwrap.style.transform), top: 120, width: pairWidth(), height: num(part("sib-box")!.style.height) || 530 };
   };
-  els.signwrap.rect = () => ({ ...els.signterm.rect(), height: 560 });
+  els.signwrap.rect = () => ({ ...els.signterm_frame(), height: 560 });
   els.boxwrap.rect = () => els.pair.rect();
   class Terminal {
     cols = 80; rows = 24; writes: string[] = []; resets = 0; focused = 0; typed: (text: string) => void = () => {}; providers: Fake[] = []; opened: Fake = null;
@@ -754,10 +780,10 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   win.getComputedStyle = () => ({ getPropertyValue: (name: string) => (name === "--boxw" ? "520px" : "") });
   win.addEventListener = (type: string, f: Function) => { if (type === "resize") resizes.push(f); };
   const document = {
-    documentElement: root, getElementById: (id: string) => els[id], createElement: (tag: string) => element(tag),
+    documentElement: root, getElementById: (id: string) => els[id], createElement: (tag: string) => element(tag, tag === "script" || tag === "p"),
     head: { appendChild: (script: Fake) => setTimeout(() => script.onload()) },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), {
+  runSetupPage({
     document, location: { search: "?vendor=/vendor&version=v0.0.0&layout=" + encodeURIComponent(JSON.stringify(layout)) }, URLSearchParams, JSON, Math, Number,
     parseFloat, setTimeout, clearTimeout, window: win, Promise, Error, Terminal, ResizeObserver: class { callback: Function; constructor(callback: Function) { this.callback = callback; } observe(element: Fake) { observers.push({ callback: this.callback, element }); } },
   });
@@ -765,7 +791,7 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   const send = (message: object) => listen(message);
   // the text a terminal was given, its colour sequences taken out
   const shown = (t: Fake) => t.writes.join("").replace(/<reset>/g, "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
-  return { els, terms, calls, send, root, resizes, observers, transforms, win, layout, shown, install: terms[0], sign: () => terms[1], tick,
+  return { els, terms, calls, send, root, resizes, observers, transforms, win, layout, shown, install: terms[0], sign: () => terms[1], tick, part,
            named: (name: string) => calls.filter(c => c.name === name) };
 }
 const OPEN_CLAUDE = { type: "signin-open", title: "Sign in to Claude Code", lines: [SIGN_IN_WORDS.waiting.claude, SIGN_IN_WORDS.freePlan], button: SIGN_IN_WORDS.openAgain };
@@ -790,16 +816,20 @@ test("the app's second box is made at its first signin-open, takes the focus, an
   p.send(OPEN_CLAUDE);
   const sign = p.sign();
   assert.ok(sign, "the second terminal was made");
-  assert.strictEqual(sign.opened, p.els.signterm);
+  assert.strictEqual(sign.opened, p.part("sib-term"));
   assert.equal(p.terms.length, 2);
   // the install box's cursor goes; the box's title, its rule and its lines are drawn
   assert.ok(p.install.writes.includes("\x1b[?25l"));
   // its size is known before its words are written: they are put on rows by word at the box's width (48 cells here)
   assert.equal(sign.cols, 48);
-  assert.equal(p.shown(sign), "Sign in to Claude Code\r\n──────────────────────\r\n\r\nYour browser opens a sign-in page. Sign in with\r\nyour Claude account, then come back here.\r\n\r\nClaude Code needs a paid Claude plan, Pro or\r\nhigher.\r\n\r\n");
-  assert.ok(sign.writes.join("").includes("\x1b[1mSign in to Claude Code\x1b[0m"), "the title is bold");
-  assert.equal(p.els.signbutton.textContent, "Open the page again");
-  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.shown(sign), "Your browser opens a sign-in page. Sign in with\r\nyour Claude account, then come back here.\r\n\r\nClaude Code needs a paid Claude plan, Pro or\r\nhigher.\r\n\r\n");
+  // the title stands in the bar, held there while the output scrolls, and no longer among the lines
+  assert.equal(p.part("sib-title").textContent, "Sign in to Claude Code");
+  assert.equal((p.win as Fake).signInTitle(), "Sign in to Claude Code");
+  assert.ok(!sign.writes.join("").includes("Sign in to Claude Code"), "the title is not written into the terminal");
+  assert.equal(p.part("sib-bar").children.some((c: Fake) => c.className === "sib-x"), false, "setup's box has no x");
+  assert.equal(p.part("sib-btn").textContent, "Open the page again");
+  assert.equal(p.part("sib-acts").hidden, false);
   assert.equal(p.els.signask.hidden, true);
   assert.equal(p.els.signwrap.classes.has("shown"), true);
   assert.equal(p.named("signInStart").length, 0, "nothing starts while the box is still moving");
@@ -811,7 +841,8 @@ test("the app's second box is made at its first signin-open, takes the focus, an
   // a second open (the next agent) is a reset in the same terminal, not a new one
   p.send({ ...OPEN_CLAUDE, type: "signin-reset", title: "Sign in to Codex", lines: [SIGN_IN_WORDS.waiting.codex] });
   assert.equal(p.terms.length, 2);
-  assert.equal(p.shown(sign).endsWith("Sign in to Codex\r\n────────────────\r\n\r\nYour browser opens a sign-in page. Sign in with\r\nyour ChatGPT account, then come back here.\r\n\r\n"), true);
+  assert.equal(p.shown(sign).endsWith("Your browser opens a sign-in page. Sign in with\r\nyour ChatGPT account, then come back here.\r\n\r\n"), true);
+  assert.equal((p.win as Fake).signInTitle(), "Sign in to Codex");
   assert.equal(p.named("signInStart").length, 1, "the app starts the next program itself");
 });
 
@@ -888,7 +919,7 @@ test("a click on the install box puts the focus back in the sign-in box while it
   p.els.term.click();
   assert.equal(p.sign().focused, signFocus + 1);
   assert.equal(p.install.focused, installFocus);
-  p.els.signterm.click();
+  p.part("sib-box").click();
   assert.equal(p.sign().focused, signFocus + 2);
   p.send({ type: "signin-close" });
   await tick(120);
@@ -934,7 +965,7 @@ test("a window that is resized while the box is open is laid out again with no m
   assert.equal(watchers.length, 2, "the install box is watched to refit it and to size the other box");
   p.els.term.rect = () => ({ left: 0, top: 0, width: 400, height: 300 });
   for (const watch of watchers) watch.callback();
-  assert.equal(p.els.signterm.style.height, "300px");
+  assert.equal(p.part("sib-box").style.height, "300px");
 });
 
 test("an install box made narrower for the sign-in box (a window under 1092 wide) is drawn again at its new width once the installer has ended, its words whole, and again when it widens", async () => {
@@ -1009,46 +1040,53 @@ test("the program's output goes to the box; the done line has its tick in green 
   assert.deepEqual(p.named("signInWrite")[0].args, ["code\r"]);
   p.send({ type: "signin-end", ok: true, line: "✓ Signed in to Claude Code." });
   assert.ok(sign.writes.join("").includes("\x1b[32m✓\x1b[0m Signed in to Claude Code."));
-  assert.equal(p.els.signaction.hidden, true);
+  // nothing under the box after the done line, its row's height kept so that nothing moves
+  assert.equal(p.part("sib-acts").classes.has("empty"), true);
+  assert.equal(p.part("sib-acts").hidden, false);
   assert.ok(sign.writes.includes("\x1b[?25l"), "the cursor is hidden once the program has ended");
   // a failure with no other agent chosen: the failure line and the button that runs it again, focused
   p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
-  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.part("sib-acts").hidden, false);
+  assert.equal(p.part("sib-acts").classes.has("empty"), false, "a new run shows the button's row again");
   assert.equal(p.els.signask.hidden, true);
   p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again" });
   await tick(40);
   assert.ok(p.shown(sign).endsWith("⚠ Claude Code is not signed in yet.\r\n"));
-  assert.equal(p.els.signbutton.textContent, "Try again");
-  assert.equal(p.els.signbutton.disabled, false);
-  assert.equal(p.els.signaction.hidden, false);
+  assert.equal(p.part("sib-btn").textContent, "Try again");
+  assert.equal(p.part("sib-btn").disabled, false);
+  assert.equal(p.part("sib-acts").hidden, false);
   assert.equal(p.els.signask.hidden, true, "with no way on without it, only Try again");
-  assert.ok(p.els.signbutton.focused > 0, "Try again takes the focus, so Enter presses it");
-  p.els.signbutton.click();
+  assert.ok(p.part("sib-btn").focused > 0, "Try again takes the focus, so Enter presses it");
+  // and the page's own focus asks for the outline to show, so it is the page's black one and not nothing at all
+  assert.deepEqual({ ...p.part("sib-btn").focusedWith.at(-1) }, { focusVisible: true });
+  p.part("sib-btn").click();
   assert.deepEqual(JSON.parse(JSON.stringify(p.named("signInAgain")[0].args)), [{ cols: sign.cols, rows: sign.rows }]);
-  assert.equal(p.els.signbutton.disabled, true);
+  assert.equal(p.part("sib-btn").disabled, true);
   p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
-  assert.equal(p.els.signbutton.disabled, false, "a new run gives the button back");
+  assert.equal(p.part("sib-btn").disabled, false, "a new run gives the button back");
   // a failure where another agent is chosen: the question in the button's place, with Yes and No, No focused so Enter
   // never goes on without it
   const ask = { question: "Would you like to continue without Claude Code?", yes: "Yes", no: "No" };
   p.send({ type: "signin-end", ok: false, line: "⚠ Claude Code is not signed in yet.", button: "Try again", ask });
   assert.equal(p.els.signask.hidden, false);
-  assert.equal(p.els.signaction.hidden, true, "the question stands in Try again's place");
+  assert.equal(p.part("sib-acts").hidden, true, "the question stands in Try again's place");
   assert.equal(p.els.signquestion.textContent, "Would you like to continue without Claude Code?");
   assert.equal(p.els.signyes.textContent, "Yes");
   assert.equal(p.els.signno.textContent, "No");
   assert.ok(p.els.signno.focused > 0);
+  assert.deepEqual({ ...p.els.signno.focusedWith.at(-1) }, { focusVisible: true });
   assert.equal(p.els.signyes.focused, 0);
   // No: nothing is asked of the app, and the box stays as it is with Try again, focused
-  const tries = p.els.signbutton.focused;
+  const tries = p.part("sib-btn").focused;
   p.els.signno.click();
   assert.equal(p.named("signInSkip").length, 0);
   assert.equal(p.named("signInAgain").length, 1, "No runs nothing again");
   assert.equal(p.els.signask.hidden, true);
-  assert.equal(p.els.signaction.hidden, false);
-  assert.equal(p.els.signbutton.textContent, "Try again");
-  assert.equal(p.els.signbutton.disabled, false);
-  assert.ok(p.els.signbutton.focused > tries, "Try again takes the focus after No");
+  assert.equal(p.part("sib-acts").hidden, false);
+  assert.equal(p.part("sib-btn").textContent, "Try again");
+  assert.equal(p.part("sib-btn").disabled, false);
+  assert.ok(p.part("sib-btn").focused > tries, "Try again takes the focus after No");
+  assert.deepEqual({ ...p.part("sib-btn").focusedWith.at(-1) }, { focusVisible: true });
   // a later failure asks again; Yes goes on without it, once
   p.send({ ...OPEN_CLAUDE, type: "signin-reset" });
   assert.equal(p.els.signask.hidden, true, "a new run takes the question away");
@@ -1062,7 +1100,8 @@ test("the program's output goes to the box; the done line has its tick in green 
   // the done line takes the question away
   p.send({ type: "signin-end", ok: true, line: "✓ Signed in to Codex." });
   assert.equal(p.els.signask.hidden, true);
-  assert.equal(p.els.signaction.hidden, true);
+  assert.equal(p.part("sib-acts").hidden, false);
+  assert.equal(p.part("sib-acts").classes.has("empty"), true, "and its button row is empty, its height kept");
 });
 
 test("text addresses a program printed are links, wrapped rows joined, without the full stop that ends the sentence; each is handed to the app", async () => {
@@ -1090,13 +1129,27 @@ test("text addresses a program printed are links, wrapped rows joined, without t
   assert.deepEqual(p.named("open")[0].args, [url]);
 });
 
-test("the install page's and the sign-in page's own copies of the page keep their parts apart: the page is three files, and the box's shared look is one class", () => {
+test("the page loads the shared box's script and sheet, which hold the box and its look; the page's own sheet holds the install box and the black focus outline", () => {
   const html = fs.readFileSync(path.join(SRC, "setup", "setup.html"), "utf8");
   assert.match(html, /<div id="pair">\s*<div id="boxwrap"><div id="term" class="termbox"><\/div>/);
-  assert.match(html, /<div id="signwrap"><div id="signterm" class="termbox"><\/div>\s*<div id="signaction" hidden><button id="signbutton" type="button"><\/button><\/div>\s*<div id="signask" hidden><p id="signquestion"><\/p><button id="signyes" type="button"><\/button><button id="signno" type="button"><\/button><\/div>/);
+  assert.match(html, /<div id="signwrap"><div id="signhost"><\/div>\s*<div id="signask" hidden><p id="signquestion"><\/p><button id="signyes" type="button"><\/button><button id="signno" type="button"><\/button><\/div>/);
   assert.doesNotMatch(html, /signskip/);
+  // the box's sheet and script come before the page's own
+  assert.ok(html.indexOf('href="sign-in-box.css"') < html.indexOf('href="setup.css"'));
+  assert.ok(html.indexOf('src="sign-in-box.js"') < html.indexOf('src="setup.js"'));
   const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
   assert.match(css, /\.termbox\{[^}]*border-radius:12px/);
   assert.match(css, /#signwrap\{[^}]*left:calc\(100% \+ var\(--pair-gap\)\)/);
   assert.doesNotMatch(css, /#432BFF/i, "no purple");
+  // every button of the page wears the page's black outline when it is focused by keys or by the page, never Chromium's blue ring
+  assert.match(css, /button\{outline:none\}\s*button:focus-visible\{outline:2px solid var\(--ink\); outline-offset:2px\}/);
+  // the box's own sheet: its look, its x, its button and their outline, with its own variable names and no copy of the layout numbers
+  const box = fs.readFileSync(path.join(SRC, "setup", "sign-in-box.css"), "utf8");
+  assert.match(box, /\.sib-box\{[^}]*border-radius:12px/);
+  assert.match(box, /\.sib-btn:focus-visible, \.sib-x:focus-visible\{outline:2px solid var\(--sib-ink\); outline-offset:2px\}/);
+  assert.match(box, /height:var\(--sib-bar\)/);
+  assert.match(box, /height:var\(--sib-fade\)/);
+  assert.doesNotMatch(box, /\b60px\b/, "the bar's height is the app's number");
+  assert.doesNotMatch(box, /#432BFF/i, "no purple");
+  assert.doesNotMatch(box, /var\(--(?!sib-)/, "it leans on none of either page's variables");
 });

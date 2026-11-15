@@ -566,6 +566,26 @@ interface DictationClock {
   wait(ms: number, fn: () => void): number;
   cancel(timer: number): void;
 }
+// the microphone's two sounds: one when it turns on, one when it turns off (playCue)
+type DictationCue = "on" | "off";
+// one note of a microphone sound: a sine tone at f that starts t seconds into the sound,
+// rises linearly to peak over attack seconds, then falls to silence by len seconds
+interface CueNote {
+  f: number;
+  t: number;
+  peak: number;
+  attack: number;
+  len: number;
+}
+// the page's two sounds' stand (cues): a sound for the microphone, which is dropped when
+// its context could not start in time; prime starts the context inside a press (idle: no
+// listening is on, so the phone's audio may be set to playback); settle puts the page's
+// own context to rest once nothing plays
+interface DictationCues {
+  play(kind: DictationCue): void;
+  prime(): void;
+  settle(): void;
+}
 // a hold's state: nothing pressed, pressed and not yet a hold, a hold
 type HoldState = "idle" | "armed" | "held";
 // the space hold (spaceHold): the clock, the reply box a press may listen into now, and
@@ -627,16 +647,33 @@ interface SpeechEvent {
   text: string;
   n?: number;
 }
-// the body of a speech route's answer: a session, the words heard, an error's kind, and
-// whether the session is over; and, in the 410 for a session the board ended for want of
-// audio, the last words its provider had (words), the whole phrase in place of the faint ones
+// the body of a speech route's answer: a session (and resend, which says the board holds
+// late pieces, waits for the pieces before an end and answers an end sent again), the
+// words heard, an error's kind, and whether the session is over; and, in the 410 for a
+// session the board no longer has, the last words its provider had (words), the whole
+// phrase in place of the faint ones, or for a page that says got the events above it, and
+// done where its own end had closed the session (an end sent again)
 interface SpeechReply {
   session?: string;
+  resend?: boolean;
   events?: SpeechEvent[];
   error?: string;
   kind?: string;
   done?: boolean;
   words?: string;
+}
+// what the record button shows besides the microphone: a piece the board has not answered
+// for a while while the hold goes on (stuck), the last words still coming after it (coming),
+// or neither (null)
+type DictationLook = "stuck" | "coming" | null;
+// a post on its way, kept until the board has answered it: its name (audio or end), its
+// number, its piece, when it was first sent and the timer of its next try
+interface DictationPost {
+  name: string;
+  seq: number;
+  body: ArrayBuffer | null;
+  at: number;
+  timer: number;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
@@ -664,6 +701,11 @@ interface DictationSessionOptions {
   talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
   listens?(on: boolean): void;
+  // a sound for the microphone: "on" the moment it listens, "off" the moment it closes, once
+  // each, and only for a listening that opened
+  cue?(kind: DictationCue): void;
+  // what the record button shows besides the microphone, told each time it changes
+  loading?(target: DictationTarget, look: DictationLook): void;
   // the provider in use, whose own lines a failure is said in
   provider?(): string;
 }
@@ -682,6 +724,7 @@ interface DictationSession {
   end(why: string): void;
   pending(ta: unknown): boolean;
   takeWords(ta: unknown, fn: (words: string) => void): boolean;
+  faintWords(ta: unknown): string;
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
@@ -698,7 +741,10 @@ interface DictationSession {
 // waiting for, the last words the board handed back for a session it ended for want of
 // audio (finished), the faint words that went into the box when it closed (landed: null
 // where a send took them, or once an answer after it has been dealt with), when it
-// closed and the box's words as it left them (left)
+// closed and the box's words as it left them (left), whether the board said it holds late
+// pieces (resend), the posts not yet answered by their numbers (sent), when posts began to
+// fail without a break (failing: null while they do not), the look the record button shows
+// (look) and the highest word number the listening applied when it closed (seen)
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -733,6 +779,11 @@ interface DictationRun {
   landed: string | null;
   closedAt: number;
   left: string;
+  resend: boolean;
+  sent: Map<number, DictationPost>;
+  failing: number | null;
+  look: DictationLook;
+  seen: number;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -766,6 +817,10 @@ interface DictationPage {
   afterMic?(): void;
   talked?(): void;
   listens?(on: boolean): void;
+  // the audio context the page already keeps for its reply chime, which the microphone's two
+  // sounds play on (a page with none gets its own), and whether the person has muted sounds
+  chimeContext?(): AudioContext | null;
+  muted?(): boolean;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
@@ -785,6 +840,7 @@ interface DictationWiring {
   stop(why: string): void;
   pending(target: DictationTarget): boolean;
   waits(target: DictationTarget): boolean;
+  heard(target: DictationTarget): string;
   wait(target: DictationTarget, go: (words: string) => void): boolean;
   held(box: string): boolean;
   use(provider: string): void;
@@ -819,6 +875,9 @@ interface DictationApi {
   CAP_MS: number;
   END_MS: number;
   KEEP_MS: number;
+  RETRY_MS: number;
+  OFFLINE_MS: number;
+  STUCK_MS: number;
   OPEN_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
@@ -827,6 +886,7 @@ interface DictationApi {
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   RECORD_LABEL: string;
+  COMING_LABEL: string;
   FILL_BASE: number;
   FILL_RISE: number;
   FILL_FALL: number;
@@ -834,7 +894,10 @@ interface DictationApi {
   QUIET_DB: number;
   LOUD_DB: number;
   HEARD_MS: number;
+  CUE_LEVEL: number;
+  CUE_NOTES: Record<DictationCue, CueNote[]>;
   line(kind: string, platform: DictationPlatform, provider?: string): string | null;
+  playCue(ctx: BaseAudioContext, kind: DictationCue, when: number): number;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;

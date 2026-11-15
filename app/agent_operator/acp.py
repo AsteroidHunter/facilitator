@@ -221,6 +221,7 @@ AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 RATE_LIMIT_META = "_claude/rateLimit"
 LIMIT_WINDOWS = ("five_hour", "seven_day", "seven_day_overage_included")
 WEEKLY_WINDOW = "seven_day"
+FABLE_WINDOW = "seven_day_overage_included"      # the weekly Fable limit, which only a conversation on Fable draws on
 # kept with a window, other than the weekly one, when an update that came after the
 # window's reset time had passed carried the weekly window and not this one (left out,
 # or null): the home page drops such a window (app/limits.py, settle)

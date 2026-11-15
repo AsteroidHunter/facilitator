@@ -18,7 +18,7 @@
 const path = require("node:path");
 
 const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
-                       "window", "terminal", "leave", "quit-question", "tray", "login", "setup"]);
+                       "window", "terminal", "leave", "quit-question", "tray", "login", "setup", "settings-signin"]);
 // the menu bar item's items a test may click (pure/tray-menu.js)
 const TRAY_ITEMS = new Set(["tray-open", "tray-login", "tray-quit"]);
 const WINDOW_OPS = new Set(["minimize", "restore", "hide", "show", "size"]);
@@ -35,6 +35,11 @@ const TERMINAL_COMMANDS = new Set(["toggle", "new-tab", "close-tab", "clear", "s
 // places answers where both boxes are
 const SETUP_OPS = new Set(["state", "type", "lines", "again", "signin-type", "signin-lines", "signin-press", "signin-yes",
                            "signin-no", "places"]);
+// settings-signin drives the sign-in in an agent's row in Settings as a person would: state answers where
+// it stands, begin presses Sign in on the row of an agent (text is claude or codex), type sends keys to the
+// sign-in program, lines reads the box in the row back, press presses the box's button, and stop presses
+// the x
+const SETTINGS_SIGNIN_OPS = new Set(["state", "begin", "type", "lines", "press", "stop"]);
 const TYPE_MAX = 4096;
 const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
 
@@ -78,6 +83,20 @@ function parseSetup(c) {
   return { verb: "setup", op: c.op };
 }
 
+function parseSettingsSignIn(c) {
+  if (c.op === undefined) return { verb: "settings-signin", op: "state" };
+  if (!SETTINGS_SIGNIN_OPS.has(c.op)) return { error: "settings-signin's op is " + [...SETTINGS_SIGNIN_OPS].join(", ") };
+  if (c.op === "type") {
+    if (typeof c.text !== "string" || !c.text || c.text.length > TYPE_MAX) return { error: "settings-signin type needs text" };
+    return { verb: "settings-signin", op: "type", text: c.text };
+  }
+  if (c.op === "begin") {
+    if (c.text !== "claude" && c.text !== "codex") return { error: "settings-signin begin needs text: claude or codex" };
+    return { verb: "settings-signin", op: "begin", text: c.text };
+  }
+  return { verb: "settings-signin", op: c.op };
+}
+
 function parseCommand(text) {
   let c;
   try {
@@ -119,6 +138,7 @@ function parseCommand(text) {
   }
   if (c.do === "terminal") return parseTerminal(c);
   if (c.do === "setup") return parseSetup(c);
+  if (c.do === "settings-signin") return parseSettingsSignIn(c);
   if (c.do === "leave") {
     if (c.answer === undefined) return { verb: "leave" };
     if (c.answer !== "leave" && c.answer !== "stay") return { error: "leave's answer is leave or stay" };

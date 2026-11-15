@@ -329,6 +329,10 @@
       "output": "desktop/electron/src/share.js"
     },
     {
+      "source": "desktop/electron/ts/settings-sign-in.ts",
+      "output": "desktop/electron/src/settings-sign-in.js"
+    },
+    {
       "source": "desktop/electron/ts/setup-sign-in.ts",
       "output": "desktop/electron/src/setup-sign-in.js"
     },
@@ -347,6 +351,10 @@
     {
       "source": "desktop/electron/ts/setup/setup.ts",
       "output": "desktop/electron/src/setup/setup.js"
+    },
+    {
+      "source": "desktop/electron/ts/setup/sign-in-box.ts",
+      "output": "desktop/electron/src/setup/sign-in-box.js"
     },
     {
       "source": "desktop/electron/ts/shells.ts",

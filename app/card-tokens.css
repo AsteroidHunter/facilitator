@@ -1175,8 +1175,8 @@
   padding:14px 0; border-top:var(--edge) solid var(--line)}
 .sp-pane .setlabel{display:flex; flex-direction:column; gap:3px; min-width:0;
   font:14px/1.35 var(--sans); color:var(--ink); cursor:pointer}
-.sp-pane .sethelp{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
-.sp-pane .sethelp:empty{display:none}
+.sp-pane .sethelp, .sp-pane .agentstate, .sp-pane .agentnote{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
+.sp-pane .sethelp:empty, .sp-pane .agentstate:empty{display:none}
 /* an on and off choice is a switch: a pill that is the line grey when off and the
    ink when on, and a white pill knob that slides across. it is still the row's
    own checkbox, drawn over, so the click, the label and the space bar all work */
@@ -1345,6 +1345,19 @@
 .sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:var(--card);
   border:none; border-radius:var(--sq); padding:9px 14px; cursor:pointer}
 .sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
+/* an agent's row in Agents (agentSignInRows in card-logic.js): its name and where its sign-in stands, with
+   Sign in at the right while it is not signed in, and under them the slot the app's sign-in box opens in
+   (the row grows downward). the tick of a signed-in line is the page's green. Sign in wears the page's black
+   outline when it is focused, never the Mac's blue ring */
+.sp-pane .setrow.agentrow{display:block}
+.agenttop{display:flex; align-items:center; justify-content:space-between; gap:20px}
+.agentslot{height:0; overflow:hidden}
+.agentslot[hidden]{display:none}
+.agentstate .tick{color:var(--green)}
+.agentsignin{flex:none; border:var(--edge) solid var(--line); outline:none}
+.sp-mac .agentsignin{border-color:rgba(0,0,0,.12)}
+.agentsignin:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
+.agentsignin[hidden]{display:none}
 .sp-btn:disabled{opacity:.6; cursor:default}
 .sp-btn:disabled:hover{background:var(--card)}
 /* the Speech to text item (Dictation.settings in dictation.js), the same on both
@@ -1905,6 +1918,19 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .tsq:is(.queued,.wait,.indet) .tsqring{animation:tsqturn .8s linear infinite}
 .tsq:is(.queued,.wait,.indet) .tsqring .arc{stroke-dashoffset:49.48; transition:none}
 @keyframes tsqturn{from{transform:rotate(-90deg)} to{transform:rotate(270deg)}}
+/* the record button's ring (dictation.js): the tray's own ring, a light track and a quarter
+   arc in the ink colour turning every .8s, laid over the reply box's record button, 22 wide
+   inside its 28. it stands in the microphone's place from the hold's end until the last words
+   have landed (.coming), and turns around the microphone while a piece the board has not
+   answered holds the words up (.stuck). it fades in and out as the microphone does */
+.clipbtn svg.recring{position:absolute; left:50%; top:50%; width:calc(22 * var(--u)); height:calc(22 * var(--u));
+  margin:calc(-11 * var(--u)) 0 0 calc(-11 * var(--u)); overflow:visible; opacity:0; pointer-events:none;
+  transition:opacity .18s var(--gentle); animation:tsqturn .8s linear infinite}
+.recring circle{fill:none; stroke-width:2.5}
+.recring .track{stroke:rgba(33,29,23,.14)}
+.recring .arc{stroke:var(--ink); stroke-linecap:round; stroke-dasharray:65.97; stroke-dashoffset:49.48}
+.clipbtn:is(.stuck, .coming) svg.recring{opacity:1}
+@media (prefers-reduced-motion: reduce){ .clipbtn svg.recring{transition:none} }
 /* the file did not go: a mark in the card's own red, just there, no entrance */
 .tsqbang{position:absolute; left:50%; top:50%; width:calc(22 * var(--u)); height:calc(22 * var(--u)); margin:calc(-11 * var(--u)) 0 0 calc(-11 * var(--u));
   border-radius:50%; background:var(--must); color:#fff; font:700 calc(13 * var(--u))/calc(22 * var(--u)) var(--sans);

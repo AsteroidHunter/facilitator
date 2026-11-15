@@ -44,7 +44,10 @@ interface Window {
   macPhoneProject?: string | null;
   // the Facilitator app's bridge into its board window (board-preload.js): Restart now, for the
   // downloaded update's ready box, answers "restarting", "kept" or "none" (see updateView)
-  facilitatorApp?: { restartForUpdate(): Promise<string | null> };
+  facilitatorApp?: { restartForUpdate(): Promise<string | null>; signIn?: AgentSignInBridge };
+  // the shared sign-in box, which the first Sign in on an agent's row has the app hand over and puts into
+  // this page (card-logic.js, agentSignInRows)
+  FacilitatorSignInBox?: AgentSignInBoxApi;
   // the onboarding's answers, held until they are saved (onboarding.html)
   onboardingProfile?: { name: string | null; email: string | null; work: string | null; timeZone: string | null };
   // safari's own name for the audio context, before it had the standard one

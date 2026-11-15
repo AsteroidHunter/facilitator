@@ -10,7 +10,8 @@
 // (below), and gives the page the one call of the downloaded update's "Update ready"
 // pop-up: facilitatorApp.restartForUpdate(), Restart now, which the app answers only
 // for the board's own page (update-restart.js) and which tells the page that the app
-// is the Facilitator app. keys pressed in the terminal's page are said to this one as an event
+// is the Facilitator app. facilitatorApp.signIn is Settings' way to signing in again in the
+// agent's row (settings-sign-in.js), answered for the board's own page alone. keys pressed in the terminal's page are said to this one as an event
 const { contextBridge, ipcRenderer }: typeof import("electron/renderer") = require("electron");
 
 // the terminal's glass (terminal-panel.js). the terminal is a page of its own on a
@@ -56,8 +57,23 @@ function terminalGlass(at: TerminalGlass | null) {
     piece.style.opacity = String(at.opacity);
   }
 }
+// the way to signing in again from Settings, in the agent's row (settings-sign-in.js): the main process
+// answers every call only for this page, and only for an agent by name
+const cells = (size: { cols: number; rows: number }) => ({ cols: Number(size && size.cols), rows: Number(size && size.rows) });
 contextBridge.exposeInMainWorld("facilitatorApp", {
   restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
+  signIn: {
+    assets: () => ipcRenderer.invoke("facilitator-settings-signin-assets"),
+    begin: name => ipcRenderer.invoke("facilitator-settings-signin-begin", String(name)),
+    start: size => ipcRenderer.invoke("facilitator-settings-signin-start", cells(size)),
+    write: text => ipcRenderer.send("facilitator-settings-signin-write", { text: String(text) }),
+    resize: (cols, rows) => ipcRenderer.send("facilitator-settings-signin-resize", { cols: Number(cols), rows: Number(rows) }),
+    again: size => ipcRenderer.send("facilitator-settings-signin-again", cells(size)),
+    stop: () => ipcRenderer.send("facilitator-settings-signin-stop"),
+    closed: () => ipcRenderer.send("facilitator-settings-signin-closed"),
+    open: url => ipcRenderer.send("facilitator-settings-signin-open", String(url)),
+    on: listen => { ipcRenderer.on("facilitator-settings-signin", (event, message) => listen(message)); },
+  } satisfies FacilitatorSignIn,
 });
 // a key pressed in the terminal's page, which this page cannot see: said to the page as an event, for the
 // "Update ready" pop-up to wait for the person's hands to be still (the page, 5-board.js)
