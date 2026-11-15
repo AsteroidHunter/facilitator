@@ -78,7 +78,9 @@
 
   // ---- the lines the person sees ---------------------------------------------
   // One line per kind, shown for a few seconds where each page already shows a
-  // short note. A kind with the page's name after it is that page's own line.
+  // short note. A kind with the page's name after it is that page's own line, and
+  // one with a provider's name after it (assemblyai) is that provider's own, for
+  // the kinds that name the provider; the lines without one are Cartesia's.
   // The page's own kinds beside the board's: offline (the board could not be
   // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
   // listening the board ended with no kind of its own), blocked and cap.
@@ -92,6 +94,11 @@
     "no-credit": "Your Cartesia credits have run out.",
     "no-key": "Add a Cartesia key in Settings first.",
     failed: "Cartesia couldn't transcribe that. Hold again.",
+    "unreachable-assemblyai": "Can't reach AssemblyAI.",
+    "refused-assemblyai": "AssemblyAI refused the key. Check it in Settings.",
+    "no-credit-assemblyai": "Your AssemblyAI credits have run out.",
+    "no-key-assemblyai": "Add an AssemblyAI key in Settings first.",
+    "failed-assemblyai": "AssemblyAI couldn't transcribe that. Hold again.",
     busy: "Already listening on another screen.",
     dropped: "Stopped listening: the connection dropped.",
     cap: "Listening stops after 5 minutes.",
@@ -106,6 +113,15 @@
     refused: "Cartesia did not accept this key.",
     unreachable: "Could not reach Cartesia to check the key. Try again.",
     refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+    // the sentence of the item's help that names where the voice goes, which
+    // is swapped for the one of the provider in use
+    sentTo: "Your voice goes through your Mac to Cartesia.",
+    "sentTo-assemblyai": "Your voice goes through your Mac to AssemblyAI.",
+    "placeholder-assemblyai": "AssemblyAI API key",
+    "noCredit-assemblyai": "Key added, but your AssemblyAI credits have run out.",
+    "refused-assemblyai": "AssemblyAI did not accept this key.",
+    "unreachable-assemblyai": "Could not reach AssemblyAI to check the key. Try again.",
+    "refusedLater-assemblyai": "AssemblyAI no longer accepts this key. Add a new one.",
   };
   // The record button's name, for a screen reader; it is never shown.
   const RECORD_LABEL = "Stop listening";
@@ -147,7 +163,7 @@
   // reportNote in card-logic.js): the provider could not transcribe, and a
   // listening that ended for a reason the person cannot act on. A note with one
   // of them names its kind as the third argument, which the page reports
-  const REPORTED = new Set([LINES.failed, LINES.dropped]);
+  const REPORTED = new Set([LINES.failed, LINES["failed-assemblyai"], LINES.dropped]);
   function reported(said: string | null, kind: string) {
     return said && REPORTED.has(said) ? kind || "dropped" : "";
   }
@@ -156,9 +172,11 @@
   // refusal) shows nothing; a kind with no line of its own (ended, for a
   // session the board no longer has, or one the board may add later) is a
   // listening that ended for a reason the person cannot act on, and says so.
-  function line(kind: string, platform: DictationPlatform) {
+  // The provider in use, when it is not Cartesia, has lines of its own for the
+  // kinds that name it.
+  function line(kind: string, platform: DictationPlatform, provider?: string) {
     if (!kind || kind === "quiet") return null;
-    return LINES[kind + "-" + platform] || LINES[kind] || LINES.dropped;
+    return (provider && LINES[kind + "-" + provider]) || LINES[kind + "-" + platform] || LINES[kind] || LINES.dropped;
   }
 
   // ---- the audio --------------------------------------------------------------
@@ -532,7 +550,7 @@
       // the box as this listening left it: an answer that comes later adds to it
       // only while it still reads so
       if (r.id && r.landed !== null) r.left = o.compose.shownText(r.target.ta);
-      const said = line(kind, o.platform);
+      const said = line(kind, o.platform, o.provider ? o.provider() : "");
       if (said) o.note(r.target, said, reported(said, kind));
       const claim = r.claim;
       r.claim = null;
@@ -926,6 +944,8 @@
       cancel: timer => win.clearTimeout(timer),
     };
     const compose = () => win.ComposeFormat;
+    // the provider the board's reading names (use), whose own lines a failure is said in
+    let using = "";
     const audio = audioPrime(win);
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
@@ -947,6 +967,7 @@
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
       listens: page.listens,
+      provider: () => using,
     });
     const space = spaceHold({
       clock,
@@ -1224,7 +1245,7 @@
     }
 
     return {
-      setOn, on: () => on, stop: why => stopAll(why),
+      setOn, use: name => { using = name || ""; }, on: () => on, stop: why => stopAll(why),
       pending: to => talk.pending(to.ta),
       waits: to => talk.pending(to.ta) || behind(to),
       wait, held,
@@ -1242,14 +1263,29 @@
   // is hidden as it is typed and the system treats its typing as a password's;
   // the Mac's block caret takes only text and search fields (trackable, in the
   // board page), so this field keeps the system's own caret.
+  // The item is for one provider at a time, the one its choice (pick) shows:
+  // the field, the buttons and the lines are that provider's, and each
+  // provider's key is kept apart from the others' (the board's, GET /speech).
+  // Choosing a provider a key is kept for puts it in use (POST /speech/provider);
+  // one with none shows its field, and the board puts it in use once it keeps
+  // the key. The page's own help line and field name are Cartesia's, and a
+  // provider with words of its own (SETTINGS_WORDS) has them put in their place.
   function settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions) {
     const ask = options && options.fetch ? options.fetch : (url: string, init?: RequestInit) => fetch(url, init);
     const W = SETTINGS_WORDS;
+    const helpBase = parts.help ? parts.help.textContent || "" : "";
+    const fieldBase = parts.input.placeholder || "";
     let provider = "cartesia", asked = 0;
+    let listed: SpeechProviders["providers"] = [];
+    let picking: SettingsPickApi | null = null;
+    // a line of the item: the provider's own when it has one, the page's otherwise
+    const word = (name: string) => W[name + "-" + provider] || W[name];
     const show = (kept: boolean, refused: boolean, said: string) => {
       parts.input.hidden = parts.add.hidden = kept && !refused;
       parts.remove.hidden = !kept;
-      parts.note.textContent = said || (kept ? (refused ? W.refusedLater : W.added) : "");
+      parts.note.textContent = said || (kept ? (refused ? word("refusedLater") : W.added) : "");
+      if (parts.help) parts.help.textContent = helpBase.replace(W.sentTo, word("sentTo"));
+      parts.input.placeholder = W["placeholder-" + provider] || fieldBase;
     };
     // what the board keeps, shown, with what to say in place of the usual line
     const readSaying = (said: string) => {
@@ -1259,7 +1295,9 @@
         .then((answer: SpeechProviders | null) => {
           if (mine !== asked || !answer || !Array.isArray(answer.providers)) return;
           if (typeof answer.provider === "string" && answer.provider) provider = answer.provider;
-          const entry = answer.providers.find(p => p.value === provider);
+          listed = answer.providers;
+          if (picking) picking.show(listed.map(p => ({ value: p.value, name: p.title })), provider);
+          const entry = listed.find(p => p.value === provider);
           show(!!(entry && entry.key), !!(entry && entry.refused), said);
         }, () => {});
     };
@@ -1270,6 +1308,21 @@
         .then(r => r.json().catch(() => null).then((data: SpeechReply | null) => ({ ok: r.ok, data })), () => null)
         .then(answer => ({ mine, answer }));
     };
+    // a provider chosen
+    const choose = (value: string) => {
+      asked++;
+      provider = value;
+      const entry = listed.find(p => p.value === value);
+      show(!!(entry && entry.key), !!(entry && entry.refused), "");
+      if (!(entry && entry.key)) return;
+      ask("/speech/provider", { method: "POST", body: JSON.stringify({ provider: value }) })
+        .then(r => r.ok, () => false)
+        .then(ok => {
+          if (ok && options && options.changed) options.changed();
+          read();
+        });
+    };
+    if (parts.pick) picking = parts.pick(choose);
     const add = () => {
       const key = parts.input.value.trim();
       if (!key || parts.add.disabled) return;
@@ -1281,10 +1334,10 @@
         if (mine !== asked) return;
         if (answer && answer.ok) {
           if (options && options.changed) options.changed();
-          readSaying(answer.data && answer.data.kind === "no-credit" ? W.noCredit : "");
+          readSaying(answer.data && answer.data.kind === "no-credit" ? word("noCredit") : "");
           return;
         }
-        parts.note.textContent = answer && answer.data && answer.data.kind === "refused" ? W.refused : W.unreachable;
+        parts.note.textContent = answer && answer.data && answer.data.kind === "refused" ? word("refused") : word("unreachable");
       });
     };
     parts.add.addEventListener("click", add);

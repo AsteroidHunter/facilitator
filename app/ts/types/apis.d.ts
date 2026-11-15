@@ -664,6 +664,8 @@ interface DictationSessionOptions {
   talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
   listens?(on: boolean): void;
+  // the provider in use, whose own lines a failure is said in
+  provider?(): string;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -775,7 +777,8 @@ interface DictationEnv {
 // text has words for a reply box that are not in it yet (pending), whether a send
 // pressed now must wait, for those words or for an earlier send of the card (waits),
 // and the wait itself, which calls go once with the words when they are all in; and
-// whether a card has a send waiting (held)
+// whether a card has a send waiting (held); and the provider the board's reading names,
+// whose own lines a failure is said in (use)
 interface DictationWiring {
   setOn(on: boolean): void;
   on(): boolean;
@@ -784,6 +787,7 @@ interface DictationWiring {
   waits(target: DictationTarget): boolean;
   wait(target: DictationTarget, go: (words: string) => void): boolean;
   held(box: string): boolean;
+  use(provider: string): void;
 }
 // GET /speech's answer: the provider in use and each provider with whether a key is
 // kept for it and whether the provider has refused it since
@@ -798,6 +802,11 @@ interface SpeechSettingsParts {
   add: HTMLButtonElement;
   remove: HTMLButtonElement;
   note: HTMLElement;
+  // the item's help line, whose sentence naming where the voice goes is the provider
+  // in use's own, and its choice of provider (settingsPick), made with the call that
+  // takes a choice
+  help?: HTMLElement;
+  pick?(choose: (value: string) => void): SettingsPickApi;
 }
 interface SpeechSettingsOptions {
   fetch?(url: string, init?: RequestInit): Promise<Response>;
@@ -825,7 +834,7 @@ interface DictationApi {
   QUIET_DB: number;
   LOUD_DB: number;
   HEARD_MS: number;
-  line(kind: string, platform: DictationPlatform): string | null;
+  line(kind: string, platform: DictationPlatform, provider?: string): string | null;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
   level(samples: Float32Array): number;

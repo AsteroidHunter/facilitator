@@ -932,7 +932,14 @@ Endpoints:
                                unreachable or failed} keeps nothing. "key":
                                null removes the provider's key and ends its
                                sessions. Body capped at 4096 bytes; the key is
-                               never answered back or logged
+                               never answered back or logged. A key added for a
+                               provider makes it the one in use, and each
+                               provider's key is kept apart from the others'
+  POST /speech/provider     -> body = {"provider": "<name>"}: the provider in
+                               use, one with a key kept: {ok}. 409 {kind:
+                               no-key} when none is kept for it, and 400 for
+                               any other body or a provider that is not one.
+                               The reading's speech field names it at once
   POST /speech/start?box=B  -> {session}: listening starts for card B, its
                                connection to the provider made in the
                                background (a failure comes back on the next
@@ -15655,6 +15662,17 @@ def _speech_keep(name: str, key: str) -> None:
     _speech_change(keep)
 
 
+def _speech_use(name: str) -> bool:
+    """The provider in use set to name, a provider a key is kept for. Whether
+    the file changed."""
+    def use(section):
+        if name not in section["keys"] or section["provider"] == name:
+            return None
+        section["provider"] = name
+        return section
+    return _speech_change(use)
+
+
 def _speech_forget(name: str) -> bool:
     def forget(section):
         if name not in section["keys"] and name not in section["refused"]:
@@ -15789,6 +15807,28 @@ async def _post_speech_key(q: Query, body: bytes):
     _info("speechkey", provider=name, change="added", result=None if kind == "ok" else kind)
     await run_in_threadpool(_speech_ring)
     return 200, {"ok": True, **({"kind": kind} if kind != "ok" else {})}
+
+
+async def _post_speech_provider(q: Query, body: bytes):
+    """{"provider"}: the provider in use, one a key is kept for. Answers {ok},
+    409 {kind: no-key} with no key kept for it. Sessions already open go on
+    with the provider they began with."""
+    try:
+        rec = json.loads(body) if body else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or set(rec) != {"provider"}:
+        return 400, {"error": "bad request"}
+    name = rec["provider"]
+    if not isinstance(name, str) or name not in speech_to_text.PROVIDERS:
+        return 400, {"error": "unknown provider"}
+    kept = await run_in_threadpool(_speech_store)
+    if not kept or name not in kept["keys"]:
+        return 409, {"kind": "no-key"}
+    if await run_in_threadpool(_speech_use, name):
+        _info("speechkey", provider=name, change="selected")
+        await run_in_threadpool(_speech_ring)
+    return 200, {"ok": True}
 
 
 async def _post_speech_start(q: Query, _):
@@ -18330,6 +18370,7 @@ ROUTES = [
     # connections live
     Route("/speech", _speech_route(_get_speech, write=False), methods=["GET"]),
     Route("/speech/key", _speech_route(_post_speech_key, SPEECH_KEY_BODY_MAX), methods=["POST"]),
+    Route("/speech/provider", _speech_route(_post_speech_provider, SPEECH_KEY_BODY_MAX), methods=["POST"]),
     Route("/speech/start", _speech_route(_post_speech_start), methods=["POST"]),
     Route("/speech/audio", _speech_route(_post_speech_audio, SPEECH_PIECE_MAX), methods=["POST"]),
     Route("/speech/end", _speech_route(_post_speech_end, SPEECH_PIECE_MAX), methods=["POST"]),
