@@ -529,6 +529,9 @@
         ask(route(r, "end", r.seq), null).then(answer => late(r, answer));
       }
       o.compose.listening(r.target.ta, null);
+      // the box as this listening left it: an answer that comes later adds to it
+      // only while it still reads so
+      if (r.id && r.landed !== null) r.left = o.compose.shownText(r.target.ta);
       const said = line(kind, o.platform);
       if (said) o.note(r.target, said, reported(said, kind));
       const claim = r.claim;
@@ -541,13 +544,17 @@
     // still on its way or from the end that closing sent: the board's last words
     // for a session it ended for want of audio. What the faint words that went
     // into the box did not already hold is put in after them, once, while the
-    // box has no listening of its own and the board still keeps the words
+    // box has no listening of its own, still reads as the listening left it (a
+    // send that emptied it, typing or another listening since leave the words
+    // out) and the board still keeps the words
     function late(r, answer) {
       if (cur || r.landed === null || !answer || answer.status !== 410) return;
       const words = answer.data && typeof answer.data.words === "string" ? answer.data.words.trim() : "";
       if (!words || o.clock.now() - r.closedAt > KEEP_MS) return;
-      const rest = after(words, r.landed);
+      const landed = r.landed;
       r.landed = null;
+      if (o.compose.shownText(r.target.ta) !== r.left) return;
+      const rest = after(words, landed);
       if (rest) o.compose.insertWords(r.target.ta, rest);
     }
 
@@ -559,7 +566,7 @@
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
-        spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0,
+        spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -931,6 +938,7 @@
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
+        shownText: ta => compose().shownText(ta),
       },
       note: (to, text, report) => page.note(to, text, report),
       shown: to => page.shown(to),

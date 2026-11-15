@@ -140,10 +140,14 @@ function fakeBoard(reply?: (url: string, entry: any) => any) {
 // the reply box's two calls, written down
 function fakeCompose() {
   const calls: any[] = [];
+  // the box's words: what insertWords put in, a space apart, or what a test set (set)
+  let box = "";
   return {
     calls,
     listening: (ta: any, state: any) => { calls.push(["listening", state ? state.words : null]); },
-    insertWords: (ta: any, text: string) => { calls.push(["insert", text]); return true; },
+    insertWords: (ta: any, text: string) => { calls.push(["insert", text]); box = box ? box + " " + text : text; return true; },
+    shownText: (ta: any) => box,
+    set: (text: string) => { box = text; },
     unType: (ta: any, ch: string) => { calls.push(["untype", ch]); return true; },
     words: () => calls.filter(c => c[0] === "insert").map(c => c[1]),
     faint: () => calls.filter(c => c[0] === "listening").map(c => c[1]),
@@ -1407,6 +1411,35 @@ test("the board's last words that come after the listening are not put in once t
   busy.end.resolve({ status: 410, data: { kind: "ended", words: STALL_WORDS } });
   await settle();
   assert.deepEqual(busy.s.compose.words(), ["let's ship the globe"], "another listening is open in the box: nothing lands in it");
+});
+
+test("the board's last words that come after the listening are not put in a box changed since: a send emptied it, or typing went on", async () => {
+  const cases: [string, string][] = [
+    ["the faint words were sent, and the box emptied", ""],
+    ["more was typed after the faint words", "let's ship the globe and then"],
+  ];
+  for (const [name, box] of cases) {
+    const end = deferred();
+    const s = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("release");
+    await settle();
+    s.clock.advance(D.END_MS);
+    await settle();
+    assert.deepEqual(s.compose.words(), ["let's ship the globe"], name + ": the faint words went in when the wait ran out");
+    s.compose.set(box);
+    end.resolve({ status: 410, data: { kind: "ended", words: STALL_WORDS } });
+    await settle();
+    assert.deepEqual(s.compose.words(), ["let's ship the globe"], name + ": nothing more lands in the box");
+  }
 });
 
 test("a send waiting for a listening's last words is handed the board's whole phrase once, and a send that has gone is not amended", async () => {
@@ -2737,7 +2770,7 @@ async function plainBox(run: (box: any) => Promise<void>) {
 function realCompose() {
   const fake = fakeCompose();
   return { ...fake, outgoing: CF.outgoing, dictated: CF.dictated, caretOf: CF.caretOf, withWords: CF.withWords,
-    insertWords: (ta: any, text: string) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text); } };
+    shownText: CF.shownText, insertWords: (ta: any, text: string) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text); } };
 }
 
 // a reply box listening on a page of the real wiring: the board answers the audio with

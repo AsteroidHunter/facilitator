@@ -655,7 +655,7 @@ interface DictationSessionOptions {
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
   permission?(): Promise<string | null>;
-  compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
+  compose: Pick<ComposeFormatApi, "listening" | "insertWords" | "shownText">;
   note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
@@ -695,8 +695,8 @@ interface DictationSession {
 // listened, the send that has taken its words (takeWords) and the words that send is
 // waiting for, the last words the board handed back for a session it ended for want of
 // audio (finished), the faint words that went into the box when it closed (landed: null
-// where a send took them, or once an answer after it has been dealt with) and when it
-// closed
+// where a send took them, or once an answer after it has been dealt with), when it
+// closed and the box's words as it left them (left)
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -730,6 +730,7 @@ interface DictationRun {
   finished: string;
   landed: string | null;
   closedAt: number;
+  left: string;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
