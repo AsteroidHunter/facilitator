@@ -583,18 +583,20 @@ def on_app_env():
 # opens the app.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
-OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
+OPERATOR_WAIT = 20      # seconds a start of the operator may take
+OPERATOR_STOP_WAIT = 60     # and a stop: it waits for the operator to end its agents, and, when it does not, kills it and
+                            # ends each recorded program itself (agent_operator.py, STOP_WAIT), which must not be cut off
 # what an app update that left the Python copy unchanged sets for the folder's own stop, so the
 # board is stopped and the operator, with the agents it keeps, is left running (stop_directly)
 KEEP_OPERATOR = "FACILITATOR_KEEP_OPERATOR"
 
 
-def operator_command(*words):
+def operator_command(*words, wait=OPERATOR_WAIT):
     """The operator's own program, run for this Mac's folder, its words and
     whether it said it worked: (ok, output)."""
     try:
         done = subprocess.run([server_python(), "-B", str(OPERATOR_PROGRAM), "--folder", str(OPERATOR_FOLDER), *words],
-                              capture_output=True, text=True, timeout=OPERATOR_WAIT, env=dict(os.environ),
+                              capture_output=True, text=True, timeout=wait, env=dict(os.environ),
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False, ""
@@ -636,7 +638,7 @@ def stop_operator():
     ok_, said = operator_command("status")
     if not ok_:
         return False
-    return operator_command("stop")[0]
+    return operator_command("stop", wait=OPERATOR_STOP_WAIT)[0]
 
 
 def start_server():
