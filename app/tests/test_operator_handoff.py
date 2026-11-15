@@ -635,8 +635,10 @@ class Handoff(unittest.TestCase):
     # -- running
     def test_nothing_ends_while_a_turn_is_open(self):
         mine, lane, _ = self.started("turn-open", FAKE_ACP_STALL="1")
-        self.say(lane, "Stuck", "stall here")
-        self.assertTrue(until(lambda: self.board.holds_claim(lane), 10))
+        card = self.say(lane, "Stuck", "stall here")
+        # the operator's own record of the open turn, not the board's claim, which comes a moment before the agent
+        # has the card (a claim not yet confirmed is let go when the agent goes off)
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
         self.assertFalse(mine.start_fresh(lane, HANDOFF))
         self.stays(mine, lane)
         self.assertNotIn("fresh", self.entry(lane))
