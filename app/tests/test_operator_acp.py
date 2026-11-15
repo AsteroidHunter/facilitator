@@ -939,6 +939,30 @@ class Prompt(unittest.TestCase):
                  "message_agent": [None]}
         self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
 
+    def test_a_card_the_person_put_away_after_writing_says_where_and_how_to_keep_it_in_doing(self):
+        for filed, section in (("done", "Done"), ("docked", "Docked"), ("deferred", "Deferred")):
+            claim = {"box": "m12", "title": "Phone logs", "messages": ["thanks, closing this"], "message_via": [None],
+                     "message_by": [None], "message_agent": [None], "filed": filed}
+            person, note = cards.prompt_text(claim).split("\n\n")[1:]
+            self.assertEqual(person, "Message from the person:\nthanks, closing this")
+            self.assertEqual(note, (
+                "The person put this card in %s after writing to it, so the board moves it back to %s when your "
+                "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
+                "card in Doing: call POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 to "
+                "your own /reply call. Otherwise leave it." % (section, section)))
+        # what comes later on the card says it the same way, and a card not put away says nothing
+        later = cards.more_text("m12", {"messages": ["also fix the bubble"], "message_via": [None],
+                                        "message_by": [None], "message_agent": [None], "filed": "docked"})
+        self.assertTrue(later.endswith("The person put this card in Docked after writing to it, so the board moves "
+                                       "it back to Docked when your answer is posted. If their message needs work "
+                                       "now, or the filing looks like a mistake, keep the card in Doing: call "
+                                       "POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 "
+                                       "to your own /reply call. Otherwise leave it."), later)
+        for filed in (None, "", "elsewhere", 7):
+            claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None],
+                     "message_by": [None], "message_agent": [None], "filed": filed}
+            self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
+
 
 class Workers(unittest.TestCase):
     """The client's own bookkeeping of subagents and cycles, fed the messages

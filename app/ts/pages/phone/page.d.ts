@@ -139,7 +139,7 @@ interface PhoneSendOpts {
   advance?: boolean;
   waits?: () => void;
   minted?: (op: PhoneSendOp | null) => void;
-  late?: { held: WordsHeld; words: string };
+  late?: WordsLate;
 }
 // a send (doSend): its card, its words, whether it opens a done card again, and the card
 // list's move it may ask for once it lands (captureSentView). it names no project
@@ -155,6 +155,9 @@ interface PhoneSendOp extends PhoneOpBase {
   // which every try says to the board and its row shows
   via?: "dictation";
   reopen?: boolean;
+  // the card was put in Done, Docked or Deferred while this send waited for the last spoken
+  // words, so the board is told to leave it there (stay) and nothing reopens it
+  stay?: boolean;
   followView?: () => boolean;
   owner?: undefined;
 }
