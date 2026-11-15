@@ -199,6 +199,36 @@ test("a send that says stay leaves a card in Docked or Deferred where it is; any
   assert.equal((await desk(doing)).state, "queued");
 });
 
+// the board's own page: a same-origin browser request, which is not an agent's
+async function pageApi(route: string): Promise<ServerCopyAnswer<any>> {
+  const response = await fetch(origin + route, { method: "POST", body: "", headers: {
+    "origin": origin, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
+    "user-agent": "Mozilla/5.0 (Macintosh) Chrome/141" } });
+  return { status: response.status, body: await response.json() };
+}
+
+test("the person's move of a working card is held on the card and made when the flag drops, from a page", async () => {
+  const id = await make("Held move");
+  await post(`/working?box=${id}&v=1`);
+  const held = await pageApi(`/dock?box=${id}&v=1`);
+  assert.equal(held.status, 200, JSON.stringify(held.body));
+  assert.deepEqual([held.body.ok, held.body.pending, held.body.docked], [true, "docked", false]);
+  for (const read of [desk, phone]) {
+    const card = await read(id);
+    assert.deepEqual(flags(card), [false, false, false], "the card stays in Doing while it is green");
+    assert.equal(card.state, "working");
+  }
+  assert.equal((await saved(id)).move_after.by, "person");
+  // the agent's own move under the flag is still refused, and a newer move of the person's replaces the held one
+  assert.equal((await api(`/park?box=${id}&v=1`, "")).status, 409);
+  assert.equal((await pageApi(`/park?box=${id}&v=1`)).body.pending, "deferred");
+  await post(`/working?box=${id}&v=0`);
+  for (const read of [desk, phone]) assert.deepEqual(flags(await read(id)), [false, true, false]);
+  assert.ok(!("move_after" in await saved(id)), "made once");
+  const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).trim().split("\n").map(JSON.parse as (text: string) => any);
+  assert.deepEqual(rows.filter(r => r.box === id && ["dock", "park"].includes(r.kind)).map(r => r.kind), ["park"]);
+});
+
 test("phone lean readings include docking and the person message's return to Doing", async () => {
   const id = await make("Lean docking");
   const held = (await api<PhoneState>("/m/state?since=")).body;
