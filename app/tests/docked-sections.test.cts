@@ -251,7 +251,7 @@ test('a green card in Docked goes back to Doing at once, keeping its green', () 
 
 test('the sun on a green Done card sends done v=0, and a green card in Done is drawn as any card in Done', () => {
   const { ctx, requests } = world();
-  const b = box({ state: 'done', done: true, doneTs: 1, writing: true });
+  const b = box({ state: 'done', done: true, writing: true });
   ctx.lastState.boxes = [b]; ctx.els.a = { box: node() }; ctx.apply(ctx.lastState);
   assert.equal(ctx.els.a.box.classList.contains('done'), true);
   assert.equal(ctx.cardSection(b), 'done');
