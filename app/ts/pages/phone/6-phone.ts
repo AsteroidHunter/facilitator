@@ -6019,7 +6019,10 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   talked: () => activityTouch(),
 }) : null;
 function speechWatch(data: PhoneState){
-  if (phoneDictation) phoneDictation.setOn(!!data.speech);
+  if (phoneDictation){
+    phoneDictation.use(data.speech ? data.speech.provider : "");
+    phoneDictation.setOn(!!data.speech);
+  }
 }
 // the minutes this page is in front and touched, told to the board (card-logic.js); the
 // Mac's narrow window runs it too, since input inside its frame never reaches the board page
@@ -6027,7 +6030,9 @@ activityStart();
 // Editor, Speech to text: the key the board keeps for the provider, which this phone
 // never sees (Dictation.settings in dictation.js). Read from the board when the page
 // starts and again when its section is opened; a key added or taken away arms or
-// disarms the holds at the board's next reading, which is asked for at once
+// disarms the holds at the board's next reading, which is asked for at once. The
+// choice of provider above the key's field is settingsPick's (card-logic.js), as
+// the Agents section's model is
 if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
 {
@@ -6036,6 +6041,8 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
     add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
     remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
     note: document.getElementById("setspeechnote")!,
+    help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
+    pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
   }, { changed: () => { poll(); } }) : null;
   if (item){
     document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());

@@ -34,6 +34,14 @@ const DRAFTS = {
   dropped: "Stopped listening: the connection dropped.",
   cap: "Listening stops after 5 minutes.",
 };
+// the kinds that name the provider, in AssemblyAI's words: the same lines with the name swapped
+const ASSEMBLYAI_DRAFTS = {
+  unreachable: "Can't reach AssemblyAI.",
+  refused: "AssemblyAI refused the key. Check it in Settings.",
+  noCredit: "Your AssemblyAI credits have run out.",
+  noKey: "Add an AssemblyAI key in Settings first.",
+  failed: "AssemblyAI couldn't transcribe that. Hold again.",
+};
 // and the Settings item's, as the page's script sets them
 const SETTINGS_DRAFTS = {
   checking: "Checking the key...",
@@ -42,6 +50,16 @@ const SETTINGS_DRAFTS = {
   refused: "Cartesia did not accept this key.",
   unreachable: "Could not reach Cartesia to check the key. Try again.",
   refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+  sentTo: "Your voice goes through your Mac to Cartesia.",
+};
+// and the same lines for AssemblyAI, which take the place of Cartesia's while it is the provider
+const ASSEMBLYAI_SETTINGS_DRAFTS = {
+  "sentTo-assemblyai": "Your voice goes through your Mac to AssemblyAI.",
+  "placeholder-assemblyai": "AssemblyAI API key",
+  "noCredit-assemblyai": "Key added, but your AssemblyAI credits have run out.",
+  "refused-assemblyai": "AssemblyAI did not accept this key.",
+  "unreachable-assemblyai": "Could not reach AssemblyAI to check the key. Try again.",
+  "refusedLater-assemblyai": "AssemblyAI no longer accepts this key. Add a new one.",
 };
 
 // ---- the stand-ins ------------------------------------------------------------
@@ -168,6 +186,7 @@ function oneSession(over: any = {}) {
     mic: over.mic || (async () => mic),
     compose, note: (to, text) => notes.push(text), shown: () => shown,
     beforeMic: () => steps.push("before"), afterMic: () => steps.push("after"),
+    provider: over.provider === undefined ? undefined : () => over.provider,
   });
   const ta = {};
   return { clock, board, compose, mic, push, notes, steps, talk, ta,
@@ -1718,9 +1737,76 @@ test("each kind gives its drafted line, on each page", () => {
   assert.deepEqual(both("quiet"), [null, null], "a missing or busy microphone says nothing, as before");
   assert.deepEqual(both(""), [null, null]);
   // every line in the table is one of the drafts, character for character, and none is missing
-  assert.deepEqual(Object.values(D.LINES).sort(), Object.values(DRAFTS).sort());
-  assert.deepEqual(D.SETTINGS_WORDS, SETTINGS_DRAFTS);
+  assert.deepEqual(Object.values(D.LINES).sort(), [...Object.values(DRAFTS), ...Object.values(ASSEMBLYAI_DRAFTS)].sort());
+  assert.deepEqual(D.SETTINGS_WORDS, { ...SETTINGS_DRAFTS, ...ASSEMBLYAI_SETTINGS_DRAFTS });
   for (const text of [...Object.values(D.LINES), ...Object.values(D.SETTINGS_WORDS)]) assert.doesNotMatch(text, /—/, "no em dash");
+});
+
+test("with AssemblyAI the provider, the kinds that name it have its own lines and the rest are the same", () => {
+  const A = ASSEMBLYAI_DRAFTS;
+  const own: [string, string][] = [["unreachable", A.unreachable], ["refused", A.refused], ["no-credit", A.noCredit],
+    ["no-key", A.noKey], ["failed", A.failed]];
+  for (const [kind, want] of own) {
+    for (const platform of ["mac", "phone"] as const) assert.equal(D.line(kind, platform, "assemblyai"), want, kind + " on " + platform);
+  }
+  for (const kind of ["blocked", "offline", "busy", "ended", "cap", "a-kind-from-later"]) {
+    assert.deepEqual([D.line(kind, "mac", "assemblyai"), D.line(kind, "phone", "assemblyai")],
+      [D.line(kind, "mac"), D.line(kind, "phone")], kind + " does not name the provider");
+  }
+  // Cartesia, a provider with no lines of its own and none named all give Cartesia's lines
+  for (const provider of ["cartesia", "nobody", ""]) assert.equal(D.line("failed", "mac", provider), DRAFTS.failed, provider);
+  assert.equal(D.line("no-key", "mac"), DRAFTS.noKey);
+  assert.equal(D.line("quiet", "mac", "assemblyai"), null);
+});
+
+test("a failure is said in the words of the provider the board's reading names, and the two Report lines are reported", async () => {
+  const A = ASSEMBLYAI_DRAFTS;
+  const cases: [string, string, string][] = [["unreachable", A.unreachable, ""], ["refused", A.refused, ""],
+    ["no-credit", A.noCredit, ""], ["failed", A.failed, "failed"]];
+  for (const [kind, line, reported] of cases) {
+    const clock = fakeClock(), board = fakeBoard((u: string) => (u.startsWith("/speech/audio") ? { status: 200, data: { events: [], error: kind } } : undefined));
+    const { mic, push } = fakeMic();
+    const notes: [string, string | undefined][] = [];
+    let using = "assemblyai";
+    const talk = D.session({
+      fetch: board.fetch, clock, platform: "mac", mic: async () => mic, compose: fakeCompose(),
+      note: (to, text, report) => notes.push([text, report]), shown: () => "b1", provider: () => using,
+    });
+    talk.start({ box: "b1", ta: {} as any });
+    await settle();
+    push(3200);
+    clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(notes, [[line, reported]], kind);
+    // the reading names another provider before the next listening: that one's words
+    using = "cartesia";
+    talk.start({ box: "b1", ta: {} as any });
+    await settle();
+    push(3200);
+    clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(notes[1][0], D.line(kind, "mac"), kind + " in Cartesia's words after the reading changed");
+  }
+  // the key gone, said when the session cannot open
+  const s = oneSession({ provider: "assemblyai", reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
+  s.start();
+  await settle();
+  assert.deepEqual(s.notes, [A.noKey]);
+});
+
+test("the wiring hands the reading's provider to the lines, and a page that names none says Cartesia's", async () => {
+  for (const [named, want] of [["assemblyai", ASSEMBLYAI_DRAFTS.unreachable], ["", DRAFTS.unreachable], ["cartesia", DRAFTS.unreachable]]) {
+    const page = fakePage({ reply: (u: string) => (u.startsWith("/speech/audio") ? { status: 200, data: { events: [], error: "unreachable" } } : undefined) });
+    page.wiring.use(named);
+    page.wiring.setOn(true);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(page.notes, [want], "provider " + JSON.stringify(named));
+  }
 });
 
 test("a listening that cannot start says why, and the microphone is closed in every path", async () => {
@@ -2371,6 +2457,101 @@ test("the Settings item checks a key with the board, never shows it back, and sa
   assert.equal(parts.note.textContent, "");
 });
 
+// the same item with its choice of provider and the help line, as the pages lay it out: the
+// choice's own list is settingsPick's, so here it is a stand-in that records what it was shown
+function pickingParts(helpText: string) {
+  const parts: any = settingsParts();
+  parts.input.placeholder = "Cartesia API key";
+  parts.help = { textContent: helpText };
+  const shown: any[] = [];
+  let choose: any = null;
+  parts.pick = (fn: any) => { choose = fn; return { show: (entries: any, value: any) => shown.push([entries, value]), close() {} }; };
+  return { parts, shown, choose: (value: string) => choose(value) };
+}
+
+test("the Settings item chooses the provider, keeps each provider's key apart and shows each its own words", async () => {
+  const MAC = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  const kept: Record<string, boolean> = { cartesia: true, assemblyai: false };
+  let using = "cartesia", verdict: any = { status: 200, data: { ok: true } };
+  const asked: any[] = [];
+  let changed = 0;
+  const { parts, shown, choose } = pickingParts(MAC);
+  const item = D.settings(parts, {
+    changed: () => { changed++; },
+    fetch: async (url: string, init?: any) => {
+      asked.push({ url, body: init && init.body && JSON.parse(init.body) });
+      if (url === "/speech") {
+        return { ok: true, json: async () => ({ provider: using, providers: [
+          { value: "cartesia", title: "Cartesia", key: kept.cartesia, refused: false },
+          { value: "assemblyai", title: "AssemblyAI", key: kept.assemblyai, refused: false }] }) } as any;
+      }
+      const body = JSON.parse(init.body);
+      if (url === "/speech/provider") { using = body.provider; return { ok: true, status: 200, json: async () => ({ ok: true }) } as any; }
+      if (verdict.status === 200 && body.key !== null) { kept[body.provider] = true; using = body.provider; }
+      if (body.key === null) kept[body.provider] = false;
+      return { ok: verdict.status === 200, status: verdict.status, json: async () => verdict.data } as any;
+    },
+  });
+  const posts = () => asked.filter(a => a.url !== "/speech").map(a => a.url + " " + JSON.stringify(a.body));
+  // Cartesia kept and in use: the choice lists both and shows Cartesia, with the page's own words
+  await item.read();
+  assert.deepEqual(shown.at(-1), [[{ value: "cartesia", name: "Cartesia" }, { value: "assemblyai", name: "AssemblyAI" }], "cartesia"]);
+  assert.equal(parts.help.textContent, MAC);
+  assert.equal(parts.input.placeholder, "Cartesia API key");
+  assert.equal(parts.remove.hidden, false);
+  // AssemblyAI chosen with no key kept: nothing is posted, its field and its words are shown
+  choose("assemblyai");
+  assert.deepEqual(posts(), []);
+  assert.equal(parts.input.hidden, false);
+  assert.equal(parts.add.hidden, false);
+  assert.equal(parts.remove.hidden, true);
+  assert.equal(parts.input.placeholder, "AssemblyAI API key");
+  assert.equal(parts.help.textContent, MAC.replace("Cartesia.", "AssemblyAI."));
+  assert.equal(parts.note.textContent, "");
+  // its key is refused, and not reached, in AssemblyAI's words
+  verdict = { status: 422, data: { kind: "refused" } };
+  parts.input.value = "wrong-key";
+  parts.add.fire("click");
+  await settle();
+  assert.deepEqual(posts(), ['/speech/key {"provider":"assemblyai","key":"wrong-key"}']);
+  assert.equal(parts.note.textContent, "AssemblyAI did not accept this key.");
+  verdict = { status: 502, data: { kind: "unreachable" } };
+  parts.input.value = "a-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Could not reach AssemblyAI to check the key. Try again.");
+  assert.equal(kept.cartesia, true, "Cartesia's key is untouched");
+  // taken, with no credit left
+  verdict = { status: 200, data: { ok: true, kind: "no-credit" } };
+  parts.input.value = "spent-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Key added, but your AssemblyAI credits have run out.");
+  assert.equal(changed, 1, "the board's reading is asked for");
+  // taken: it is the provider in use and the choice shows it, and Cartesia's key is still kept
+  assert.deepEqual(shown.at(-1)![1], "assemblyai");
+  assert.equal(parts.remove.hidden, false);
+  assert.equal(kept.cartesia, true);
+  assert.equal(parts.help.textContent, MAC.replace("Cartesia.", "AssemblyAI."));
+  // Cartesia chosen again, its key being kept: the board is told, and the reading asked for
+  asked.length = 0;
+  choose("cartesia");
+  await settle();
+  assert.deepEqual(posts(), ['/speech/provider {"provider":"cartesia"}']);
+  assert.equal(changed, 2);
+  assert.deepEqual(shown.at(-1)![1], "cartesia");
+  assert.equal(parts.help.textContent, MAC);
+  assert.equal(parts.input.placeholder, "Cartesia API key");
+  // taking AssemblyAI's key away leaves Cartesia's
+  choose("assemblyai");
+  await settle();
+  parts.remove.fire("click");
+  await settle();
+  assert.deepEqual(asked.filter(a => a.url === "/speech/key").at(-1).body, { provider: "assemblyai", key: null });
+  assert.equal(kept.cartesia, true);
+  assert.equal(kept.assemblyai, false);
+});
+
 // ---- the pages ------------------------------------------------------------------------
 
 test("both pages arm the holds from the board's reading alone, and lay out the same Settings item", () => {
@@ -2400,6 +2581,23 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   }
   // the phone view the Mac frames may use the microphone, as the phone does
   assert.match(fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8"), /"clipboard-read; clipboard-write; microphone"/);
+});
+
+test("both pages lay the choice of provider above the key's field and hand the reading's provider to the lines", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  for (const [name, page, watch] of [["mac", mac, /dictation\.use\(state\.speech \? state\.speech\.provider : ""\);\n\s*dictation\.setOn\(!!state\.speech\);/],
+      ["phone", phone, /phoneDictation\.use\(data\.speech \? data\.speech\.provider : ""\);\n\s*phoneDictation\.setOn\(!!data\.speech\);/]] as const) {
+    assert.match(page, watch, name + ": the reading's provider goes to the lines before the holds are armed");
+    const row = page.slice(page.indexOf('<div class="setrow setpickrow">\n', page.indexOf('id="setcurses"')), page.indexOf('<div class="setrow setspeech">'));
+    assert.match(row, /<span>Speech to text service<\/span>/, name);
+    assert.match(row, /<button type="button" id="setspeechprov" class="setfield setpick" aria-labelledby="setspeechprovlabel setspeechprovname"><\/button>/, name);
+    // it is in the Editor section, directly above the Speech to text item, which is as it was
+    const editor = page.indexOf('data-section="editor"'), agents = page.indexOf('data-section="agents"');
+    assert.ok(editor < page.indexOf('id="setspeechprov"') && page.indexOf('id="setspeechprov"') < page.indexOf('<div class="setrow setspeech">') && page.indexOf('<div class="setrow setspeech">') < agents, name);
+    // the script hands Dictation.settings the item's help line and builds the choice with settingsPick
+    assert.match(page, /help: document\.querySelector\("\.setspeech \.sethelp"\),\s*pick: choose => settingsPick\(document\.getElementById\("setspeechprov"\), \{ choose \}\),/, name);
+  }
 });
 
 test("the record button is the paperclip faded out and the microphone faded in at its place, on both pages, and nothing else moves", () => {
