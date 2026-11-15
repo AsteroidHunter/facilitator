@@ -12,11 +12,13 @@
 // box moves left and the new one slides in from the window's right edge, so the two stay
 // centred together, and when the last sign-in is done it slides out and the install box
 // returns to the centre. the box holds the sign-in program's output and takes its keys; the
-// words at its top, its done and failure lines and its buttons' words all come from the app
-// in the messages. its layout and motion constants come in the query (the app's
-// SIGN_IN_LAYOUT), and are set as CSS variables before anything is drawn. with Reduce motion
-// nothing travels: the second box fades in and out where it stands. the page's text lines
-// for a test run to read back are window.setupLines (the install box) and window.signInLines,
+// words in its bar at the top, its done and failure lines and its buttons' words all come from
+// the app in the messages. the terminal in its box, the word wrapper and the sign-in box itself
+// are the shared module's (sign-in-box.ts, loaded before this page), the same box Settings
+// shows. its layout and motion constants come in the query (the app's SIGN_IN_LAYOUT), and
+// are set as CSS variables before anything is drawn. with Reduce motion nothing travels: the
+// second box fades in and out where it stands. the page's text lines for a test run to read
+// back are window.setupLines (the install box), window.signInLines and window.signInTitle,
 // and window.setupPlaces says where the boxes stand
 (() => {
   const query = new URLSearchParams(location.search);
@@ -45,201 +47,8 @@
   });
   const reporting = reportButton();
 
-  const SYSTEM_MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
-  const THEME = {
-    background: "#FFFFFF", foreground: "#211D17", cursor: "#211D17", cursorAccent: "#FFFFFF",
-    selectionBackground: "#DCDCDC", selectionInactiveBackground: "#E6E4DF",
-    black: "#211D17", red: "#A8442A", green: "#007200", yellow: "#8A6D1F",
-    blue: "#3E5F8A", magenta: "#9A4E68", cyan: "#2E6E72", white: "#B9B2A6",
-    brightBlack: "#75695A", brightRed: "#C2573A", brightGreen: "#007200", brightYellow: "#A88A2E",
-    brightBlue: "#4F74A6", brightMagenta: "#B5647F", brightCyan: "#3E8C90", brightWhite: "#E6E2DA",
-  };
-
-  // the installer's words are put on lines by word, not by xterm's columns, which break a
-  // line in the middle of a word. text goes through here on its way to the box: a word that
-  // does not fit on what is left of the line begins the next one, the escape sequences that
-  // colour it take no room, and a word longer than a line is left for xterm to break. the
-  // last word of what has arrived waits a moment for its end, so a prompt that ends in a
-  // space (nothing after it until a key is pressed) is shown whole.
-  // a code block (the installer's raw line, on a background colour) that does not fit on
-  // its line stays one even block: each line it goes on to begins at the cell the block
-  // began on, uncoloured before it, then coloured with the same space the first line has,
-  // and every line of it is coloured to the box's right edge, keeping a space there too,
-  // so its colour is one clean rectangle. a word longer than a line of the block is broken
-  // where the block's line ends, and not by xterm at the box's left edge
-  function wrapper(columns: () => number, out: (text: string) => void) {
-    let col = 0;          // the cells used on the line so far
-    let word = "";        // the word being read, with any escape sequences in it
-    let width = 0;        // its cells
-    let gap = "";         // the spaces before it
-    let escape = "";      // "", or what an escape sequence in progress is: esc, csi, osc
-    let begun = 0;        // where in the word the escape sequence being read begins
-    // the code block being laid out: the cell it began on, the escape sequence that gave
-    // its colour, whether it has gone on to another line, and whether its line has words
-    let block: { left: number; tint: string; wrapped: boolean; words: boolean } | null = null;
-    let timer = 0;
-    // what an escape sequence in progress is once c has been read; "" once it has ended
-    const escaping = (state: string, c: string) =>
-      state === "esc" ? (c === "[" ? "csi" : c === "]" ? "osc" : "")
-        : state === "csi" ? (c >= "@" && c <= "~" ? "" : "csi")
-          : (c === "\x07" || c === "\\" ? "" : "osc");
-    // the start of text that takes cells cells; its escape sequences take none
-    const cut = (text: string, cells: number) => {
-      let at = 0, taken = 0, state = "";
-      for (const c of text) {
-        if (!state && taken === cells) break;
-        at += c.length;
-        if (state) state = escaping(state, c);
-        else if (c === "\x1b") state = "esc";
-        else taken += 1;
-      }
-      return text.slice(0, at);
-    };
-    // what a colour sequence (its parameters) does to the background: true where it sets
-    // one, false where it takes it off, null where it leaves it as it was
-    const background = (params: string) => {
-      let set: boolean | null = null;
-      const codes = params.split(";").map(p => (p === "" ? 0 : Number(p)));
-      for (let i = 0; i < codes.length; i++) {
-        const n = codes[i];
-        const more = codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0;
-        if (n === 0 || n === 49) set = false;
-        else if ((n >= 40 && n <= 47) || (n >= 100 && n <= 107)) set = true;
-        else if (n === 48) { set = true; i += more; }
-        else if (n === 38 || n === 58) i += more;
-      }
-      return set;
-    };
-    // the block goes on at the next line: this one coloured to the box's edge, the next
-    // uncoloured up to the cell the block began on, then coloured, with the block's space
-    const breakLine = () => {
-      const b = block!;
-      out("\x1b[K\x1b[49m\r\n" + " ".repeat(b.left) + b.tint + " ");
-      col = b.left + 1;
-      gap = "";
-      b.wrapped = true;
-      b.words = false;
-    };
-    // a word in the block: on its line when it fits there with a cell to spare for the
-    // block's space at the right, else on the block's next line; a word that no line of the
-    // block holds, or that a line with no words yet cannot hold, goes in pieces
-    const releaseInBlock = () => {
-      const b = block!;
-      const last = columns() - 1;
-      if (!word) gap = gap.slice(0, Math.max(0, last - col));
-      else if (col + gap.length + width > last) {
-        if (b.words && width <= last - b.left - 1) breakLine();
-        else {
-          gap = gap.slice(0, Math.max(0, last - col));
-          out(gap);
-          col += gap.length;
-          gap = "";
-          while (col + width > last) {
-            const room = last - col;
-            if (room > 0) {
-              const head = cut(word, room);
-              out(head);
-              word = word.slice(head.length);
-              width -= room;
-              col += room;
-            }
-            breakLine();
-          }
-        }
-      }
-      out(gap + word);
-      col += gap.length + width;
-      if (width) b.words = true;
-      gap = "";
-      word = "";
-      width = 0;
-    };
-    // a colour sequence has been read, at the end of the word: where it sets a background
-    // a block begins at the cell it lands on, and where it takes it off the block ends, its
-    // last line coloured to the box's edge when the block went on to another line
-    const colour = (sequence: string) => {
-      const set = background(sequence.slice(2, -1));
-      if (set === null || (set && block)) {
-        if (set && block) block.tint = sequence;
-        return;
-      }
-      if (set) {
-        word = word.slice(0, begun);
-        release();
-        out(sequence);
-        // a block needs a cell for each space and one for its words
-        if (columns() - col >= 3) block = { left: col, tint: sequence, wrapped: false, words: false };
-        return;
-      }
-      if (!block) return;
-      word = word.slice(0, begun);
-      if (word) release();
-      gap = gap.slice(0, Math.max(0, columns() - col));
-      out(gap);
-      col += gap.length;
-      gap = "";
-      if (block.wrapped) out("\x1b[K");
-      block = null;
-      out(sequence);
-    };
-    const release = () => {
-      if (!word && !gap) return;
-      if (block) return releaseInBlock();
-      // spaces at the end of a full line are left out: xterm would carry them to a line of their own
-      if (!word) gap = gap.slice(0, Math.max(0, columns() - col));
-      if (word && col > 0 && col + gap.length + width > columns() && width <= columns()) {
-        out("\r\n");
-        col = 0;
-        gap = "";
-      }
-      out(gap + word);
-      col += gap.length + width;
-      gap = "";
-      word = "";
-      width = 0;
-    };
-    function feed(c: string) {
-      if (escape) {
-        word += c;
-        const was = escape;
-        escape = escaping(escape, c);
-        if (was === "csi" && !escape && c === "m") colour(word.slice(begun));
-      } else if (c === "\x1b") {
-        begun = word.length;
-        word += c;
-        escape = "esc";
-      } else if (c === "\n" || c === "\r") {
-        release();
-        out(c);
-        col = 0;
-        gap = "";
-      } else if (c === " ") {
-        release();
-        gap += c;
-      } else if (c === "\b") {
-        release();
-        out(c);
-        col = Math.max(0, col - 1);
-      } else if (c === "\t" || c < " ") {
-        release();
-        out(c);
-      } else {
-        word += c;
-        width += 1;
-      }
-    }
-    return {
-      write(text: string) {
-        for (const c of text) feed(c);
-        clearTimeout(timer);
-        if (word || gap) timer = window.setTimeout(release, 30);
-      },
-      reset() {
-        clearTimeout(timer);
-        col = 0; word = ""; width = 0; gap = ""; escape = ""; begun = 0; block = null;
-      },
-    };
-  }
+  // the shared box (sign-in-box.js): the terminal in its box, the word wrapper, and the sign-in box itself
+  const shared = window.FacilitatorSignInBox;
 
   // "Report to developer" beside the button: the report shown over the box as the app will
   // send it, REPORT_WAIT seconds to cancel, then sent by the app; reset(on) shows the button
@@ -346,84 +155,6 @@
     });
   }
 
-  // one terminal in one of the two boxes: xterm in the box, the word wrapper for what is written
-  // to it, the cells that fill the box counted here (tell.size is told when they change, and
-  // tell.redraw, where given, when the cells across do once the box has been fitted) and the
-  // keys typed in it handed to tell.keys
-  function makeBox(box: HTMLElement, tell: { size: (cols: number, rows: number) => void; keys: (text: string) => void; redraw?: () => void }) {
-    const term = new Terminal({
-      fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
-      scrollback: 2000, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, allowProposedApi: false,
-      linkHandler: { activate: (event: MouseEvent, uri: string) => bridge.open(uri) },
-    });
-    term.open(box);
-    let sent = { cols: 0, rows: 0 };
-    let fitted = false;
-    // the cells that fill the box inside its padding (16px above and below, 18px at the sides):
-    // counted here, not by xterm's fit add-on, which also takes a scrollbar's width off the
-    // line, so that a line of the installer's words has the room it has on the mock
-    const refit = () => {
-      const cell = term._core._renderService.dimensions.css.cell;
-      if (!cell.width || !cell.height) return false;
-      const cols = Math.max(20, Math.floor((box.clientWidth - 36) / cell.width));
-      // the text block stands in the middle of the box: the same room on both sides, at least 18px, as on the mock
-      (box.firstElementChild as HTMLElement).style.padding = `16px ${Math.floor((box.clientWidth - cols * cell.width) / 2)}px`;
-      const rows = Math.max(4, Math.floor((box.clientHeight - 32) / cell.height));
-      const across = term.cols;
-      if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
-      if (term.cols !== sent.cols || term.rows !== sent.rows) {
-        sent = { cols: term.cols, rows: term.rows };
-        tell.size(term.cols, term.rows);
-      }
-      if (term.cols !== across && fitted && tell.redraw) tell.redraw();
-      fitted = true;
-      return true;
-    };
-    // the box's lines as text, for a test run to read back
-    const lines = () => {
-      const buffer = term.buffer.active;
-      const out: string[] = [];
-      for (let i = 0; i < buffer.length; i++) {
-        const row = buffer.getLine(i)!;
-        const text = row.translateToString(true);
-        if (row.isWrapped && out.length) out[out.length - 1] += text; else out.push(text);
-      }
-      while (out.length && !out[out.length - 1]) out.pop();
-      return out;
-    };
-    const wrap = wrapper(() => term.cols, text => term.write(text));
-    term.onData(tell.keys);
-    new ResizeObserver(refit).observe(box);
-    return { term, box, refit, lines, wrap, told: () => { sent = { cols: term.cols, rows: term.rows }; } };
-  }
-
-  // addresses a program printed as plain text, as links: the https:// ones on a line, the rows
-  // xterm wrapped joined, each handed to the app, which opens only the sign-in pages' (Claude
-  // Code writes its address as a link of its own, which linkHandler already hands over)
-  function addressLinks(term: SetupTerminal) {
-    term.registerLinkProvider({
-      provideLinks(line, callback) {
-        const buffer = term.buffer.active;
-        let first = line - 1;
-        while (first > 0 && buffer.getLine(first) && buffer.getLine(first)!.isWrapped) first--;
-        let last = line - 1;
-        while (buffer.getLine(last + 1) && buffer.getLine(last + 1)!.isWrapped) last++;
-        let text = "";
-        for (let row = first; row <= last; row++) text += buffer.getLine(row)!.translateToString(row === last);
-        const found: SetupLink[] = [];
-        for (const match of text.matchAll(/https:\/\/[^\s<>"'`]+/g)) {
-          const address = match[0].replace(/[.,;:!?)\]}]+$/, "");
-          const start = match.index!, end = start + address.length - 1;
-          const range = { start: { x: (start % term.cols) + 1, y: first + Math.floor(start / term.cols) + 1 },
-                          end: { x: (end % term.cols) + 1, y: first + Math.floor(end / term.cols) + 1 } };
-          if (line < range.start.y || line > range.end.y) continue;
-          found.push({ range, text: address, activate: (event, uri) => bridge.open(uri) });
-        }
-        callback(found.length ? found : undefined);
-      },
-    });
-  }
-
   // the sign-in box and where the two boxes stand. its parts and its terminal are made the first
   // time the app asks to open it, so a page that never has one never touches them
   let sign: SignBox | null = null;
@@ -463,25 +194,23 @@
     });
   }
 
-  function ensureSign(installBox: ReturnType<typeof makeBox>): SignBox {
+  function ensureSign(installBox: SetupBox): SignBox {
     if (sign) return sign;
     const pair = document.getElementById("pair")!;
     const wrap = document.getElementById("signwrap")!;
-    const box = makeBox(document.getElementById("signterm")!, { size: (cols, rows) => bridge.signInResize(cols, rows),
-                                                              keys: text => bridge.signInWrite(text) });
-    addressLinks(box.term);
-    const made: SignBox = { box, pair, install: document.getElementById("boxwrap")!, wrap, action: document.getElementById("signaction")!,
-                            button: document.getElementById("signbutton") as HTMLButtonElement, ask: document.getElementById("signask")!,
+    const box = shared.signInBox(document.getElementById("signhost")!, {
+      open: uri => bridge.open(uri),
+      keys: text => bridge.signInWrite(text),
+      size: (cols, rows) => bridge.signInResize(cols, rows),
+      press: size => bridge.signInAgain(size),
+      layout,
+    });
+    const made: SignBox = { box, pair, install: document.getElementById("boxwrap")!, wrap, ask: document.getElementById("signask")!,
                             question: document.getElementById("signquestion")!, yes: document.getElementById("signyes") as HTMLButtonElement,
                             no: document.getElementById("signno") as HTMLButtonElement };
     // the box is as tall as the install box at every moment, so the two are the same size
     new ResizeObserver(() => syncHeight(made)).observe(installBox.box);
     window.addEventListener("resize", () => relayout(made));
-    box.box.addEventListener("click", () => box.term.focus());
-    made.button.addEventListener("click", () => {
-      made.button.disabled = true;
-      bridge.signInAgain({ cols: box.term.cols, rows: box.term.rows });
-    });
     // the question asked after a failure: Yes goes on without that agent, No leaves the box as it is, with Try again
     made.yes.addEventListener("click", () => {
       made.yes.disabled = true;
@@ -490,16 +219,16 @@
     });
     made.no.addEventListener("click", () => {
       made.ask.hidden = true;
-      made.action.hidden = false;
-      made.button.disabled = false;
-      made.button.focus();
+      box.acts.hidden = false;
+      box.button.disabled = false;
+      shared.focusRing(box.button);
     });
     sign = made;
     return made;
   }
 
   function syncHeight(s: SignBox) {
-    const own = s.box.box, shown = document.getElementById("term")!;
+    const own = s.box.frame, shown = document.getElementById("term")!;
     if (shown.offsetHeight) own.style.height = shown.offsetHeight + "px";
   }
 
@@ -602,12 +331,6 @@
     standing.shift = 0;
   }
 
-  // the bold title with a rule under it, in the installer's section style, then the lines under it
-  const intro = (m: SignInBox) => `\x1b[1m${m.title}\x1b[0m\r\n${"─".repeat([...m.title].length)}\r\n\r\n` +
-                                  m.lines.map(line => line + "\r\n\r\n").join("");
-  // a line the app wrote: its tick in the installer's green
-  const marked = (line: string) => (line.startsWith("✓") ? "\x1b[32m✓\x1b[0m" + line.slice(1) : line);
-
   // what the install box has been given since it was last cleared, kept so that once the installer has ended the
   // box can be drawn again at a new width (below): its last KEPT characters, from the start of a line
   const KEPT = 262144;
@@ -634,10 +357,13 @@
       wrap.write(written);
       term.write("\x1b[?25l");
     };
-    const install = makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text), redraw });
+    const install = shared.makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
+                                                                      open: uri => bridge.open(uri), redraw });
     const { term, refit, wrap, box } = install;
     (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
     (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);
+    // the sign-in box's title, which stands in its bar and no longer among its lines
+    (window as unknown as { signInTitle: () => string }).signInTitle = () => (sign ? sign.box.title() : "");
     // both boxes' rectangles, the window's size and the layout in use, for a test run
     (window as unknown as { setupPlaces: () => object }).setupPlaces = () => {
       const rect = (el: HTMLElement) => {
@@ -645,10 +371,10 @@
         return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
       };
       return { window: { width: window.innerWidth, height: window.innerHeight }, mode: standing.mode, open: standing.open,
-               install: rect(box), sign: sign ? rect(sign.box.box) : null };
+               install: rect(box), sign: sign ? rect(sign.box.frame) : null };
     };
     // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
-    box.addEventListener("click", () => (standing.open && sign ? sign.box.term : term).focus());
+    box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
     bridge.on(message => {
       if (message.type === "data") { keep(message.text); wrap.write(message.text); }
       else if (message.type === "clear") { written = ""; ended = false; wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
@@ -656,7 +382,7 @@
       else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
-      else if (message.type === "signin-data") { if (sign) sign.box.wrap.write(message.text); }
+      else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }
       else if (message.type === "signin-end") endSignIn(message);
       else if (message.type === "signin-close") closeSignIn();
     });
@@ -671,24 +397,20 @@
       draw(s, message);
       await slideIn(s);
       s.box.refit();
-      s.box.told();
-      s.box.term.focus();
-      await bridge.signInStart({ cols: s.box.term.cols, rows: s.box.term.rows });
+      s.box.box.told();
+      s.box.focus();
+      await bridge.signInStart({ cols: s.box.box.term.cols, rows: s.box.box.term.rows });
     }
     // the next agent, or the same one again, in the same box: cleared, titled, its program started by the app
     function nextSignIn(message: SignInBox & { type: "signin-reset" }) {
       if (!sign) return;
       draw(sign, message);
-      sign.box.term.focus();
+      sign.box.focus();
     }
+    // the box emptied and titled, its words under the bar, the button as the app words it, and no question asked
     function draw(s: SignBox, message: SignInBox) {
-      s.box.wrap.reset();
-      s.box.term.reset();
-      s.box.wrap.write(intro(message));
-      s.button.textContent = message.button;
-      s.button.disabled = false;
+      s.box.draw(message);
       s.ask.hidden = true;
-      s.action.hidden = false;
     }
     // the program has ended and the app has read the sign-in: the done line, or the failure line with the button
     // that runs it again (focused, so Enter presses it), or, where the app asks it, the question whether to continue
@@ -696,25 +418,20 @@
     function endSignIn(message: { ok: boolean; line: string; button?: string; ask?: SignInAsk }) {
       if (!sign) return;
       const s = sign;
-      s.box.wrap.write("\r\n" + marked(message.line) + "\r\n");
-      s.box.term.write("\x1b[?25l");
-      if (message.ok) { s.action.hidden = true; s.ask.hidden = true; return; }
-      s.button.textContent = message.button || "";
-      s.button.disabled = false;
+      s.box.end(message, !message.ask);
+      if (message.ok) { s.ask.hidden = true; return; }
       if (message.ask) {
         s.question.textContent = message.ask.question;
         s.yes.textContent = message.ask.yes;
         s.no.textContent = message.ask.no;
         s.yes.disabled = false;
         s.no.disabled = false;
-        s.action.hidden = true;
+        s.box.acts.hidden = true;
         s.ask.hidden = false;
-        s.no.focus();
+        shared.focusRing(s.no);
         return;
       }
       s.ask.hidden = true;
-      s.action.hidden = false;
-      s.button.focus();
     }
     async function closeSignIn() {
       if (!sign) return;

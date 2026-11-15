@@ -1175,8 +1175,8 @@
   padding:14px 0; border-top:var(--edge) solid var(--line)}
 .sp-pane .setlabel{display:flex; flex-direction:column; gap:3px; min-width:0;
   font:14px/1.35 var(--sans); color:var(--ink); cursor:pointer}
-.sp-pane .sethelp{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
-.sp-pane .sethelp:empty{display:none}
+.sp-pane .sethelp, .sp-pane .agentstate, .sp-pane .agentnote{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
+.sp-pane .sethelp:empty, .sp-pane .agentstate:empty{display:none}
 /* an on and off choice is a switch: a pill that is the line grey when off and the
    ink when on, and a white pill knob that slides across. it is still the row's
    own checkbox, drawn over, so the click, the label and the space bar all work */
@@ -1345,6 +1345,19 @@
 .sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:var(--card);
   border:none; border-radius:var(--sq); padding:9px 14px; cursor:pointer}
 .sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
+/* an agent's row in Agents (agentSignInRows in card-logic.js): its name and where its sign-in stands, with
+   Sign in at the right while it is not signed in, and under them the slot the app's sign-in box opens in
+   (the row grows downward). the tick of a signed-in line is the page's green. Sign in wears the page's black
+   outline when it is focused, never the Mac's blue ring */
+.sp-pane .setrow.agentrow{display:block}
+.agenttop{display:flex; align-items:center; justify-content:space-between; gap:20px}
+.agentslot{height:0; overflow:hidden}
+.agentslot[hidden]{display:none}
+.agentstate .tick{color:var(--green)}
+.agentsignin{flex:none; border:var(--edge) solid var(--line); outline:none}
+.sp-mac .agentsignin{border-color:rgba(0,0,0,.12)}
+.agentsignin:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
+.agentsignin[hidden]{display:none}
 .sp-btn:disabled{opacity:.6; cursor:default}
 .sp-btn:disabled:hover{background:var(--card)}
 /* the Speech to text item (Dictation.settings in dictation.js), the same on both

@@ -389,7 +389,13 @@ class UnoCommand(unittest.TestCase):
             ["driver", "wait", 4242],
             ["driver", "restart through the app", 5555],
         ])
-        self.assertEqual(done.stdout.splitlines(), [
+        # closing the app could end whatever started this command, so it carries on in the
+        # background first, and says where its lines are kept
+        said = done.stdout.splitlines()
+        self.assertEqual(said[1], "app: closing Facilitator Uno could end whatever started this command, so it "
+                         "carries on in the background; its lines go on here and in "
+                         + str(next((f.board / "data" / "logs").glob("restart-*.log"))) + ".")
+        self.assertEqual(said[:1] + said[2:], [
             "app: Facilitator Uno's code changed since it was built; building the new copy.",
             "app: closing Facilitator Uno; the board keeps running.",
             "app: Facilitator Uno rebuilt and opened again; it took the running board over.",

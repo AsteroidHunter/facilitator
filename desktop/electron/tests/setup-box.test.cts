@@ -369,8 +369,11 @@ test("with an agent left to sign in to, the sign-in box slides in beside the ins
       near(pair.sign.left - pair.install.right, PAIR_GAP, "the gap between them");
       near(pair.install.left, pair.window.width - pair.sign.right, "the two stand equally far from the window's edges");
       const signLines = async () => (await send(info, { do: "setup", op: "signin-lines" }, 10000)).lines as string[];
+      const signTitle = async () => (await send(info, { do: "setup", op: "signin-lines" }, 10000)).title as string;
       const sign = await h.waitFor(signLines, rows => flat(rows).includes("Paste code here if prompted >"), 60000, 250);
-      assert.equal(sign[0], "Sign in to Claude Code");
+      // the title stands in the box's bar, not among its lines
+      assert.equal(await signTitle(), "Sign in to Claude Code");
+      assert.ok(!sign.includes("Sign in to Claude Code"));
       assert.ok(flat(sign).includes("Your browser opens a sign-in page. Sign in with your Claude account, then come back here."), flat(sign));
       assert.ok(flat(sign).includes("Claude Code needs a paid Claude plan, Pro or higher."));
       await shot(info, "sign-in-2-pair-claude.png");
@@ -379,7 +382,8 @@ test("with an agent left to sign in to, the sign-in box slides in beside the ins
       await h.waitFor(signLines, rows => flat(rows).includes("✓ Signed in to Claude Code."), 60000, 250);
       await until(info, "✓ Signed in to Claude Code.");
       // Codex follows, in the same place
-      const codex = await h.waitFor(signLines, rows => rows[0] === "Sign in to Codex", 60000, 250);
+      await h.waitFor(signTitle, title => title === "Sign in to Codex", 60000, 250);
+      const codex = await signLines();
       assert.ok(flat(codex).includes("Sign in with your ChatGPT account, then come back here."));
       assert.ok(!flat(codex).includes("paid Claude plan"));
       const second = await SIGN_IN_PLACES(info);

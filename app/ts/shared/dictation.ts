@@ -1121,8 +1121,13 @@
   // is put to rest once nothing plays (settle). The page's sound switch (muted)
   // silences them, and a muted page starts no audio for them. Whatever goes wrong
   // with a sound is let go: a listening never depends on one.
+  // A phone's audio is taken for a sound only as it plays (take), so it is heard
+  // through the phone's silent mode, and handed back once it is over (handBack), so
+  // other apps' audio, music, plays on beside the page the rest of the time: a
+  // context merely started inside a press takes nothing. A sound made while the
+  // microphone is open plays in the recording's session, which is left as it is.
   function cues(win: Window & typeof globalThis, clock: DictationClock, page: DictationPage): DictationCues {
-    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0;
+    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false;
     const muted = () => {
       try { return !!(page.muted && page.muted()); } catch (error) { return false; }
     };
@@ -1141,6 +1146,26 @@
     const started = (c: AudioContext) => {
       try { if (c.state !== "running") Promise.resolve(c.resume()).catch(() => {}); } catch (error) {}
     };
+    function take() {
+      try {
+        const session = win.navigator.audioSession;
+        if (!session || session.type === "play-and-record") return;
+        session.type = "playback";
+        took = true;
+      } catch (error) {}
+    }
+    function handBack() {
+      if (backTimer) clock.cancel(backTimer);
+      backTimer = 0;
+      if (!took) return;
+      const rest = busyUntil - clock.now();
+      if (rest > 0) { backTimer = clock.wait(rest, handBack); return; }
+      took = false;
+      try {
+        const session = win.navigator.audioSession;
+        if (session && session.type === "playback") session.type = "auto";
+      } catch (error) {}
+    }
     function settle() {
       unrest();
       if (!own || own.state !== "running") return;
@@ -1149,13 +1174,9 @@
       try { own.suspend().catch(() => {}); } catch (error) {}
     }
     return {
-      prime(idle) {
+      prime() {
         if (muted()) return;
         unrest();
-        if (idle) {
-          // so the sound is not silenced by a phone's silent mode
-          try { if (win.navigator.audioSession) win.navigator.audioSession.type = "playback"; } catch (error) {}
-        }
         const c = context();
         if (c) started(c);
       },
@@ -1166,9 +1187,11 @@
         const go = () => {
           try {
             unrest();
+            take();
             const len = playCue(c, kind, c.currentTime + CUE_LEAD);
             busyUntil = clock.now() + (CUE_LEAD + len + CUE_LINGER) * 1000;
           } catch (error) {}
+          handBack();
         };
         if (c.state === "running") { go(); return; }
         const asked = clock.now();
@@ -1233,9 +1256,8 @@
       },
       provider: () => using,
     });
-    // the page's sounds started inside a press, or a held key's repeat; the phone's audio is
-    // set to playback only while no listening is on, since a listening is on record
-    const primeSounds = () => sounds.prime(talk.state() === "idle");
+    // the page's sounds started inside a press, or a held key's repeat
+    const primeSounds = () => sounds.prime();
     const space = spaceHold({
       clock,
       armed: () => {
